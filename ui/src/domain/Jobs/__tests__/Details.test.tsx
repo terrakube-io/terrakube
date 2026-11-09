@@ -1427,7 +1427,7 @@ describe("DetailsJob Infracost estimation panel", () => {
   });
 
   it("selects step-scoped infracost/<stepId> by highest stepNumber and keeps polling fingerprint stable", async () => {
-    const { extractInfracostFromContext, infracostFingerprint } = await import("../Details");
+    const { extractInfracostFromContext, infracostFingerprint } = await import("../infracostContext");
     type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
     const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
     const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
