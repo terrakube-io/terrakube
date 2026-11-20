@@ -299,6 +299,7 @@ export const WorkspaceDetails = ({
       .get(`organization/${organizationId}/template`)
       .then((response) => {
         setOrgTemplates(response.data.data);
+        setTemplates(response.data.data);
       })
       .catch((err) => {
         console.error("Failed to load org templates:", err);
@@ -389,6 +390,16 @@ export const WorkspaceDetails = ({
     } else {
       setJobVisible(false);
     }
+  }, [runid]);
+
+  // The page stays mounted across runs, so a run change refreshes what a page load fetches besides the workspace.
+  const previousRunid = useRef(runid);
+  useEffect(() => {
+    if (previousRunid.current === runid) return;
+    previousRunid.current = runid;
+    loadPermissionSet();
+    loadOrgTemplates();
+    fetchActions();
   }, [runid]);
 
   // Polling for workspace updates
@@ -523,7 +534,6 @@ export const WorkspaceDetails = ({
             setOrganizationNameLocal(sessionStorage.getItem(ORGANIZATION_NAME)!);
             setWorkspaceName(response.data.data.attributes.name);
             setExecutionMode(response.data.data.attributes.executionMode ?? "remote");
-            if (runid && _loadVersions) changeJob(runid); // if runid is provided, show the job details
             if (_loadVersions) fetchActions();
             setLoadError(null);
           })
@@ -880,7 +890,7 @@ export const WorkspaceDetails = ({
         if (jobVisible) {
           return (
             <Suspense fallback={<LoadingFallback />}>
-              <DetailsJob jobId={jobId!} workspaceName={workspaceName} canApprove={approveJob} />
+              <DetailsJob key={jobId} jobId={jobId!} workspaceName={workspaceName} canApprove={approveJob} />
             </Suspense>
           );
         }
