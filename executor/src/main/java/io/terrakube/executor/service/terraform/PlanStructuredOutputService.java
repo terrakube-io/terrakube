@@ -12,11 +12,14 @@ import io.terrakube.terraform.TerraformProcessData;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.text.TextStringBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.stereotype.Service;
 import io.terrakube.executor.service.mode.TerraformJob;
 
 import java.io.File;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -25,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 @Slf4j
@@ -37,6 +41,21 @@ public class PlanStructuredOutputService {
     static final String CONTEXT_NO_CHANGE_PLAN_KEY = "noChangePlan";
     static final String CONTEXT_PLAN_RENDERED_TEXT_KEY = "planRenderedText";
     private static final String STRUCTURED_PLAN_MARKER = "<div data-terrakube-structured-plan=\"true\"></div>";
+    private static final int FINAL_SNAPSHOT_ATTEMPTS = 3;
+    // 200ms before the second attempt, 400ms before the third.
+    private static final RetryTemplate FINAL_SNAPSHOT_RETRY = new RetryTemplate(RetryPolicy.builder()
+            .maxRetries(FINAL_SNAPSHOT_ATTEMPTS - 1)
+            .delay(Duration.ofMillis(200))
+            .multiplier(2)
+            .predicate(FinalSnapshotNotPersisted.class::isInstance)
+            .build());
+
+    /** Tells {@link #FINAL_SNAPSHOT_RETRY} that a final snapshot patch neither applied nor was skipped. */
+    private static final class FinalSnapshotNotPersisted extends RuntimeException {
+        FinalSnapshotNotPersisted() {
+            super(null, null, false, false);
+        }
+    }
 
     private final JobContextService jobContextService;
     private final ObjectMapper objectMapper;
@@ -192,33 +211,40 @@ public class PlanStructuredOutputService {
                 "phase", "plan",
                 "finalSnapshot", true));
 
-        boolean retry = true;
-        int attemptsMade = 0;
-        for (int attempt = 1; attempt <= 3 && retry; attempt++) {
-            attemptsMade = attempt;
-            JobContextService.PatchResult patchResult = jobContextService.patchContext(organizationId, jobId, deliveryRevision, patch);
-            if (patchResult == JobContextService.PatchResult.APPLIED) {
-                log.info("Synchronous final plan snapshot persisted and ACKed for job {} step {}", jobId, stepId);
+        long revision = deliveryRevision;
+        AtomicInteger attemptsMade = new AtomicInteger();
+        JobContextService.PatchResult patchResult;
+        try {
+            patchResult = FINAL_SNAPSHOT_RETRY.invoke(() -> {
+                attemptsMade.incrementAndGet();
+                JobContextService.PatchResult result = jobContextService.patchContext(organizationId, jobId, revision, patch);
+                if (result != JobContextService.PatchResult.APPLIED && result != JobContextService.PatchResult.SKIPPED) {
+                    throw new FinalSnapshotNotPersisted();
+                }
+                return result;
+            });
+        } catch (FinalSnapshotNotPersisted e) {
+            // Attempts exhausted, or interrupted during a backoff (RetryTemplate restored the interrupt flag).
+            patchResult = JobContextService.PatchResult.FAILED;
+        }
+        if (patchResult == JobContextService.PatchResult.APPLIED) {
+            log.info("Synchronous final plan snapshot persisted and ACKed for job {} step {}", jobId, stepId);
+            pushLiveUpdate("plan", jobId, stepId, changes, jobDiagnostics);
+            return "ACKED";
+        }
+        if (patchResult == JobContextService.PatchResult.SKIPPED) {
+            if (attemptsMade.get() == 1) {
+                log.warn("Context patch for job {} entries {} was skipped on initial attempt: an equal or newer revision already landed",
+                        jobId, patch.keySet());
+            } else {
+                log.info("Context patch retry for job {} entries {} was skipped: earlier attempt most likely landed, treating as ACKED",
+                        jobId, patch.keySet());
                 pushLiveUpdate("plan", jobId, stepId, changes, jobDiagnostics);
                 return "ACKED";
             }
-            if (patchResult == JobContextService.PatchResult.SKIPPED) {
-                if (attempt == 1) {
-                    log.warn("Context patch for job {} entries {} was skipped on initial attempt: an equal or newer revision already landed",
-                            jobId, patch.keySet());
-                    retry = false;
-                } else {
-                    log.info("Context patch retry for job {} entries {} was skipped: earlier attempt most likely landed, treating as ACKED",
-                            jobId, patch.keySet());
-                    pushLiveUpdate("plan", jobId, stepId, changes, jobDiagnostics);
-                    return "ACKED";
-                }
-            } else if (!sleepBackoff(attempt)) {
-                retry = false;
-            }
         }
         log.warn("Failed to obtain synchronous ACK for final plan snapshot for job {} step {} after {} attempt(s)",
-                jobId, stepId, attemptsMade);
+                jobId, stepId, attemptsMade.get());
 
         if (contextSpoolService != null) {
             String spooledPath = contextSpoolService.spoolContextPatch(organizationId, jobId, stepId, "plan", deliveryRevision, patch);
@@ -229,18 +255,6 @@ public class PlanStructuredOutputService {
         }
 
         return "NOT_DURABLE";
-    }
-
-    private boolean sleepBackoff(int attempt) {
-        if (attempt < 3) {
-            try {
-                Thread.sleep(200L * attempt);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return true;
     }
 
     private void pushLiveUpdate(String phase, String jobId, String stepId, List<Map<String, Object>> changes, List<Map<String, Object>> jobDiagnostics) {

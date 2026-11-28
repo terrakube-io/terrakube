@@ -8,14 +8,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.util.backoff.BackOffExecution;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -81,5 +86,55 @@ class ResilientTerrakubeClientConfigurationTest {
         subject().updateJob(new JobRequest(), "org-1", "job-1");
 
         verify(delegate, times(2)).updateJob(any(JobRequest.class), anyString(), anyString());
+    }
+
+    @Test
+    void stopsWithAnInterruptedExceptionCauseWhenInterruptedDuringBackoff() {
+        RuntimeException failure = new RuntimeException("connection refused");
+        when(delegate.getAllOrganizations()).thenThrow(failure);
+
+        Thread.currentThread().interrupt();
+        try {
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> subject().getAllOrganizations());
+
+            assertEquals("Interrupted while retrying a TerrakubeClient call", thrown.getMessage());
+            InterruptedException cause = assertInstanceOf(InterruptedException.class, thrown.getCause());
+            assertSame(failure, cause.getSuppressed()[0]);
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt flag must be preserved");
+        } finally {
+            Thread.interrupted();
+        }
+        verify(delegate, times(1)).getAllOrganizations();
+    }
+
+    @Test
+    void backsOffOneThenTwoSecondsAndThenStops() {
+        ResilientTerrakubeClientConfiguration.RetryingInvocationHandler handler =
+                new ResilientTerrakubeClientConfiguration.RetryingInvocationHandler(delegate, 3, Duration.ofSeconds(1));
+
+        BackOffExecution backOff = handler.retryTemplate.getRetryPolicy().getBackOff().start();
+
+        assertEquals(1000, backOff.nextBackOff());
+        assertEquals(2000, backOff.nextBackOff());
+        assertEquals(BackOffExecution.STOP, backOff.nextBackOff());
+    }
+
+    @Test
+    void waitsAtLeastTheDoublingBackoffBetweenAttempts() {
+        List<Long> attemptNanos = new ArrayList<>();
+        when(delegate.getAllOrganizations()).thenAnswer(invocation -> {
+            attemptNanos.add(System.nanoTime());
+            throw new RuntimeException("connection refused");
+        });
+        TerrakubeClient client = (TerrakubeClient) Proxy.newProxyInstance(
+                TerrakubeClient.class.getClassLoader(),
+                new Class<?>[] { TerrakubeClient.class },
+                new ResilientTerrakubeClientConfiguration.RetryingInvocationHandler(delegate, 3, Duration.ofMillis(20)));
+
+        assertThrows(RuntimeException.class, client::getAllOrganizations);
+
+        assertEquals(3, attemptNanos.size());
+        assertTrue(attemptNanos.get(1) - attemptNanos.get(0) >= 20_000_000L, "first backoff shorter than 20ms");
+        assertTrue(attemptNanos.get(2) - attemptNanos.get(1) >= 40_000_000L, "second backoff shorter than 40ms");
     }
 }
