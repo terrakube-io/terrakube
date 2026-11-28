@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.quartz.JobBuilder;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
@@ -152,7 +152,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
 
     private void validateRegistrySystem(Module module) {
         if (module.getProvider() == null || !module.getProvider().matches(VALID_REGISTRY_SYSTEM_PATTERN)) {
-            throw new ModuleManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new ModuleManagementException(HttpStatus.BAD_REQUEST.value(),
                     module.getProvider() + " is not a valid provider. Provider is the OpenTofu/Terraform module "
                             + "registry system (the last path segment of the module address, e.g. aws), not the "
                             + "repository name, and must match " + VALID_REGISTRY_SYSTEM_PATTERN + ".");
@@ -164,7 +164,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
                 module.getOrganization().getId(), module.getName(), module.getProvider());
         boolean conflict = matches.stream().anyMatch(match -> !match.getId().equals(module.getId()));
         if (conflict) {
-            throw new ModuleManagementException(HttpStatus.SC_CONFLICT,
+            throw new ModuleManagementException(HttpStatus.CONFLICT.value(),
                     "Module " + module.getName() + " with provider " + module.getProvider()
                             + " already exists in this organization.");
         }

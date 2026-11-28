@@ -14,18 +14,19 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.core.io.JsonStringEncoder;
 
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.rs.job.JobStatus;
 
 import org.apache.commons.lang3.function.TriFunction;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
 
 import io.micrometer.core.instrument.Counter;
 
@@ -42,12 +43,12 @@ public class WebhookServiceBase {
     // constructor - adding a constructor parameter here would force updating all four subclasses'
     // constructors (and every caller that builds them) just to thread through a dependency none of
     // them otherwise need direct access to. @Setter (public) exists purely so
-    // GitHubWebhookServiceTest can inject a WireMock-backed RestTemplate in a plain unit test,
+    // GitHubWebhookServiceTest can inject a WireMock-backed RestClient in a plain unit test,
     // outside of Spring.
     @Autowired
-    @Qualifier("webhookRestTemplate")
+    @Qualifier("webhookRestClient")
     @Setter
-    private RestTemplate webhookRestTemplate;
+    private RestClient webhookRestClient;
 
     @Autowired
     private Counter webhookTimeoutCounter;
@@ -129,11 +130,15 @@ public class WebhookServiceBase {
         if (body != null && !body.isEmpty() && headers.getContentType() == null) {
             headers.setContentType(MediaType.APPLICATION_JSON);
         }
-        HttpEntity<String> entity = new HttpEntity<>(body, headers);
         try {
-            return webhookRestTemplate.exchange(apiUrl, method, entity, String.class);
-        } catch (org.springframework.web.client.ResourceAccessException e) {
-            // RestTemplate wraps every low-level I/O failure from the underlying HTTP client
+            RestClient.RequestBodySpec request = webhookRestClient.method(method)
+                    .uri(apiUrl)
+                    .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers));
+            RestClientFactory.bodyOrEmpty(request, body);
+            return request.retrieve().toEntity(String.class);
+        } catch (ResourceAccessException e) {
+            // RestClient wraps every low-level I/O failure from the underlying HTTP client
             // (connect timeout, response timeout, connection-pool-acquisition timeout, DNS
             // failure, connection reset) in this one exception type - counted together as
             // "timeout" per the spec's wording, re-thrown unchanged so every existing caller's

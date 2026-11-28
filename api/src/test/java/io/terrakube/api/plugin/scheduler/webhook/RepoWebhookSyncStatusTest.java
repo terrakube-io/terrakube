@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.scheduler.webhook;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -17,7 +18,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
 
+import io.terrakube.api.plugin.http.RawHttpTestServer;
+import io.terrakube.api.plugin.vcs.WebhookHttpClientConfig;
 import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.webhook.Webhook;
@@ -118,5 +122,16 @@ class RepoWebhookSyncStatusTest {
         assertFalse(RepoWebhookSyncStatus.describe(new ResourceAccessException("connect timed out")).contains("timed out"));
         assertTrue(RepoWebhookSyncStatus.describe(new ResourceAccessException("x")).contains("could not be reached"));
         assertFalse(RepoWebhookSyncStatus.describe(new IllegalStateException("password=abc")).contains("password"));
+    }
+
+    @Test
+    void aStalledResponseFromTheWebhookClientIsReportedAsUnreachable() throws Exception {
+        RestClient webhookRestClient = new WebhookHttpClientConfig().webhookRestClient(1, 1, 1, 4);
+        try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.HEADERS_WITHOUT_BODY)) {
+            Exception failure = assertThrows(Exception.class,
+                    () -> webhookRestClient.get().uri(stalled.url("/hooks")).retrieve().toEntity(String.class));
+
+            assertTrue(RepoWebhookSyncStatus.describe(failure).contains("could not be reached"));
+        }
     }
 }

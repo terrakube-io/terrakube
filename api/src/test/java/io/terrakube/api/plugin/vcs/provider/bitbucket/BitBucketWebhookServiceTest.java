@@ -18,11 +18,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
-import org.springframework.web.client.RestTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -41,7 +41,7 @@ class BitBucketWebhookServiceTest {
         server = new WireMockServer(options().dynamicPort());
         server.start();
         subject = new BitBucketWebhookService(null, new ObjectMapper());
-        subject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+        subject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
         Vcs vcs = new Vcs();
         vcs.setApiUrl("http://localhost:" + server.port());

@@ -2,7 +2,7 @@ package io.terrakube.api.rs.hooks.webhook;
 
 import java.util.Optional;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.client.HttpClientErrorException;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
@@ -61,10 +61,10 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                                 webhookService.createOrUpdateWorkspaceWebhook(elideEntity);
                             }
                         } catch (HttpClientErrorException e) {
-                            throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
+                            throw new WebhookManagementException(HttpStatus.FAILED_DEPENDENCY.value(),
                                     buildPermissionErrorMessage(elideEntity, e));
                         } catch (Exception e) {
-                            throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
+                            throw new WebhookManagementException(HttpStatus.FAILED_DEPENDENCY.value(),
                                     "Failed to create/update webhook: " + e.getMessage());
                         }
                         break;
@@ -105,7 +105,7 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                                 webhookService.deleteWorkspaceWebhook(elideEntity);
                             }
                         } catch (Exception e) {
-                            throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
+                            throw new WebhookManagementException(HttpStatus.FAILED_DEPENDENCY.value(),
                                     "Failed to delete webhook: " + e.getMessage());
                         }
                         break;
@@ -161,7 +161,7 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
 
     private String buildPermissionErrorMessage(Webhook webhook, HttpClientErrorException e) {
         int statusCode = e.getStatusCode().value();
-        if (statusCode == HttpStatus.SC_FORBIDDEN || statusCode == HttpStatus.SC_UNAUTHORIZED) {
+        if (statusCode == HttpStatus.FORBIDDEN.value() || statusCode == HttpStatus.UNAUTHORIZED.value()) {
             boolean hasPrWorkflow = webhook.getEvents() != null && webhook.getEvents().stream()
                     .anyMatch(WebhookEvent::isPrWorkflowEnabled);
             String required = hasPrWorkflow

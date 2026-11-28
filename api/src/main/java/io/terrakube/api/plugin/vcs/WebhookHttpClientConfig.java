@@ -17,17 +17,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @Configuration
 public class WebhookHttpClientConfig {
 
-    // A fresh RestTemplate(new HttpComponentsClientHttpRequestFactory()) per call (the previous
+    // A fresh HTTP client (new HttpComponentsClientHttpRequestFactory()) per call (the previous
     // behavior of WebhookServiceBase.makeApiRequest) opens a brand-new TCP+TLS connection for every
     // GitHub/GitLab/Azure DevOps API call, with no cap on how many can be open at once. This pools
     // and reuses connections instead, and caps concurrent connections per target host
@@ -37,8 +38,8 @@ public class WebhookHttpClientConfig {
     // concurrency than the caller can ever produce. setMaxTotal is looser (5x) to allow for
     // multiple different target hosts (self-hosted GitHub Enterprise, GitLab, Azure DevOps, and any
     // number of distinct repos) without being unbounded.
-    @Bean("webhookRestTemplate")
-    public RestTemplate webhookRestTemplate(
+    @Bean("webhookRestClient")
+    public RestClient webhookRestClient(
             @Value("${io.terrakube.webhook.dispatch.http.connectTimeoutSeconds:5}") long connectTimeoutSeconds,
             @Value("${io.terrakube.webhook.dispatch.http.responseTimeoutSeconds:30}") long responseTimeoutSeconds,
             @Value("${io.terrakube.webhook.dispatch.http.connectionRequestTimeoutSeconds:2}") long connectionRequestTimeoutSeconds,
@@ -61,7 +62,7 @@ public class WebhookHttpClientConfig {
                 .setRedirectStrategy(new SameOriginRedirectStrategy())
                 .build();
 
-        return new RestTemplate(new HttpComponentsClientHttpRequestFactory(httpClient));
+        return RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory(httpClient)).build();
     }
 
     /**
