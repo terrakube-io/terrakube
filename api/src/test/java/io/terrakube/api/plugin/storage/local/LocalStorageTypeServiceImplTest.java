@@ -11,9 +11,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.stream.Stream;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 import org.apache.commons.io.IOUtils;
@@ -176,8 +179,8 @@ class LocalStorageTypeServiceImplTest {
             localStorageTypeService.createContentFile("id1", new ByteArrayInputStream(data));
 
             Path contentDir = tempDir.resolve(".terraform-spring-boot/local/content/id1");
-            assertArrayEquals(data, java.nio.file.Files.readAllBytes(contentDir.resolve("terraformContent.tar.gz")));
-            try (java.util.stream.Stream<Path> files = java.nio.file.Files.list(contentDir)) {
+            assertArrayEquals(data, Files.readAllBytes(contentDir.resolve("terraformContent.tar.gz")));
+            try (Stream<Path> files = Files.list(contentDir)) {
                 assertEquals(1, files.count(), "no temp file left behind");
             }
         }
@@ -194,12 +197,12 @@ class LocalStorageTypeServiceImplTest {
                 }
             };
 
-            io.terrakube.api.plugin.storage.StorageUnavailableException e = assertThrows(
-                    io.terrakube.api.plugin.storage.StorageUnavailableException.class,
+            StorageUnavailableException e = assertThrows(
+                    StorageUnavailableException.class,
                     () -> localStorageTypeService.createContentFile("id1", failing));
 
             assertEquals("Unable to read uploaded content for id1", e.getMessage());
-            try (java.util.stream.Stream<Path> files = java.nio.file.Files.list(tempDir.resolve(".terraform-spring-boot/local/content/id1"))) {
+            try (Stream<Path> files = Files.list(tempDir.resolve(".terraform-spring-boot/local/content/id1"))) {
                 assertEquals(0, files.count());
             }
         }

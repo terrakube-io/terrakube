@@ -1782,6 +1782,13 @@ public class RemoteTfeService {
     }
 
     ConfigurationData uploadFile(String contentId, String ticket, InputStream inputStream) {
+        return uploadFile(contentId, ticket, inputStream, -1);
+    }
+
+    /**
+     * @param contentLength the request's Content-Length, or -1 when the client did not send one
+     */
+    ConfigurationData uploadFile(String contentId, String ticket, InputStream inputStream, long contentLength) {
         if (ticket == null || ticket.isBlank()) {
             log.warn("Missing upload ticket for content {}", contentId);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Configuration version upload ticket is required");
@@ -1818,6 +1825,13 @@ public class RemoteTfeService {
         if (!"pending".equals(content.getStatus())) {
             log.warn("Content {} has status '{}', rejecting duplicate or invalid upload", contentId, content.getStatus());
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Configuration version has already been uploaded or is not pending");
+        }
+
+        // Reject a declared oversize body before anything is spooled to disk; the stream limit
+        // still applies when Content-Length is missing or wrong.
+        if (contentLength > maxConfigurationBytes) {
+            log.warn("Configuration upload for content {} declares {} bytes, over the {} byte limit", contentId, contentLength, maxConfigurationBytes);
+            throw SizeLimitedInputStream.tooLarge(maxConfigurationBytes);
         }
 
         storageTypeService.createContentFile(contentId, new SizeLimitedInputStream(inputStream, maxConfigurationBytes));
@@ -3032,42 +3046,5 @@ public class RemoteTfeService {
         PolicyCheckData data = new PolicyCheckData();
         data.setData(buildPolicyCheckModel(evaluation, currentUser));
         return data;
-    }
-
-    /** Fails the upload with 413 once more than {@code limit} bytes have been read. */
-    static final class SizeLimitedInputStream extends java.io.FilterInputStream {
-        private final long limit;
-        private long count;
-
-        SizeLimitedInputStream(InputStream in, long limit) {
-            super(in);
-            this.limit = limit;
-        }
-
-        @Override
-        public int read() throws java.io.IOException {
-            int b = super.read();
-            if (b != -1) {
-                count(1);
-            }
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws java.io.IOException {
-            int n = super.read(b, off, len);
-            if (n > 0) {
-                count(n);
-            }
-            return n;
-        }
-
-        private void count(int n) {
-            count += n;
-            if (count > limit) {
-                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
-                        "Configuration upload exceeds " + limit + " bytes");
-            }
-        }
     }
 }

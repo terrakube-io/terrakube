@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Random;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,7 +21,7 @@ class UploadSpoolTest {
     @Test
     void spoolsTheExactBytesIntoTheDirectory() throws IOException {
         byte[] data = new byte[200_000];
-        new java.util.Random(1).nextBytes(data);
+        new Random(1).nextBytes(data);
 
         Path spooled = UploadSpool.spool("id1", new ByteArrayInputStream(data), tempDir);
 

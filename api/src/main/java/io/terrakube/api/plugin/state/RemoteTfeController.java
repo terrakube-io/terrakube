@@ -286,7 +286,8 @@ public class RemoteTfeController {
             @PathVariable("configurationid") String configurationId,
             @RequestParam(value = "ticket", required = false) String ticket) throws IOException {
         log.info("Uploading Id {} file", configurationId);
-        remoteTfeService.uploadFile(configurationId, ticket, httpServletRequest.getInputStream());
+        remoteTfeService.uploadFile(configurationId, ticket, httpServletRequest.getInputStream(),
+                httpServletRequest.getContentLengthLong());
         log.info("File created");
         return ResponseEntity.ok().body("");
     }

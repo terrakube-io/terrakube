@@ -20,6 +20,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -222,6 +223,29 @@ class AwsStorageTypeServiceImplTest {
                 request.contentType().equals("application/gzip")
         ), any(RequestBody.class));
         // The body was backed by the temp file, which is gone now.
+        assertThrows(Exception.class, () -> uploaded[0].contentStreamProvider().newStream().close());
+    }
+
+    @Test
+    void createContentFileRetriesATransientFailureFromTheSpooledFile() {
+        byte[] data = "content".getBytes(StandardCharsets.UTF_8);
+        List<byte[]> attempts = new ArrayList<>();
+        RequestBody[] uploaded = new RequestBody[1];
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenAnswer(invocation -> {
+            uploaded[0] = invocation.getArgument(1);
+            try (InputStream in = uploaded[0].contentStreamProvider().newStream()) {
+                attempts.add(in.readAllBytes());
+            }
+            if (attempts.size() == 1) {
+                throw new RuntimeException("connection reset");
+            }
+            return PutObjectResponse.builder().build();
+        });
+
+        awsStorageTypeService.createContentFile("content1", new ByteArrayInputStream(data));
+
+        assertEquals(2, attempts.size());
+        assertArrayEquals(data, attempts.get(1));
         assertThrows(Exception.class, () -> uploaded[0].contentStreamProvider().newStream().close());
     }
 

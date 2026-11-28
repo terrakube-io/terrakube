@@ -20,6 +20,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
@@ -156,6 +157,29 @@ class AzureStorageTypeServiceImplTest {
 
         verify(containerClient).createIfNotExists();
         verify(blobClient).uploadFromFile(anyString(), eq(true));
+        assertFalse(Files.exists(Path.of(uploadedPath[0])));
+    }
+
+    @Test
+    void createContentFileRetriesATransientFailureFromTheSpooledFile() {
+        when(blobServiceClient.getBlobContainerClient("content")).thenReturn(containerClient);
+        when(containerClient.getBlobClient("content/id1/terraformContent.tar.gz")).thenReturn(blobClient);
+        byte[] data = "data".getBytes(StandardCharsets.UTF_8);
+        List<byte[]> attempts = new ArrayList<>();
+        String[] uploadedPath = new String[1];
+        doAnswer(invocation -> {
+            uploadedPath[0] = invocation.getArgument(0);
+            attempts.add(Files.readAllBytes(Path.of(uploadedPath[0])));
+            if (attempts.size() == 1) {
+                throw new RuntimeException("connection reset");
+            }
+            return null;
+        }).when(blobClient).uploadFromFile(anyString(), eq(true));
+
+        azureStorageTypeService.createContentFile("id1", new ByteArrayInputStream(data));
+
+        assertEquals(2, attempts.size());
+        assertArrayEquals(data, attempts.get(1));
         assertFalse(Files.exists(Path.of(uploadedPath[0])));
     }
 

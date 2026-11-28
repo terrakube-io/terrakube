@@ -17,6 +17,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -143,6 +144,27 @@ class GcpStorageTypeServiceImplTest {
                 info.getBlobId().equals(BlobId.of(bucketName, "content/id1/terraformContent.tar.gz")) &&
                 "application/gzip".equals(info.getContentType())
         ), any(Path.class));
+        assertFalse(Files.exists(uploadedPath[0]));
+    }
+
+    @Test
+    void createContentFileRetriesATransientFailureFromTheSpooledFile() throws IOException {
+        byte[] data = "data".getBytes(StandardCharsets.UTF_8);
+        List<byte[]> attempts = new ArrayList<>();
+        Path[] uploadedPath = new Path[1];
+        when(storage.createFrom(any(BlobInfo.class), any(Path.class))).thenAnswer(invocation -> {
+            uploadedPath[0] = invocation.getArgument(1);
+            attempts.add(Files.readAllBytes(uploadedPath[0]));
+            if (attempts.size() == 1) {
+                throw new RuntimeException("connection reset");
+            }
+            return blob;
+        });
+
+        gcpStorageTypeService.createContentFile("id1", new ByteArrayInputStream(data));
+
+        assertEquals(2, attempts.size());
+        assertArrayEquals(data, attempts.get(1));
         assertFalse(Files.exists(uploadedPath[0]));
     }
 
