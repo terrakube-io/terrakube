@@ -38,7 +38,6 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 
-import io.terrakube.common.redis.RedisEnvironmentPostProcessorSupport;
 import io.terrakube.executor.configuration.security.ExecutorSecretEnvironmentPostProcessor;
 
 /**
@@ -145,7 +144,7 @@ class RedisEnvironmentPostProcessorTest {
                         "TerrakubeRedisPassword=wiredPass")
                 .run()) {
             assertThat(context.getEnvironment().getPropertySources()
-                    .contains(RedisEnvironmentPostProcessorSupport.PROPERTY_SOURCE_NAME)).isTrue();
+                    .contains("terrakubeRedis")).isTrue();
             assertThat(context.getBean(RedisConnectionFactory.class)).isInstanceOf(JedisConnectionFactory.class);
             assertThat(context.getBean("redisTemplate", RedisTemplate.class).getConnectionFactory())
                     .isSameAs(context.getBean(RedisConnectionFactory.class));
@@ -176,7 +175,7 @@ class RedisEnvironmentPostProcessorTest {
         DataRedisProperties properties = Binder.get(environment)
                 .bind("spring.data.redis", DataRedisProperties.class).get();
         assertThat(properties.getPassword()).isEqualTo("file-secret");
-        assertThat(environment.getPropertySources().get(RedisEnvironmentPostProcessorSupport.PROPERTY_SOURCE_NAME)
+        assertThat(environment.getPropertySources().get("terrakubeRedis")
                 .getProperty("spring.data.redis.password")).isEqualTo("${io.terrakube.executor.redis.password:}");
     }
 

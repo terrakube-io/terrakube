@@ -22,7 +22,7 @@
     <dependencies>
         <dependency>
             <groupId>io.terrakube.common</groupId>
-            <artifactId>common</artifactId>
+            <artifactId>terrakube-common</artifactId>
             <version>${revision}</version>
         </dependency>
         <dependency>

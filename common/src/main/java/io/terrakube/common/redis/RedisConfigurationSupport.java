@@ -8,17 +8,16 @@ import org.springframework.boot.data.redis.autoconfigure.JedisClientConfiguratio
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslOptions;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 
 /**
  * The Redis beans every Terrakube application defines on top of Spring Boot's Redis auto-configuration, which
  * is fed by a {@link RedisEnvironmentPostProcessorSupport} subclass. Each application extends this class with
- * its own {@code @Configuration}; this module is never component-scanned.
+ * its own {@code @Configuration}; it is abstract, so it can never be registered on its own next to one, and
+ * this module is never component-scanned.
  */
-@Configuration
-public class RedisConfigurationSupport {
+public abstract class RedisConfigurationSupport {
 
     /**
      * Keeps the default JDK serializers on purpose: keys, values and stream entries already stored in Redis

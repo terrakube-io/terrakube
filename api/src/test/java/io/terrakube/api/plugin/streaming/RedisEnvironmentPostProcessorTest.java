@@ -28,7 +28,6 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 
-import io.terrakube.common.redis.RedisEnvironmentPostProcessorSupport;
 
 /**
  * Proves the API's wiring of the shared Redis mapping: the {@code io.terrakube.api.redis.*} prefix, the pool
@@ -132,7 +131,7 @@ class RedisEnvironmentPostProcessorTest {
                         "TerrakubeRedisPassword=wiredPass")
                 .run()) {
             assertThat(context.getEnvironment().getPropertySources()
-                    .contains(RedisEnvironmentPostProcessorSupport.PROPERTY_SOURCE_NAME)).isTrue();
+                    .contains("terrakubeRedis")).isTrue();
             assertThat(context.getEnvironment().getProperty("spring.threads.virtual.enabled")).isEqualTo("true");
             assertThat(context.getBean(RedisConnectionFactory.class)).isInstanceOf(JedisConnectionFactory.class);
             assertThat(context.containsBean("redisConnectionFactoryVirtualThreads")).isTrue();

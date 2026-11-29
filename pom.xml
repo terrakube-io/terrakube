@@ -16,6 +16,8 @@
 
     <properties>
         <revision>2.34.0</revision>
+        <!-- Overrides the Spring Boot managed Jedis for every module: api and executor ship it, common tests against it. -->
+        <jedis.version>8.0.2</jedis.version>
         <sonar.organization>azbuilder</sonar.organization>
         <sonar.host.url>https://sonarcloud.io</sonar.host.url>
         <sonar.project.key>AzBuilder_azb-server</sonar.project.key>

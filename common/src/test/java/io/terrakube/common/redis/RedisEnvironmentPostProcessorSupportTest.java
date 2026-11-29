@@ -57,7 +57,7 @@ class RedisEnvironmentPostProcessorSupportTest {
     private static ApplicationContextRunner runner(boolean poolSettings) {
         return new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(SslAutoConfiguration.class, DataRedisAutoConfiguration.class))
-                .withUserConfiguration(RedisConfigurationSupport.class, NoStartup.class)
+                .withUserConfiguration(TestRedisConfiguration.class, NoStartup.class)
                 .withPropertyValues(
                         PREFIX + ".hostname=redis.example",
                         PREFIX + ".port=6380",
@@ -540,6 +540,11 @@ class RedisEnvironmentPostProcessorSupportTest {
         TestPostProcessor(DeferredLogFactory logFactory, boolean poolSettings) {
             super(logFactory, PREFIX, poolSettings, Ordered.LOWEST_PRECEDENCE - 7);
         }
+    }
+
+    /** What an application declares on top of the shared Redis beans. */
+    @Configuration(proxyBeanMethods = false)
+    static class TestRedisConfiguration extends RedisConfigurationSupport {
     }
 
     /** Sentinel and cluster factories connect on start; these tests only inspect the configuration. */

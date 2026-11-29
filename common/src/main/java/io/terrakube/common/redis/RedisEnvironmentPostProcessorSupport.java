@@ -36,10 +36,10 @@ import org.springframework.util.StringUtils;
  * Each application registers a subclass in its {@code META-INF/spring.factories}; this module registers
  * nothing, so an application that does not register one does not get the mapping.
  */
-public class RedisEnvironmentPostProcessorSupport implements EnvironmentPostProcessor, Ordered {
+public abstract class RedisEnvironmentPostProcessorSupport implements EnvironmentPostProcessor, Ordered {
 
-    public static final String PROPERTY_SOURCE_NAME = "terrakubeRedis";
-    public static final String SSL_BUNDLE = "terrakube-redis";
+    static final String PROPERTY_SOURCE_NAME = "terrakubeRedis";
+    static final String SSL_BUNDLE = "terrakube-redis";
     private static final String SENTINEL = "sentinel";
 
     private final Log log;
