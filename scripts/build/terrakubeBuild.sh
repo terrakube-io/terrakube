@@ -10,7 +10,7 @@ mvn clean install -Dspring-boot.build-image.skip=true
 mvn -pl "common,api,registry,executor" versions:set-property -Dproperty=revision -DnewVersion=$VERSION -DgenerateBackupPoms=false
 
 # Build Terrakube Images
-mvn -pl "api,registry,executor" -am spring-boot:build-image -B  --file pom.xml
+mvn -pl "api,registry,executor" -am package -B --file pom.xml
 
 # Install other dependencies to use with Terrakube Extensions in terrakube executor creating a temporal image
 if [ "$INSTALL_AWS_CLI" = "true" ]; then

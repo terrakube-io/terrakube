@@ -171,7 +171,7 @@ jobs:
 
       - name: Build component image with Maven
         if: matrix.type == 'maven' || matrix.type == 'executor'
-        run: mvn -pl "${{ matrix.module }}" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+        run: mvn -pl "${{ matrix.module }}" -am package -B --file pom.xml -Dmaven.test.skip=true
 
       - name: Tag and push component image
         if: matrix.type == 'maven'

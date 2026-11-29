@@ -74,7 +74,7 @@
 
     <build>
         <plugins>
-            <!-- Not an application: no repackaging, and spring-boot:build-image (run with -am) skips it. -->
+            <!-- Not an application: no repackaging, and no image when the apps build theirs with package -am. -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
