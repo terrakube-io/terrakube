@@ -81,6 +81,11 @@
                                 <goals>
                                     <goal>prepare-agent</goal>
                                 </goals>
+                                <configuration>
+                                    <includes>
+                                        <include>io.terrakube.*</include>
+                                    </includes>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>
