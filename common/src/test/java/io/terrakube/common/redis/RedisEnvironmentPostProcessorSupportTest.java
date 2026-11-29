@@ -498,6 +498,98 @@ class RedisEnvironmentPostProcessorSupportTest {
     }
 
     @Test
+    void trustStorePasswordAcceptsTheKebabCaseName(@TempDir File dir) throws Exception {
+        File trustStore = writeTrustStore(dir, "changeit");
+        // The runner sets the camelCase name to empty, as application.properties does without the variable.
+        runner.withPropertyValues(
+                        PREFIX + ".ssl=true",
+                        PREFIX + ".truststore-path=" + trustStore.getAbsolutePath(),
+                        PREFIX + ".truststore-password=changeit")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void trustStorePasswordAcceptsTheRelaxedEnvironmentVariable() {
+        StandardEnvironment environment = environmentWithVariables(
+                Map.of("IO_TERRAKUBE_TEST_REDIS_TRUSTSTORE_PASSWORD", "from-variable"));
+        environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                PREFIX + ".ssl", "true", PREFIX + ".truststore-path", "/certs/redis.jks",
+                PREFIX + ".truststorePassword", "")));
+
+        new TestPostProcessor(true).postProcessEnvironment(environment, new SpringApplication());
+
+        assertThat(environment.getProperty("spring.ssl.bundle.jks." + RedisEnvironmentPostProcessorSupport.SSL_BUNDLE
+                + ".truststore.password")).isEqualTo("from-variable");
+    }
+
+    @Test
+    void trustStorePasswordKeepsTheCamelCaseName() {
+        StandardEnvironment environment = environmentWith(Map.of(
+                PREFIX + ".ssl", "true", PREFIX + ".truststore-path", "/certs/redis.jks",
+                PREFIX + ".truststorePassword", "camel"));
+
+        new TestPostProcessor(true).postProcessEnvironment(environment, new SpringApplication());
+
+        assertThat(environment.getProperty("spring.ssl.bundle.jks." + RedisEnvironmentPostProcessorSupport.SSL_BUNDLE
+                + ".truststore.password")).isEqualTo("camel");
+    }
+
+    @Test
+    void clusterAndSentinelStartWithABlankPort() {
+        runner.withPropertyValues(PREFIX + ".port=", PREFIX + ".cluster.nodes=10.0.0.1:7000")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(JedisConnectionFactory.class).getClusterConfiguration()).isNotNull();
+                    assertThat(context.getEnvironment().getProperty("spring.data.redis.port")).isNull();
+                    assertThat(context.getEnvironment().getProperty("spring.data.redis.host")).isNull();
+                });
+        runner.withPropertyValues(PREFIX + ".port=", PREFIX + ".sentinel.master=mymaster",
+                        PREFIX + ".sentinel.nodes=10.0.0.1:26379")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(JedisConnectionFactory.class).getSentinelConfiguration()).isNotNull();
+                    assertThat(context.getEnvironment().getProperty("spring.data.redis.port")).isNull();
+                });
+    }
+
+    @Test
+    void inactiveSentinelNodesAreNotValidated() {
+        // Standalone: no master, so the stale sentinel value is never parsed.
+        runner.withPropertyValues(PREFIX + ".sentinel.nodes=sentinel-without-port")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(JedisConnectionFactory.class).getStandaloneConfiguration()
+                            .getHostName()).isEqualTo("redis.example");
+                });
+        // Cluster wins before sentinel is looked at, even with a master set.
+        runner.withPropertyValues(PREFIX + ".cluster.nodes=10.0.0.1:7000", PREFIX + ".sentinel.master=mymaster",
+                        PREFIX + ".sentinel.nodes=sentinel-without-port")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(JedisConnectionFactory.class).getClusterConfiguration()).isNotNull();
+                });
+    }
+
+    @Test
+    void blankUsernameSendsNoUsername() {
+        // Built by hand: TestPropertyValues would trim the whitespace a Kubernetes Secret can carry.
+        StandardEnvironment standalone = environmentWith(Map.of(PREFIX + ".username", "   ",
+                PREFIX + ".password", "redisPass"));
+        new TestPostProcessor(true).postProcessEnvironment(standalone, new SpringApplication());
+        assertThat(standalone.getProperty("spring.data.redis.username")).isEmpty();
+        assertThat(standalone.getProperty("spring.data.redis.password")).isEqualTo("redisPass");
+
+        StandardEnvironment sentinel = environmentWith(Map.of(PREFIX + ".sentinel.master", "mymaster",
+                PREFIX + ".sentinel.nodes", "10.0.0.1:26379", PREFIX + ".sentinel.username", "\t"));
+        new TestPostProcessor(true).postProcessEnvironment(sentinel, new SpringApplication());
+        assertThat(sentinel.getProperty("spring.data.redis.username")).isEmpty();
+
+        StandardEnvironment named = environmentWith(Map.of(PREFIX + ".username", "redisUser"));
+        new TestPostProcessor(true).postProcessEnvironment(named, new SpringApplication());
+        assertThat(named.getProperty("spring.data.redis.username")).isEqualTo("redisUser");
+    }
+
+    @Test
     void orderIsTheOneTheSubclassChose() {
         assertThat(new TestPostProcessor(true).getOrder()).isEqualTo(Ordered.LOWEST_PRECEDENCE - 7);
     }

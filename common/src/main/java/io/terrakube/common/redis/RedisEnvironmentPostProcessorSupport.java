@@ -41,6 +41,7 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
     static final String PROPERTY_SOURCE_NAME = "terrakubeRedis";
     static final String SSL_BUNDLE = "terrakube-redis";
     private static final String SENTINEL = "sentinel";
+    private static final String STANDALONE = "standalone";
 
     private final Log log;
     private final String prefix;
@@ -78,9 +79,6 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
         // Terrakube has always used Jedis (LogsService relies on JedisConnectionFactory), and lettuce-core is
         // on the classpath too.
         redis.put("spring.data.redis.client-type", "jedis");
-        // Placeholders, so an unset host or port only fails when the connection factory is actually built.
-        redis.put("spring.data.redis.host", "${" + prefix + ".hostname}");
-        redis.put("spring.data.redis.port", "${" + prefix + ".port}");
         redis.put("spring.data.redis.database", 0);
 
         if (poolSettings) {
@@ -92,10 +90,20 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
         }
 
         String mode = putMode(binder, redis);
+        if (STANDALONE.equals(mode)) {
+            // Placeholders, so an unset host or port only fails when the connection factory is actually built.
+            // Only standalone mode reads them: Boot's port is an int, and cluster and sentinel deployments may
+            // leave TerrakubeRedisPort blank, which the hand-written factories never read in those modes.
+            redis.put("spring.data.redis.host", "${" + prefix + ".hostname}");
+            redis.put("spring.data.redis.port", "${" + prefix + ".port}");
+        }
 
         // Sentinel mode has always sent the sentinel credentials to the master and nothing to the sentinels.
         String credentials = SENTINEL.equals(mode) ? prefix + "." + SENTINEL : prefix;
-        redis.put("spring.data.redis.username", "${" + credentials + ".username:}");
+        // The hand-written factories sent no username when it was blank, e.g. whitespace from a Kubernetes
+        // Secret; Spring Data only skips an empty one. A username is not a secret, so it is mapped as a value.
+        String username = binder.bind(credentials + ".username", String.class).orElse(null);
+        redis.put("spring.data.redis.username", StringUtils.hasText(username) ? username : "");
         redis.put("spring.data.redis.password", "${" + credentials + ".password:}");
 
         boolean ssl = binder.bind(prefix + ".ssl", Boolean.class).orElse(false);
@@ -106,7 +114,12 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
             String bundle = "spring.ssl.bundle.jks." + SSL_BUNDLE + ".truststore.";
             redis.put("spring.data.redis.ssl.bundle", SSL_BUNDLE);
             redis.put(bundle + "location", truststorePath);
-            redis.put(bundle + "password", "${" + prefix + ".truststorePassword:}");
+            // Kebab-case first: Boot resolves a kebab-case placeholder with relaxed binding (truststore-password,
+            // truststorePassword, *_REDIS_TRUSTSTORE_PASSWORD), as the old @ConfigurationProperties did, but a
+            // camelCase one only by its exact name. The camelCase fallback covers an environment without Boot's
+            // attached property source; it is the name application.properties and the executor secrets use.
+            redis.put(bundle + "password",
+                    "${" + prefix + ".truststore-password:${" + prefix + ".truststorePassword:}}");
             redis.put(bundle + "type", "JKS");
         } else {
             // No bundle means the JVM default trust store, whatever another property source says.
@@ -124,8 +137,6 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
     /** Puts the cluster or sentinel keys, if either is configured, and returns the mode for the log line. */
     private String putMode(Binder binder, Map<String, Object> redis) {
         List<String> clusterNodes = nodes(binder, "cluster.nodes", "TerrakubeRedisClusterNodes", true);
-        List<String> sentinelNodes = nodes(binder, "sentinel.nodes", "TerrakubeRedisSentinelNodes", false);
-        String sentinelMaster = binder.bind(prefix + ".sentinel.master", String.class).orElse(null);
         if (!clusterNodes.isEmpty()) {
             redis.put("spring.data.redis.cluster.nodes", String.join(",", clusterNodes));
             // Spring Data passes this to Jedis as the number of attempts, and Jedis refuses anything below 1.
@@ -136,12 +147,19 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
             }
             return "cluster";
         }
-        if (!sentinelNodes.isEmpty() && StringUtils.hasText(sentinelMaster)) {
+        // Sentinel nodes are only parsed when a master selects sentinel mode, so a stale value left in
+        // TerrakubeRedisSentinelNodes cannot stop a standalone deployment from starting.
+        String sentinelMaster = binder.bind(prefix + ".sentinel.master", String.class).orElse(null);
+        if (!StringUtils.hasText(sentinelMaster)) {
+            return STANDALONE;
+        }
+        List<String> sentinelNodes = nodes(binder, "sentinel.nodes", "TerrakubeRedisSentinelNodes", false);
+        if (!sentinelNodes.isEmpty()) {
             redis.put("spring.data.redis.sentinel.master", sentinelMaster);
             redis.put("spring.data.redis.sentinel.nodes", String.join(",", sentinelNodes));
             return SENTINEL;
         }
-        return "standalone";
+        return STANDALONE;
     }
 
     /**

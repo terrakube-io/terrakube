@@ -131,8 +131,9 @@ class RedisEnvironmentPostProcessorTest {
                     assertThat(sentinel.getSentinels()).containsExactly(new RedisNode("10.0.0.9", 26379));
                     assertThat(sentinel.getUsername()).isEqualTo("envSentinelUser");
                     assertThat(sentinel.getPassword()).isEqualTo(RedisPassword.of("envSentinelPass"));
-                    assertThat(context.getEnvironment().getProperty("spring.data.redis.host")).isEqualTo("env-redis");
-                    assertThat(context.getEnvironment().getProperty("spring.data.redis.port")).isEqualTo("6390");
+                    // Only standalone mode maps the host and port.
+                    assertThat(context.getEnvironment().getProperty("spring.data.redis.host")).isNull();
+                    assertThat(context.getEnvironment().getProperty("spring.data.redis.port")).isNull();
                 });
     }
 
@@ -177,6 +178,51 @@ class RedisEnvironmentPostProcessorTest {
         assertThat(properties.getPassword()).isEqualTo("file-secret");
         assertThat(environment.getPropertySources().get("terrakubeRedis")
                 .getProperty("spring.data.redis.password")).isEqualTo("${io.terrakube.executor.redis.password:}");
+    }
+
+    @Test
+    void trustStorePasswordFromSecretFileResolves(@TempDir File dir) throws Exception {
+        File secrets = new File(dir, "secrets");
+        assertThat(secrets.mkdirs()).isTrue();
+        Files.writeString(new File(secrets, "TerrakubeRedisTruststorePassword").toPath(), "trust-secret",
+                StandardCharsets.UTF_8);
+
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                "io.terrakube.executor.secrets.directory", secrets.getAbsolutePath(),
+                "io.terrakube.executor.redis.ssl", "true",
+                "io.terrakube.executor.redis.truststorePath", "/certs/redis.jks",
+                "io.terrakube.executor.redis.truststorePassword", "")));
+
+        new RedisEnvironmentPostProcessor(Supplier::get).postProcessEnvironment(environment, new SpringApplication());
+        new ExecutorSecretEnvironmentPostProcessor().postProcessEnvironment(environment, new SpringApplication());
+
+        assertThat(Binder.get(environment).bind("spring.ssl.bundle.jks.terrakube-redis.truststore.password",
+                String.class).get()).isEqualTo("trust-secret");
+    }
+
+    @Test
+    void sentinelPasswordFromSecretFileResolves(@TempDir File dir) throws Exception {
+        File secrets = new File(dir, "secrets");
+        assertThat(secrets.mkdirs()).isTrue();
+        Files.writeString(new File(secrets, "TerrakubeRedisSentinelPassword").toPath(), "sentinel-secret",
+                StandardCharsets.UTF_8);
+
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                "io.terrakube.executor.secrets.directory", secrets.getAbsolutePath(),
+                "io.terrakube.executor.redis.password", "top-level-password",
+                "io.terrakube.executor.redis.sentinel.master", "mymaster",
+                "io.terrakube.executor.redis.sentinel.nodes", "10.0.0.1:26379")));
+
+        new RedisEnvironmentPostProcessor(Supplier::get).postProcessEnvironment(environment, new SpringApplication());
+        new ExecutorSecretEnvironmentPostProcessor().postProcessEnvironment(environment, new SpringApplication());
+
+        // Sentinel mode authenticates the master with the sentinel password; no port is needed in this mode.
+        DataRedisProperties properties = Binder.get(environment)
+                .bind("spring.data.redis", DataRedisProperties.class).get();
+        assertThat(properties.getPassword()).isEqualTo("sentinel-secret");
+        assertThat(properties.getSentinel().getMaster()).isEqualTo("mymaster");
     }
 
     @Test
