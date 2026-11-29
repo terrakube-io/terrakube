@@ -22,12 +22,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: api 1/3
+          - name: api 1/4
             shard: 1
-          - name: api 2/3
+          - name: api 2/4
             shard: 2
-          - name: api 3/3
+          - name: api 3/4
             shard: 3
+          - name: api 4/4
+            shard: 4
           - name: common, registry, executor
             shard: 0
     steps:
@@ -48,7 +50,7 @@ jobs:
           if [ "$SHARD" = 0 ]; then
             mvn -B -T 1C verify -pl common,registry,executor -Dspring-boot.build-image.skip=true -Dmaven.test.redirectTestOutputToFile=true -Dterrakube.test.forkCount=2
           else
-            python3 scripts/ci/test-shard.py api "$SHARD" 3 > "$RUNNER_TEMP/api-tests.txt"
+            python3 scripts/ci/test-shard.py api "$SHARD" 4 > "$RUNNER_TEMP/api-tests.txt"
             mvn -B verify -pl api -am -Dspring-boot.build-image.skip=true -Dmaven.test.redirectTestOutputToFile=true -Dterrakube.test.forkCount=2 -Dsurefire.includesFile="$RUNNER_TEMP/api-tests.txt"
           fi
       - name: Collect coverage and test reports
