@@ -46,8 +46,7 @@ public class FixedScheduleJobsConfiguration {
 
     @Bean
     public Trigger notificationOutboxPollerTrigger() {
-        return trigger(NOTIFICATION_OUTBOX_POLLER, "NotificationOutboxPollerV1",
-                CronScheduleBuilder.cronSchedule("0 * * ? * *"));
+        return trigger(notificationOutboxPollerJobDetail(), CronScheduleBuilder.cronSchedule("0 * * ? * *"));
     }
 
     @Bean
@@ -59,8 +58,7 @@ public class FixedScheduleJobsConfiguration {
     // Once a day at 03:00 - a DELETE sweep has no reason to run on the poller's once-a-minute cadence.
     @Bean
     public Trigger notificationOutboxRetentionTrigger() {
-        return trigger(NOTIFICATION_OUTBOX_RETENTION, "NotificationOutboxRetentionV1",
-                CronScheduleBuilder.cronSchedule("0 0 3 * * ?"));
+        return trigger(notificationOutboxRetentionJobDetail(), CronScheduleBuilder.cronSchedule("0 0 3 * * ?"));
     }
 
     @Bean
@@ -73,8 +71,7 @@ public class FixedScheduleJobsConfiguration {
     // downstream run should be visibly prompt.
     @Bean
     public Trigger runTriggerEventPollerTrigger() {
-        return trigger(RUN_TRIGGER_EVENT_POLLER, "RunTriggerEventPollerV1",
-                CronScheduleBuilder.cronSchedule("*/10 * * ? * *"));
+        return trigger(runTriggerEventPollerJobDetail(), CronScheduleBuilder.cronSchedule("*/10 * * ? * *"));
     }
 
     @Bean
@@ -86,8 +83,7 @@ public class FixedScheduleJobsConfiguration {
     // Once a day at 03:05, a few minutes after notification's own 03:00 retention sweep.
     @Bean
     public Trigger runTriggerEventRetentionTrigger() {
-        return trigger(RUN_TRIGGER_EVENT_RETENTION, "RunTriggerEventRetentionV1",
-                CronScheduleBuilder.cronSchedule("0 5 3 * * ?"));
+        return trigger(runTriggerEventRetentionJobDetail(), CronScheduleBuilder.cronSchedule("0 5 3 * * ?"));
     }
 
     @Bean
@@ -98,8 +94,7 @@ public class FixedScheduleJobsConfiguration {
 
     @Bean
     public Trigger repoWebhookDeliveryPollerTrigger() {
-        return trigger(REPO_WEBHOOK_DELIVERY_POLLER, "RepoWebhookDeliveryPollerV1",
-                CronScheduleBuilder.cronSchedule("0 * * ? * *"));
+        return trigger(repoWebhookDeliveryPollerJobDetail(), CronScheduleBuilder.cronSchedule("0 * * ? * *"));
     }
 
     @Bean
@@ -112,8 +107,7 @@ public class FixedScheduleJobsConfiguration {
     // DELETE sweeps don't contend for the same tables at the same instant.
     @Bean
     public Trigger repoWebhookDeliveryRetentionTrigger() {
-        return trigger(REPO_WEBHOOK_DELIVERY_RETENTION, "RepoWebhookDeliveryRetentionV1",
-                CronScheduleBuilder.cronSchedule("0 30 3 * * ?"));
+        return trigger(repoWebhookDeliveryRetentionJobDetail(), CronScheduleBuilder.cronSchedule("0 30 3 * * ?"));
     }
 
     @Bean
@@ -124,7 +118,7 @@ public class FixedScheduleJobsConfiguration {
     @Bean
     public Trigger deleteJobLogStreamTrigger(
             @Value("${io.terrakube.logs.stream-cleanup.cron:0 */10 * * * ?}") String cron) {
-        return trigger(DELETE_JOB_LOG_STREAM, "DeleteJobLogStreamV1", CronScheduleBuilder.cronSchedule(cron));
+        return trigger(deleteJobLogStreamJobDetail(), CronScheduleBuilder.cronSchedule(cron));
     }
 
     @Bean
@@ -135,7 +129,7 @@ public class FixedScheduleJobsConfiguration {
 
     @Bean
     public Trigger policyDriftEvaluationTrigger(@Value("${io.terrakube.policy.drift.cron:0 0 2 * * ?}") String cron) {
-        return trigger(POLICY_DRIFT_EVALUATION, "PolicyDriftEvaluationV1",
+        return trigger(policyDriftEvaluationJobDetail(),
                 CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
     }
 
@@ -148,7 +142,7 @@ public class FixedScheduleJobsConfiguration {
     @Bean
     public Trigger policyEvaluationRetentionTrigger(
             @Value("${io.terrakube.policy.evaluation.retentionCron:0 0 4 * * ?}") String cron) {
-        return trigger(POLICY_EVALUATION_RETENTION, "PolicyEvaluationRetentionV1",
+        return trigger(policyEvaluationRetentionJobDetail(),
                 CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
     }
 
@@ -169,12 +163,16 @@ public class FixedScheduleJobsConfiguration {
                 .build();
     }
 
-    private static Trigger trigger(String key, String description, CronScheduleBuilder schedule) {
+    /**
+     * The trigger shares its job's name and description, as the old registration classes did. Calling the
+     * {@code @Bean} method returns the registered job detail, since the configuration class is proxied.
+     */
+    private static Trigger trigger(JobDetail jobDetail, CronScheduleBuilder schedule) {
         return TriggerBuilder.newTrigger()
                 .startNow()
-                .forJob(key)
-                .withIdentity(key)
-                .withDescription(description)
+                .forJob(jobDetail)
+                .withIdentity(jobDetail.getKey().getName())
+                .withDescription(jobDetail.getDescription())
                 .withSchedule(schedule)
                 .build();
     }
