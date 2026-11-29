@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
@@ -190,12 +192,9 @@ class RedisAutoConfigurationIntegrationTest {
                     String.valueOf(port)).getExitCode()).isZero();
             assertThat(cluster.execInContainer("redis-cli", "CLUSTER", "ADDSLOTSRANGE", "0", "16383")
                     .getExitCode()).isZero();
-            String info = "";
-            for (int attempt = 0; attempt < 100 && !info.contains("cluster_state:ok"); attempt++) {
-                Thread.sleep(100);
-                info = cluster.execInContainer("redis-cli", "CLUSTER", "INFO").getStdout();
-            }
-            assertThat(info).contains("cluster_state:ok");
+            Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(100))
+                    .untilAsserted(() -> assertThat(cluster.execInContainer("redis-cli", "CLUSTER", "INFO").getStdout())
+                            .contains("cluster_state:ok"));
             String node = announceIp + ":" + port;
 
             // What the hand-written factory built from TerrakubeRedisClusterMaxRedirects=0 (same constructor):

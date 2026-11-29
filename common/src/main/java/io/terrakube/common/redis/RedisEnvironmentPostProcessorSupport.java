@@ -91,26 +91,7 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
                     binder.bind(prefix + ".pool.max-wait", Duration.class).orElse(Duration.ofSeconds(5)));
         }
 
-        List<String> clusterNodes = nodes(binder, "cluster.nodes", "TerrakubeRedisClusterNodes", true);
-        List<String> sentinelNodes = nodes(binder, "sentinel.nodes", "TerrakubeRedisSentinelNodes", false);
-        String sentinelMaster = binder.bind(prefix + ".sentinel.master", String.class).orElse(null);
-        String mode;
-        if (!clusterNodes.isEmpty()) {
-            mode = "cluster";
-            redis.put("spring.data.redis.cluster.nodes", String.join(",", clusterNodes));
-            // Spring Data passes this to Jedis as the number of attempts, and Jedis refuses anything below 1.
-            // The shipped default is 0, so 0 or less means "not set" and Spring Data's default (5) applies.
-            Integer maxRedirects = binder.bind(prefix + ".cluster.max-redirects", Integer.class).orElse(null);
-            if (maxRedirects != null && maxRedirects > 0) {
-                redis.put("spring.data.redis.cluster.max-redirects", maxRedirects);
-            }
-        } else if (!sentinelNodes.isEmpty() && StringUtils.hasText(sentinelMaster)) {
-            mode = SENTINEL;
-            redis.put("spring.data.redis.sentinel.master", sentinelMaster);
-            redis.put("spring.data.redis.sentinel.nodes", String.join(",", sentinelNodes));
-        } else {
-            mode = "standalone";
-        }
+        String mode = putMode(binder, redis);
 
         // Sentinel mode has always sent the sentinel credentials to the master and nothing to the sentinels.
         String credentials = SENTINEL.equals(mode) ? prefix + "." + SENTINEL : prefix;
@@ -138,6 +119,29 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
             trustStore = ", trust store " + (customTrustStore ? truststorePath : "JVM default");
         }
         log.info("Redis connection: mode " + mode + ", ssl " + ssl + trustStore);
+    }
+
+    /** Puts the cluster or sentinel keys, if either is configured, and returns the mode for the log line. */
+    private String putMode(Binder binder, Map<String, Object> redis) {
+        List<String> clusterNodes = nodes(binder, "cluster.nodes", "TerrakubeRedisClusterNodes", true);
+        List<String> sentinelNodes = nodes(binder, "sentinel.nodes", "TerrakubeRedisSentinelNodes", false);
+        String sentinelMaster = binder.bind(prefix + ".sentinel.master", String.class).orElse(null);
+        if (!clusterNodes.isEmpty()) {
+            redis.put("spring.data.redis.cluster.nodes", String.join(",", clusterNodes));
+            // Spring Data passes this to Jedis as the number of attempts, and Jedis refuses anything below 1.
+            // The shipped default is 0, so 0 or less means "not set" and Spring Data's default (5) applies.
+            Integer maxRedirects = binder.bind(prefix + ".cluster.max-redirects", Integer.class).orElse(null);
+            if (maxRedirects != null && maxRedirects > 0) {
+                redis.put("spring.data.redis.cluster.max-redirects", maxRedirects);
+            }
+            return "cluster";
+        }
+        if (!sentinelNodes.isEmpty() && StringUtils.hasText(sentinelMaster)) {
+            redis.put("spring.data.redis.sentinel.master", sentinelMaster);
+            redis.put("spring.data.redis.sentinel.nodes", String.join(",", sentinelNodes));
+            return SENTINEL;
+        }
+        return "standalone";
     }
 
     /**
@@ -183,30 +187,31 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
             if (node.contains("/") || node.contains("@")) {
                 throw new IllegalStateException(invalid + "expected host:port, not a URL");
             }
-            String host;
-            int port;
-            if (cluster) {
-                try {
-                    RedisNode parsed = RedisNode.fromString(node);
-                    host = parsed.getHost();
-                    port = parsed.getPortOr(RedisNode.DEFAULT_PORT);
-                } catch (IllegalArgumentException ex) {
-                    throw new IllegalStateException(invalid + "expected host or host:port");
-                }
-            } else {
-                int separator = node.indexOf(':');
-                if (separator <= 0 || separator != node.lastIndexOf(':')
-                        || !node.substring(separator + 1).matches("\\d{1,5}")) {
-                    throw new IllegalStateException(invalid + "expected host:port");
-                }
-                host = node.substring(0, separator);
-                port = Integer.parseInt(node.substring(separator + 1));
-            }
+            RedisNode parsed = cluster ? clusterNode(node, invalid) : sentinelNode(node, invalid);
+            String host = parsed.getHost();
+            int port = parsed.getPortOr(RedisNode.DEFAULT_PORT);
             if (!StringUtils.hasText(host) || port < 1 || port > 65535) {
                 throw new IllegalStateException(invalid + "expected a host and a port between 1 and 65535");
             }
             nodes.add(host + ":" + port);
         }
         return nodes;
+    }
+
+    private static RedisNode clusterNode(String node, String invalid) {
+        try {
+            return RedisNode.fromString(node);
+        } catch (IllegalArgumentException _) {
+            throw new IllegalStateException(invalid + "expected host or host:port");
+        }
+    }
+
+    private static RedisNode sentinelNode(String node, String invalid) {
+        int separator = node.indexOf(':');
+        if (separator <= 0 || separator != node.lastIndexOf(':')
+                || !node.substring(separator + 1).matches("\\d{1,5}")) {
+            throw new IllegalStateException(invalid + "expected host:port");
+        }
+        return new RedisNode(node.substring(0, separator), Integer.parseInt(node.substring(separator + 1)));
     }
 }
