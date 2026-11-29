@@ -5,6 +5,7 @@ import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.google.cloud.storage.Storage;
 import io.terrakube.api.plugin.storage.StorageRetryMetrics;
 import io.terrakube.api.plugin.storage.StorageTypeService;
+import io.terrakube.api.plugin.storage.aws.AwsStorageClients;
 import io.terrakube.api.plugin.storage.aws.AwsStorageTypeProperties;
 import io.terrakube.api.plugin.storage.aws.AwsStorageTypeServiceImpl;
 import io.terrakube.api.plugin.storage.azure.AzureStorageTypeProperties;
@@ -19,9 +20,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
@@ -64,10 +63,15 @@ public class StorageTypeAutoConfiguration {
     }
 
     static S3Client s3CompatibleClient(AwsStorageTypeProperties props, ClientOverrideConfiguration override) {
+        AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
+                props.isEnableRoleAuthentication(),
+                props.getAccessKey(),
+                props.getSecretKey());
+        Region region = AwsStorageClients.resolveEndpointRegion(props.getEndpointRegion(), props.getRegion());
         return S3Client.builder()
-                .region(Region.of(props.getEndpointRegion()))
-                .credentialsProvider(StaticCredentialsProvider.create(getAwsBasicCredentials(props)))
-                .endpointOverride(URI.create(props.getEndpoint()))
+                .region(region)
+                .credentialsProvider(credentialsProvider)
+                .endpointOverride(URI.create(props.getEndpoint().trim()))
                 .serviceConfiguration(s3ServiceConfiguration(props))
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .responseChecksumValidation(props.isChecksumValidationEnabled()
@@ -98,21 +102,19 @@ public class StorageTypeAutoConfiguration {
             case AWS:
                 S3Client s3client;
                 ClientOverrideConfiguration s3Override = storageClientOverride(awsStorageTypeProperties);
-                if (awsStorageTypeProperties.isEnableRoleAuthentication()) {
-                    log.info("Creating AWS SDK with default credentials");
-                    s3client = S3Client.builder()
-                            .region(Region.of(awsStorageTypeProperties.getRegion()))
-                            .credentialsProvider(DefaultCredentialsProvider.create())
-                            .overrideConfiguration(s3Override)
-                            .build();
-                } else if (awsStorageTypeProperties.getEndpoint() != null && !awsStorageTypeProperties.getEndpoint().isEmpty()) {
-                    log.info("Creating AWS SDK with custom endpoint and custom credentials");
+                if (awsStorageTypeProperties.getEndpoint() != null && !awsStorageTypeProperties.getEndpoint().isBlank()) {
+                    log.info("Creating AWS S3 client with custom endpoint {}", awsStorageTypeProperties.getEndpoint().trim());
                     s3client = s3CompatibleClient(awsStorageTypeProperties, s3Override);
                 } else {
-                    log.info("Creating AWS SDK with custom credentials");
+                    AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
+                            awsStorageTypeProperties.isEnableRoleAuthentication(),
+                            awsStorageTypeProperties.getAccessKey(),
+                            awsStorageTypeProperties.getSecretKey());
+                    Region region = AwsStorageClients.resolveRegion(awsStorageTypeProperties.getRegion());
+                    log.info("Creating AWS S3 client for region {}", region);
                     s3client = S3Client.builder()
-                            .region(Region.of(awsStorageTypeProperties.getRegion()))
-                            .credentialsProvider(StaticCredentialsProvider.create(getAwsBasicCredentials(awsStorageTypeProperties)))
+                            .region(region)
+                            .credentialsProvider(credentialsProvider)
                             .overrideConfiguration(s3Override)
                             .build();
                 }
@@ -140,10 +142,5 @@ public class StorageTypeAutoConfiguration {
                         .build();
         }
         return storageTypeService;
-    }
-
-    private static AwsBasicCredentials getAwsBasicCredentials(AwsStorageTypeProperties awsStorageTypeProperties) {
-        AwsBasicCredentials awsCreds = AwsBasicCredentials.create(awsStorageTypeProperties.getAccessKey(), awsStorageTypeProperties.getSecretKey());
-        return awsCreds;
     }
 }

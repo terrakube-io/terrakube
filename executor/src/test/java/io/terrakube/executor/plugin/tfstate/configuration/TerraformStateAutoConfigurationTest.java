@@ -18,11 +18,16 @@ import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+
+import java.net.URI;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
@@ -91,6 +96,104 @@ class TerraformStateAutoConfigurationTest {
         HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
         assertInstanceOf(AwsTerraformStateImpl.class, httpState.getDelegate());
         assertEquals(360, httpState.getTokenTtlMinutes());
+    }
+
+    @Test
+    void terraformStateUsesDefaultCredentialsAndDisablesBackendKeysWhenStaticKeysOmitted() {
+        TerraformStateAutoConfiguration config = new TerraformStateAutoConfiguration();
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.AwsTerraformStateImpl);
+
+        AwsTerraformStateProperties awsProps = new AwsTerraformStateProperties();
+        awsProps.setRegion("us-east-1");
+        awsProps.setBucketName("test-bucket");
+        awsProps.setIncludeBackendKeys(true); // default in application.properties
+
+        TerraformState state = config.terraformState(
+                mock(TerrakubeClient.class),
+                props,
+                new AzureTerraformStateProperties(),
+                awsProps,
+                new GcpTerraformStateProperties(),
+                new TerraformStatePathService(),
+                new TerraformOutputPathService(),
+                mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class),
+                mock(WorkspaceSecurity.class)
+        );
+
+        AwsTerraformStateImpl awsState = assertInstanceOf(AwsTerraformStateImpl.class, state);
+        assertInstanceOf(DefaultCredentialsProvider.class,
+                awsState.getS3client().serviceClientConfiguration().credentialsProvider());
+        assertFalse(awsState.isIncludeBackendKeys());
+        assertNull(awsState.getAccessKey());
+        assertNull(awsState.getSecretKey());
+        assertNull(awsState.getEndpoint());
+    }
+
+    @Test
+    void terraformStateSupportsCustomEndpointWithRoleAuthentication() {
+        TerraformStateAutoConfiguration config = new TerraformStateAutoConfiguration();
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.AwsTerraformStateImpl);
+
+        AwsTerraformStateProperties awsProps = new AwsTerraformStateProperties();
+        awsProps.setEnableRoleAuthentication(true);
+        awsProps.setAccessKey("stale-access");
+        awsProps.setSecretKey("stale-secret");
+        awsProps.setIncludeBackendKeys(true);
+        awsProps.setRegion("us-east-1");
+        awsProps.setEndpoint("https://bucket.vpce-1234.s3.us-east-1.vpce.amazonaws.com");
+        awsProps.setEndpointRegion("us-east-1");
+        awsProps.setBucketName("test-bucket");
+
+        TerraformState state = config.terraformState(
+                mock(TerrakubeClient.class),
+                props,
+                new AzureTerraformStateProperties(),
+                awsProps,
+                new GcpTerraformStateProperties(),
+                new TerraformStatePathService(),
+                new TerraformOutputPathService(),
+                mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class),
+                mock(WorkspaceSecurity.class)
+        );
+
+        AwsTerraformStateImpl awsState = assertInstanceOf(AwsTerraformStateImpl.class, state);
+        assertInstanceOf(DefaultCredentialsProvider.class,
+                awsState.getS3client().serviceClientConfiguration().credentialsProvider());
+        assertEquals(URI.create("https://bucket.vpce-1234.s3.us-east-1.vpce.amazonaws.com"),
+                awsState.getS3client().serviceClientConfiguration().endpointOverride().orElseThrow());
+        assertFalse(awsState.isIncludeBackendKeys());
+        assertNull(awsState.getAccessKey());
+        assertNull(awsState.getSecretKey());
+    }
+
+    @Test
+    void terraformStateFailsStartupOnIncompleteStaticAwsCredentials() {
+        TerraformStateAutoConfiguration config = new TerraformStateAutoConfiguration();
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.AwsTerraformStateImpl);
+
+        AwsTerraformStateProperties awsProps = new AwsTerraformStateProperties();
+        awsProps.setAccessKey("AKIA_ONLY");
+        awsProps.setSecretKey("");
+        awsProps.setRegion("us-east-1");
+        awsProps.setBucketName("test-bucket");
+
+        assertThrows(IllegalStateException.class, () -> config.terraformState(
+                mock(TerrakubeClient.class),
+                props,
+                new AzureTerraformStateProperties(),
+                awsProps,
+                new GcpTerraformStateProperties(),
+                new TerraformStatePathService(),
+                new TerraformOutputPathService(),
+                mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class),
+                mock(WorkspaceSecurity.class)
+        ));
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.google.auth.oauth2.GoogleCredentials;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.plugin.storage.aws.AwsStorageClients;
 import io.terrakube.registry.plugin.storage.aws.AwsStorageServiceImpl;
 import io.terrakube.registry.plugin.storage.aws.AwsStorageServiceProperties;
 import io.terrakube.registry.plugin.storage.azure.AzureStorageServiceImpl;
@@ -20,10 +21,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
-import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
@@ -88,9 +86,10 @@ public class StorageAutoConfiguration {
                         .retryPolicy(RetryPolicy.forRetryMode(RetryMode.STANDARD))
                         .build();
 
-                AwsCredentialsProvider credentialsProvider = awsStorageServiceProperties.isEnableRoleAuthentication()
-                        ? DefaultCredentialsProvider.create()
-                        : StaticCredentialsProvider.create(getAwsBasicCredentials(awsStorageServiceProperties));
+                AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
+                        awsStorageServiceProperties.isEnableRoleAuthentication(),
+                        awsStorageServiceProperties.getAccessKey(),
+                        awsStorageServiceProperties.getSecretKey());
 
                 var s3ClientBuilder = S3Client.builder()
                         .httpClient(s3HttpClient)
@@ -99,9 +98,12 @@ public class StorageAutoConfiguration {
                 var s3PresignerBuilder = S3Presigner.builder()
                         .credentialsProvider(credentialsProvider);
 
-                if (awsStorageServiceProperties.getEndpoint() != null && !awsStorageServiceProperties.getEndpoint().isEmpty()
-                        && !awsStorageServiceProperties.isEnableRoleAuthentication()) {
-                    log.info("Creating AWS SDK with custom endpoint and custom credentials");
+                if (awsStorageServiceProperties.getEndpoint() != null && !awsStorageServiceProperties.getEndpoint().isBlank()) {
+                    URI endpointUri = URI.create(awsStorageServiceProperties.getEndpoint().trim());
+                    Region endpointRegion = AwsStorageClients.resolveEndpointRegion(
+                            awsStorageServiceProperties.getEndpointRegion(),
+                            awsStorageServiceProperties.getRegion());
+                    log.info("Creating AWS S3 client with custom endpoint {} and region {}", endpointUri, endpointRegion);
 
                     // Checksum behavior must be configured on the client only; setting it on
                     // S3Configuration as well makes the SDK throw at build time (#3528).
@@ -111,20 +113,20 @@ public class StorageAutoConfiguration {
                             .build();
 
                     s3ClientBuilder
-                            .region(Region.of(awsStorageServiceProperties.getEndpointRegion()))
-                            .endpointOverride(URI.create(awsStorageServiceProperties.getEndpoint()))
+                            .region(endpointRegion)
+                            .endpointOverride(endpointUri)
                             .serviceConfiguration(serviceConfiguration)
                             .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                             .responseChecksumValidation(responseChecksumValidation(awsStorageServiceProperties.isChecksumValidationEnabled()));
                     s3PresignerBuilder
-                            .region(Region.of(awsStorageServiceProperties.getEndpointRegion()))
-                            .endpointOverride(URI.create(awsStorageServiceProperties.getEndpoint()))
+                            .region(endpointRegion)
+                            .endpointOverride(endpointUri)
                             .serviceConfiguration(serviceConfiguration);
                 } else {
-                    log.info("Creating AWS SDK with {} credentials",
-                            awsStorageServiceProperties.isEnableRoleAuthentication() ? "default" : "custom");
-                    s3ClientBuilder.region(Region.of(awsStorageServiceProperties.getRegion()));
-                    s3PresignerBuilder.region(Region.of(awsStorageServiceProperties.getRegion()));
+                    Region region = AwsStorageClients.resolveRegion(awsStorageServiceProperties.getRegion());
+                    log.info("Creating AWS S3 client for region {}", region);
+                    s3ClientBuilder.region(region);
+                    s3PresignerBuilder.region(region);
                 }
 
                 storageService = AwsStorageServiceImpl.builder()
@@ -170,10 +172,5 @@ public class StorageAutoConfiguration {
         return checksumValidationEnabled
                 ? ResponseChecksumValidation.WHEN_SUPPORTED
                 : ResponseChecksumValidation.WHEN_REQUIRED;
-    }
-
-    private static AwsBasicCredentials getAwsBasicCredentials(AwsStorageServiceProperties
-                                                                               awsStorageServiceProperties) {
-        return AwsBasicCredentials.create(awsStorageServiceProperties.getAccessKey(), awsStorageServiceProperties.getSecretKey());
     }
 }

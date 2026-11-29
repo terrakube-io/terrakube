@@ -1,7 +1,14 @@
 package io.terrakube.api.plugin.storage.configuration;
 
+import io.terrakube.api.plugin.storage.StorageRetryMetrics;
+import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.storage.aws.AwsStorageTypeProperties;
+import io.terrakube.api.plugin.storage.aws.AwsStorageTypeServiceImpl;
+import io.terrakube.api.plugin.storage.azure.AzureStorageTypeProperties;
+import io.terrakube.api.plugin.storage.gcp.GcpStorageTypeProperties;
+import io.terrakube.api.plugin.streaming.StreamingService;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
@@ -9,12 +16,16 @@ import software.amazon.awssdk.core.retry.RetryPolicy;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 
+import java.net.URI;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class StorageClientResilienceTest {
 
@@ -113,6 +124,82 @@ class StorageClientResilienceTest {
             assertEquals(ResponseChecksumValidation.WHEN_REQUIRED,
                     client.serviceClientConfiguration().responseChecksumValidation());
         }
+    }
+
+    @Test
+    void s3CompatibleClientSupportsDefaultCredentialChainWithCustomEndpoint() {
+        AwsStorageTypeProperties props = new AwsStorageTypeProperties();
+        props.setEndpoint("https://bucket.vpce-1234.s3.us-east-1.vpce.amazonaws.com");
+        props.setEndpointRegion("us-east-1");
+        props.setEnableRoleAuthentication(true);
+
+        try (S3Client client = StorageTypeAutoConfiguration.s3CompatibleClient(props,
+                StorageTypeAutoConfiguration.storageClientOverride(props))) {
+            assertEquals(URI.create("https://bucket.vpce-1234.s3.us-east-1.vpce.amazonaws.com"),
+                    client.serviceClientConfiguration().endpointOverride().orElseThrow());
+            assertInstanceOf(DefaultCredentialsProvider.class,
+                    client.serviceClientConfiguration().credentialsProvider());
+        }
+    }
+
+    @Test
+    void s3CompatibleClientUsesDefaultCredentialChainWhenKeysAreBlank() {
+        AwsStorageTypeProperties props = new AwsStorageTypeProperties();
+        props.setEndpoint("https://s3.us-east-1.amazonaws.com");
+        props.setEndpointRegion("us-east-1");
+        props.setAccessKey("");
+        props.setSecretKey("");
+
+        try (S3Client client = StorageTypeAutoConfiguration.s3CompatibleClient(props,
+                StorageTypeAutoConfiguration.storageClientOverride(props))) {
+            assertInstanceOf(DefaultCredentialsProvider.class,
+                    client.serviceClientConfiguration().credentialsProvider());
+        }
+    }
+
+    @Test
+    void terraformOutputBuildsAwsStorageWithoutStaticKeys() {
+        StorageTypeAutoConfiguration config = new StorageTypeAutoConfiguration();
+        StorageTypeProperties storageProps = new StorageTypeProperties();
+        storageProps.setType(StorageTypeEnum.AWS);
+
+        AwsStorageTypeProperties awsProps = new AwsStorageTypeProperties();
+        awsProps.setBucketName("test-bucket");
+        awsProps.setRegion("us-east-1");
+        awsProps.setAccessKey("");
+        awsProps.setSecretKey("");
+        awsProps.setEndpoint("");
+
+        StorageTypeService service = config.terraformOutput(
+                mock(StreamingService.class),
+                storageProps,
+                new AzureStorageTypeProperties(),
+                awsProps,
+                new GcpStorageTypeProperties(),
+                mock(StorageRetryMetrics.class));
+
+        assertInstanceOf(AwsStorageTypeServiceImpl.class, service);
+    }
+
+    @Test
+    void terraformOutputRejectsIncompleteStaticAwsCredentials() {
+        StorageTypeAutoConfiguration config = new StorageTypeAutoConfiguration();
+        StorageTypeProperties storageProps = new StorageTypeProperties();
+        storageProps.setType(StorageTypeEnum.AWS);
+
+        AwsStorageTypeProperties awsProps = new AwsStorageTypeProperties();
+        awsProps.setBucketName("test-bucket");
+        awsProps.setRegion("us-east-1");
+        awsProps.setAccessKey("AKIA_ONLY");
+        awsProps.setSecretKey("");
+
+        assertThrows(IllegalStateException.class, () -> config.terraformOutput(
+                mock(StreamingService.class),
+                storageProps,
+                new AzureStorageTypeProperties(),
+                awsProps,
+                new GcpStorageTypeProperties(),
+                mock(StorageRetryMetrics.class)));
     }
 
     private static AwsStorageTypeProperties s3CompatibleProps() {
