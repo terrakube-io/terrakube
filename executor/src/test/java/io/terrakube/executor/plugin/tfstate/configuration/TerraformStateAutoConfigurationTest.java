@@ -20,6 +20,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.regions.Region;
 
 import java.net.URI;
 
@@ -182,18 +184,32 @@ class TerraformStateAutoConfigurationTest {
         awsProps.setRegion("us-east-1");
         awsProps.setBucketName("test-bucket");
 
+        TerrakubeClient terrakubeClient = mock(TerrakubeClient.class);
+        AzureTerraformStateProperties azureProps = new AzureTerraformStateProperties();
+        GcpTerraformStateProperties gcpProps = new GcpTerraformStateProperties();
+        TerraformStatePathService statePathService = new TerraformStatePathService();
+        TerraformOutputPathService outputPathService = new TerraformOutputPathService();
+        TerraformStateMetadataService metadataService = mock(TerraformStateMetadataService.class);
+        StorageRetryMetrics retryMetrics = mock(StorageRetryMetrics.class);
+        WorkspaceSecurity workspaceSecurity = mock(WorkspaceSecurity.class);
+
         assertThrows(IllegalStateException.class, () -> config.terraformState(
-                mock(TerrakubeClient.class),
-                props,
-                new AzureTerraformStateProperties(),
-                awsProps,
-                new GcpTerraformStateProperties(),
-                new TerraformStatePathService(),
-                new TerraformOutputPathService(),
-                mock(TerraformStateMetadataService.class),
-                mock(StorageRetryMetrics.class),
-                mock(WorkspaceSecurity.class)
-        ));
+                terrakubeClient, props, azureProps, awsProps, gcpProps,
+                statePathService, outputPathService, metadataService, retryMetrics, workspaceSecurity));
+    }
+
+    @Test
+    void resolveAwsRegionUsesConfiguredOrDefaultChain() {
+        assertEquals(Region.EU_CENTRAL_1,
+                TerraformStateAutoConfiguration.resolveAwsRegion(" eu-central-1 ", () -> Region.US_EAST_1));
+        assertEquals(Region.US_WEST_2,
+                TerraformStateAutoConfiguration.resolveAwsRegion("", () -> Region.US_WEST_2));
+
+        java.util.function.Supplier<Region> failingRegion = () -> {
+            throw SdkClientException.create("No region");
+        };
+        assertThrows(IllegalStateException.class,
+                () -> TerraformStateAutoConfiguration.resolveAwsRegion(null, failingRegion));
     }
 
     @Test

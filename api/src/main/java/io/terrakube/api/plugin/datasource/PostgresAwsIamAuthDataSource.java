@@ -1,15 +1,17 @@
 package io.terrakube.api.plugin.datasource;
 
-import io.terrakube.api.plugin.storage.aws.AwsStorageClients;
 import lombok.extern.slf4j.Slf4j;
 import org.postgresql.ds.PGSimpleDataSource;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
 import software.amazon.awssdk.services.rds.RdsUtilities;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.function.Supplier;
 
 @Slf4j
 public class PostgresAwsIamAuthDataSource extends PGSimpleDataSource {
@@ -17,7 +19,7 @@ public class PostgresAwsIamAuthDataSource extends PGSimpleDataSource {
     static final String UNSET_REGION_SENTINEL = "aws-region-not-set";
     private static final long TOKEN_EXPIRY_TIME = 5L * 60L * 1000L;
 
-    private final AwsCredentialsProvider credentialsProvider;
+    private transient AwsCredentialsProvider credentialsProvider;
     private Region awsRegion;
     private String authToken;
     private long lastTokenRefresh = 0;
@@ -31,10 +33,23 @@ public class PostgresAwsIamAuthDataSource extends PGSimpleDataSource {
     }
 
     public void setRegion(String region) {
-        String effectiveRegion = (region == null || region.isBlank() || UNSET_REGION_SENTINEL.equals(region.trim()))
-                ? null
-                : region;
-        this.awsRegion = AwsStorageClients.resolveRegion(effectiveRegion);
+        setRegion(region, () -> DefaultAwsRegionProviderChain.builder().build().getRegion());
+    }
+
+    void setRegion(String region, Supplier<Region> defaultRegionSupplier) {
+        if (region != null && !region.isBlank() && !UNSET_REGION_SENTINEL.equals(region.trim())) {
+            this.awsRegion = Region.of(region.trim());
+            return;
+        }
+        try {
+            Region resolved = defaultRegionSupplier.get();
+            if (resolved == null) {
+                throw new IllegalStateException("No AWS region configured for RDS IAM authentication; set DatasourceAwsRegion or AWS_REGION");
+            }
+            this.awsRegion = resolved;
+        } catch (SdkClientException e) {
+            throw new IllegalStateException("No AWS region configured for RDS IAM authentication; set DatasourceAwsRegion or AWS_REGION", e);
+        }
     }
 
     Region getAwsRegion() {
@@ -64,9 +79,14 @@ public class PostgresAwsIamAuthDataSource extends PGSimpleDataSource {
     private synchronized void refreshAuthToken() {
         log.debug("Refreshing Postgres IAM token using AWS SDK");
 
-        Region region = awsRegion != null ? awsRegion : AwsStorageClients.resolveRegion(null);
+        if (awsRegion == null) {
+            setRegion(null);
+        }
+        if (credentialsProvider == null) {
+            credentialsProvider = DefaultCredentialsProvider.builder().build();
+        }
         RdsUtilities rdsUtilities = RdsUtilities.builder()
-                .region(region)
+                .region(awsRegion)
                 .credentialsProvider(credentialsProvider)
                 .build();
 
@@ -74,7 +94,7 @@ public class PostgresAwsIamAuthDataSource extends PGSimpleDataSource {
                 .hostname(getServerNames()[0])
                 .port(getPortNumbers()[0])
                 .username(getUser())
-                .region(region)
+                .region(awsRegion)
                 .build()
         );
 

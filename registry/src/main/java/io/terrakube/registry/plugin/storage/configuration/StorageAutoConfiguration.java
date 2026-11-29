@@ -6,7 +6,6 @@ import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.google.auth.oauth2.GoogleCredentials;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
-import io.terrakube.registry.plugin.storage.aws.AwsStorageClients;
 import io.terrakube.registry.plugin.storage.aws.AwsStorageServiceImpl;
 import io.terrakube.registry.plugin.storage.aws.AwsStorageServiceProperties;
 import io.terrakube.registry.plugin.storage.azure.AzureStorageServiceImpl;
@@ -21,21 +20,27 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.core.retry.RetryPolicy;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.function.Supplier;
 
 @Configuration
 @EnableConfigurationProperties({
@@ -86,10 +91,8 @@ public class StorageAutoConfiguration {
                         .retryPolicy(RetryPolicy.forRetryMode(RetryMode.STANDARD))
                         .build();
 
-                AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
-                        awsStorageServiceProperties.isEnableRoleAuthentication(),
-                        awsStorageServiceProperties.getAccessKey(),
-                        awsStorageServiceProperties.getSecretKey());
+                AwsCredentialsProvider credentialsProvider = registryAwsCredentials(
+                        awsStorageServiceProperties, () -> DefaultCredentialsProvider.builder().build());
 
                 var s3ClientBuilder = S3Client.builder()
                         .httpClient(s3HttpClient)
@@ -98,12 +101,15 @@ public class StorageAutoConfiguration {
                 var s3PresignerBuilder = S3Presigner.builder()
                         .credentialsProvider(credentialsProvider);
 
+                Supplier<Region> regionChain = () -> DefaultAwsRegionProviderChain.builder().build().getRegion();
                 if (awsStorageServiceProperties.getEndpoint() != null && !awsStorageServiceProperties.getEndpoint().isBlank()) {
                     URI endpointUri = URI.create(awsStorageServiceProperties.getEndpoint().trim());
-                    Region endpointRegion = AwsStorageClients.resolveEndpointRegion(
-                            awsStorageServiceProperties.getEndpointRegion(),
-                            awsStorageServiceProperties.getRegion());
-                    log.info("Creating AWS S3 client with custom endpoint {} and region {}", endpointUri, endpointRegion);
+                    String signingRegion = awsStorageServiceProperties.getEndpointRegion() != null
+                            && !awsStorageServiceProperties.getEndpointRegion().isBlank()
+                            ? awsStorageServiceProperties.getEndpointRegion()
+                            : awsStorageServiceProperties.getRegion();
+                    Region endpointRegion = registryAwsRegion(signingRegion, regionChain);
+                    log.info("Creating registry S3 client with custom endpoint {} and region {}", endpointUri, endpointRegion);
 
                     // Checksum behavior must be configured on the client only; setting it on
                     // S3Configuration as well makes the SDK throw at build time (#3528).
@@ -123,8 +129,8 @@ public class StorageAutoConfiguration {
                             .endpointOverride(endpointUri)
                             .serviceConfiguration(serviceConfiguration);
                 } else {
-                    Region region = AwsStorageClients.resolveRegion(awsStorageServiceProperties.getRegion());
-                    log.info("Creating AWS S3 client for region {}", region);
+                    Region region = registryAwsRegion(awsStorageServiceProperties.getRegion(), regionChain);
+                    log.info("Creating registry S3 client for region {}", region);
                     s3ClientBuilder.region(region);
                     s3PresignerBuilder.region(region);
                 }
@@ -166,6 +172,34 @@ public class StorageAutoConfiguration {
                 storageService = null;
         }
         return storageService;
+    }
+
+    static AwsCredentialsProvider registryAwsCredentials(
+            AwsStorageServiceProperties props, Supplier<AwsCredentialsProvider> defaultSupplier) {
+        boolean keyProvided = props.getAccessKey() != null && !props.getAccessKey().isBlank();
+        boolean secretProvided = props.getSecretKey() != null && !props.getSecretKey().isBlank();
+        if (props.isEnableRoleAuthentication() || (!keyProvided && !secretProvided)) {
+            return defaultSupplier.get();
+        }
+        if (keyProvided != secretProvided) {
+            throw new IllegalStateException("Registry AWS storage requires both accessKey and secretKey, or neither when using IRSA / Pod Identity");
+        }
+        return StaticCredentialsProvider.create(AwsBasicCredentials.create(props.getAccessKey(), props.getSecretKey()));
+    }
+
+    static Region registryAwsRegion(String configuredRegion, Supplier<Region> regionSupplier) {
+        if (configuredRegion != null && !configuredRegion.isBlank()) {
+            return Region.of(configuredRegion.trim());
+        }
+        try {
+            Region fallback = regionSupplier.get();
+            if (fallback != null) {
+                return fallback;
+            }
+            throw new IllegalStateException("Registry AWS region is not configured and could not be resolved from AWS_REGION");
+        } catch (SdkClientException e) {
+            throw new IllegalStateException("Registry AWS region is not configured and could not be resolved from AWS_REGION", e);
+        }
     }
 
     static ResponseChecksumValidation responseChecksumValidation(boolean checksumValidationEnabled) {

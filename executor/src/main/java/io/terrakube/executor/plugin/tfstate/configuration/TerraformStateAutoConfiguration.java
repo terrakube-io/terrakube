@@ -9,7 +9,6 @@ import io.terrakube.executor.plugin.tfstate.TerraformOutputPathService;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService;
 import io.terrakube.executor.plugin.tfstate.TerraformStatePathService;
-import io.terrakube.executor.plugin.tfstate.aws.AwsStorageClients;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateImpl;
@@ -25,14 +24,20 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 
 import java.net.URI;
+import java.util.function.Supplier;
 
 @Slf4j
 @AllArgsConstructor
@@ -84,27 +89,28 @@ public class TerraformStateAutoConfiguration {
                             .build();
                     break;
                 case AwsTerraformStateImpl:
-                    boolean usesStaticCredentials = AwsStorageClients.usesStaticCredentials(
-                            awsTerraformStateProperties.isEnableRoleAuthentication(),
-                            awsTerraformStateProperties.getAccessKey(),
-                            awsTerraformStateProperties.getSecretKey());
-                    AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
-                            awsTerraformStateProperties.isEnableRoleAuthentication(),
-                            awsTerraformStateProperties.getAccessKey(),
-                            awsTerraformStateProperties.getSecretKey());
+                    boolean usesStaticCredentials = usesStaticAwsCredentials(awsTerraformStateProperties);
+                    AwsCredentialsProvider credentialsProvider = usesStaticCredentials
+                            ? StaticCredentialsProvider.create(AwsBasicCredentials.create(
+                                    awsTerraformStateProperties.getAccessKey(),
+                                    awsTerraformStateProperties.getSecretKey()))
+                            : DefaultCredentialsProvider.builder().build();
 
                     String endpoint = awsTerraformStateProperties.getEndpoint() != null
                             && !awsTerraformStateProperties.getEndpoint().isBlank()
                             ? awsTerraformStateProperties.getEndpoint().trim()
                             : null;
 
+                    Supplier<Region> regionFallback = () -> DefaultAwsRegionProviderChain.builder().build().getRegion();
                     S3Client s3client;
                     Region backendRegion;
                     if (endpoint != null) {
-                        Region clientRegion = AwsStorageClients.resolveEndpointRegion(
-                                awsTerraformStateProperties.getEndpointRegion(),
-                                awsTerraformStateProperties.getRegion());
-                        log.info("Creating AWS S3 client with custom endpoint {} and region {}", endpoint, clientRegion);
+                        String clientRegionName = awsTerraformStateProperties.getEndpointRegion() != null
+                                && !awsTerraformStateProperties.getEndpointRegion().isBlank()
+                                ? awsTerraformStateProperties.getEndpointRegion()
+                                : awsTerraformStateProperties.getRegion();
+                        Region clientRegion = resolveAwsRegion(clientRegionName, regionFallback);
+                        log.info("Creating AWS S3 state client with custom endpoint {} and region {}", endpoint, clientRegion);
 
                         // Checksum behavior must be configured on the client only; setting it on
                         // S3Configuration as well makes the SDK throw at build time (#3528).
@@ -126,8 +132,8 @@ public class TerraformStateAutoConfiguration {
                                 ? Region.of(awsTerraformStateProperties.getRegion().trim())
                                 : clientRegion;
                     } else {
-                        backendRegion = AwsStorageClients.resolveRegion(awsTerraformStateProperties.getRegion());
-                        log.info("Creating AWS S3 client for region {}", backendRegion);
+                        backendRegion = resolveAwsRegion(awsTerraformStateProperties.getRegion(), regionFallback);
+                        log.info("Creating AWS S3 state client for region {}", backendRegion);
                         s3client = S3Client.builder()
                                 .region(backendRegion)
                                 .credentialsProvider(credentialsProvider)
@@ -212,6 +218,33 @@ public class TerraformStateAutoConfiguration {
                     .build();
         }
         return terraformState;
+    }
+
+    static boolean usesStaticAwsCredentials(AwsTerraformStateProperties props) {
+        if (props.isEnableRoleAuthentication()) {
+            return false;
+        }
+        boolean accessPresent = props.getAccessKey() != null && !props.getAccessKey().isBlank();
+        boolean secretPresent = props.getSecretKey() != null && !props.getSecretKey().isBlank();
+        if (accessPresent != secretPresent) {
+            throw new IllegalStateException("Both AwsTerraformStateAccessKey and AwsTerraformStateSecretKey must be provided, or leave both unset for IRSA / Pod Identity");
+        }
+        return accessPresent;
+    }
+
+    static Region resolveAwsRegion(String configuredRegion, Supplier<Region> fallback) {
+        if (configuredRegion != null && !configuredRegion.isBlank()) {
+            return Region.of(configuredRegion.trim());
+        }
+        try {
+            Region detected = fallback.get();
+            if (detected == null) {
+                throw new IllegalStateException("AwsTerraformStateRegion is unset and no region was found via AWS_REGION or metadata");
+            }
+            return detected;
+        } catch (SdkClientException e) {
+            throw new IllegalStateException("AwsTerraformStateRegion is unset and no region was found via AWS_REGION or metadata", e);
+        }
     }
 
     static ResponseChecksumValidation responseChecksumValidation(boolean checksumValidationEnabled) {

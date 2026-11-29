@@ -8,15 +8,21 @@ import io.terrakube.registry.plugin.storage.azure.AzureStorageServiceProperties;
 import io.terrakube.registry.plugin.storage.gcp.GcpStorageServiceProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 
 import java.net.URI;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 class StorageAutoConfigurationTest {
 
@@ -99,11 +105,36 @@ class StorageAutoConfigurationTest {
         awsProps.setAccessKey("AKIA_ONLY");
         awsProps.setSecretKey("");
 
-        assertThrows(IllegalStateException.class, () -> config.terraformOutput(
-                registryProps,
-                storageProps,
-                new AzureStorageServiceProperties(),
-                awsProps,
-                new GcpStorageServiceProperties()));
+        AzureStorageServiceProperties azureProps = new AzureStorageServiceProperties();
+        GcpStorageServiceProperties gcpProps = new GcpStorageServiceProperties();
+
+        assertThrows(IllegalStateException.class,
+                () -> config.terraformOutput(registryProps, storageProps, azureProps, awsProps, gcpProps));
+    }
+
+    @Test
+    void registryAwsCredentialsAndRegionSupportDefaultChain() {
+        AwsCredentialsProvider defaultProvider = mock(AwsCredentialsProvider.class);
+
+        AwsStorageServiceProperties blankProps = new AwsStorageServiceProperties();
+        assertSame(defaultProvider, StorageAutoConfiguration.registryAwsCredentials(blankProps, () -> defaultProvider));
+
+        AwsStorageServiceProperties staticProps = new AwsStorageServiceProperties();
+        staticProps.setAccessKey("AKIA_REG");
+        staticProps.setSecretKey("SECRET_REG");
+        AwsCredentialsProvider resolved = StorageAutoConfiguration.registryAwsCredentials(staticProps, () -> defaultProvider);
+        assertInstanceOf(StaticCredentialsProvider.class, resolved);
+        assertEquals("AKIA_REG", resolved.resolveCredentials().accessKeyId());
+
+        assertEquals(Region.AP_NORTHEAST_1,
+                StorageAutoConfiguration.registryAwsRegion(" ap-northeast-1 ", () -> Region.US_EAST_1));
+        assertEquals(Region.US_WEST_2,
+                StorageAutoConfiguration.registryAwsRegion("", () -> Region.US_WEST_2));
+
+        java.util.function.Supplier<Region> failingRegion = () -> {
+            throw SdkClientException.create("No region");
+        };
+        assertThrows(IllegalStateException.class,
+                () -> StorageAutoConfiguration.registryAwsRegion(null, failingRegion));
     }
 }

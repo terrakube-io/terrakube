@@ -8,11 +8,15 @@ import io.terrakube.api.plugin.storage.azure.AzureStorageTypeProperties;
 import io.terrakube.api.plugin.storage.gcp.GcpStorageTypeProperties;
 import io.terrakube.api.plugin.streaming.StreamingService;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.retry.RetryPolicy;
+import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 
@@ -23,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -193,13 +198,51 @@ class StorageClientResilienceTest {
         awsProps.setAccessKey("AKIA_ONLY");
         awsProps.setSecretKey("");
 
+        StreamingService streamingService = mock(StreamingService.class);
+        AzureStorageTypeProperties azureProps = new AzureStorageTypeProperties();
+        GcpStorageTypeProperties gcpProps = new GcpStorageTypeProperties();
+        StorageRetryMetrics retryMetrics = mock(StorageRetryMetrics.class);
+
         assertThrows(IllegalStateException.class, () -> config.terraformOutput(
-                mock(StreamingService.class),
-                storageProps,
-                new AzureStorageTypeProperties(),
-                awsProps,
-                new GcpStorageTypeProperties(),
-                mock(StorageRetryMetrics.class)));
+                streamingService, storageProps, azureProps, awsProps, gcpProps, retryMetrics));
+    }
+
+    @Test
+    void awsCredentialsProviderSelectsDefaultOrStaticProvider() {
+        AwsCredentialsProvider defaultProvider = mock(AwsCredentialsProvider.class);
+
+        AwsStorageTypeProperties roleAuthProps = new AwsStorageTypeProperties();
+        roleAuthProps.setEnableRoleAuthentication(true);
+        roleAuthProps.setAccessKey("AKIA_IGNORED");
+        roleAuthProps.setSecretKey("SECRET_IGNORED");
+        assertSame(defaultProvider,
+                StorageTypeAutoConfiguration.awsCredentialsProvider(roleAuthProps, () -> defaultProvider));
+
+        AwsStorageTypeProperties blankProps = new AwsStorageTypeProperties();
+        assertSame(defaultProvider,
+                StorageTypeAutoConfiguration.awsCredentialsProvider(blankProps, () -> defaultProvider));
+
+        AwsStorageTypeProperties staticProps = new AwsStorageTypeProperties();
+        staticProps.setAccessKey("AKIA_STATIC");
+        staticProps.setSecretKey("SECRET_STATIC");
+        AwsCredentialsProvider resolved =
+                StorageTypeAutoConfiguration.awsCredentialsProvider(staticProps, () -> defaultProvider);
+        assertInstanceOf(StaticCredentialsProvider.class, resolved);
+        assertEquals("AKIA_STATIC", resolved.resolveCredentials().accessKeyId());
+    }
+
+    @Test
+    void awsRegionFallsBackToDefaultChainOrFailsClearly() {
+        assertEquals(Region.EU_WEST_1,
+                StorageTypeAutoConfiguration.awsRegion(" eu-west-1 ", () -> Region.US_EAST_1));
+        assertEquals(Region.US_WEST_2,
+                StorageTypeAutoConfiguration.awsRegion("", () -> Region.US_WEST_2));
+
+        java.util.function.Supplier<Region> failingRegion = () -> {
+            throw SdkClientException.create("No region");
+        };
+        assertThrows(IllegalStateException.class,
+                () -> StorageTypeAutoConfiguration.awsRegion(null, failingRegion));
     }
 
     private static AwsStorageTypeProperties s3CompatibleProps() {

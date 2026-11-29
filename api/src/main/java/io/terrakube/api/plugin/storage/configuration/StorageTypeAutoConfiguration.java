@@ -5,7 +5,6 @@ import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.google.cloud.storage.Storage;
 import io.terrakube.api.plugin.storage.StorageRetryMetrics;
 import io.terrakube.api.plugin.storage.StorageTypeService;
-import io.terrakube.api.plugin.storage.aws.AwsStorageClients;
 import io.terrakube.api.plugin.storage.aws.AwsStorageTypeProperties;
 import io.terrakube.api.plugin.storage.aws.AwsStorageTypeServiceImpl;
 import io.terrakube.api.plugin.storage.azure.AzureStorageTypeProperties;
@@ -20,18 +19,24 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.core.retry.RetryPolicy;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.function.Supplier;
 
 @Configuration
 @EnableConfigurationProperties({
@@ -62,15 +67,47 @@ public class StorageTypeAutoConfiguration {
                 .build();
     }
 
+    static AwsCredentialsProvider awsCredentialsProvider(
+            AwsStorageTypeProperties props, Supplier<AwsCredentialsProvider> defaultProvider) {
+        if (props.isEnableRoleAuthentication()) {
+            log.info("Creating AWS S3 client with default credential chain (role authentication enabled)");
+            return defaultProvider.get();
+        }
+        boolean hasAccess = props.getAccessKey() != null && !props.getAccessKey().isBlank();
+        boolean hasSecret = props.getSecretKey() != null && !props.getSecretKey().isBlank();
+        if (!hasAccess && !hasSecret) {
+            log.info("No static AWS keys configured; using default credential chain (IRSA / EKS Pod Identity)");
+            return defaultProvider.get();
+        }
+        if (hasAccess != hasSecret) {
+            throw new IllegalStateException("Both AwsStorageAccessKey and AwsStorageSecretKey must be set, or leave both empty for IRSA / Pod Identity");
+        }
+        return StaticCredentialsProvider.create(AwsBasicCredentials.create(props.getAccessKey(), props.getSecretKey()));
+    }
+
+    static Region awsRegion(String configuredRegion, Supplier<Region> defaultRegion) {
+        if (configuredRegion != null && !configuredRegion.isBlank()) {
+            return Region.of(configuredRegion.trim());
+        }
+        try {
+            Region resolved = defaultRegion.get();
+            if (resolved != null) {
+                return resolved;
+            }
+        } catch (SdkClientException e) {
+            throw new IllegalStateException("AwsStorageRegion is not set and AWS_REGION could not be resolved", e);
+        }
+        throw new IllegalStateException("AwsStorageRegion is not set and AWS_REGION could not be resolved");
+    }
+
     static S3Client s3CompatibleClient(AwsStorageTypeProperties props, ClientOverrideConfiguration override) {
-        AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
-                props.isEnableRoleAuthentication(),
-                props.getAccessKey(),
-                props.getSecretKey());
-        Region region = AwsStorageClients.resolveEndpointRegion(props.getEndpointRegion(), props.getRegion());
+        Supplier<Region> regionFallback = () -> DefaultAwsRegionProviderChain.builder().build().getRegion();
+        String signingRegion = props.getEndpointRegion() != null && !props.getEndpointRegion().isBlank()
+                ? props.getEndpointRegion()
+                : props.getRegion();
         return S3Client.builder()
-                .region(region)
-                .credentialsProvider(credentialsProvider)
+                .region(awsRegion(signingRegion, regionFallback))
+                .credentialsProvider(awsCredentialsProvider(props, () -> DefaultCredentialsProvider.builder().build()))
                 .endpointOverride(URI.create(props.getEndpoint().trim()))
                 .serviceConfiguration(s3ServiceConfiguration(props))
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
@@ -106,15 +143,13 @@ public class StorageTypeAutoConfiguration {
                     log.info("Creating AWS S3 client with custom endpoint {}", awsStorageTypeProperties.getEndpoint().trim());
                     s3client = s3CompatibleClient(awsStorageTypeProperties, s3Override);
                 } else {
-                    AwsCredentialsProvider credentialsProvider = AwsStorageClients.credentialsProvider(
-                            awsStorageTypeProperties.isEnableRoleAuthentication(),
-                            awsStorageTypeProperties.getAccessKey(),
-                            awsStorageTypeProperties.getSecretKey());
-                    Region region = AwsStorageClients.resolveRegion(awsStorageTypeProperties.getRegion());
-                    log.info("Creating AWS S3 client for region {}", region);
+                    Region region = awsRegion(
+                            awsStorageTypeProperties.getRegion(),
+                            () -> DefaultAwsRegionProviderChain.builder().build().getRegion());
                     s3client = S3Client.builder()
                             .region(region)
-                            .credentialsProvider(credentialsProvider)
+                            .credentialsProvider(awsCredentialsProvider(
+                                    awsStorageTypeProperties, () -> DefaultCredentialsProvider.builder().build()))
                             .overrideConfiguration(s3Override)
                             .build();
                 }
