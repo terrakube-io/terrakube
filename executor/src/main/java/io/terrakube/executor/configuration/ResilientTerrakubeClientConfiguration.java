@@ -76,7 +76,7 @@ public class ResilientTerrakubeClientConfiguration {
             this.delegate = delegate;
             this.maxAttempts = maxAttempts;
             this.retryTemplate = new RetryTemplate(RetryPolicy.builder()
-                    .maxRetries(maxAttempts - 1)
+                    .maxRetries(maxAttempts - 1L)
                     .delay(initialBackoff)
                     .multiplier(2)
                     // Whatever the TerrakubeClient call threw; reflection failures of the proxy

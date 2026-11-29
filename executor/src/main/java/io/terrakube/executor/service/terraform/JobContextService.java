@@ -182,7 +182,7 @@ public class JobContextService {
             try {
                 JsonNode response = objectMapper.readTree(responseBody);
                 applied = response == null ? null : response.get("applied");
-            } catch (JsonProcessingException e) {
+            } catch (JsonProcessingException _) {
                 applied = null;
             }
             if (applied == null || !applied.canConvertToLong()) {
@@ -268,7 +268,7 @@ public class JobContextService {
     public PatchResult patchContextFresh(String organizationId, String jobId, Map<String, Object> set) {
         long revision = ContextRevision.next(jobId);
         RetryTemplate retryTemplate = new RetryTemplate(RetryPolicy.builder()
-                .maxRetries(FRESH_PATCH_ATTEMPTS - 1)
+                .maxRetries(FRESH_PATCH_ATTEMPTS - 1L)
                 .delay(Duration.ofMillis(retryBackoffMs))
                 .multiplier(2)
                 .predicate(RetryableAttemptFailed.class::isInstance)
@@ -284,7 +284,7 @@ public class JobContextService {
                 }
                 return attempt.result();
             });
-        } catch (RetryableAttemptFailed e) {
+        } catch (RetryableAttemptFailed _) {
             // Attempts exhausted, or interrupted during a backoff (RetryTemplate restored the interrupt flag).
             return PatchResult.FAILED;
         }

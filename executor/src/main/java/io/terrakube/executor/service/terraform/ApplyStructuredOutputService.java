@@ -8,17 +8,13 @@ import io.terrakube.executor.service.terraform.structured.StructuredOutputPersis
 import io.terrakube.executor.service.terraform.structured.StructuredSnapshot;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.retry.RetryPolicy;
-import org.springframework.core.retry.RetryTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Service
@@ -27,21 +23,6 @@ public class ApplyStructuredOutputService {
     private static final String CONTEXT_PLAN_KEY = "planStructuredOutput";
     private static final String CONTEXT_APPLY_KEY = "applyStructuredOutput";
     private static final String CONTEXT_JOB_DIAGNOSTICS_KEY = "jobDiagnostics";
-    private static final int FINAL_SNAPSHOT_ATTEMPTS = 3;
-    // 200ms before the second attempt, 400ms before the third.
-    private static final RetryTemplate FINAL_SNAPSHOT_RETRY = new RetryTemplate(RetryPolicy.builder()
-            .maxRetries(FINAL_SNAPSHOT_ATTEMPTS - 1)
-            .delay(Duration.ofMillis(200))
-            .multiplier(2)
-            .predicate(FinalSnapshotNotPersisted.class::isInstance)
-            .build());
-
-    /** Tells {@link #FINAL_SNAPSHOT_RETRY} that a final snapshot patch neither applied nor was skipped. */
-    private static final class FinalSnapshotNotPersisted extends RuntimeException {
-        FinalSnapshotNotPersisted() {
-            super(null, null, false, false);
-        }
-    }
 
     private final JobContextService jobContextService;
     private final ObjectMapper objectMapper;
@@ -214,28 +195,15 @@ public class ApplyStructuredOutputService {
                 "finalSnapshot", true));
 
         long revision = deliveryRevision;
-        AtomicInteger attemptsMade = new AtomicInteger();
-        JobContextService.PatchResult patchResult;
-        try {
-            patchResult = FINAL_SNAPSHOT_RETRY.invoke(() -> {
-                attemptsMade.incrementAndGet();
-                JobContextService.PatchResult result = jobContextService.patchContext(organizationId, jobId, revision, patch);
-                if (result != JobContextService.PatchResult.APPLIED && result != JobContextService.PatchResult.SKIPPED) {
-                    throw new FinalSnapshotNotPersisted();
-                }
-                return result;
-            });
-        } catch (FinalSnapshotNotPersisted e) {
-            // Attempts exhausted, or interrupted during a backoff (RetryTemplate restored the interrupt flag).
-            patchResult = JobContextService.PatchResult.FAILED;
-        }
+        FinalSnapshotPatcher.Outcome outcome = FinalSnapshotPatcher.patch(jobContextService, organizationId, jobId, revision, patch);
+        JobContextService.PatchResult patchResult = outcome.result();
         if (patchResult == JobContextService.PatchResult.APPLIED) {
             log.info("Synchronous final apply snapshot persisted and ACKed for job {} step {}", jobId, stepId);
             pushLiveUpdate("apply", jobId, stepId, changes, jobDiagnostics);
             return "ACKED";
         }
         if (patchResult == JobContextService.PatchResult.SKIPPED) {
-            if (attemptsMade.get() == 1) {
+            if (outcome.attemptsMade() == 1) {
                 log.warn("Context patch for job {} entries {} was skipped on initial attempt: an equal or newer revision already landed",
                         jobId, patch.keySet());
             } else {
@@ -246,7 +214,7 @@ public class ApplyStructuredOutputService {
             }
         }
         log.warn("Failed to obtain synchronous ACK for final apply snapshot for job {} step {} after {} attempt(s)",
-                jobId, stepId, attemptsMade.get());
+                jobId, stepId, outcome.attemptsMade());
 
         if (contextSpoolService != null) {
             String spooledPath = contextSpoolService.spoolContextPatch(organizationId, jobId, stepId, "apply", deliveryRevision, patch);
@@ -283,7 +251,7 @@ public class ApplyStructuredOutputService {
                         StructuredSnapshot.Phase.APPLY, persistenceQueue.nextSequence(jobId), finalSnapshot,
                         changes, jobDiagnostics, objectMapper);
                 persistenceQueue.submit(snapshot);
-            } catch (StructuredSnapshot.SnapshotSerializationException e) {
+            } catch (StructuredSnapshot.SnapshotSerializationException _) {
                 persistenceQueue.dropSerialization();
             } catch (RuntimeException e) {
                 log.warn("Unable to enqueue structured apply snapshot for job {} step {}", jobId, stepId, e);

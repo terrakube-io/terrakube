@@ -35,7 +35,7 @@ public class JobVersionPinner {
     private final String terrakubeApiUrl;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(TIMEOUT_MS)).build();
     private final RetryTemplate retryTemplate = new RetryTemplate(RetryPolicy.builder()
-            .maxRetries(ATTEMPTS - 1)
+            .maxRetries(ATTEMPTS - 1L)
             // 250ms before the second attempt, 500ms before the third.
             .delay(Duration.ofMillis(250))
             .multiplier(2)
@@ -92,7 +92,7 @@ public class JobVersionPinner {
                         return false;
                     }
                     log.warn("Could not pin version {} on job {} (attempt {}): HTTP {}", version, jobId, attempt, status);
-                } catch (InterruptedException e) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                     return false;
                 } catch (IOException | RuntimeException e) {
@@ -100,7 +100,7 @@ public class JobVersionPinner {
                 }
                 throw new PinAttemptFailed();
             });
-        } catch (PinAttemptFailed e) {
+        } catch (PinAttemptFailed _) {
             // Attempts exhausted, or interrupted during a backoff (RetryTemplate restored the interrupt flag).
             return false;
         }

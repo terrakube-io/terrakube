@@ -70,7 +70,8 @@ class ResilientTerrakubeClientConfigurationTest {
         RuntimeException failure = new RuntimeException("connection refused");
         when(delegate.getAllOrganizations()).thenThrow(failure);
 
-        RuntimeException thrown = assertThrows(RuntimeException.class, () -> subject().getAllOrganizations());
+        TerrakubeClient client = subject();
+        RuntimeException thrown = assertThrows(RuntimeException.class, client::getAllOrganizations);
 
         assertSame(failure, thrown);
         verify(delegate, times(3)).getAllOrganizations();
@@ -93,9 +94,10 @@ class ResilientTerrakubeClientConfigurationTest {
         RuntimeException failure = new RuntimeException("connection refused");
         when(delegate.getAllOrganizations()).thenThrow(failure);
 
+        TerrakubeClient client = subject();
         Thread.currentThread().interrupt();
         try {
-            IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> subject().getAllOrganizations());
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, client::getAllOrganizations);
 
             assertEquals("Interrupted while retrying a TerrakubeClient call", thrown.getMessage());
             InterruptedException cause = assertInstanceOf(InterruptedException.class, thrown.getCause());

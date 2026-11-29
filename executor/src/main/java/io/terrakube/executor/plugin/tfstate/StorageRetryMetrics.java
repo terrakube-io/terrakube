@@ -30,7 +30,7 @@ public class StorageRetryMetrics {
 
     // Package-private so tests can check the delays without sleeping through them.
     static final RetryPolicy RETRY_POLICY = RetryPolicy.builder()
-            .maxRetries(MAX_ATTEMPTS - 1)
+            .maxRetries(MAX_ATTEMPTS - 1L)
             // 200ms before the second attempt, 500ms before the third.
             .delay(Duration.ofMillis(200))
             .multiplier(2.5)
