@@ -67,6 +67,13 @@ class WebhookManageHookTest {
 
     @BeforeEach
     void setUp() {
+        webhookProperties.getV1().setDisabled(false);
+    }
+
+    @Test
+    void webhookPropertiesDefaultsV1DisabledToTrue() {
+        assertTrue(new WebhookProperties().getV1().isDisabled());
+        assertTrue(new WebhookProperties().getV1().isMigrationOnStartup());
     }
 
     @Test

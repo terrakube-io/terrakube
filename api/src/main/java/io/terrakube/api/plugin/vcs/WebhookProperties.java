@@ -29,8 +29,14 @@ public class WebhookProperties {
     public static class V1 {
         /**
          * Whether legacy webhook v1 (/webhook/v1/{webhookId}) is disabled.
-         * When true, /webhook/v1/{webhookId} returns 404 Not Found and webhook creation/updates enforce v2.
+         * Defaults to true; when true, /webhook/v1/{webhookId} returns 404 Not Found and webhook creation/updates enforce v2.
          */
-        private boolean disabled = false;
+        private boolean disabled = true;
+
+        /**
+         * Whether the startup Quartz job that migrates remaining unmigrated v1 workspaces to v2 runs on API startup.
+         * Only takes effect when {@link #disabled} is true.
+         */
+        private boolean migrationOnStartup = true;
     }
 }

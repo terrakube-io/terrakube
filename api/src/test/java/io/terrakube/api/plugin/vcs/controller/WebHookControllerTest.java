@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -40,7 +41,7 @@ class WebHookControllerTest {
 
     @Test
     void processWebhookReturns404WhenV1DisabledForValidAndInvalidIds() {
-        webhookProperties.getV1().setDisabled(true);
+        assertTrue(webhookProperties.getV1().isDisabled());
 
         ResponseEntity<String> validResponse = controller.processWebhook(
                 UUID.randomUUID().toString(), Map.of("ref", "refs/heads/main"), Map.of());
