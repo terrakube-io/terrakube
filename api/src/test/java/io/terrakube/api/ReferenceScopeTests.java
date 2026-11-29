@@ -24,6 +24,7 @@ import io.terrakube.api.rs.collection.Reference;
 import io.terrakube.api.rs.collection.ReferenceScope;
 import io.terrakube.api.rs.collection.item.Item;
 import io.terrakube.api.rs.project.Project;
+import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.workspace.parameters.Category;
 
 // Collections attached to a project or to the whole organization, through the same endpoint workspaces use.
@@ -49,6 +50,11 @@ class ReferenceScopeTests extends ServerApplicationTests {
         MockitoAnnotations.openMocks(this);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         organization = organizationRepository.findById(UUID.fromString(ORG)).orElseThrow();
+        // TERRAKUBE_DEVELOPERS creates the references; grant what that needs instead of relying on
+        // another test class having done it earlier in the same JVM.
+        Team developers = teamRepository.findById(UUID.fromString("58529721-425e-44d7-8b0d-1d515043c2f7")).orElseThrow();
+        developers.setManageCollection(true);
+        teamRepository.save(developers);
 
         project = new Project();
         project.setName("scope-" + UUID.randomUUID());
