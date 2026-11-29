@@ -15,6 +15,7 @@
     <description>Spring Boot Terrakube API</description>
     <properties>
         <java.version>25</java.version>
+        <terrakube.test.forkCount>3</terrakube.test.forkCount>
         <elide.version>7.2.0</elide.version>
         <handlebars.version>4.3.1</handlebars.version>
         <azure.version>6.6.0</azure.version>

@@ -25,6 +25,8 @@
         <sonar.version>5.9.0.7382</sonar.version>
         <jacoco.version>0.8.16</jacoco.version>
         <aggregate.report.dir>coverage/target/site/jacoco-aggregate/jacoco.xml</aggregate.report.dir>
+        <!-- Surefire JVMs per module. Modules with a large suite raise it; override with -Dterrakube.test.forkCount=N. -->
+        <terrakube.test.forkCount>1</terrakube.test.forkCount>
     </properties>
 
     <name>Terrakube Platform</name>
@@ -40,6 +42,14 @@
     <build>
         <pluginManagement>
             <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <configuration>
+                        <forkCount>${terrakube.test.forkCount}</forkCount>
+                        <reuseForks>true</reuseForks>
+                    </configuration>
+                </plugin>
                 <plugin>
                     <groupId>org.jacoco</groupId>
                     <artifactId>jacoco-maven-plugin</artifactId>

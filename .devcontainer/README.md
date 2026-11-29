@@ -67,7 +67,7 @@ Run the checks relevant to the change from the repository root:
 
 ```sh
 # Backend or shared changes
-mvn -B verify -Dspring-boot.build-image.skip=true
+mvn -B -T 1C verify -Dspring-boot.build-image.skip=true
 
 # UI changes
 cd ui

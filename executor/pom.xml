@@ -15,6 +15,7 @@
 	<description>Terrakube Spring Boot Executor</description>
 	<properties>
 		<java.version>25</java.version>
+		<terrakube.test.forkCount>3</terrakube.test.forkCount>
 		<azure.version>6.6.0</azure.version>
 		<msal4j.version>1.26.1</msal4j.version>
 		<commons-text.version>1.15.0</commons-text.version>
