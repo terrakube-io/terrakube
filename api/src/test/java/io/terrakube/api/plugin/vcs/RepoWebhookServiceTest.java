@@ -43,6 +43,7 @@ import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshProperties;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
@@ -72,6 +73,7 @@ class RepoWebhookServiceTest {
     GitHubWebhookService gitHubWebhookService;
     GitLabWebhookService gitLabWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
+    BitBucketWebhookService bitBucketWebhookService;
     JobRepository jobRepository;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
@@ -93,6 +95,7 @@ class RepoWebhookServiceTest {
         gitHubWebhookService = mock(GitHubWebhookService.class);
         gitLabWebhookService = mock(GitLabWebhookService.class);
         azDevOpsWebhookService = mock(AzDevOpsWebhookService.class);
+        bitBucketWebhookService = mock(BitBucketWebhookService.class);
         jobRepository = mock(JobRepository.class);
         scheduleJobService = mock(ScheduleJobService.class);
         prCommentService = mock(PrCommentService.class);
@@ -112,6 +115,7 @@ class RepoWebhookServiceTest {
                 gitHubWebhookService,
                 gitLabWebhookService,
                 azDevOpsWebhookService,
+                bitBucketWebhookService,
                 jobRepository,
                 scheduleJobService,
                 prCommentService,
@@ -2348,6 +2352,7 @@ class RepoWebhookServiceTest {
                         gitHubWebhookService,
                         gitLabWebhookService,
                         azDevOpsWebhookService,
+                        bitBucketWebhookService,
                         jobRepository,
                         scheduleJobService,
                         prCommentService,
@@ -2663,6 +2668,132 @@ class RepoWebhookServiceTest {
             Job devJob = jobCaptor.getValue();
             assertThat(devJob.getWorkspace()).isEqualTo(wsDev);
             assertThat(devJob.getTemplateReference()).isEqualTo("dev-plan");
+        }
+    }
+
+    @Nested
+    class BitbucketV2 {
+
+        private RepoWebhook bitbucketRepoWebhook(String url, String secret) {
+            RepoWebhook rw = repoWebhookWith(url, secret);
+            rw.getVcs().setVcsType(VcsType.BITBUCKET);
+            return rw;
+        }
+
+        private Workspace bitbucketWorkspace(String url) {
+            Workspace ws = workspaceWithSource(url);
+            ws.getVcs().setVcsType(VcsType.BITBUCKET);
+            return ws;
+        }
+
+        @Test
+        void createOrUpdateSharedWebhookDelegatesToBitbucket() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            Workspace ws = bitbucketWorkspace(repoUrl);
+            Webhook wh = new Webhook();
+            WebhookEvent ev = new WebhookEvent();
+            ev.setEvent(WebhookEventType.PUSH);
+            ev.setPrWorkflowEnabled(true);
+            wh.setEvents(List.of(ev));
+            ws.setWebhook(wh);
+
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+            when(bitBucketWebhookService.createOrUpdateRepoWebhook(rw, Set.of(WebhookEventType.PUSH), true, false))
+                    .thenReturn("{bb-hook-id}");
+
+            subject.createOrUpdateSharedWebhook(rw);
+
+            assertThat(rw.getRemoteHookId()).isEqualTo("{bb-hook-id}");
+            verify(repoWebhookRepository).save(rw);
+            verify(gitHubWebhookService, never()).createOrUpdateRepoWebhook(any(), any(), anyBoolean(), anyBoolean());
+        }
+
+        @Test
+        void cleanupIfOrphanDeletesBitbucketRepoWebhook() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+            rw.setRemoteHookId("{bb-hook-id}");
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of());
+
+            subject.cleanupIfOrphan(rw);
+
+            verify(bitBucketWebhookService).deleteRepoWebhook(rw);
+            verify(repoWebhookRepository).delete(rw);
+            verify(gitHubWebhookService, never()).deleteRepoWebhook(any());
+        }
+
+        @Test
+        void acceptV2WebhookVerifiesBitbucketHmacSignatureHeader() throws Exception {
+            RepoWebhook rw = bitbucketRepoWebhook("https://bitbucket.org/owner/repo", "bb-secret");
+            String payload = "{\"push\":{\"changes\":[]}}";
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec("bb-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder("sha256=");
+            for (byte b : digest) {
+                hex.append(String.format("%02x", b));
+            }
+            UUID deliveryId = UUID.randomUUID();
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), anyString())).thenReturn(deliveryId);
+
+            UUID accepted = subject.acceptV2Webhook(
+                    rw.getId().toString(), payload, Map.of("X-Hub-Signature", hex.toString()));
+            assertThat(accepted).isEqualTo(deliveryId);
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(
+                    rw.getId().toString(), payload, Map.of("X-Hub-Signature", "sha256=wrong")))
+                    .isInstanceOf(SecurityException.class);
+        }
+
+        @Test
+        void processClaimedDeliveryFansOutBitbucketPushAndSkipsCommitStatus() throws Exception {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            String payload = "{\"push\":{}}";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            Workspace ws = bitbucketWorkspace(repoUrl);
+            Webhook wh = new Webhook();
+            wh.setMigratedV2(true);
+            WebhookEvent ev = new WebhookEvent();
+            ev.setEvent(WebhookEventType.PUSH);
+            ev.setBranch("main");
+            ev.setPath("infra/**");
+            ev.setPathType(WebhookEventPathType.PATTERN);
+            ev.setTemplateId("plan-template");
+            wh.setEvents(List.of(ev));
+            ws.setWebhook(wh);
+
+            WebhookResult result = new WebhookResult();
+            result.setValid(true);
+            result.setEvent("push");
+            result.setBranch("main");
+            result.setCommit("deadbeef");
+            result.setVia(JobVia.BITBUCKET.getValue());
+            result.setPrFilesUrl("https://api.bitbucket.org/2.0/repositories/owner/repo/diff/deadbeef");
+
+            when(bitBucketWebhookService.parseBitBucketPayload(eq(payload), any())).thenReturn(result);
+            when(bitBucketWebhookService.fetchDiffFileChanges(rw.getVcs(), result.getPrFilesUrl()))
+                    .thenReturn(List.of("infra/main.tf"));
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+            when(webhookEventRepository.findByWebhookAndEventOrderByPriorityAsc(wh, WebhookEventType.PUSH))
+                    .thenReturn(List.of(ev));
+            when(jobRepository.save(any(Job.class))).thenAnswer(inv -> {
+                Job j = inv.getArgument(0);
+                j.setId(200);
+                return j;
+            });
+
+            subject.processClaimedDelivery(rw, payload, Map.of("x-event-key", "repo:push"));
+
+            verify(bitBucketWebhookService, times(1)).fetchDiffFileChanges(rw.getVcs(), result.getPrFilesUrl());
+            verify(jobRepository, times(1)).save(any(Job.class));
+            verify(scheduleJobService, times(1)).createJobContext(any(Job.class));
+            verify(gitHubWebhookService, never()).sendCommitStatus(any(), any(), any());
+            verify(gitLabWebhookService, never()).sendCommitStatus(any(), any(), any());
+            verify(azDevOpsWebhookService, never()).sendCommitStatus(any(), any(), any());
         }
     }
 }

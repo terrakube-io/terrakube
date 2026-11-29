@@ -9,6 +9,7 @@ import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -36,6 +37,9 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
 
     @Autowired
     AzDevOpsWebhookService azDevOpsWebhookService;
+
+    @Autowired
+    BitBucketWebhookService bitBucketWebhookService;
 
     @Autowired
     RepoWebhookSyncScheduler repoWebhookSyncScheduler;
@@ -123,12 +127,16 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
         return elideEntity.isMigratedV2() && isSharedWebhookProvider(elideEntity);
     }
 
-    // GitHub, GitLab and Azure DevOps (AZURE_SP_MI / AZURE_DEVOPS) participate in the shared,
+    // GitHub, GitLab, Azure DevOps (AZURE_SP_MI / AZURE_DEVOPS), and Bitbucket participate in the shared,
     // repository-level (v2) webhook flow reconciled asynchronously by
     // RepoWebhookSyncJob.
     private boolean isSharedWebhookProvider(Webhook elideEntity) {
         VcsType vcsType = vcsType(elideEntity);
-        return vcsType == VcsType.GITHUB || vcsType == VcsType.GITLAB || vcsType == VcsType.AZURE_SP_MI || vcsType == VcsType.AZURE_DEVOPS;
+        return vcsType == VcsType.GITHUB
+                || vcsType == VcsType.GITLAB
+                || vcsType == VcsType.AZURE_SP_MI
+                || vcsType == VcsType.AZURE_DEVOPS
+                || vcsType == VcsType.BITBUCKET;
     }
 
     private VcsType vcsType(Webhook elideEntity) {
@@ -143,6 +151,8 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
             gitLabWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
         } else if (type == VcsType.AZURE_SP_MI || type == VcsType.AZURE_DEVOPS) {
             azDevOpsWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+        } else if (type == VcsType.BITBUCKET) {
+            bitBucketWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
         } else {
             gitHubWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
         }

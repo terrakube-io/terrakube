@@ -78,7 +78,7 @@ class ModuleManageHookTest {
     void modulesWithoutASupportedConnectionKeepPolling() {
         properties.getWebhook().setEnabled(true);
 
-        hook.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, module(VcsType.BITBUCKET), null, Optional.empty());
+        hook.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, module(VcsType.PUBLIC), null, Optional.empty());
         hook.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, module(null), null, Optional.empty());
 
         verify(repoWebhookSyncScheduler, never()).scheduleSync(anyString(), any());

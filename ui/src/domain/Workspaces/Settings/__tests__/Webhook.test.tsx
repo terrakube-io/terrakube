@@ -284,7 +284,7 @@ describe("WorkspaceWebhook", () => {
       expect(ops[0]).toMatchObject({ op: "add", data: { type: "webhook", attributes: { migratedV2: true } } });
     });
 
-    it("offers no shared webhook for a provider that can't share one", async () => {
+    it("offers shared webhook for Bitbucket", async () => {
       render(
         <MemoryRouter>
           <WorkspaceWebhook
@@ -293,6 +293,17 @@ describe("WorkspaceWebhook", () => {
             orgTemplates={templates}
             manageWorkspace
           />
+        </MemoryRouter>
+      );
+      await screen.findByText("Triggers (1)");
+
+      expect(screen.getByRole("button", { name: /Migrate to shared webhook/i })).toBeInTheDocument();
+    });
+
+    it("offers no shared webhook for a provider that can't share one", async () => {
+      render(
+        <MemoryRouter>
+          <WorkspaceWebhook workspace={withVcs} vcsProvider={VcsType.PUBLIC} orgTemplates={templates} manageWorkspace />
         </MemoryRouter>
       );
       await screen.findByText("Triggers (1)");

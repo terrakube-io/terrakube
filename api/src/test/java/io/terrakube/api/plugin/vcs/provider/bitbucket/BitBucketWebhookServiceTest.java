@@ -1,14 +1,24 @@
 package io.terrakube.api.plugin.vcs.provider.bitbucket;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.put;
+import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +28,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,10 +36,12 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.vcs.VcsType;
+import io.terrakube.api.rs.webhook.RepoWebhook;
+import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.rs.workspace.Workspace;
-
-import java.util.Map;
 
 class BitBucketWebhookServiceTest {
 
@@ -42,6 +55,7 @@ class BitBucketWebhookServiceTest {
         server.start();
         subject = new BitBucketWebhookService(null, new ObjectMapper());
         subject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+        ReflectionTestUtils.setField(subject, "apiBaseUrl", "https://terrakube.example.com");
 
         Vcs vcs = new Vcs();
         vcs.setApiUrl("http://localhost:" + server.port());
@@ -151,6 +165,148 @@ class BitBucketWebhookServiceTest {
         assertEquals("plan", result.getCommentCommand());
         assertEquals("feature/branch", result.getBranch());
         assertEquals("develop", result.getBaseBranch());
+    }
+
+    @Test
+    void parseBitBucketPayloadSupportsPushAndStoresDiffUrl() {
+        String payload = """
+                {
+                  "push": {
+                    "changes": [
+                      {
+                        "new": {
+                          "type": "branch",
+                          "name": "main",
+                          "target": {
+                            "type": "commit",
+                            "hash": "deadbeef",
+                            "author": {"raw": "Dev <dev@example.com>"}
+                          }
+                        },
+                        "links": {
+                          "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/deadbeef"}
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.formatted(server.port());
+
+        WebhookResult result = subject.parseBitBucketPayload(payload, Map.of("x-event-key", "repo:push"));
+
+        assertTrue(result.isValid());
+        assertEquals("push", result.getEvent());
+        assertEquals("main", result.getBranch());
+        assertEquals("deadbeef", result.getCommit());
+        assertEquals("dev@example.com", result.getCreatedBy());
+        assertEquals(JobVia.BITBUCKET.getValue(), result.getVia());
+        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/deadbeef",
+                result.getPrFilesUrl());
+    }
+
+    @Test
+    void parseBitBucketPayloadRejectsMissingOrUnsupportedEvent() {
+        WebhookResult missing = subject.parseBitBucketPayload("{}", Map.of());
+        WebhookResult unknown = subject.parseBitBucketPayload("{}", Map.of("x-event-key", "repo:fork"));
+
+        assertFalse(missing.isValid());
+        assertFalse(unknown.isValid());
+    }
+
+    @Test
+    void fetchDiffFileChangesParsesSameOriginDiffAndBlocksCrossOrigin() {
+        server.stubFor(get(urlEqualTo("/repositories/owner/repo/diff/123"))
+                .willReturn(aResponse().withStatus(200)
+                        .withBody("diff --git a/infra/main.tf b/infra/main.tf\n--- a/infra/main.tf\n")));
+
+        Vcs vcs = job.getWorkspace().getVcs();
+        List<String> files = subject.fetchDiffFileChanges(vcs,
+                "http://localhost:" + server.port() + "/repositories/owner/repo/diff/123");
+        List<String> blocked = subject.fetchDiffFileChanges(vcs, "https://attacker.example.com/diff");
+
+        assertEquals(List.of("infra/main.tf"), files);
+        assertTrue(blocked.isEmpty());
+    }
+
+    @Test
+    void createOrUpdateRepoWebhookCreatesSharedV2HookAndUpdatesExisting() throws Exception {
+        RepoWebhook repoWebhook = new RepoWebhook();
+        repoWebhook.setId(UUID.fromString("11111111-1111-1111-1111-111111111111"));
+        repoWebhook.setRepositoryUrl("https://bitbucket.org/owner/repo");
+        repoWebhook.setWebhookSecret("bb-secret");
+        repoWebhook.setVcs(job.getWorkspace().getVcs());
+
+        server.stubFor(post(urlEqualTo("/repositories/owner/repo/hooks"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"uuid\":\"{bb-hook-uuid}\"}")));
+
+        String createdId = subject.createOrUpdateRepoWebhook(
+                repoWebhook, Set.of(WebhookEventType.PUSH, WebhookEventType.PULL_REQUEST), true, false);
+        assertEquals("{bb-hook-uuid}", createdId);
+
+        var postBody = new ObjectMapper().readTree(server.getAllServeEvents().getFirst().getRequest().getBody());
+        assertEquals("https://terrakube.example.com/webhook/v2/11111111-1111-1111-1111-111111111111",
+                postBody.path("url").asText());
+        assertEquals("bb-secret", postBody.path("secret").asText());
+
+        repoWebhook.setRemoteHookId("{bb-hook-uuid}");
+        server.stubFor(put(urlEqualTo("/repositories/owner/repo/hooks/%7Bbb-hook-uuid%7D"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"uuid\":\"{bb-hook-uuid}\"}")));
+
+        String updatedId = subject.createOrUpdateRepoWebhook(
+                repoWebhook, Set.of(WebhookEventType.PUSH), false, true);
+        assertEquals("{bb-hook-uuid}", updatedId);
+        server.verify(putRequestedFor(urlEqualTo("/repositories/owner/repo/hooks/%7Bbb-hook-uuid%7D")));
+    }
+
+    @Test
+    void createOrUpdateRepoWebhookRecreatesWhenRemoteHookReturns404AndFailsWhenBlankId() {
+        RepoWebhook repoWebhook = new RepoWebhook();
+        repoWebhook.setId(UUID.randomUUID());
+        repoWebhook.setRepositoryUrl("https://bitbucket.org/owner/repo");
+        repoWebhook.setWebhookSecret("bb-secret");
+        repoWebhook.setRemoteHookId("stale-hook-id");
+        Vcs vcs = job.getWorkspace().getVcs();
+        vcs.setVcsType(VcsType.BITBUCKET);
+        repoWebhook.setVcs(vcs);
+
+        server.stubFor(put(urlEqualTo("/repositories/owner/repo/hooks/stale-hook-id"))
+                .willReturn(aResponse().withStatus(404)));
+        server.stubFor(post(urlEqualTo("/repositories/owner/repo/hooks"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"uuid\":\"new-hook-id\"}")));
+
+        String recreatedId = subject.createOrUpdateRepoWebhook(repoWebhook, Set.of(WebhookEventType.PUSH), false, false);
+        assertEquals("new-hook-id", recreatedId);
+        server.verify(postRequestedFor(urlEqualTo("/repositories/owner/repo/hooks")));
+
+        repoWebhook.setRemoteHookId(null);
+        server.stubFor(post(urlEqualTo("/repositories/owner/repo/hooks"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{}")));
+        assertThrows(IllegalStateException.class,
+                () -> subject.createOrUpdateRepoWebhook(repoWebhook, Set.of(WebhookEventType.PUSH), false, false));
+    }
+
+    @Test
+    void deleteRepoWebhookDeletesRemoteHookWhenPresent() {
+        server.stubFor(delete(urlEqualTo("/repositories/owner/repo/hooks/%7Bbb-hook-uuid%7D"))
+                .willReturn(aResponse().withStatus(204)));
+
+        RepoWebhook repoWebhook = new RepoWebhook();
+        repoWebhook.setId(UUID.randomUUID());
+        repoWebhook.setRepositoryUrl("https://bitbucket.org/owner/repo");
+        repoWebhook.setRemoteHookId("{bb-hook-uuid}");
+        repoWebhook.setVcs(job.getWorkspace().getVcs());
+
+        subject.deleteRepoWebhook(repoWebhook);
+
+        server.verify(deleteRequestedFor(urlEqualTo("/repositories/owner/repo/hooks/%7Bbb-hook-uuid%7D")));
     }
 
     private void assertUtf8JsonBody(String markdown) throws Exception {
