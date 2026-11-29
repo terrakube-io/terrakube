@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.client.HttpClientErrorException;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
@@ -44,6 +45,9 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
     @Autowired
     RepoWebhookSyncScheduler repoWebhookSyncScheduler;
 
+    @Autowired
+    WebhookProperties webhookProperties;
+
     @Override
     public void execute(Operation operation, TransactionPhase phase, Webhook elideEntity, RequestScope requestScope,
             Optional<ChangeSpec> changes) {
@@ -53,6 +57,17 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                 switch (phase) {
                     case PRECOMMIT:
                         try {
+                            if (isWebhookV1Disabled() && isSharedWebhookProvider(elideEntity)
+                                    && !elideEntity.isMigratedV2()) {
+                                if (operation == Operation.CREATE) {
+                                    log.info("Webhook v1 is disabled; forcing migratedV2=true for new webhook on workspace {}",
+                                            elideEntity.getWorkspace().getId());
+                                    elideEntity.setMigratedV2(true);
+                                } else {
+                                    throw new WebhookManagementException(HttpStatus.SC_BAD_REQUEST,
+                                            "Webhook v1 is disabled; switching to webhook v1 is not allowed");
+                                }
+                            }
                             if (isMigratedV2Shared(elideEntity)) {
                                 // Delete the old per-workspace hook, if any — this is
                                 // workspace-specific cleanup, not the shared-repo setup
@@ -64,6 +79,8 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                             } else {
                                 webhookService.createOrUpdateWorkspaceWebhook(elideEntity);
                             }
+                        } catch (WebhookManagementException e) {
+                            throw e;
                         } catch (HttpClientErrorException e) {
                             throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
                                     buildPermissionErrorMessage(elideEntity, e));
@@ -121,6 +138,10 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
             default:
                 break;
         }
+    }
+
+    private boolean isWebhookV1Disabled() {
+        return webhookProperties != null && webhookProperties.getV1().isDisabled();
     }
 
     private boolean isMigratedV2Shared(Webhook elideEntity) {

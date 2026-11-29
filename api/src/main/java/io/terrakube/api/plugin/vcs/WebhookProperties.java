@@ -21,4 +21,16 @@ public class WebhookProperties {
      * Defaults to false for backward compatibility.
      */
     private boolean prBaseBranchFilter = false;
+
+    private V1 v1 = new V1();
+
+    @Getter
+    @Setter
+    public static class V1 {
+        /**
+         * Whether legacy webhook v1 (/webhook/v1/{webhookId}) is disabled.
+         * When true, /webhook/v1/{webhookId} returns 404 Not Found and webhook creation/updates enforce v2.
+         */
+        private boolean disabled = false;
+    }
 }

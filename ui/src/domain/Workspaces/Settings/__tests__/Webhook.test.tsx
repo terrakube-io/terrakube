@@ -233,19 +233,13 @@ describe("WorkspaceWebhook", () => {
       expect(screen.queryByLabelText("Repository webhook ID")).not.toBeInTheDocument();
     });
 
-    it("switches a shared webhook back to one for the workspace and shows its new ID", async () => {
+    it("does not allow switching a shared v2 webhook back to v1", async () => {
       mockWebhook({ migratedV2: true, remoteHookId: null });
-      patch().mockResolvedValue({ status: 200 });
       renderWebhook();
 
-      const revert = await screen.findByRole("button", { name: "Switch to a webhook for this workspace" });
-      mockWebhook({ migratedV2: false, remoteHookId: "9001" });
-      fireEvent.click(revert);
-      fireEvent.click(await screen.findByRole("button", { name: "Switch" }));
-
-      await waitFor(() => expect(patch()).toHaveBeenCalledTimes(1));
-      expect(patch().mock.calls[0][1].data.attributes).toEqual({ migratedV2: false });
-      expect(await screen.findByLabelText("Repository webhook ID")).toHaveValue("9001");
+      expect(await screen.findByText("Shared with every workspace on this repository.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Switch to a webhook for this workspace/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Migrate to shared webhook/i })).not.toBeInTheDocument();
     });
 
     it("says why the shared repository webhook could not be synced", async () => {
@@ -267,10 +261,13 @@ describe("WorkspaceWebhook", () => {
       expect(screen.queryByText("The repository webhook is not working")).not.toBeInTheDocument();
     });
 
-    it("creates a new webhook as a shared one when asked", async () => {
+    it("always creates a new webhook as a shared v2 webhook", async () => {
       renderWebhook(workspace({ vcs: { data: { type: "vcs", id: "vcs-1" } } }));
       fireEvent.click(screen.getByRole("switch", { name: "Enable webhook" }));
-      fireEvent.click(screen.getByRole("checkbox", { name: "Share one webhook across this repository" }));
+
+      expect(
+        screen.queryByRole("checkbox", { name: "Share one webhook across this repository" })
+      ).not.toBeInTheDocument();
 
       fireEvent.click(await screen.findByLabelText("Any branch"));
       fireEvent.mouseDown(screen.getByLabelText("Event"));
