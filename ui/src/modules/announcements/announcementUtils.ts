@@ -53,7 +53,11 @@ export function getAnnouncementLifecycleStatus(
 }
 
 export function sortAnnouncements<
-  T extends Pick<AnnouncementItem, "id" | "severity" | "startsAt"> & { createdDate?: string | null },
+  T extends Pick<AnnouncementItem, "severity" | "startsAt"> & {
+    id?: string;
+    key?: string;
+    createdDate?: string | null;
+  },
 >(items: T[]): T[] {
   return [...items].sort((a, b) => {
     const rankDiff = (SEVERITY_RANK[a.severity] ?? 99) - (SEVERITY_RANK[b.severity] ?? 99);
@@ -76,7 +80,7 @@ export function sortAnnouncements<
     if (aCreated !== bCreated) {
       return bCreated - aCreated;
     }
-    return a.id.localeCompare(b.id);
+    return (a.id ?? a.key ?? "").localeCompare(b.id ?? b.key ?? "");
   });
 }
 

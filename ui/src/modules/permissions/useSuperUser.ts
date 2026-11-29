@@ -40,11 +40,10 @@ export function useSuperUser() {
       cachedToken = accessToken;
       cachedSuperUser = null;
       inflightRequest = axiosAuxiliary
-        .get<{ superUser?: boolean }>(`${apiUrl("")}/access-token/v1/teams/current-teams`, {
+        .get<{ superUser?: boolean }>(apiUrl("/access-token/v1/teams/current-teams"), {
           auxClass: "permissions",
         })
-        .then((response) => Boolean(response.data?.superUser))
-        .catch(() => false);
+        .then((response) => Boolean(response.data?.superUser));
     }
 
     inflightRequest
@@ -54,6 +53,16 @@ export function useSuperUser() {
         }
         if (!cancelled) {
           setIsSuperUser(result);
+        }
+      })
+      .catch(() => {
+        if (cachedToken === accessToken) {
+          cachedToken = null;
+          cachedSuperUser = null;
+          inflightRequest = null;
+        }
+        if (!cancelled) {
+          setIsSuperUser(false);
         }
       })
       .finally(() => {

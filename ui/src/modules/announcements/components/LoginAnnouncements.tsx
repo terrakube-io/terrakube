@@ -48,7 +48,7 @@ export function LoginAnnouncements() {
         const timingLabel = formatAnnouncementTiming(item, serverNowMs);
         return (
           <div
-            key={item.id}
+            key={item.key}
             className={`login-announcement-card login-announcement-card--${item.severity.toLowerCase()}`}
           >
             <LoginSeverityIcon severity={item.severity} />

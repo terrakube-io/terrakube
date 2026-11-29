@@ -217,8 +217,39 @@ describe("WorkspaceTable", () => {
 
   it("clicking the Status header applies the single status sort", () => {
     renderTable({ sortOption: "name_asc" });
-    fireEvent.click(screen.getByText("Status (grouped)"));
+    fireEvent.click(screen.getByText("Status"));
     expect(defaultProps.onSortChange).toHaveBeenCalledWith("status");
+  });
+
+  it("starts the last run column with the newest runs, then flips", () => {
+    const { rerender } = renderTable({ sortOption: "name_asc" });
+    fireEvent.click(screen.getByText("Last run"));
+    expect(defaultProps.onSortChange).toHaveBeenLastCalledWith("lastRun_desc");
+
+    rerender(
+      <MemoryRouter>
+        <WorkspaceTable {...defaultProps} sortOption="lastRun_desc" />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByText("Last run"));
+    expect(defaultProps.onSortChange).toHaveBeenLastCalledWith("lastRun_asc");
+  });
+
+  it("offers a checkbox per row and for the page when it is given a selection", () => {
+    const onChange = jest.fn();
+    const rows = defaultProps.workspaces as WorkspaceListItem[];
+    renderTable({ selection: { selected: [], onChange } });
+
+    fireEvent.click(screen.getByLabelText(`Select ${rows[0].name}`));
+    expect(onChange).toHaveBeenLastCalledWith([rows[0]]);
+    fireEvent.click(screen.getByLabelText("Select all workspaces on this page"));
+    expect(onChange).toHaveBeenLastCalledWith(rows);
+  });
+
+  it("has no checkboxes without a selection", () => {
+    renderTable();
+
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
   it("is keyboard-operable: Enter on a sortable header sorts", () => {
@@ -400,6 +431,37 @@ describe("WorkspaceTable", () => {
         expect(screen.queryByRole("button", { name: /platform/ })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Collapse all" })).not.toBeInTheDocument();
       });
+    });
+  });
+
+  describe("Estimated Monthly Cost column", () => {
+    it("displays formatted cost or em-dash and toggles cost_desc -> cost_asc on header click", () => {
+      const onSortChange = jest.fn();
+      const pricedWorkspaces: WorkspaceListItem[] = [
+        { ...workspaces[0], currentMonthlyCost: 210.5, costCurrency: "USD" },
+        { ...workspaces[1], currentMonthlyCost: null },
+      ];
+      const { rerender } = renderTable({ workspaces: pricedWorkspaces, onSortChange, sortOption: "name_asc" });
+
+      expect(screen.getByText("$210.50/mo")).toBeInTheDocument();
+      expect(screen.getByText("—")).toBeInTheDocument();
+
+      const header = screen.getByRole("button", { name: /Est\. Monthly Cost/i });
+      fireEvent.click(header);
+      expect(onSortChange).toHaveBeenCalledWith("cost_desc");
+
+      rerender(
+        <MemoryRouter>
+          <WorkspaceTable
+            {...defaultProps}
+            workspaces={pricedWorkspaces}
+            onSortChange={onSortChange}
+            sortOption="cost_desc"
+          />
+        </MemoryRouter>
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Est\. Monthly Cost/i }));
+      expect(onSortChange).toHaveBeenCalledWith("cost_asc");
     });
   });
 });

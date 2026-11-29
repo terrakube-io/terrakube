@@ -27,7 +27,7 @@ export interface AnnouncementItem {
 }
 
 export interface PublicAnnouncementItem {
-  id: string;
+  key: string;
   title: string;
   message: string;
   severity: AnnouncementSeverity;

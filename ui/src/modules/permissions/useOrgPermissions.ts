@@ -22,6 +22,9 @@ export interface OrgPermissionSet {
   managePolicies: boolean;
   manageAnnouncements: boolean;
   superUser: boolean;
+  // Which teams grant the access and the highest role among them, when the API says.
+  grantedThrough?: string[];
+  accessLevel?: string;
 }
 
 const defaultPermissions: OrgPermissionSet = {
@@ -86,6 +89,8 @@ export function useOrgPermissions(orgIdOverride?: string) {
           managePolicies: response.data.managePolicies ?? response.data.managePermission ?? false,
           manageAnnouncements: response.data.manageAnnouncements ?? false,
           superUser: response.data.superUser ?? false,
+          grantedThrough: response.data.grantedThrough ?? [],
+          accessLevel: response.data.accessLevel ?? undefined,
         });
       })
       .catch(() => {

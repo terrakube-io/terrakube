@@ -12,15 +12,7 @@ import type { AnnouncementItem } from "./types";
 
 const POLL_INTERVAL_MS = 60_000;
 
-export function AnnouncementProvider({
-  orgId,
-  routeKey,
-  children,
-}: {
-  orgId: string | null;
-  routeKey: string;
-  children: ReactNode;
-}) {
+export function AnnouncementProvider({ orgId, children }: { orgId: string | null; children: ReactNode }) {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
   const [tick, setTick] = useState<number>(0);
@@ -49,13 +41,26 @@ export function AnnouncementProvider({
 
   useEffect(() => {
     void refreshAnnouncements();
-  }, [refreshAnnouncements, routeKey]);
+  }, [refreshAnnouncements]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
-      void refreshAnnouncements();
+      if (!document.hidden) {
+        void refreshAnnouncements();
+      }
     }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(intervalId);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void refreshAnnouncements();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [refreshAnnouncements]);
 
   const serverNowMs = Date.now() + clockOffsetMs;
@@ -79,7 +84,6 @@ export function AnnouncementProvider({
       (item) => isAnnouncementCurrentlyActive(item, currentServerNow) && !isAnnouncementDismissed(item, dismissedMap)
     );
     return sortAnnouncements(active);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [announcements, clockOffsetMs, dismissedMap, tick]);
 
   const dismiss = useCallback((item: AnnouncementItem) => {

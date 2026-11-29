@@ -4,9 +4,11 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
+import io.terrakube.api.plugin.announcement.PublicAnnouncementCacheService;
 import io.terrakube.api.rs.announcement.Announcement;
 import io.terrakube.api.rs.announcement.AnnouncementScheduleType;
 import io.terrakube.api.rs.announcement.AnnouncementScope;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.core5.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,9 +18,12 @@ import java.util.Optional;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
 
     private static final int MAX_TITLE_LENGTH = 120;
+
+    private final PublicAnnouncementCacheService publicAnnouncementCacheService;
 
     @Override
     public void execute(
@@ -27,6 +32,14 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
             Announcement announcement,
             RequestScope requestScope,
             Optional<ChangeSpec> changeSpec) {
+        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
+            if (operation == LifeCycleHookBinding.Operation.CREATE
+                    || operation == LifeCycleHookBinding.Operation.UPDATE
+                    || operation == LifeCycleHookBinding.Operation.DELETE) {
+                publicAnnouncementCacheService.evict();
+            }
+            return;
+        }
         if (transactionPhase != LifeCycleHookBinding.TransactionPhase.PRECOMMIT) {
             return;
         }
@@ -35,10 +48,6 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
         }
 
         validate(announcement);
-
-        if (operation == LifeCycleHookBinding.Operation.UPDATE) {
-            announcement.setUpdatedDate(new Date());
-        }
     }
 
     private void validate(Announcement announcement) {
@@ -50,10 +59,11 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
         if (title == null || title.isBlank()) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "title is required");
         }
-        if (title.trim().length() > MAX_TITLE_LENGTH) {
+        if (title.length() > MAX_TITLE_LENGTH) {
             throw new AnnouncementValidationException(
                     HttpStatus.SC_BAD_REQUEST, "title must be at most " + MAX_TITLE_LENGTH + " characters");
         }
+        announcement.setTitle(title.trim());
 
         if (announcement.getMessage() == null || announcement.getMessage().isBlank()) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "message is required");

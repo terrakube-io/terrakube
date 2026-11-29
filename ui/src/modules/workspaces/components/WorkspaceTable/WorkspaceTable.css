@@ -104,6 +104,17 @@
   white-space: nowrap;
 }
 
+.workspace-col-cost {
+  width: 120px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* The source link ellipsizes, so this is the column that gives way before the name does. */
 .workspace-col-source {
   flex: 0 1 260px;
@@ -261,8 +272,8 @@
 
 /* Narrow lists: the row wraps into name + meta on one line, status and run on the next.
    The column header is hidden because sorting lives in the filter bar's sort select.
-   Below 900px the fixed columns (about 730px with gaps and padding) leave the name too little room. */
-@container workspace-list (max-width: 899px) {
+   Below 980px the fixed columns leave the name too little room. */
+@container workspace-list (max-width: 979px) {
   .workspace-list-header {
     display: none;
   }
@@ -281,11 +292,44 @@
   .workspace-col-status,
   .workspace-col-policy,
   .workspace-col-run,
-  .workspace-col-version {
+  .workspace-col-version,
+  .workspace-col-cost {
     width: auto;
+    justify-content: flex-start;
   }
 
   .workspace-col-source {
     flex-basis: 100%;
   }
+}
+
+.workspace-col-select {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  width: 20px;
+}
+
+.workspace-name-tags {
+  position: relative;
+  z-index: 1;
+}
+
+.workspace-tag-with-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.workspace-tag-source {
+  color: var(--tk-text-secondary);
+  font-size: 12px;
+}
+
+/* The exact time of the last run opens on hover and focus, so it has to sit above the row's own link. */
+.workspace-col-run .workspace-last-run-line {
+  position: relative;
+  z-index: 1;
 }

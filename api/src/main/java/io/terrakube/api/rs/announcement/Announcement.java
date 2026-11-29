@@ -43,6 +43,18 @@ import java.util.UUID;
         operation = LifeCycleHookBinding.Operation.UPDATE,
         phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
         hook = AnnouncementManageHook.class)
+@LifeCycleHookBinding(
+        operation = LifeCycleHookBinding.Operation.CREATE,
+        phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT,
+        hook = AnnouncementManageHook.class)
+@LifeCycleHookBinding(
+        operation = LifeCycleHookBinding.Operation.UPDATE,
+        phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT,
+        hook = AnnouncementManageHook.class)
+@LifeCycleHookBinding(
+        operation = LifeCycleHookBinding.Operation.DELETE,
+        phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT,
+        hook = AnnouncementManageHook.class)
 @Include
 @Getter
 @Setter

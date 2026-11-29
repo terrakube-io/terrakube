@@ -91,8 +91,13 @@ export async function fetchAnnouncementsForBanner(orgId: string | null): Promise
   announcements: AnnouncementItem[];
   serverTimeMs: number;
 }> {
-  const response = await axiosAuxiliary.get("announcement?include=organization", {
+  const filter = orgId ? `active==true;(scope==GLOBAL,organization.id==${orgId})` : "active==true;scope==GLOBAL";
+  const response = await axiosAuxiliary.get("announcement", {
     auxClass: "announcements",
+    params: {
+      include: "organization",
+      "filter[announcement]": filter,
+    },
   });
   const orgNames = mapIncludedOrganizations(response.data?.included);
   const rawItems: JsonApiResource[] = Array.isArray(response.data?.data) ? response.data.data : [];

@@ -12,7 +12,7 @@ describe("LoginAnnouncements", () => {
       serverTimeMs: Date.parse("2026-05-01T12:00:00Z"),
       announcements: [
         {
-          id: "pub-info",
+          key: "pub-info-hash",
           title: "Release 2.35",
           message: "Upgrade complete",
           severity: "INFO",
@@ -21,7 +21,7 @@ describe("LoginAnnouncements", () => {
           updatedDate: "2026-05-01T10:00:00Z",
         },
         {
-          id: "pub-crit",
+          key: "pub-crit-hash",
           title: "SSO Maintenance",
           message: "Intermittent login delays",
           severity: "CRITICAL",

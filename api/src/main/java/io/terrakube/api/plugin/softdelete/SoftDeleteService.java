@@ -115,9 +115,7 @@ public class SoftDeleteService {
     public void disableOrganization(Organization organization){
         log.info("Disable Organization Id: {}", organization.getId().toString());
 
-        if (announcementRepository != null) {
-            announcementRepository.deleteByOrganizationId(organization.getId().toString());
-        }
+        announcementRepository.deleteByOrganizationId(organization.getId().toString());
 
         for(Workspace workspace: organization.getWorkspace()){
             log.info("Disable Workspace: {}", workspace.getId().toString());
