@@ -50,16 +50,17 @@ class ElastiCacheAwsIamCredentialsProviderTest {
         String token = new String(redisCreds.getPassword());
 
         assertThat(redisCreds.getUser()).isEqualTo("terrakube-iam-user");
-        assertThat(token).startsWith("terrakube-redis-rg/?");
-        assertThat(token).doesNotContain("http://");
-        assertThat(token).contains("Action=connect");
-        assertThat(token).contains("User=terrakube-iam-user");
-        assertThat(token).doesNotContain("ResourceType=ServerlessCache");
-        assertThat(token).contains("X-Amz-Algorithm=AWS4-HMAC-SHA256");
-        assertThat(token).contains("X-Amz-Expires=900");
-        assertThat(token).contains("X-Amz-SignedHeaders=host");
-        assertThat(token).contains("X-Amz-Security-Token=");
-        assertThat(token).contains("X-Amz-Signature=");
+        assertThat(token)
+                .startsWith("terrakube-redis-rg/?")
+                .doesNotContain("http://")
+                .contains("Action=connect")
+                .contains("User=terrakube-iam-user")
+                .doesNotContain("ResourceType=ServerlessCache")
+                .contains("X-Amz-Algorithm=AWS4-HMAC-SHA256")
+                .contains("X-Amz-Expires=900")
+                .contains("X-Amz-SignedHeaders=host")
+                .contains("X-Amz-Security-Token=")
+                .contains("X-Amz-Signature=");
 
         // Cross-check exact SigV4 signature against Aws4Signer.presign (used in AWS's official ElastiCache docs).
         @SuppressWarnings("deprecation")
@@ -87,11 +88,12 @@ class ElastiCacheAwsIamCredentialsProviderTest {
 
         String token = new String(provider.get().getPassword());
 
-        assertThat(token).startsWith("terrakube-serverless/?");
-        assertThat(token).contains("Action=connect");
-        assertThat(token).contains("User=terrakube-iam-user");
-        assertThat(token).contains("ResourceType=ServerlessCache");
-        assertThat(token).contains("eu-west-1%2Felasticache%2Faws4_request");
+        assertThat(token)
+                .startsWith("terrakube-serverless/?")
+                .contains("Action=connect")
+                .contains("User=terrakube-iam-user")
+                .contains("ResourceType=ServerlessCache")
+                .contains("eu-west-1%2Felasticache%2Faws4_request");
 
         @SuppressWarnings("deprecation")
         String legacyToken = legacyPresign(basicCreds, "terrakube-iam-user", "terrakube-serverless",

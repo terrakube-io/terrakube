@@ -165,10 +165,10 @@ public final class ElastiCacheAwsIamCredentialsProvider implements RedisCredenti
 
         SignedRequest signedRequest = signer.sign(SignRequest.builder(credentials)
                 .request(request)
-                .putProperty(AwsV4HttpSigner.SERVICE_SIGNING_NAME, SERVICE_NAME)
+                .putProperty(AwsV4FamilyHttpSigner.SERVICE_SIGNING_NAME, SERVICE_NAME)
                 .putProperty(AwsV4HttpSigner.REGION_NAME, region.id())
-                .putProperty(AwsV4HttpSigner.AUTH_LOCATION, AwsV4FamilyHttpSigner.AuthLocation.QUERY_STRING)
-                .putProperty(AwsV4HttpSigner.EXPIRATION_DURATION, TOKEN_EXPIRY_DURATION)
+                .putProperty(AwsV4FamilyHttpSigner.AUTH_LOCATION, AwsV4FamilyHttpSigner.AuthLocation.QUERY_STRING)
+                .putProperty(AwsV4FamilyHttpSigner.EXPIRATION_DURATION, TOKEN_EXPIRY_DURATION)
                 .putProperty(HttpSigner.SIGNING_CLOCK, clock)
                 .build());
 

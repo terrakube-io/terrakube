@@ -102,43 +102,60 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
             redis.put("spring.data.redis.host", "${" + prefix + ".hostname}");
             redis.put("spring.data.redis.port", "${" + prefix + ".port}");
         }
+        boolean awsIamAuth = putCredentials(binder, redis, mode);
 
+        // ElastiCache IAM authentication requires in-transit TLS encryption.
+        boolean ssl = awsIamAuth || binder.bind(prefix + ".ssl", Boolean.class).orElse(false);
+        String truststorePath = putSsl(binder, redis, ssl);
+
+        environment.getPropertySources().addFirst(new MapPropertySource(PROPERTY_SOURCE_NAME, redis));
+        String trustStore = "";
+        if (ssl) {
+            trustStore = ", trust store " + (truststorePath != null ? truststorePath : "JVM default");
+        }
+        String iamAuthLog = awsIamAuth ? ", awsIamAuth true" : "";
+        log.info("Redis connection: mode " + mode + ", ssl " + ssl + trustStore + iamAuthLog);
+    }
+
+    private boolean putCredentials(Binder binder, Map<String, Object> redis, String mode) {
         // Sentinel mode has always sent the sentinel credentials to the master and nothing to the sentinels.
         String credentials = SENTINEL.equals(mode) ? prefix + "." + SENTINEL : prefix;
         boolean awsIamAuth = binder.bind(prefix + ".aws-iam-auth", Boolean.class).orElse(false);
-        if (awsIamAuth) {
-            String awsUsername = binder.bind(credentials + ".username", String.class).orElse(null);
-            if (!StringUtils.hasText(awsUsername)) {
-                throw new IllegalStateException("AWS IAM authentication for Redis requires " + credentials
-                        + ".username (TerrakubeRedisUsername) to be set to the ElastiCache IAM user ID.");
-            }
-            String awsCacheName = binder.bind(prefix + ".aws-cache-name", String.class).orElse(null);
-            if (!StringUtils.hasText(awsCacheName)) {
-                throw new IllegalStateException("AWS IAM authentication for Redis requires " + prefix
-                        + ".aws-cache-name (TerrakubeRedisAwsCacheName) to be set to the ElastiCache replication "
-                        + "group ID or serverless cache name.");
-            }
-            String awsRegion = binder.bind(prefix + ".aws-region", String.class).orElse("");
-            boolean awsServerless = binder.bind(prefix + ".aws-serverless", Boolean.class).orElse(false);
-
-            redis.put("spring.data.redis.username", awsUsername.trim());
-            redis.put("spring.data.redis.password", "");
-            redis.put(AWS_IAM_AUTH_ENABLED, true);
-            redis.put(AWS_IAM_AUTH_USERNAME, awsUsername.trim());
-            redis.put(AWS_IAM_AUTH_CACHE_NAME, awsCacheName.trim());
-            redis.put(AWS_IAM_AUTH_REGION, StringUtils.hasText(awsRegion) ? awsRegion.trim() : "");
-            redis.put(AWS_IAM_AUTH_SERVERLESS, awsServerless);
-        } else {
+        if (!awsIamAuth) {
             // The hand-written factories sent no username when it was blank, e.g. whitespace from a Kubernetes
             // Secret; Spring Data only skips an empty one. A username is not a secret, so it is mapped as a value.
             String username = binder.bind(credentials + ".username", String.class).orElse(null);
             redis.put("spring.data.redis.username", StringUtils.hasText(username) ? username : "");
             redis.put("spring.data.redis.password", "${" + credentials + ".password:}");
             redis.put(AWS_IAM_AUTH_ENABLED, false);
+            return false;
         }
 
-        // ElastiCache IAM authentication requires in-transit TLS encryption.
-        boolean ssl = awsIamAuth || binder.bind(prefix + ".ssl", Boolean.class).orElse(false);
+        String awsUsername = binder.bind(credentials + ".username", String.class).orElse(null);
+        if (!StringUtils.hasText(awsUsername)) {
+            throw new IllegalStateException("AWS IAM authentication for Redis requires " + credentials
+                    + ".username (TerrakubeRedisUsername) to be set to the ElastiCache IAM user ID.");
+        }
+        String awsCacheName = binder.bind(prefix + ".aws-cache-name", String.class).orElse(null);
+        if (!StringUtils.hasText(awsCacheName)) {
+            throw new IllegalStateException("AWS IAM authentication for Redis requires " + prefix
+                    + ".aws-cache-name (TerrakubeRedisAwsCacheName) to be set to the ElastiCache replication "
+                    + "group ID or serverless cache name.");
+        }
+        String awsRegion = binder.bind(prefix + ".aws-region", String.class).orElse("");
+        boolean awsServerless = binder.bind(prefix + ".aws-serverless", Boolean.class).orElse(false);
+
+        redis.put("spring.data.redis.username", awsUsername.trim());
+        redis.put("spring.data.redis.password", "");
+        redis.put(AWS_IAM_AUTH_ENABLED, true);
+        redis.put(AWS_IAM_AUTH_USERNAME, awsUsername.trim());
+        redis.put(AWS_IAM_AUTH_CACHE_NAME, awsCacheName.trim());
+        redis.put(AWS_IAM_AUTH_REGION, StringUtils.hasText(awsRegion) ? awsRegion.trim() : "");
+        redis.put(AWS_IAM_AUTH_SERVERLESS, awsServerless);
+        return true;
+    }
+
+    private String putSsl(Binder binder, Map<String, Object> redis, boolean ssl) {
         String truststorePath = binder.bind(prefix + ".truststore-path", String.class).orElse(null);
         boolean customTrustStore = ssl && StringUtils.hasText(truststorePath);
         redis.put("spring.data.redis.ssl.enabled", ssl);
@@ -153,18 +170,11 @@ public abstract class RedisEnvironmentPostProcessorSupport implements Environmen
             redis.put(bundle + "password",
                     "${" + prefix + ".truststore-password:${" + prefix + ".truststorePassword:}}");
             redis.put(bundle + "type", "JKS");
-        } else {
-            // No bundle means the JVM default trust store, whatever another property source says.
-            redis.put("spring.data.redis.ssl.bundle", "");
+            return truststorePath;
         }
-
-        environment.getPropertySources().addFirst(new MapPropertySource(PROPERTY_SOURCE_NAME, redis));
-        String trustStore = "";
-        if (ssl) {
-            trustStore = ", trust store " + (customTrustStore ? truststorePath : "JVM default");
-        }
-        String iamAuthLog = awsIamAuth ? ", awsIamAuth true" : "";
-        log.info("Redis connection: mode " + mode + ", ssl " + ssl + trustStore + iamAuthLog);
+        // No bundle means the JVM default trust store, whatever another property source says.
+        redis.put("spring.data.redis.ssl.bundle", "");
+        return null;
     }
 
     /** Puts the cluster or sentinel keys, if either is configured, and returns the mode for the log line. */
