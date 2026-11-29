@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.api.rs.module.Module;
 
 public interface ModuleRepository extends JpaRepository<Module, UUID> {
@@ -61,6 +62,15 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
             + "WHERE m.id = :id AND m.nextRefresh = :lease")
     int recordFailure(@Param("id") UUID id, @Param("lease") Date lease, @Param("next") Date next,
             @Param("now") Date now, @Param("error") String error);
+
+    // The newest served version, written by the version recalculation (ModuleLatestVersion) after a refresh
+    // and after a version change. A targeted UPDATE, not an entity save: the module the recalculation ran
+    // on was loaded before this write, so a save would also write fields the API changed in between
+    // (e.g. description) back to their older values.
+    @Transactional
+    @Modifying
+    @Query("UPDATE module m SET m.latestVersion = :latestVersion WHERE m.id = :id")
+    int updateLatestVersion(@Param("id") UUID id, @Param("latestVersion") String latestVersion);
 
     // Manual sync. A refresh still running under the old lease then writes nothing, and the module is
     // claimed again on the next tick.

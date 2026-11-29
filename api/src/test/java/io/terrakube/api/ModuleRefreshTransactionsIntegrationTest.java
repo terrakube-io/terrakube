@@ -19,11 +19,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.terrakube.api.plugin.scheduler.module.ModuleLatestVersion;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.module.ModuleVersion;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -37,6 +39,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
     @Autowired
     ModuleRefreshTransactions transactions;
+
+    @Autowired
+    ModuleLatestVersion moduleLatestVersion;
 
     @Autowired
     ModuleRepository moduleRepository;
@@ -255,6 +260,31 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module stored = reload(module);
         assertThat(stored.getDescription()).isEqualTo("changed while claimed");
         assertThat(stored.getNextRefresh().getTime()).isEqualTo(lease.getTime());
+    }
+
+    @Test
+    void refreshKeepsADescriptionEditedWhileItRuns() {
+        Module seeded = seed(null);
+        seeded.setDescription("original description");
+        Module module = moduleRepository.save(seeded);
+
+        // The refresh job holds the module snapshot it loaded when it started, before the edit.
+        Module older = reload(module);
+
+        // The API edits the description while the refresh runs its ls-remote.
+        TransactionTemplate request = new TransactionTemplate(transactionManager);
+        request.executeWithoutResult(edit -> moduleRepository.findById(module.getId()).orElseThrow()
+                .setDescription("edited while refreshing"));
+
+        // Tag discovery finishes and the refresh updates the latest version from the older snapshot.
+        ModuleVersion discovered = new ModuleVersion();
+        discovered.setVersion("1.0.0");
+        discovered.setStatus(VersionStatus.active);
+        moduleLatestVersion.recalculate(older, List.of(discovered));
+
+        Module stored = reload(module);
+        assertThat(stored.getDescription()).isEqualTo("edited while refreshing");
+        assertThat(stored.getLatestVersion()).isEqualTo("1.0.0");
     }
 
     @Test

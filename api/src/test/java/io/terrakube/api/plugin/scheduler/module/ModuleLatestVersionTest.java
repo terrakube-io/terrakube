@@ -9,14 +9,15 @@ import io.terrakube.api.rs.module.ModuleVersion;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 class ModuleLatestVersionTest {
+
+    private static final UUID MODULE_ID = UUID.fromString("d5513d4b-9a09-4e3b-8d1e-4cb2f28f8a83");
 
     private final ModuleRepository moduleRepository = mock(ModuleRepository.class);
     private final ModuleVersionRepository moduleVersionRepository = mock(ModuleVersionRepository.class);
@@ -24,26 +25,25 @@ class ModuleLatestVersionTest {
             new ModuleLatestVersion(moduleRepository, moduleVersionRepository);
 
     @Test
-    void savesTheNewestServedVersionFromThePreloadedList() {
+    void writesTheNewestServedVersionFromThePreloadedList() {
         Module module = module("1.0.0");
 
         moduleLatestVersion.recalculate(module,
                 List.of(version("1.0.0", VersionStatus.active), version("1.2.0", VersionStatus.deprecated),
                         version("2.0.0", VersionStatus.removed)));
 
-        assertThat(module.getLatestVersion()).isEqualTo("1.2.0");
-        verify(moduleRepository).save(module);
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.2.0");
         verifyNoInteractions(moduleVersionRepository);
     }
 
     @Test
-    void skipsTheSaveWhenTheLatestVersionIsUnchanged() {
+    void skipsTheWriteWhenTheLatestVersionIsUnchanged() {
         Module module = module("1.2.0");
 
         moduleLatestVersion.recalculate(module,
                 List.of(version("1.0.0", VersionStatus.active), version("1.2.0", VersionStatus.active)));
 
-        verify(moduleRepository, never()).save(module);
+        verifyNoInteractions(moduleRepository);
     }
 
     @Test
@@ -52,14 +52,14 @@ class ModuleLatestVersionTest {
 
         moduleLatestVersion.recalculate(module, List.of(version("1.0.0", VersionStatus.removed)));
 
-        assertThat(module.getLatestVersion()).isEqualTo("Version pending");
-        verify(moduleRepository).save(module);
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "Version pending");
     }
 
     private static Module module(String latestVersion) {
         Organization organization = new Organization();
         organization.setName("org");
         Module module = new Module();
+        module.setId(MODULE_ID);
         module.setName("module");
         module.setOrganization(organization);
         module.setLatestVersion(latestVersion);
