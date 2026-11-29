@@ -23,6 +23,7 @@ jobs:
         with:
           java-version: '25'
           distribution: 'liberica'
+          cache: maven
       - name: Check single-domain route table
         run: python3 scripts/check-route-table.py
       - name: Cache SonarCloud packages
@@ -31,12 +32,6 @@ jobs:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
-      - name: Cache Maven packages
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-          restore-keys: ${{ runner.os }}-m2
       - name: Build Terrakube
         if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: mvn -B -T 1C verify --file pom.xml org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=AzBuilder_azb-server -Dspring-boot.build-image.skip=true

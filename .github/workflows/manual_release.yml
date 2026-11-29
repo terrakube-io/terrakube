@@ -149,21 +149,13 @@ jobs:
             -t ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest \
             --push .
 
-      - name: Cache Maven packages
-        if: matrix.type != 'ui'
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('pom.xml') }}
-          restore-keys: |
-            ${{ runner.os }}-m2
-
       - name: Set up JDK 25
         if: matrix.type != 'ui'
         uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           java-version: '25'
           distribution: 'liberica'
+          cache: maven
 
       - name: Update POM version
         if: matrix.type != 'ui'
