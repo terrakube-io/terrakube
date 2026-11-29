@@ -48,7 +48,7 @@ Run all applicable checks before committing:
 python3 scripts/check-route-table.py
 
 # 2. Verify API endpoint coverage (if api endpoints changed)
-cd api && mvn -o test -Dtest=RouteTableDriftTests
+mvn -o test -pl api -am -Dtest=RouteTableDriftTests -Dsurefire.failIfNoSpecifiedTests=false
 
 # 3. Verify Registry endpoint coverage (if registry endpoints changed)
 cd registry && mvn -o test -Dtest=RouteTableDriftTests

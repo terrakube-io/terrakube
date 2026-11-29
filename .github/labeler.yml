@@ -1,9 +1,10 @@
 # Path-based labels, applied by actions/labeler (see .github/workflows/pr-labeler.yml).
 # Trust, size, type and hygiene labels are computed in .github/scripts/pr-labels.js.
 
+# common/ is shared by the API and the executor, so a change there is labeled for both.
 terrakube-api:
   - changed-files:
-      - any-glob-to-any-file: ['api/**']
+      - any-glob-to-any-file: ['api/**', 'common/**']
 
 terrakube-ui:
   - changed-files:
@@ -15,7 +16,7 @@ terrakube-registry:
 
 terrakube-executor:
   - changed-files:
-      - any-glob-to-any-file: ['executor/**', 'ephemeral-executor-config/**']
+      - any-glob-to-any-file: ['executor/**', 'common/**', 'ephemeral-executor-config/**']
 
 # High-risk areas that need a closer look from a maintainer.
 area/db-migration:

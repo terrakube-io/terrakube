@@ -271,5 +271,5 @@ terraform apply -auto-approve
 - **Unit Testing**: Test all ephemeral executor logic in `EphemeralExecutorServiceTest.java` and configuration mapping in `EphemeralConfigurationTest.java`.
 - **JDK Requirement**: Use Java 25 when running Maven tests:
   ```bash
-  mvn test -Dtest="EphemeralExecutorServiceTest,EphemeralConfigurationTest" -pl api
+  mvn test -Dtest="EphemeralExecutorServiceTest,EphemeralConfigurationTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
   ```
