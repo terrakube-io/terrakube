@@ -99,10 +99,10 @@ class QuartzThreadCountTest extends ServerApplicationTests {
 
     @Test
     void customizerDefaultsClusteringWhenSpringQuartzPropertiesAreMissing() {
-        SchedulerFactoryBean schedulerFactoryBean = new SchedulerFactoryBean();
-        customizer(new QuartzProperties(), DataSourceType.H2, "n", 8).customize(schedulerFactoryBean);
+        SchedulerFactoryBean factoryBean = new SchedulerFactoryBean();
+        customizer(new QuartzProperties(), DataSourceType.H2, "n", 8).customize(factoryBean);
 
-        Properties properties = quartzProperties(schedulerFactoryBean);
+        Properties properties = quartzProperties(factoryBean);
         assertThat(properties.getProperty("org.quartz.jobStore.isClustered")).isEqualTo("true");
         assertThat(properties.getProperty("org.quartz.scheduler.instanceId")).isEqualTo("AUTO");
     }
@@ -112,10 +112,10 @@ class QuartzThreadCountTest extends ServerApplicationTests {
         quartzProperties.getProperties().put("org.quartz.jobStore.isClustered", "true");
         quartzProperties.getProperties().put("org.quartz.scheduler.instanceId", "AUTO");
         quartzProperties.getProperties().put("org.quartz.jobStore.clusterCheckinInterval", "20000");
-        SchedulerFactoryBean schedulerFactoryBean = new SchedulerFactoryBean();
-        customizer(quartzProperties, type, schedulerName, threadCount).customize(schedulerFactoryBean);
-        assertThat(ReflectionTestUtils.getField(schedulerFactoryBean, "schedulerName")).isEqualTo(schedulerName);
-        return quartzProperties(schedulerFactoryBean);
+        SchedulerFactoryBean factoryBean = new SchedulerFactoryBean();
+        customizer(quartzProperties, type, schedulerName, threadCount).customize(factoryBean);
+        assertThat(ReflectionTestUtils.getField(factoryBean, "schedulerName")).isEqualTo(schedulerName);
+        return quartzProperties(factoryBean);
     }
 
     private static SchedulerFactoryBeanCustomizer customizer(
@@ -126,7 +126,7 @@ class QuartzThreadCountTest extends ServerApplicationTests {
                 quartzProperties, dataSourceConfigurationProperties, schedulerName, threadCount);
     }
 
-    private static Properties quartzProperties(SchedulerFactoryBean schedulerFactoryBean) {
-        return (Properties) ReflectionTestUtils.getField(schedulerFactoryBean, "quartzProperties");
+    private static Properties quartzProperties(SchedulerFactoryBean factoryBean) {
+        return (Properties) ReflectionTestUtils.getField(factoryBean, "quartzProperties");
     }
 }
