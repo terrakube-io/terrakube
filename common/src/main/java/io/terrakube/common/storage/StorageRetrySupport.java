@@ -1,6 +1,7 @@
 package io.terrakube.common.storage;
 
 import java.time.Duration;
+import java.util.concurrent.Callable;
 import java.util.function.BiFunction;
 
 import org.slf4j.Logger;
@@ -79,19 +80,14 @@ public abstract class StorageRetrySupport {
         });
     }
 
-    @FunctionalInterface
-    public interface RetryableCall<T> {
-        T call() throws Exception;
-    }
-
     /** One {@link #withRetry} call; the listener marks it when the backoff was interrupted. */
     private static final class StorageCall<T> implements Retryable<T> {
 
         private final String name;
-        private final RetryableCall<T> action;
+        private final Callable<T> action;
         private boolean interrupted;
 
-        StorageCall(String name, RetryableCall<T> action) {
+        StorageCall(String name, Callable<T> action) {
             this.name = name;
             this.action = action;
         }
@@ -107,7 +103,7 @@ public abstract class StorageRetrySupport {
         }
     }
 
-    public <T> T withRetry(String backend, String operation, RetryableCall<T> action) {
+    public <T> T withRetry(String backend, String operation, Callable<T> action) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String outcome = "failure";
         StorageCall<T> call = new StorageCall<>(backend + " " + operation, action);
