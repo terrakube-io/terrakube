@@ -44,9 +44,8 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
 
     // First write of a successful refresh: takes the row lock and proves the lease is still ours, before
     // the caller reads and inserts versions. Neither this nor finishRefresh clears the persistence context:
-    // the caller loads the module in between and keeps using it (Module has @DynamicUpdate, so saving it
-    // later does not write these columns back). Refresh results never go through an entity save, which
-    // would also move updatedDate on every refresh.
+    // the caller loads the module in between and keeps using it. Refresh results never go through an
+    // entity save, which would also move updatedDate on every refresh.
     @Modifying
     @Query("UPDATE module m SET m.lastRefresh = :now WHERE m.id = :id AND m.nextRefresh = :lease")
     int markRefreshed(@Param("id") UUID id, @Param("lease") Date lease, @Param("now") Date now);

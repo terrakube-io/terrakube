@@ -11,7 +11,9 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -33,6 +35,7 @@ class ModuleLatestVersionTest {
                         version("2.0.0", VersionStatus.removed)));
 
         verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.2.0");
+        verify(moduleRepository, never()).save(any());
         verifyNoInteractions(moduleVersionRepository);
     }
 
@@ -53,6 +56,7 @@ class ModuleLatestVersionTest {
         moduleLatestVersion.recalculate(module, List.of(version("1.0.0", VersionStatus.removed)));
 
         verify(moduleRepository).updateLatestVersion(MODULE_ID, "Version pending");
+        verify(moduleRepository, never()).save(any());
     }
 
     private static Module module(String latestVersion) {

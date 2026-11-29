@@ -230,7 +230,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Date lease = plusMinutes(now, 5);
         transactions.claim(module.getId(), lease, now);
 
-        // A new version also moves latest_version, which ModuleLatestVersion saves through the entity.
+        // A new version also moves latest_version, which ModuleLatestVersion writes through a targeted UPDATE.
         transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
 
         Module stored = reload(module);
@@ -268,7 +268,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         seeded.setDescription("original description");
         Module module = moduleRepository.save(seeded);
 
-        // The refresh job holds the module snapshot it loaded when it started, before the edit.
+        // A module snapshot from before the edit, as held by ModuleVersionManageHook (it recalculates
+        // POSTCOMMIT, outside a transaction) or by any caller with a stale snapshot. The refresh worker
+        // itself holds no Module across ls-remote: loadTarget returns a ModuleRefreshTarget DTO, and
+        // recordSuccess takes the row lock via markRefreshed before loading the Module.
         Module older = reload(module);
 
         // The API edits the description while the refresh runs its ls-remote.
@@ -276,7 +279,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         request.executeWithoutResult(edit -> moduleRepository.findById(module.getId()).orElseThrow()
                 .setDescription("edited while refreshing"));
 
-        // Tag discovery finishes and the refresh updates the latest version from the older snapshot.
+        // The recalculation then runs from the stale snapshot: latest_version moves through a targeted
+        // UPDATE, never an entity save, so the description edit survives. In recordSuccess, not calling
+        // save(module) also keeps refreshes from bumping updatedDate/updatedBy.
         ModuleVersion discovered = new ModuleVersion();
         discovered.setVersion("1.0.0");
         discovered.setStatus(VersionStatus.active);
