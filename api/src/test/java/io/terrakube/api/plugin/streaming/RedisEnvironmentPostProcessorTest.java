@@ -28,6 +28,9 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 
+import io.terrakube.common.redis.ElastiCacheAwsIamCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+
 
 /**
  * Proves the API's wiring of the shared Redis mapping: the {@code io.terrakube.api.redis.*} prefix, the pool
@@ -150,6 +153,35 @@ class RedisEnvironmentPostProcessorTest {
     @Test
     void staysUnorderedLikeTheOtherApiPostProcessors() {
         assertThat(new RedisEnvironmentPostProcessor(Supplier::get).getOrder()).isEqualTo(Ordered.LOWEST_PRECEDENCE);
+    }
+
+    @Test
+    void awsIamAuthEnvironmentVariablesWireElastiCacheCredentialsProvider() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(SslAutoConfiguration.class, DataRedisAutoConfiguration.class))
+                .withUserConfiguration(StreamingConfiguration.class, NoStartup.class)
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withInitializer(context -> new RedisEnvironmentPostProcessor(Supplier::get)
+                        .postProcessEnvironment(context.getEnvironment(), new SpringApplication()))
+                .withPropertyValues(
+                        "TerrakubeRedisHostname=my-cache.abc123.serverless.use1.cache.amazonaws.com",
+                        "TerrakubeRedisPort=6379",
+                        "TerrakubeRedisUsername=terrakube-api-user",
+                        "TerrakubeRedisAwsIamAuth=true",
+                        "TerrakubeRedisAwsCacheName=my-cache",
+                        "TerrakubeRedisAwsRegion=us-east-1",
+                        "TerrakubeRedisAwsServerless=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    JedisConnectionFactory factory = context.getBean(JedisConnectionFactory.class);
+                    assertThat(factory.isUseSsl()).isTrue();
+                    ElastiCacheAwsIamCredentialsProvider provider =
+                            context.getBean(ElastiCacheAwsIamCredentialsProvider.class);
+                    assertThat(provider.getUsername()).isEqualTo("terrakube-api-user");
+                    assertThat(provider.getCacheName()).isEqualTo("my-cache");
+                    assertThat(provider.getRegion()).isEqualTo(Region.US_EAST_1);
+                    assertThat(provider.isServerless()).isTrue();
+                });
     }
 
     /** Only the Redis slice, so the run goes through spring.factories and application.properties. */
