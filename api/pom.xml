@@ -82,6 +82,17 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Local storage keys files by job id, and each fork's in-memory database numbers
+                         jobs from 1: a home per fork keeps forks out of each other's files. -->
+                    <systemPropertyVariables>
+                        <user.home>${project.build.directory}/test-home/fork-${surefire.forkNumber}</user.home>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
                     <annotationProcessorPaths>
