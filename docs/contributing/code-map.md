@@ -57,6 +57,7 @@ The 690 production Java files in `api` split into three top-level packages (`Ser
 - `service/scripts/`: `ScriptEngineService`, `ProcessLauncher` (environment sanitization and PID namespace isolation), `BashEngine`, `GroovyEngine`, and `GroovyProcessRunner`.
 - `service/logs/` & `service/status/`: `LogsServiceRedis`, `LogsServiceApi`, `StepOutputBuffer`, `StepOutputArchiveService`, and `UpdateJobStatusImpl`.
 - `plugin/tfstate/`: `TerraformState` implementations (`aws`, `azure`, `gcp`, `http`, `local`).
+- `plugin/tfstate/StorageRetryMetrics`: bounded retry and storage metrics around each backend call. It extends `io.terrakube.common.storage.StorageRetrySupport` from `common`, as the API's `plugin/storage/StorageRetryMetrics` does.
 
 ### Registry (`registry/src/main/java/io/terrakube/registry/`)
 
