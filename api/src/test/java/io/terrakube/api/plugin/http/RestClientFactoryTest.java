@@ -124,8 +124,8 @@ class RestClientFactoryTest {
                 RestClientFactory.noRedirects(SHORT, SHORT),
                 RestClientFactory.simple(SHORT, SHORT),
                 RestClientFactory.systemHttpClient(SHORT, SHORT) }) {
-            RestClient restClient = client(requestFactory);
-            assertThatThrownBy(() -> restClient.get().uri(url("/slow")).retrieve().toEntity(String.class))
+            RestClient.ResponseSpec slow = client(requestFactory).get().uri(url("/slow")).retrieve();
+            assertThatThrownBy(() -> slow.toEntity(String.class))
                     .isInstanceOf(ResourceAccessException.class);
         }
     }
@@ -157,10 +157,11 @@ class RestClientFactoryTest {
         for (RawHttpTestServer.Response mode : new RawHttpTestServer.Response[] {
                 RawHttpTestServer.Response.NONE, RawHttpTestServer.Response.HEADERS_WITHOUT_BODY }) {
             try (RawHttpTestServer stalled = RawHttpTestServer.start(mode)) {
+                String stallUrl = stalled.url("/stall");
                 for (ClientHttpRequestFactory requestFactory : allRequestFactories(SHORT)) {
                     RestClient restClient = client(requestFactory);
                     for (HttpMethod method : new HttpMethod[] { HttpMethod.GET, HttpMethod.POST }) {
-                        assertThatThrownBy(() -> send(restClient, method, stalled.url("/stall")))
+                        assertThatThrownBy(() -> send(restClient, method, stallUrl))
                                 .as("%s %s %s", mode, requestFactory.getClass().getName(), method)
                                 .isInstanceOf(ResourceAccessException.class)
                                 .hasMessageStartingWith("I/O error on " + method.name() + " request");
@@ -173,10 +174,11 @@ class RestClientFactoryTest {
     @Test
     void anIoFailureInsideTheBodyStaysARestClientExceptionAsWithRestTemplate() throws Exception {
         try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.PARTIAL_BODY)) {
+            String stallUrl = stalled.url("/stall");
             for (ClientHttpRequestFactory requestFactory : allRequestFactories(SHORT)) {
                 RestClient restClient = client(requestFactory);
                 for (HttpMethod method : new HttpMethod[] { HttpMethod.GET, HttpMethod.POST }) {
-                    assertThatThrownBy(() -> send(restClient, method, stalled.url("/stall")))
+                    assertThatThrownBy(() -> send(restClient, method, stallUrl))
                             .as("%s %s", requestFactory.getClass().getName(), method)
                             .isInstanceOf(RestClientException.class)
                             .isNotInstanceOf(ResourceAccessException.class)
@@ -190,10 +192,11 @@ class RestClientFactoryTest {
     void anErrorStatusWhoseBodyStallsKeepsItsStatus() throws Exception {
         // RestTemplate's error handler read the error body and ignored an I/O failure there.
         try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.ERROR_HEADERS_WITHOUT_BODY)) {
+            String stallUrl = stalled.url("/stall");
             for (ClientHttpRequestFactory requestFactory : allRequestFactories(SHORT)) {
                 RestClient restClient = client(requestFactory);
                 for (HttpMethod method : new HttpMethod[] { HttpMethod.GET, HttpMethod.POST }) {
-                    assertThatThrownBy(() -> send(restClient, method, stalled.url("/stall")))
+                    assertThatThrownBy(() -> send(restClient, method, stallUrl))
                             .as("%s %s", requestFactory.getClass().getName(), method)
                             .isInstanceOf(HttpClientErrorException.NotFound.class);
                 }
@@ -207,7 +210,9 @@ class RestClientFactoryTest {
         RestClient restClient = client(RestClientFactory.noRedirects());
 
         // An unresolved placeholder is rejected before anything is sent.
-        assertThatThrownBy(() -> restClient.get().uri(url("/x/{{var.missing}}")).retrieve().toEntity(String.class))
+        RestClient.RequestHeadersUriSpec<?> get = restClient.get();
+        String unresolved = url("/x/{{var.missing}}");
+        assertThatThrownBy(() -> get.uri(unresolved))
                 .isInstanceOf(IllegalArgumentException.class);
         server.verify(0, anyRequestedFor(anyUrl()));
 
@@ -234,15 +239,15 @@ class RestClientFactoryTest {
 
     @Test
     void aBodylessWritingRequestIsSentWithContentLengthZeroNotChunked() throws Exception {
-        try (RawHttpTestServer server = RawHttpTestServer.start(RawHttpTestServer.Response.OK_EMPTY)) {
+        try (RawHttpTestServer target = RawHttpTestServer.start(RawHttpTestServer.Response.OK_EMPTY)) {
             for (ClientHttpRequestFactory requestFactory : allRequestFactories(Duration.ofSeconds(5))) {
                 RestClient restClient = client(requestFactory);
                 for (HttpMethod method : new HttpMethod[] { HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE }) {
-                    RestClientFactory.bodyOrEmpty(restClient.method(method).uri(server.url("/empty")), null)
+                    RestClientFactory.bodyOrEmpty(restClient.method(method).uri(target.url("/empty")), null)
                             .retrieve()
                             .toEntity(String.class);
 
-                    String request = server.takeRequest().toLowerCase(java.util.Locale.ROOT);
+                    String request = target.takeRequest().toLowerCase(java.util.Locale.ROOT);
                     String label = requestFactory.getClass().getName() + " " + method;
                     assertThat(request).as(label).doesNotContain("transfer-encoding");
                     if (!(requestFactory instanceof JdkClientHttpRequestFactory) || method != HttpMethod.DELETE) {
@@ -257,14 +262,14 @@ class RestClientFactoryTest {
 
     @Test
     void bodyOrEmptyKeepsTheLengthOfARealBody() throws Exception {
-        try (RawHttpTestServer server = RawHttpTestServer.start(RawHttpTestServer.Response.OK_EMPTY)) {
+        try (RawHttpTestServer target = RawHttpTestServer.start(RawHttpTestServer.Response.OK_EMPTY)) {
             RestClient restClient = client(RestClientFactory.noRedirects());
 
-            RestClientFactory.bodyOrEmpty(restClient.post().uri(server.url("/body")), "{\"a\":1}")
+            RestClientFactory.bodyOrEmpty(restClient.post().uri(target.url("/body")), "{\"a\":1}")
                     .retrieve()
                     .toEntity(String.class);
 
-            String request = server.takeRequest();
+            String request = target.takeRequest();
             assertThat(request).contains("\r\nContent-Length: 7\r\n").endsWith("\r\n\r\n{\"a\":1}");
         }
     }
@@ -283,8 +288,9 @@ class RestClientFactoryTest {
                 stalled.takeRequest();
             }
 
+            RestClient.ResponseSpec oneMore = restClient.get().uri(stalled.url("/one-more")).retrieve();
             long start = System.nanoTime();
-            assertThatThrownBy(() -> restClient.get().uri(stalled.url("/one-more")).retrieve().toEntity(String.class))
+            assertThatThrownBy(() -> oneMore.toEntity(String.class))
                     .isInstanceOf(ResourceAccessException.class)
                     .hasRootCauseInstanceOf(ConnectionRequestTimeoutException.class);
             Duration waited = Duration.ofNanos(System.nanoTime() - start);
@@ -305,7 +311,8 @@ class RestClientFactoryTest {
 
         requestFactory.destroy();
 
-        assertThatThrownBy(() -> restClient.get().uri(url("/ok")).retrieve().toEntity(String.class))
+        RestClient.ResponseSpec afterClose = restClient.get().uri(url("/ok")).retrieve();
+        assertThatThrownBy(() -> afterClose.toEntity(String.class))
                 .hasStackTraceContaining("shut down");
     }
 

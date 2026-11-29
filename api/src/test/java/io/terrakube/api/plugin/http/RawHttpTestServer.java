@@ -75,7 +75,7 @@ public final class RawHttpTestServer implements AutoCloseable {
                 Thread handler = new Thread(() -> handle(socket), "raw-http-test-connection");
                 handler.setDaemon(true);
                 handler.start();
-            } catch (IOException e) {
+            } catch (IOException _) {
                 return;
             }
         }
@@ -86,22 +86,29 @@ public final class RawHttpTestServer implements AutoCloseable {
             requests.add(readRequest(socket.getInputStream()));
             OutputStream out = socket.getOutputStream();
             switch (response) {
-                case OK_EMPTY -> out.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-                case NONE -> { }
-                case HEADERS_WITHOUT_BODY -> out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
-                        + "Content-Length: 10\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                case PARTIAL_BODY -> out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
-                        + "Content-Length: 10\r\n\r\nab").getBytes(StandardCharsets.US_ASCII));
-                case ERROR_HEADERS_WITHOUT_BODY -> out.write(("HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\n"
-                        + "Content-Length: 10\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                case OK_EMPTY -> out.write(lines("HTTP/1.1 200 OK", "Content-Length: 0", "Connection: close", "", ""));
+                case NONE -> {
+                    // The request has been read; never answer it.
+                }
+                case HEADERS_WITHOUT_BODY -> out.write(lines("HTTP/1.1 200 OK", "Content-Type: text/plain",
+                        "Content-Length: 10", "", ""));
+                case PARTIAL_BODY -> out.write(lines("HTTP/1.1 200 OK", "Content-Type: text/plain",
+                        "Content-Length: 10", "", "ab"));
+                case ERROR_HEADERS_WITHOUT_BODY -> out.write(lines("HTTP/1.1 404 Not Found", "Content-Type: text/plain",
+                        "Content-Length: 10", "", ""));
             }
             out.flush();
             if (response != Response.OK_EMPTY) {
                 closed.await();
             }
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException | InterruptedException _) {
             // connection dropped by the client or the server closed
         }
+    }
+
+    /** The lines joined with CRLF, as ASCII bytes. */
+    private static byte[] lines(String... lines) {
+        return String.join("\r\n", lines).getBytes(StandardCharsets.US_ASCII);
     }
 
     private static String readRequest(InputStream in) throws IOException {

@@ -331,7 +331,7 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
             } else {
                 log.warn("http.proxyPort '{}' is out of range, using port {}", proxyPortValue, DEFAULT_PROXY_PORT);
             }
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             log.warn("http.proxyPort '{}' is missing or not a number, using port {}", proxyPortValue, DEFAULT_PROXY_PORT);
         }
         return new InetSocketAddress(proxyHost, proxyPort);

@@ -43,7 +43,7 @@ public final class RestClientFactory {
     public static final int SYSTEM_CLIENT_MAX_CONNECTIONS_TOTAL = 50;
     public static final Duration SYSTEM_CLIENT_CONNECTION_REQUEST_TIMEOUT = Duration.ofSeconds(5);
 
-    // RestTemplate derived an Accept header from its message converters for the response type;
+    // RestTemplate derived an Accept header from its message converters for the response type, and
     // RestClient sends none of its own. Call sites that never set Accept themselves send these
     // values so the request a destination sees stays the same.
     public static final String ACCEPT_FOR_STRING = "text/plain, application/json, application/yaml, "

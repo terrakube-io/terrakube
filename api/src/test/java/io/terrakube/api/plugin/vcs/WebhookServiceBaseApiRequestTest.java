@@ -89,7 +89,9 @@ class WebhookServiceBaseApiRequestTest {
     void aResponseTimeoutIsCountedAndRethrown() {
         server.stubFor(get(urlEqualTo("/slow")).willReturn(aResponse().withStatus(200).withFixedDelay(3_000)));
 
-        assertThatThrownBy(() -> service.makeApiRequest(new HttpHeaders(), null, url("/slow"), HttpMethod.GET))
+        HttpHeaders headers = new HttpHeaders();
+        String slowUrl = url("/slow");
+        assertThatThrownBy(() -> service.makeApiRequest(headers, null, slowUrl, HttpMethod.GET))
                 .isInstanceOf(ResourceAccessException.class);
         assertThat(timeoutCounter.count()).isEqualTo(1.0);
     }
@@ -107,7 +109,9 @@ class WebhookServiceBaseApiRequestTest {
     @Test
     void headersWithoutABodyAreCountedAsATimeout() throws Exception {
         try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.HEADERS_WITHOUT_BODY)) {
-            assertThatThrownBy(() -> service.makeApiRequest(new HttpHeaders(), null, stalled.url("/api"), HttpMethod.GET))
+            HttpHeaders headers = new HttpHeaders();
+            String apiUrl = stalled.url("/api");
+            assertThatThrownBy(() -> service.makeApiRequest(headers, null, apiUrl, HttpMethod.GET))
                     .isInstanceOf(ResourceAccessException.class);
         }
         assertThat(timeoutCounter.count()).isEqualTo(1.0);
