@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,6 +25,8 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.ssl.SslAutoConfiguration;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.data.redis.connection.RedisClusterConfiguration;
+import org.springframework.data.redis.connection.RedisConnectionCommands;
 import org.springframework.data.redis.connection.RedisPassword;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisClientConfiguration;
@@ -41,7 +44,8 @@ import org.testcontainers.utility.MountableFile;
  * Runs the auto-configured connection factory against real Redis: no AUTH is sent when no password is
  * configured (Redis rejects AUTH when it has none), the password is sent when one is, and data written by
  * the new template stays readable by a template built the way the hand-written configuration built it,
- * as during a rolling upgrade where old and new pods share Redis. Over TLS, the server hostname is verified.
+ * as during a rolling upgrade where old and new pods share Redis. Over TLS, the server hostname is verified,
+ * and cluster mode starts with the shipped max-redirects default.
  */
 @Testcontainers
 class RedisAutoConfigurationIntegrationTest {
@@ -76,7 +80,7 @@ class RedisAutoConfigurationIntegrationTest {
         runner(openRedis, "").run(context -> {
             assertThat(context).hasNotFailed();
             RedisTemplate<?, ?> template = context.getBean("redisTemplate", RedisTemplate.class);
-            String pong = template.execute(connection -> connection.ping(), true);
+            String pong = template.execute(RedisConnectionCommands::ping, true);
             assertThat(pong).isEqualTo("PONG");
         });
     }
@@ -157,7 +161,7 @@ class RedisAutoConfigurationIntegrationTest {
             tlsRunner("localhost", port, trustStore).run(context -> {
                 assertThat(context).hasNotFailed();
                 RedisTemplate<?, ?> template = context.getBean("redisTemplate", RedisTemplate.class);
-                String pong = template.execute(connection -> connection.ping(), true);
+                String pong = template.execute(RedisConnectionCommands::ping, true);
                 assertThat(pong).isEqualTo("PONG");
             });
 
@@ -165,9 +169,70 @@ class RedisAutoConfigurationIntegrationTest {
             tlsRunner("127.0.0.1", port, trustStore).run(context -> {
                 assertThat(context).hasNotFailed();
                 RedisTemplate<?, ?> template = context.getBean("redisTemplate", RedisTemplate.class);
-                assertThatThrownBy(() -> template.execute(connection -> connection.ping(), true))
+                assertThatThrownBy(() -> template.execute(RedisConnectionCommands::ping, true))
                         .hasStackTraceContaining("No subject alternative names matching IP address 127.0.0.1");
             });
+        }
+    }
+
+    @Test
+    void clusterStartsWithTheShippedMaxRedirectsDefaultOfZero() throws Exception {
+        try (GenericContainer<?> cluster = new GenericContainer<>("redis:7-alpine")
+                .withExposedPorts(6379)
+                .withCommand("redis-server", "--cluster-enabled", "yes", "--cluster-config-file", "/tmp/nodes.conf",
+                        "--appendonly", "no")) {
+            cluster.start();
+            String announceIp = InetAddress.getByName(cluster.getHost()).getHostAddress();
+            int port = cluster.getMappedPort(6379);
+            assertThat(cluster.execInContainer("redis-cli", "CONFIG", "SET", "cluster-announce-ip", announceIp)
+                    .getExitCode()).isZero();
+            assertThat(cluster.execInContainer("redis-cli", "CONFIG", "SET", "cluster-announce-port",
+                    String.valueOf(port)).getExitCode()).isZero();
+            assertThat(cluster.execInContainer("redis-cli", "CLUSTER", "ADDSLOTSRANGE", "0", "16383")
+                    .getExitCode()).isZero();
+            String info = "";
+            for (int attempt = 0; attempt < 100 && !info.contains("cluster_state:ok"); attempt++) {
+                Thread.sleep(100);
+                info = cluster.execInContainer("redis-cli", "CLUSTER", "INFO").getStdout();
+            }
+            assertThat(info).contains("cluster_state:ok");
+            String node = announceIp + ":" + port;
+
+            // What the hand-written factory built from TerrakubeRedisClusterMaxRedirects=0 (same constructor):
+            // Spring Data hands the 0 to Jedis' cluster client as max attempts, and Jedis refuses it, so cluster
+            // mode could not start with the shipped default.
+            RedisClusterConfiguration legacy = new RedisClusterConfiguration(List.of(node));
+            legacy.setMaxRedirects(0);
+            JedisConnectionFactory legacyFactory = new JedisConnectionFactory(legacy,
+                    JedisClientConfiguration.builder().usePooling().build());
+            try {
+                assertThatThrownBy(() -> {
+                    legacyFactory.afterPropertiesSet();
+                    legacyFactory.start();
+                }).hasStackTraceContaining("Max attempts must be positive for cluster mode");
+            } finally {
+                legacyFactory.destroy();
+            }
+
+            new ApplicationContextRunner()
+                    .withConfiguration(AutoConfigurations.of(SslAutoConfiguration.class, DataRedisAutoConfiguration.class))
+                    .withUserConfiguration(StreamingConfiguration.class)
+                    .withPropertyValues(
+                            "io.terrakube.api.redis.hostname=localhost",
+                            "io.terrakube.api.redis.port=6379",
+                            "io.terrakube.api.redis.ssl=false",
+                            "io.terrakube.api.redis.cluster.nodes=" + node,
+                            "io.terrakube.api.redis.cluster.max-redirects=0")
+                    .withInitializer(context -> new RedisEnvironmentPostProcessor(Supplier::get)
+                            .postProcessEnvironment(context.getEnvironment(), new SpringApplication()))
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(context.getBean(JedisConnectionFactory.class).isRedisClusterAware()).isTrue();
+                        @SuppressWarnings("unchecked")
+                        RedisTemplate<String, Object> template = context.getBean("redisTemplate", RedisTemplate.class);
+                        template.opsForValue().set("cluster-key", "cluster-value");
+                        assertThat(template.opsForValue().get("cluster-key")).isEqualTo("cluster-value");
+                    });
         }
     }
 

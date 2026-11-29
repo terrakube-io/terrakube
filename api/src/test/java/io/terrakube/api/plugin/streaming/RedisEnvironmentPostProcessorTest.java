@@ -9,6 +9,7 @@ import java.io.OutputStream;
 import java.security.KeyStore;
 import java.security.UnrecoverableKeyException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -158,7 +159,7 @@ class RedisEnvironmentPostProcessorTest {
     }
 
     @Test
-    void clusterWinsOverSentinelAndKeepsMaxRedirects() {
+    void clusterWinsOverSentinel() {
         runner.withPropertyValues(
                         "io.terrakube.api.redis.username=clusterUser",
                         "io.terrakube.api.redis.password=clusterPass",
@@ -172,7 +173,8 @@ class RedisEnvironmentPostProcessorTest {
                     assertThat(cluster).isNotNull();
                     assertThat(cluster.getClusterNodes()).containsExactlyInAnyOrder(
                             new RedisNode("10.0.0.1", 7000), new RedisNode("10.0.0.2", 7001));
-                    assertThat(cluster.getMaxRedirects()).isZero();
+                    // The shipped default of 0 would make Jedis refuse to start; Spring Data's default applies.
+                    assertThat(cluster.getMaxRedirects()).isNull();
                     assertThat(cluster.getUsername()).isEqualTo("clusterUser");
                     assertThat(cluster.getPassword()).isEqualTo(RedisPassword.of("clusterPass"));
                     assertThat(factory.getSentinelConfiguration()).isNull();
@@ -337,20 +339,88 @@ class RedisEnvironmentPostProcessorTest {
         environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
                 new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
                         Map.of("SPRING_DATA_REDIS_SENTINEL_MASTER", "elsewhere")));
-        assertThatThrownBy(() -> new RedisEnvironmentPostProcessor(Supplier::get)
-                .postProcessEnvironment(environment, new SpringApplication()))
+        RedisEnvironmentPostProcessor processor = new RedisEnvironmentPostProcessor(Supplier::get);
+        SpringApplication application = new SpringApplication();
+        assertThatThrownBy(() -> processor.postProcessEnvironment(environment, application))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("spring.data.redis.sentinel is set");
     }
 
     @Test
-    void malformedSentinelNodeFailsWithAClearMessage() {
+    void malformedSentinelNodeFailsWithItsPosition() {
         runner.withPropertyValues(
                         "io.terrakube.api.redis.sentinel.master=mymaster",
                         "io.terrakube.api.redis.sentinel.nodes=10.0.0.1:26379,sentinel-without-port")
                 .run(context -> assertThat(context).hasFailed().getFailure()
-                        .hasMessage("Invalid Redis node 'sentinel-without-port' in io.terrakube.api.redis.sentinel.nodes"
+                        .hasMessage("Invalid Redis node at position 2 of io.terrakube.api.redis.sentinel.nodes"
                                 + " (TerrakubeRedisSentinelNodes): expected host:port"));
+    }
+
+    @Test
+    void sentinelNodesStayStrictHostAndPort() {
+        for (String node : new String[] { "[::1]:26379", "::1:26379", ":26379", "sentinel:26379:1" }) {
+            runner.withPropertyValues("io.terrakube.api.redis.sentinel.master=mymaster", "io.terrakube.api.redis.sentinel.nodes=" + node)
+                    .run(context -> assertThat(context).hasFailed().getFailure()
+                            .hasMessage("Invalid Redis node at position 1 of io.terrakube.api.redis.sentinel.nodes"
+                                    + " (TerrakubeRedisSentinelNodes): expected host:port"));
+        }
+    }
+
+    @Test
+    void clusterNodesAreParsedAsTheHandWrittenFactoryDid() {
+        runner.withPropertyValues(
+                        "io.terrakube.api.redis.cluster.nodes=redis-a,redis-b:7001,[::1],[fd00::2]:7002,fd00::3:7003")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    RedisClusterConfiguration cluster = context.getBean(JedisConnectionFactory.class)
+                            .getClusterConfiguration();
+                    List<RedisNode> legacy = List.copyOf(new RedisClusterConfiguration(List.of(
+                            "redis-a", "redis-b:7001", "[::1]", "[fd00::2]:7002", "fd00::3:7003")).getClusterNodes());
+                    assertThat(cluster.getClusterNodes()).containsExactlyInAnyOrderElementsOf(legacy);
+                    assertThat(cluster.getClusterNodes()).containsExactlyInAnyOrder(
+                            new RedisNode("redis-a", 6379), new RedisNode("redis-b", 7001),
+                            new RedisNode("::1", 6379), new RedisNode("fd00::2", 7002),
+                            new RedisNode("fd00::3", 7003));
+                });
+    }
+
+    @Test
+    void nodePortsMustBeInRange() {
+        for (String property : new String[] { "cluster.nodes", "sentinel.nodes" }) {
+            for (String node : new String[] { "redis:0", "redis:65536", "redis:99999" }) {
+                runner.withPropertyValues("io.terrakube.api.redis.sentinel.master=mymaster", "io.terrakube.api.redis." + property + "=" + node)
+                        .run(context -> assertThat(context).hasFailed().getFailure()
+                                .hasMessageStartingWith("Invalid Redis node at position 1 of io.terrakube.api.redis." + property)
+                                .hasMessageNotContaining(node));
+            }
+        }
+    }
+
+    @Test
+    void urlsInNodeListsAreRejectedWithoutEchoingThem() {
+        for (String property : new String[] { "cluster.nodes", "sentinel.nodes" }) {
+            for (String node : new String[] { "redis://:s3cr3t@redis-host:6379", "rediss://user:s3cr3t@redis-host",
+                    "user:s3cr3t@redis-host:6379" }) {
+                runner.withPropertyValues("io.terrakube.api.redis.sentinel.master=mymaster", "io.terrakube.api.redis." + property + "=ok-host:6379," + node)
+                        .run(context -> assertThat(context).hasFailed().getFailure()
+                                .hasMessageContaining("at position 2 of io.terrakube.api.redis." + property)
+                                .hasMessageContaining("not a URL")
+                                .hasMessageNotContaining("s3cr3t")
+                                .hasMessageNotContaining("redis-host"));
+            }
+        }
+    }
+
+    @Test
+    void nonPositiveMaxRedirectsUseSpringDataDefault() {
+        for (String maxRedirects : new String[] { "0", "-1" }) {
+            runner.withPropertyValues("io.terrakube.api.redis.cluster.nodes=10.0.0.1:7000", "io.terrakube.api.redis.cluster.max-redirects=" + maxRedirects)
+                    .run(context -> assertThat(context.getBean(JedisConnectionFactory.class)
+                            .getClusterConfiguration().getMaxRedirects()).isNull());
+        }
+        runner.withPropertyValues("io.terrakube.api.redis.cluster.nodes=10.0.0.1:7000", "io.terrakube.api.redis.cluster.max-redirects=7")
+                .run(context -> assertThat(context.getBean(JedisConnectionFactory.class)
+                        .getClusterConfiguration().getMaxRedirects()).isEqualTo(7));
     }
 
     @Test
