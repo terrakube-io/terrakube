@@ -17,17 +17,17 @@ import io.micrometer.core.instrument.Timer;
 
 /**
  * Bounded retry + Micrometer instrumentation for the single underlying call of a storage backend, shared by
- * the API storage backends and the executor's {@code TerraformState} backends. Tagged by {@code backend}
- * (aws|azure|gcp|local) and {@code operation}, outcome success|failure, like the API's
- * {@code ContextStorageMetrics}. A genuine failure is retried, then thrown as the application's own
- * "storage unavailable" exception instead of silently collapsing into the same result as a real "not found"
- * (#3671). Not-found-vs-error classification stays in each caller, since what "not found" means differs per
- * backend.
+ * the API storage backends and the executor's {@code TerraformState} backends (the executor's http backend
+ * does not use it). Tagged by {@code backend} (aws|azure|gcp|local) and {@code operation}, outcome
+ * success|failure, like the API's {@code ContextStorageMetrics}. A genuine failure is retried, then thrown as
+ * the application's own "storage unavailable" exception instead of silently collapsing into the same result as
+ * a real "not found" (#3671). Not-found-vs-error classification stays in each caller, since what "not found"
+ * means differs per backend.
  * <p>
  * Each application extends this class with its metric prefix and exception; log lines are written under the
  * subclass's logger.
  */
-public class StorageRetrySupport {
+public abstract class StorageRetrySupport {
 
     private static final int MAX_ATTEMPTS = 3;
 
