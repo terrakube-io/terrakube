@@ -148,4 +148,6 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                    @Param("cost") BigDecimal cost,
                    @Param("currency") String currency,
                    @Param("updatedAt") Date updatedAt);
+
+    List<Workspace> findAllByOrganization(Organization organization);
 }

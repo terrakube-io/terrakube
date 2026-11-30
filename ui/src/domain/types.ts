@@ -72,6 +72,7 @@ export type OrganizationAttributes = {
   description?: string;
   name: string;
   executionMode?: string;
+  default_project_id?: string | null;
   icon?: string;
   projectLandingTab?: string;
   managedInCodeRepository?: string;
