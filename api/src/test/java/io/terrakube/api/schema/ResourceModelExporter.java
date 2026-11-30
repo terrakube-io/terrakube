@@ -14,9 +14,7 @@ import jakarta.persistence.Transient;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.lang.reflect.AnnotatedElement;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.time.temporal.Temporal;
@@ -74,11 +72,10 @@ public class ResourceModelExporter {
     private ResourceModel.TypeModel exportType(Type<?> type) {
         Class<?> cls = type.getUnderlyingClass().orElseThrow();
         String name = dictionary.getJsonAliasFor(type);
-        Object fresh = instantiate(cls, name);
 
         List<ResourceModel.AttributeModel> attributes = new ArrayList<>();
         for (String attr : sorted(dictionary.getAttributes(type))) {
-            attributes.add(exportAttribute(type, cls, name, attr, fresh));
+            attributes.add(exportAttribute(type, cls, name, attr));
         }
 
         List<ResourceModel.RelationshipModel> relationships = new ArrayList<>();
@@ -89,8 +86,7 @@ public class ResourceModelExporter {
         return new ResourceModel.TypeModel(name, dictionary.isRoot(type), attributes, relationships);
     }
 
-    private ResourceModel.AttributeModel exportAttribute(
-            Type<?> type, Class<?> cls, String name, String attr, Object fresh) {
+    private ResourceModel.AttributeModel exportAttribute(Type<?> type, Class<?> cls, String name, String attr) {
         AnnotatedElement member = member(cls, attr);
         java.lang.reflect.Type javaType = member instanceof Field f ? f.getGenericType()
                 : member instanceof Method m ? m.getGenericReturnType()
@@ -107,8 +103,7 @@ public class ResourceModelExporter {
             boolean readRestricted = member.isAnnotationPresent(ReadPermission.class);
             optional = readRestricted;
             boolean primitive = javaType instanceof Class<?> c && c.isPrimitive();
-            boolean initialized = !computed && fresh != null && read((Field) member, fresh) != null;
-            nullable = !(primitive || initialized || (!computed && notNull(member)));
+            nullable = !(primitive || (!computed && notNull(member)));
             if (nullable && !computed && !readRestricted && !member.isAnnotationPresent(Transient.class)) {
                 nullable = !db.columnNotNull(cls, attr);
             }
@@ -230,29 +225,5 @@ public class ResourceModelExporter {
                     .collect(Collectors.joining(",", "<", ">"));
         }
         return t instanceof Class<?> c ? c.getSimpleName() : t.getTypeName();
-    }
-
-    private Object instantiate(Class<?> cls, String name) {
-        try {
-            Constructor<?> ctor = cls.getDeclaredConstructor();
-            ctor.setAccessible(true);
-            return ctor.newInstance();
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            // a swallowed failure would silently mark every initialised field nullable
-            Throwable failure = e instanceof InvocationTargetException invocation && invocation.getCause() != null
-                    ? invocation.getCause()
-                    : e;
-            problems.add(name + ": no-arg construction failed (" + failure + ")");
-            return null;
-        }
-    }
-
-    private static Object read(Field field, Object target) {
-        try {
-            field.setAccessible(true);
-            return field.get(target);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            return null;
-        }
     }
 }

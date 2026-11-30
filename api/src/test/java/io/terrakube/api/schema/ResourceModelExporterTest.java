@@ -3,7 +3,6 @@ package io.terrakube.api.schema;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yahoo.elide.core.dictionary.EntityDictionary;
-import io.terrakube.api.schema.fixture.BrokenCtor;
 import io.terrakube.api.schema.fixture.Widget;
 import io.terrakube.api.schema.fixture.WidgetDetail;
 import java.util.Date;
@@ -164,14 +163,22 @@ class ResourceModelExporterTest {
     }
 
     @Test
-    void primitiveAndInitialisedAreNonNull() {
+    void primitiveIsNonNullButInitialiserIsNot() {
         ResourceModel model = export((entity, property) -> false);
 
         ResourceModel.TypeModel widget = type(model, "widget");
         assertThat(attribute(widget, "retries").nullable()).isFalse();
-        assertThat(attribute(widget, "label").nullable()).isFalse();
+        // Hibernate overwrites the initialiser with a loaded row's NULL
+        assertThat(attribute(widget, "label").nullable()).isTrue();
         assertThat(attribute(widget, "description").nullable()).isTrue();
         assertThat(attribute(widget, "description").optional()).isFalse();
+    }
+
+    @Test
+    void initialisedNotNullColumnIsNonNull() {
+        ResourceModel model = export((entity, property) -> property.equals("label"));
+
+        assertThat(attribute(type(model, "widget"), "label").nullable()).isFalse();
     }
 
     @Test
@@ -231,16 +238,6 @@ class ResourceModelExporterTest {
     }
 
     @Test
-    void failedConstructionIsAProblem() {
-        ResourceModel model = export((entity, property) -> false);
-
-        // the constructor failure must not silently mark the initialised field nullable
-        assertThat(attribute(type(model, "brokenCtor"), "initialised").nullable()).isTrue();
-        assertThat(model.problems())
-                .contains("brokenCtor: no-arg construction failed (java.lang.IllegalStateException: boom)");
-    }
-
-    @Test
     void exportIsRepeatable() {
         ResourceModelExporter exporter = new ResourceModelExporter(dictionary(), (entity, property) -> false,
                 dateFormats());
@@ -294,7 +291,6 @@ class ResourceModelExporterTest {
         EntityDictionary dictionary = EntityDictionary.builder().build();
         dictionary.bindEntity(Widget.class);
         dictionary.bindEntity(WidgetDetail.class);
-        dictionary.bindEntity(BrokenCtor.class);
         return dictionary;
     }
 

@@ -636,7 +636,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -644,7 +644,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -1255,7 +1255,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         }
       ],
@@ -1766,7 +1766,7 @@
               "remote"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -2294,7 +2294,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -2341,7 +2341,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -3373,7 +3373,7 @@
               "NOT_DURABLE"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -3855,7 +3855,7 @@
               "STANDALONE"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -3926,7 +3926,7 @@
               "ERROR"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -4266,7 +4266,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -4395,7 +4395,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -4428,7 +4428,7 @@
               "NeverExecuted"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -4475,7 +4475,7 @@
               "UNKNOWN"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
