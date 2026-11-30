@@ -48,8 +48,8 @@ public class TerraformJsonController {
                 terraformIndex = "https://releases.hashicorp.com/terraform/index.json";
             }
 
+            Path path = Paths.get(FileUtils.getTempDirectory().getAbsolutePath(), UUID.randomUUID().toString());
             try {
-                Path path = Paths.get(FileUtils.getTempDirectory().getAbsolutePath(), UUID.randomUUID().toString());
                 String tmpdir = Files.createDirectories(path).toFile().getAbsolutePath() + "/terraform-releases.json";
                 log.info("Downloading terraform releases to {}", tmpdir);
                 File terraformReleasesFile = new File(tmpdir);
@@ -57,8 +57,6 @@ public class TerraformJsonController {
                 log.info("Downloaded terraform releases completed");
                 terraformIndex = FileUtils.readFileToString(terraformReleasesFile, "UTF-8");
                 log.info("Reading terraform releases completed");
-                Files.deleteIfExists(terraformReleasesFile.toPath());
-                log.info("Deleting temporary files completed");
 
                 log.warn("Saving terraform releases to redis...");
                 redisTemplate.opsForValue().set(TERRAFORM_REDIS_KEY, terraformIndex);
@@ -74,6 +72,9 @@ public class TerraformJsonController {
                 }
                 log.error("Terraform releases endpoint unavailable and no stale cache available - returning 503");
                 return new ResponseEntity<>("{\"error\":\"Terraform releases temporarily unavailable\"}", HttpStatus.SERVICE_UNAVAILABLE);
+            } finally {
+                FileUtils.deleteQuietly(path.toFile());
+                log.info("Deleting temporary files completed");
             }
         }
     }
