@@ -4262,6 +4262,23 @@
           "optional": false
         },
         {
+          "name": "costCurrency",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "costUpdatedAt",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "createdBy",
           "type": {
             "kind": "string"
@@ -4274,6 +4291,14 @@
           "type": {
             "kind": "datetime",
             "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "currentMonthlyCost",
+          "type": {
+            "kind": "number"
           },
           "nullable": true,
           "optional": false
