@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 
 import io.terrakube.api.rs.hooks.webhook.WebhookManageHook;
+import io.terrakube.api.rs.hooks.webhook.WebhookV1RevertGuardHook;
 
 /**
  * WebhookManageHookTest exercises the hook's execute() method directly, which
@@ -28,7 +29,7 @@ class WebhookLifeCycleHookBindingTest {
     }
 
     @Test
-    void registersWebhookManageHookForEveryOperationAndCommitPhaseItNeeds() {
+    void registersWebhookManageHookForEveryOperationAndCommitPhaseItNeeds() throws NoSuchFieldException {
         LifeCycleHookBinding[] bindings = Webhook.class.getAnnotationsByType(LifeCycleHookBinding.class);
 
         Set<Binding> registered = java.util.Arrays.stream(bindings)
@@ -49,5 +50,13 @@ class WebhookLifeCycleHookBindingTest {
                         new Binding(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.POSTCOMMIT),
                         new Binding(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.POSTCOMMIT),
                         new Binding(LifeCycleHookBinding.Operation.DELETE, LifeCycleHookBinding.TransactionPhase.POSTCOMMIT));
+
+        LifeCycleHookBinding[] fieldBindings = Webhook.class.getDeclaredField("migratedV2")
+                .getAnnotationsByType(LifeCycleHookBinding.class);
+        boolean hasRevertGuardBinding = java.util.Arrays.stream(fieldBindings)
+                .anyMatch(b -> b.hook() == WebhookV1RevertGuardHook.class
+                        && b.operation() == LifeCycleHookBinding.Operation.UPDATE
+                        && b.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT);
+        assertThat(hasRevertGuardBinding).isTrue();
     }
 }

@@ -57,16 +57,11 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                 switch (phase) {
                     case PRECOMMIT:
                         try {
-                            if (isWebhookV1Disabled() && isSharedWebhookProvider(elideEntity)
-                                    && !elideEntity.isMigratedV2()) {
-                                if (operation == Operation.CREATE) {
-                                    log.info("Webhook v1 is disabled; forcing migratedV2=true for new webhook on workspace {}",
-                                            elideEntity.getWorkspace().getId());
-                                    elideEntity.setMigratedV2(true);
-                                } else {
-                                    throw new WebhookManagementException(HttpStatus.SC_BAD_REQUEST,
-                                            "Webhook v1 is disabled; switching to webhook v1 is not allowed");
-                                }
+                            if (operation == Operation.CREATE && isWebhookV1Disabled()
+                                    && isSharedWebhookProvider(elideEntity) && !elideEntity.isMigratedV2()) {
+                                log.info("Webhook v1 is disabled; forcing migratedV2=true for new webhook on workspace {}",
+                                        elideEntity.getWorkspace().getId());
+                                elideEntity.setMigratedV2(true);
                             }
                             if (isMigratedV2Shared(elideEntity)) {
                                 // Delete the old per-workspace hook, if any — this is

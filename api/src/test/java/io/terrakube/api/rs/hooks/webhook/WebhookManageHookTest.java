@@ -368,7 +368,7 @@ class WebhookManageHookTest {
     }
 
     @Test
-    void execute_update_whenV1Disabled_rejectsRevertToV1() {
+    void execute_update_whenV1Disabled_allowsUntouchedV1WebhookUpdate() {
         webhookProperties.getV1().setDisabled(true);
 
         Workspace workspace = new Workspace();
@@ -382,11 +382,8 @@ class WebhookManageHookTest {
         webhook.setWorkspace(workspace);
         webhook.setMigratedV2(false);
 
-        WebhookManagementException exception = assertThrows(WebhookManagementException.class,
-                () -> subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.empty()));
+        subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.empty());
 
-        assertEquals(400, exception.getStatus());
-        assertTrue(exception.getMessage().contains("Webhook v1 is disabled"));
-        verify(webhookService, never()).createOrUpdateWorkspaceWebhook(any());
+        verify(webhookService).createOrUpdateWorkspaceWebhook(webhook);
     }
 }
