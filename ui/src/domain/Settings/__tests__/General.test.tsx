@@ -27,6 +27,16 @@ const organization = (attributes: object = {}) => ({
   },
 });
 
+const projectsResponse = (items: Array<{ id: string; name: string }> = []) => ({
+  data: {
+    data: items.map(({ id, name }) => ({
+      id,
+      type: "project",
+      attributes: { name },
+    })),
+  },
+});
+
 const renderPage = () =>
   render(
     <MemoryRouter initialEntries={["/organizations/org-1/settings/general"]}>
@@ -91,5 +101,75 @@ describe("organization General settings, managed in code", () => {
 
     expect(await screen.findByText("Enter an http or https address")).toBeInTheDocument();
     expect(patch).not.toHaveBeenCalled();
+  });
+});
+
+describe("organization General settings, default project", () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+    patch.mockResolvedValue({ status: 204 });
+  });
+
+  it("disables the default project select when the organization has no projects and omits default_project_id from PATCH", async () => {
+    get.mockImplementation((url: string) => {
+      if (url.endsWith("/project")) {
+        return Promise.resolve(projectsResponse([]));
+      }
+      return Promise.resolve(organization());
+    });
+    renderPage();
+
+    const select = await screen.findByRole("combobox", { name: "Default project" });
+    expect(select).toBeDisabled();
+    expect(
+      screen.getByText("No projects exist in this organization yet. Create a project first to set a default.")
+    ).toBeInTheDocument();
+
+    await save();
+
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(sentAttributes()).not.toHaveProperty("default_project_id");
+  });
+
+  it("sends default_project_id when a project is selected", async () => {
+    get.mockImplementation((url: string) => {
+      if (url.endsWith("/project")) {
+        return Promise.resolve(projectsResponse([{ id: "proj-1", name: "Platform" }]));
+      }
+      return Promise.resolve(organization());
+    });
+    renderPage();
+
+    const select = await screen.findByRole("combobox", { name: "Default project" });
+    expect(select).not.toBeDisabled();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByText("Platform"));
+
+    await save();
+
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(sentAttributes().default_project_id).toBe("proj-1");
+  });
+
+  it("sends default_project_id: null when clearing a previously set default project", async () => {
+    get.mockImplementation((url: string) => {
+      if (url.endsWith("/project")) {
+        return Promise.resolve(projectsResponse([{ id: "proj-1", name: "Platform" }]));
+      }
+      return Promise.resolve(organization({ default_project_id: "proj-1" }));
+    });
+    const { container } = renderPage();
+
+    await screen.findByText("Platform");
+    const clearButton = container.querySelector(".ant-select-clear");
+    expect(clearButton).not.toBeNull();
+    fireEvent.mouseDown(clearButton!);
+    fireEvent.click(clearButton!);
+
+    await save();
+
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(sentAttributes().default_project_id).toBeNull();
   });
 });
