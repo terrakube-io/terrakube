@@ -309,6 +309,164 @@ class BitBucketWebhookServiceTest {
         server.verify(deleteRequestedFor(urlEqualTo("/repositories/owner/repo/hooks/%7Bbb-hook-uuid%7D")));
     }
 
+    @Test
+    void parseBitBucketPayloadHandlesMultiChangePushWithFollowTags() {
+        String payload = """
+                {
+                  "push": {
+                    "changes": [
+                      {
+                        "new": {
+                          "type": "branch",
+                          "name": "main",
+                          "target": {
+                            "type": "commit",
+                            "hash": "deadbeef",
+                            "author": {"raw": "Dev <dev@example.com>"}
+                          }
+                        },
+                        "links": {
+                          "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/deadbeef"}
+                        }
+                      },
+                      {
+                        "new": {
+                          "type": "tag",
+                          "name": "v2.1.0",
+                          "target": {
+                            "type": "commit",
+                            "hash": "deadbeef",
+                            "author": {"raw": "Dev <dev@example.com>"}
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.formatted(server.port());
+
+        WebhookResult result = subject.parseBitBucketPayload(payload, Map.of("x-event-key", "repo:push"));
+
+        assertTrue(result.isValid());
+        assertEquals("push", result.getEvent());
+        assertEquals("main", result.getBranch());
+        assertEquals("deadbeef", result.getCommit());
+        assertEquals("v2.1.0", result.getTag());
+        assertFalse(result.isRelease());
+        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/deadbeef",
+                result.getPrFilesUrl());
+    }
+
+    @Test
+    void parseBitBucketPayloadHandlesMultiBranchPush() {
+        String payload = """
+                {
+                  "push": {
+                    "changes": [
+                      {
+                        "new": {
+                          "type": "branch",
+                          "name": "feature-a",
+                          "target": {
+                            "type": "commit",
+                            "hash": "aaa111",
+                            "author": {"raw": "Dev <dev@example.com>"}
+                          }
+                        },
+                        "links": {
+                          "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/aaa111"}
+                        }
+                      },
+                      {
+                        "new": {
+                          "type": "branch",
+                          "name": "feature-b",
+                          "target": {
+                            "type": "commit",
+                            "hash": "bbb222",
+                            "author": {"raw": "Dev <dev@example.com>"}
+                          }
+                        },
+                        "links": {
+                          "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/bbb222"}
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.formatted(server.port(), server.port());
+
+        WebhookResult result = subject.parseBitBucketPayload(payload, Map.of("x-event-key", "repo:push"));
+
+        assertTrue(result.isValid());
+        assertEquals("push", result.getEvent());
+        assertEquals("feature-a", result.getBranch());
+        assertEquals("aaa111", result.getCommit());
+        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/aaa111",
+                result.getPrFilesUrl());
+    }
+
+    @Test
+    void parseBitBucketPayloadFallsBackToCommitDiffOnNewBranchPush() {
+        String targetDiffPayload = """
+                {
+                  "push": {
+                    "changes": [
+                      {
+                        "old": null,
+                        "new": {
+                          "type": "branch",
+                          "name": "new-branch",
+                          "target": {
+                            "type": "commit",
+                            "hash": "ccc333",
+                            "author": {"raw": "Dev <dev@example.com>"},
+                            "links": {
+                              "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/ccc333"}
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.formatted(server.port());
+
+        WebhookResult targetResult = subject.parseBitBucketPayload(targetDiffPayload, Map.of("x-event-key", "repo:push"));
+        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/ccc333",
+                targetResult.getPrFilesUrl());
+
+        String repoSelfPayload = """
+                {
+                  "repository": {
+                    "links": {
+                      "self": {"href": "http://localhost:%d/repositories/owner/repo/"}
+                    }
+                  },
+                  "push": {
+                    "changes": [
+                      {
+                        "old": null,
+                        "new": {
+                          "type": "branch",
+                          "name": "new-branch",
+                          "target": {
+                            "type": "commit",
+                            "hash": "ddd444",
+                            "author": {"raw": "Dev <dev@example.com>"}
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.formatted(server.port());
+
+        WebhookResult selfResult = subject.parseBitBucketPayload(repoSelfPayload, Map.of("x-event-key", "repo:push"));
+        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/ddd444",
+                selfResult.getPrFilesUrl());
+    }
+
     private void assertUtf8JsonBody(String markdown) throws Exception {
         assertEquals(1, server.getAllServeEvents().size());
         var request = server.getAllServeEvents().getFirst().getRequest();

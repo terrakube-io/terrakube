@@ -1,6 +1,5 @@
 package io.terrakube.api.plugin.vcs.provider.bitbucket;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.rs.job.Job;
@@ -109,24 +108,43 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private WebhookResult handlePushEvent(String jsonPayload, WebhookResult result) {
         result.setEvent("push");
         try {
-            // Extract branch from the changes
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
-            JsonNode changesNode = rootNode.path("push").path("changes").get(0);
-
-            // Check if this is a tag creation event
-            String changeType = changesNode.path("new").path("type").asText();
-            String targetType = changesNode.path("new").path("target").path("type").asText();
-
-            log.info("Bitbucket change type is empty: {}", changeType.isEmpty());
-            if (changeType.equals("tag")) {
-                return handleTagCreationEvent(jsonPayload, result);
-            } else if (changeType.equals("branch") && targetType.equals("commit")) {
-                return handlePushCommit(jsonPayload, result, changesNode);
-            } else {
-                log.error("Unsupported Bitbucket change type: {}", changeType);
+            JsonNode changesArray = rootNode.path("push").path("changes");
+            if (!changesArray.isArray() || changesArray.isEmpty()) {
+                log.error("Bitbucket push event contains no changes");
                 result.setBranch("");
+                return result;
             }
 
+            JsonNode firstBranchChange = null;
+            JsonNode firstTagChange = null;
+            for (JsonNode change : changesArray) {
+                String changeType = change.path("new").path("type").asText("");
+                String targetType = change.path("new").path("target").path("type").asText("");
+                if (firstBranchChange == null && "branch".equals(changeType) && "commit".equals(targetType)) {
+                    firstBranchChange = change;
+                } else if (firstTagChange == null && "tag".equals(changeType)) {
+                    firstTagChange = change;
+                }
+            }
+
+            if (firstBranchChange != null) {
+                handlePushCommit(rootNode, result, firstBranchChange);
+                if (firstTagChange != null) {
+                    String tagName = firstTagChange.path("new").path("name").asText("");
+                    if (!tagName.isBlank()) {
+                        result.setTag(tagName);
+                    }
+                }
+                return result;
+            }
+            if (firstTagChange != null) {
+                return handleTagCreationEvent(firstTagChange, result);
+            }
+
+            String firstChangeType = changesArray.get(0).path("new").path("type").asText("");
+            log.error("Unsupported Bitbucket change type: {}", firstChangeType);
+            result.setBranch("");
         } catch (Exception e) {
             log.error("Error parsing push event JSON response", e);
             result.setBranch("");
@@ -135,34 +153,61 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return result;
     }
 
-    private WebhookResult handlePushCommit(String jsonPayload, WebhookResult result, JsonNode changesNode) throws JsonProcessingException {
-        String ref = changesNode.path("new").path("name").asText();
+    private WebhookResult handlePushCommit(JsonNode rootNode, WebhookResult result, JsonNode changesNode) {
+        String ref = changesNode.path("new").path("name").asText("");
         result.setBranch(ref);
 
-        JsonNode authorNode = changesNode.path("new").path("target").path("author").path("raw");
-        String author = authorNode.asText();
-        author = author.substring(author.indexOf("<") + 1, author.indexOf(">"));
-        result.setCreatedBy(author);
+        JsonNode targetNode = changesNode.path("new").path("target");
+        result.setCreatedBy(extractAuthorEmail(targetNode, "Unknown"));
 
-        BitbucketTokenModel bitbucketTokenModel = new ObjectMapper().readValue(jsonPayload,
-                BitbucketTokenModel.class);
-        if (bitbucketTokenModel.getPush().getChanges().size() == 1) {
-            var change = bitbucketTokenModel.getPush().getChanges().get(0);
-            String diffUrl = change.getLinks() != null && change.getLinks().getDiff() != null
-                    ? change.getLinks().getDiff().getHref()
-                    : null;
-            log.info("Bitbucket commit: {}", change.getNewCommit().getTarget().getHash());
+        String commit = targetNode.path("hash").asText("");
+        if (!commit.isBlank()) {
+            log.info("Bitbucket commit: {}", commit);
+            result.setCommit(commit);
+        }
+
+        String diffUrl = resolvePushDiffUrl(rootNode, changesNode, commit);
+        if (diffUrl != null) {
             log.info("Bitbucket diff file: {}", diffUrl);
-            result.setCommit(change.getNewCommit().getTarget().getHash());
             result.setPrFilesUrl(diffUrl);
             if (result.getWorkspaceId() != null && !result.getWorkspaceId().isBlank()) {
                 result.setFileChanges(getFileChanges(diffUrl, result.getWorkspaceId()));
             }
-        } else {
-            log.error("Bitbucket webhook with more than 1 changes is not supported");
         }
 
         return result;
+    }
+
+    private String resolvePushDiffUrl(JsonNode rootNode, JsonNode changesNode, String commit) {
+        String changeDiff = changesNode.path("links").path("diff").path("href").asText("");
+        if (!changeDiff.isBlank()) {
+            return changeDiff;
+        }
+        String targetDiff = changesNode.path("new").path("target").path("links").path("diff").path("href").asText("");
+        if (!targetDiff.isBlank()) {
+            return targetDiff;
+        }
+        if (commit != null && !commit.isBlank()) {
+            String repoSelfHref = rootNode.path("repository").path("links").path("self").path("href").asText("");
+            if (!repoSelfHref.isBlank()) {
+                return repoSelfHref.replaceAll("/+$", "") + "/diff/" + commit;
+            }
+        }
+        return null;
+    }
+
+    private String extractAuthorEmail(JsonNode targetNode, String defaultValue) {
+        JsonNode authorNode = targetNode.path("author");
+        if (!authorNode.has("raw")) {
+            return defaultValue;
+        }
+        String author = authorNode.path("raw").asText("");
+        int start = author.indexOf("<");
+        int end = author.indexOf(">", start + 1);
+        if (start >= 0 && end > start) {
+            return author.substring(start + 1, end);
+        }
+        return author.isBlank() ? defaultValue : author;
     }
 
     private WebhookResult handlePullRequestEvent(String jsonPayload, WebhookResult result) {
@@ -201,11 +246,9 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return result;
     }
 
-    private WebhookResult handleTagCreationEvent(String jsonPayload, WebhookResult result) {
+    private WebhookResult handleTagCreationEvent(JsonNode changesNode, WebhookResult result) {
         result.setEvent("release");
         try {
-            JsonNode rootNode = objectMapper.readTree(jsonPayload);
-            JsonNode changesNode = rootNode.path("push").path("changes").get(0);
             JsonNode newNode = changesNode.path("new");
 
             String tagName = newNode.path("name").asText();
@@ -219,15 +262,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
                 result.setCommit(commit);
             }
 
-            JsonNode authorNode = targetNode.path("author");
-            if (authorNode.has("raw")) {
-                String author = authorNode.path("raw").asText();
-                author = author.substring(author.indexOf("<") + 1, author.indexOf(">")); //extract email only
-                result.setCreatedBy(author);
-            } else {
-                result.setCreatedBy("Unknown");
-            }
-
+            result.setCreatedBy(extractAuthorEmail(targetNode, "Unknown"));
             result.setValid(true);
 
             log.info("Bitbucket tag creation event processed for tag: {}", tagName);
