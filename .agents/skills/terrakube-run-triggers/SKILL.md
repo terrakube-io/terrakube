@@ -37,7 +37,7 @@ JobReconciliationService.reconcile() [@Transactional]
 ===================================================================================
 Asynchronous Durable Event Poller & Dispatch Engine
 ===================================================================================
-RunTriggerEventPollerScheduler (Quartz Cron: "*/10 * * ? * *")
+FixedScheduleJobsConfiguration trigger TerrakubeV2_RunTriggerEventPoller (Quartz Cron: "*/10 * * ? * *")
        |
        v
 RunTriggerEventPollerJob.execute()
@@ -77,7 +77,7 @@ RunTriggerEventPollerJob.execute()
 ===================================================================================
 Daily Event Retention Sweep
 ===================================================================================
-RunTriggerEventRetentionScheduler (Quartz Cron: "0 5 3 * * ?")
+FixedScheduleJobsConfiguration trigger TerrakubeV2_RunTriggerEventRetention (Quartz Cron: "0 5 3 * * ?")
        |
        v
 RunTriggerEventRetentionJob.execute()
@@ -217,7 +217,7 @@ if (target == JobStatus.completed) {
 - Inserts `RunTriggerEvent(status = PENDING)`. Either the completed job and the event commit together, or neither commits.
 
 ### 5.2 Stage 2: Asynchronous Event Poller (`RunTriggerEventPollerJob`)
-Scheduled by `RunTriggerEventPollerScheduler` every 10 seconds (`*/10 * * ? * *`):
+Scheduled by the `TerrakubeV2_RunTriggerEventPoller` trigger bean in `FixedScheduleJobsConfiguration` every 10 seconds (`*/10 * * ? * *`):
 1. **Stuck-Row Sweep (`sweepStuckProcessingRows`)**:
    - Reclaims rows stuck in `PROCESSING` longer than `eventLeaseSeconds` (default 60s) due to crashed or killed API replicas.
    - Rows with `attemptCount < maxAttempts` revert to `PENDING`.
@@ -280,7 +280,7 @@ When an event is reclaimed after a partial worker crash or lease expiry, `RunTri
 - If `nextDepth > properties.getMaxCascadeDepth()` (default 10), dispatch halts with a warning log, providing a runtime safety net against infinite cascade loops.
 
 ### 5.7 Retention Sweep (`RunTriggerEventRetentionJob`)
-- Runs once daily at 03:05 (`0 5 3 * * ?`) via `RunTriggerEventRetentionScheduler`.
+- Runs once daily at 03:05 (`0 5 3 * * ?`) via the `TerrakubeV2_RunTriggerEventRetention` trigger bean in `FixedScheduleJobsConfiguration`.
 - Prunes terminal (`PROCESSED`, `FAILED`) rows older than `properties.getEventRetentionDays()` (default 90 days).
 
 ---
