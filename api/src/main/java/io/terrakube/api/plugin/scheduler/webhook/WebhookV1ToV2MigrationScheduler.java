@@ -30,12 +30,15 @@ public class WebhookV1ToV2MigrationScheduler {
 
     private final Scheduler scheduler;
     private final WebhookProperties webhookProperties;
+    private final WebhookV1ToV2MigrationTransactions transactions;
 
     @Autowired
     public WebhookV1ToV2MigrationScheduler(@Autowired(required = false) Scheduler scheduler,
-            WebhookProperties webhookProperties) {
+            WebhookProperties webhookProperties,
+            WebhookV1ToV2MigrationTransactions transactions) {
         this.scheduler = scheduler;
         this.webhookProperties = webhookProperties;
+        this.transactions = transactions;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -45,7 +48,15 @@ public class WebhookV1ToV2MigrationScheduler {
             return;
         }
         if (!webhookProperties.getV1().isMigrationOnStartup()) {
-            log.info("Webhook v1->v2 startup migration job is disabled by configuration");
+            long remaining = transactions != null
+                    ? transactions.countUnmigratedV1Webhooks(WebhookV1ToV2MigrationService.SUPPORTED_VCS_TYPES)
+                    : 0;
+            if (remaining > 0) {
+                log.warn("Webhook v1 is disabled (404) and startup migration is disabled, but {} unmigrated v1 webhook(s) remain; enable io.terrakube.webhook.v1.migration-on-startup or set WebhookV1Disabled=false to avoid dropped deliveries",
+                        remaining);
+            } else {
+                log.info("Webhook v1->v2 startup migration job is disabled by configuration");
+            }
             return;
         }
         if (scheduler == null) {
@@ -55,7 +66,7 @@ public class WebhookV1ToV2MigrationScheduler {
 
         JobDetail jobDetail = JobBuilder.newJob(WebhookV1ToV2MigrationJob.class)
                 .withIdentity(JOB_KEY)
-                .withDescription("Migrate remaining webhook v1 workspaces to webhook v2 sequentially on startup")
+                .withDescription("Migrate remaining webhook v1 workspaces to webhook v2 on startup")
                 .storeDurably(false)
                 .build();
 

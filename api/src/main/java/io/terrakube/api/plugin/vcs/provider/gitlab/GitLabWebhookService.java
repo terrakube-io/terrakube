@@ -631,23 +631,33 @@ public class GitLabWebhookService extends WebhookServiceBase {
         return projectId.get();
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
             String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
             String apiUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhookRemoteId;
 
-            ResponseEntity<String> response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
-            if (response.getStatusCode().value() == 204) {
-                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
-            } else {
-                log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId, ownerAndRepo, response.getBody());
+            ResponseEntity<String> response;
+            try {
+                response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+            } catch (HttpClientErrorException.NotFound _) {
+                log.info("Webhook {} on repository {} no longer exists on GitLab", webhookRemoteId, ownerAndRepo);
+                return true;
             }
+            if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
+                return true;
+            }
+            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}",
+                    webhookRemoteId, ownerAndRepo, response != null ? response.getBody() : "no response");
+            return false;
         } catch (IOException e) {
             log.error("Failed to delete webhook IOException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), e.getMessage());
+            return false;
         } catch (InterruptedException ex) {
             log.error("Failed to delete webhook InterruptedException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), ex.getMessage());
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 

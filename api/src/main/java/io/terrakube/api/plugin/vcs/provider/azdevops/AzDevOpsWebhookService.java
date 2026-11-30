@@ -17,6 +17,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.UriUtils;
 
@@ -370,14 +371,15 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
         return String.join(",", subscriptionIds);
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         AzureRepo repo = parseSource(workspace.getSource());
         if (repo == null) {
             log.warn("Unable to parse Azure DevOps repository from source {}, skipping deletion",
                     workspace.getSource());
-            return;
+            return false;
         }
 
+        boolean allDeleted = true;
         for (String subscriptionId : webhookRemoteId.split(",")) {
             subscriptionId = subscriptionId.trim();
             if (subscriptionId.isEmpty()) {
@@ -385,14 +387,20 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
             }
             String apiUrl = String.format("%s/_apis/hooks/subscriptions/%s?api-version=%s",
                     repo.orgBaseUrl, subscriptionId, HOOKS_API_VERSION);
-            ResponseEntity<String> response = callAzureApi(workspace.getVcs(), "", apiUrl, HttpMethod.DELETE);
-            if (response != null && response.getStatusCode().is2xxSuccessful()) {
-                log.info("Azure DevOps subscription {} deleted successfully", subscriptionId);
-            } else {
-                log.warn("Failed to delete Azure DevOps subscription {}, message {}", subscriptionId,
-                        response != null ? response.getBody() : NO_RESPONSE);
+            try {
+                ResponseEntity<String> response = callAzureApi(workspace.getVcs(), "", apiUrl, HttpMethod.DELETE);
+                if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                    log.info("Azure DevOps subscription {} deleted successfully", subscriptionId);
+                } else {
+                    log.warn("Failed to delete Azure DevOps subscription {}, message {}", subscriptionId,
+                            response != null ? response.getBody() : NO_RESPONSE);
+                    allDeleted = false;
+                }
+            } catch (HttpClientErrorException.NotFound _) {
+                log.info("Azure DevOps subscription {} no longer exists", subscriptionId);
             }
         }
+        return allDeleted;
     }
 
     public void sendCommitStatus(Job job, JobStatus jobStatus, String runSummary) {

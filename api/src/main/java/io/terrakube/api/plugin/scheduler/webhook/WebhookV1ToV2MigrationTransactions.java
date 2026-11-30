@@ -31,9 +31,21 @@ public class WebhookV1ToV2MigrationTransactions {
         return webhookRepository.findUnmigratedV1Webhooks(types);
     }
 
+    @Transactional(readOnly = true)
+    public long countUnmigratedV1Webhooks(Set<VcsType> types) {
+        return webhookRepository.countUnmigratedV1Webhooks(types);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Webhook> findMigratedWebhooksNeedingRetry(Set<VcsType> types) {
+        return webhookRepository.findMigratedWebhooksNeedingRetry(types);
+    }
+
     /**
      * Marks a single webhook as migrated to v2 in its own committed transaction so the
      * downstream {@link RepoWebhookSyncJob} immediately observes {@code migratedV2 = true}.
+     * {@code remoteHookId} is intentionally preserved here and cleared only by
+     * {@link #clearRemoteHookId(UUID)} once remote v1 hook deletion is confirmed.
      *
      * @return {@code true} if the webhook was transitioned from v1 to v2, {@code false} if it
      *         was already migrated or no longer exists.
@@ -45,10 +57,23 @@ public class WebhookV1ToV2MigrationTransactions {
             return false;
         }
         webhook.setMigratedV2(true);
-        webhook.setRemoteHookId(null);
         webhook.setSyncError(null);
         webhookRepository.save(webhook);
         return true;
+    }
+
+    /**
+     * Clears {@code remoteHookId} in its own transaction only after remote v1 webhook deletion
+     * has been confirmed (2xx/204 or 404).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void clearRemoteHookId(UUID webhookId) {
+        Webhook webhook = webhookRepository.findById(webhookId).orElse(null);
+        if (webhook == null || webhook.getRemoteHookId() == null) {
+            return;
+        }
+        webhook.setRemoteHookId(null);
+        webhookRepository.save(webhook);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

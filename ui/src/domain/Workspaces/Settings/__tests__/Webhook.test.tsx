@@ -242,18 +242,21 @@ describe("WorkspaceWebhook", () => {
       expect(screen.queryByRole("button", { name: /Migrate to shared webhook/i })).not.toBeInTheDocument();
     });
 
-    it("says why the shared repository webhook could not be synced", async () => {
-      mockWebhook({ migratedV2: true, remoteHookId: null, syncError: "The VCS connection does not have permission." });
+    it.each([
+      [{ migratedV2: true, remoteHookId: null, syncError: "The VCS connection does not have permission." }],
+      [{ migratedV2: false, remoteHookId: "1", syncError: "Migration failed" }],
+    ])("says why the repository webhook could not be synced (%p)", async (attributes) => {
+      mockWebhook(attributes);
       renderWebhook();
 
       expect(await screen.findByText("The repository webhook is not working")).toBeInTheDocument();
-      expect(screen.getByText(/The VCS connection does not have permission\./)).toBeInTheDocument();
+      expect(screen.getByText(new RegExp(String(attributes.syncError)))).toBeInTheDocument();
     });
 
     it.each([
       [{ migratedV2: true, remoteHookId: null, syncError: null }],
-      [{ migratedV2: false, remoteHookId: "1", syncError: "old" }],
-    ])("shows no sync problem when the shared webhook works or the webhook is not shared (%p)", async (attributes) => {
+      [{ migratedV2: false, remoteHookId: "1", syncError: null }],
+    ])("shows no sync problem when syncError is absent (%p)", async (attributes) => {
       mockWebhook(attributes);
       renderWebhook();
 

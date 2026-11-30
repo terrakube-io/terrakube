@@ -377,7 +377,7 @@ export const WorkspaceWebhook = ({
                 disabled={!manageWorkspace}
               />
             </Form.Item>
-            {webhookEnabled && webhookId && migratedV2 && syncError && (
+            {webhookEnabled && webhookId && syncError && (
               <Alert
                 type="warning"
                 showIcon
