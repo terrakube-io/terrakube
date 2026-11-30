@@ -85,7 +85,7 @@ class AnnouncementTests extends ServerApplicationTests {
                 .extracting(Organization::getName)
                 .isEqualTo("simple-announcements");
 
-        given()
+        var publicResponse = given()
                 .when()
                 .get("/public/v1/announcements")
                 .then()
@@ -101,7 +101,11 @@ class AnnouncementTests extends ServerApplicationTests {
                 .body("announcements.title", not(hasItem(SEEDED_ORG_CRITICAL_TITLE)))
                 .body("announcements[0].organization", nullValue())
                 .body("announcements[0].createdBy", nullValue())
-                .body("announcements[0].updatedBy", nullValue());
+                .body("announcements[0].updatedBy", nullValue())
+                .extract()
+                .response();
+        assertThat(publicResponse.getHeaders().getValues("X-Server-Time")).hasSize(1);
+        assertThat(Instant.parse(publicResponse.getHeader("X-Server-Time"))).isNotNull();
     }
 
     @Test

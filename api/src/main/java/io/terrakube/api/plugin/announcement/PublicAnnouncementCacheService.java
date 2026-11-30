@@ -22,8 +22,9 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Per-pod in-memory snapshot for active login-screen global announcements.
  * Refreshed on application startup, on write commits via {@link io.terrakube.api.rs.hooks.announcement.AnnouncementManageHook},
- * and periodically on a background schedule so unauthenticated requests to {@code /public/v1/announcements}
- * never query the database and never expose internal announcement UUIDs.
+ * and periodically every 30 seconds ({@link #scheduledRefresh()}) so unauthenticated requests to
+ * {@code /public/v1/announcements} never query the database and never expose internal announcement UUIDs.
+ * In multi-replica deployments, other API pods converge within the bounded 30-second scheduled refresh window.
  */
 @Service
 @RequiredArgsConstructor

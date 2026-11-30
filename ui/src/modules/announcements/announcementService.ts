@@ -23,9 +23,14 @@ interface JsonApiResource {
 
 function parseServerTimeMs(headers: Record<string, any> | undefined, bodyServerTime?: string | null): number {
   const headerVal = headers?.["x-server-time"];
-  const candidate = typeof headerVal === "string" && headerVal ? headerVal : bodyServerTime;
-  if (candidate) {
-    const parsed = Date.parse(candidate);
+  if (typeof headerVal === "string" && headerVal) {
+    const parsed = Date.parse(headerVal);
+    if (!Number.isNaN(parsed)) {
+      return parsed;
+    }
+  }
+  if (typeof bodyServerTime === "string" && bodyServerTime) {
+    const parsed = Date.parse(bodyServerTime);
     if (!Number.isNaN(parsed)) {
       return parsed;
     }

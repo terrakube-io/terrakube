@@ -89,7 +89,7 @@ function descriptionIsEmpty(body) {
 }
 
 const TEST_FILE = /\/src\/test\/|\.(test|spec)\.[jt]sx?$|(^|\/)__tests__\//;
-const SOURCE_FILE = /^(api|executor|registry)\/(.*\/)?src\/main\/java\/.*\.java$|^ui\/src\/.*\.[jt]sx?$/;
+const SOURCE_FILE = /^(api|common|executor|registry)\/(.*\/)?src\/main\/java\/.*\.java$|^ui\/src\/.*\.[jt]sx?$/;
 
 function lacksTests(files) {
   const names = files.map((f) => f.filename);

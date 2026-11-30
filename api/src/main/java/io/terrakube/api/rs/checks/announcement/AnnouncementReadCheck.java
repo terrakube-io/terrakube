@@ -43,6 +43,8 @@ public class AnnouncementReadCheck extends OperationCheck<Announcement> {
             return true;
         }
         Instant now = Instant.now();
+        // Non-admins only read already-published announcements so unpublished drafts or future notices
+        // stay hidden at the API layer; newly active banners surface on the UI's 60s poll or tab focus.
         if (announcement.getScope() == AnnouncementScope.GLOBAL) {
             return isCurrentlyPublished(announcement, now);
         }

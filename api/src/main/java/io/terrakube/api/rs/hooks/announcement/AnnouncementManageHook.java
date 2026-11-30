@@ -36,7 +36,11 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
             if (operation == LifeCycleHookBinding.Operation.CREATE
                     || operation == LifeCycleHookBinding.Operation.UPDATE
                     || operation == LifeCycleHookBinding.Operation.DELETE) {
-                publicAnnouncementCacheService.refresh();
+                try {
+                    publicAnnouncementCacheService.refresh();
+                } catch (Exception e) {
+                    log.error("Failed to refresh public announcement cache after commit", e);
+                }
             }
             return;
         }

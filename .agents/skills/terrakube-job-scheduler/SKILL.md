@@ -289,10 +289,10 @@ Always run the following automated test suites after making changes to the sched
 
 ### Core Scheduler & Dispatch Tests
 ```bash
-mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest"
+mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ### Full Queue, Metrics & Reconciliation Suite
 ```bash
-mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest,SchedulerReconciliationAccessServiceTest,SchedulerReconciliationControllerTest,SchedulerThreadPoolValidationTest,ScheduleJobServiceWakeQueueHeadTest,SpoolRecoveryServiceTest,SpoolRecoveryJobTest,SchedulerQueueMetricsTest"
+mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest,SchedulerReconciliationAccessServiceTest,SchedulerReconciliationControllerTest,SchedulerThreadPoolValidationTest,ScheduleJobServiceWakeQueueHeadTest,SpoolRecoveryServiceTest,SpoolRecoveryJobTest,SchedulerQueueMetricsTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```

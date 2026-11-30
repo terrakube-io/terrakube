@@ -337,7 +337,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"TestWorkspace\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -373,7 +373,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"WorkspaceCreateTest\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -397,7 +397,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"SAMPLE_SIMPLE\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -420,7 +420,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"CaseRenameWorkspace\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -472,7 +472,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"" + workspaceName + "\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -506,7 +506,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"" + "x".repeat(129) + "\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +

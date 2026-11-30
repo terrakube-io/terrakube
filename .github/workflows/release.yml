@@ -63,9 +63,9 @@ jobs:
     - name: Build Image with Maven
       run: |
         if [ "${{ matrix.os }}" == "alpaquita" ]; then
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
+          mvn -pl "api,registry,executor" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
         else
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+          mvn -pl "api,registry,executor" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
         fi
       env:
         USER_NAME: ${{ secrets.USER_NAME }}

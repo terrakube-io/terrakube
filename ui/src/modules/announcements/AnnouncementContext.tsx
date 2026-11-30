@@ -21,6 +21,7 @@ const POLL_INTERVAL_MS = 60_000;
 export function AnnouncementProvider({ orgId, children }: { orgId: string | null; children: ReactNode }) {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
+  const [serverNowMs, setServerNowMs] = useState<number>(() => Date.now());
   const [tick, setTick] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [dismissedMap, setDismissedMap] = useState<DismissedAnnouncementMap>(() => getDismissedMap());
@@ -35,6 +36,7 @@ export function AnnouncementProvider({ orgId, children }: { orgId: string | null
       }
       setAnnouncements(fetched);
       setClockOffsetMs(serverTimeMs - Date.now());
+      setServerNowMs(serverTimeMs);
       setTick((t) => t + 1);
     } catch {
       // Auxiliary request fails silently so banner outages never block workspace views
@@ -69,8 +71,6 @@ export function AnnouncementProvider({ orgId, children }: { orgId: string | null
     };
   }, [refreshAnnouncements]);
 
-  const serverNowMs = Date.now() + clockOffsetMs;
-
   useEffect(() => {
     const nowMs = Date.now() + clockOffsetMs;
     const nextBoundaryMs = getNextScheduleBoundaryMs(announcements, nowMs);
@@ -79,6 +79,7 @@ export function AnnouncementProvider({ orgId, children }: { orgId: string | null
     }
     const timeoutDelay = Math.min(nextBoundaryMs + SCHEDULE_BOUNDARY_SLACK_MS, MAX_TIMEOUT_MS);
     const timeoutId = window.setTimeout(() => {
+      setServerNowMs(Date.now() + clockOffsetMs);
       setTick((t) => t + 1);
       void refreshAnnouncements();
     }, timeoutDelay);

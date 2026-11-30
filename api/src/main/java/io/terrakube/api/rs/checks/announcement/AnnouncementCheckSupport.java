@@ -17,6 +17,6 @@ final class AnnouncementCheckSupport {
         if (user.getPrincipal() instanceof JwtAuthenticationToken jwt) {
             return InternalTokenClassifier.classify(jwt.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL;
         }
-        return false;
+        return true;
     }
 }

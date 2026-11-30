@@ -10,6 +10,13 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.Instant;
 import java.util.List;
 
+/**
+ * Intentional exception to Elide-only reads: serves active login-screen global announcements for
+ * unauthenticated users on {@code /login}. Reads exclusively from the in-memory
+ * {@link PublicAnnouncementCacheService} snapshot so anonymous requests never query the database
+ * and never expose internal announcement UUIDs. {@code X-Server-Time} is set by
+ * {@link ServerTimeResponseFilter}.
+ */
 @RestController
 @RequestMapping("/public/v1/announcements")
 @RequiredArgsConstructor
@@ -24,7 +31,6 @@ public class PublicAnnouncementController {
 
         return ResponseEntity.ok()
                 .header("Cache-Control", "private, no-cache")
-                .header(ServerTimeResponseFilter.SERVER_TIME_HEADER, now.toString())
                 .body(new PublicAnnouncementsResponse(now, announcements));
     }
 

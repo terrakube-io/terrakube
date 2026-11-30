@@ -147,8 +147,11 @@ export function AnnouncementFormModal({
       if (values.scheduleType === "SCHEDULED" && values.scheduleRange) {
         startsAt = values.scheduleRange[0].toISOString();
         endsAt = values.scheduleRange[1].toISOString();
-      } else if (values.scheduleType === "IMMEDIATE" && values.immediateEndsAt) {
-        endsAt = values.immediateEndsAt.toISOString();
+      } else if (values.scheduleType === "IMMEDIATE") {
+        startsAt = mode === "edit" && initialData?.scheduleType === "IMMEDIATE" ? initialData.startsAt : null;
+        if (values.immediateEndsAt) {
+          endsAt = values.immediateEndsAt.toISOString();
+        }
       }
 
       const payload: AnnouncementPayload = {

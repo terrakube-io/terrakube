@@ -64,5 +64,7 @@ test('lacksTests recognises java and ui sources and their tests', () => {
   assert.equal(lacksTests([f('ui/src/modules/A.tsx')]), true);
   assert.equal(lacksTests([f('ui/src/modules/A.tsx'), f('ui/src/modules/A.test.tsx')]), false);
   assert.equal(lacksTests([f('executor/src/main/java/A.java'), f('executor/src/test/java/ATest.java')]), false);
+  assert.equal(lacksTests([f('common/src/main/java/io/x/A.java')]), true);
+  assert.equal(lacksTests([f('common/src/main/java/io/x/A.java'), f('common/src/test/java/io/x/ATest.java')]), false);
   assert.equal(lacksTests([f('docs/a.md'), f('api/pom.xml')]), false);
 });

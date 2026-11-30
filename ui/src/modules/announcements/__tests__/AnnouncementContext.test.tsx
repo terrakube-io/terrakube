@@ -1,16 +1,22 @@
 import { act, render, waitFor } from "@testing-library/react";
+import axios from "axios";
 import { useContext } from "react";
 import { AnnouncementProvider } from "../AnnouncementContext";
 import { AnnouncementContext } from "../AnnouncementStore";
-import { fetchAnnouncementsForBanner } from "../announcementService";
+import { fetchAnnouncementsForBanner, fetchPublicLoginAnnouncements } from "../announcementService";
 import { axiosAuxiliary } from "@/config/axiosConfig";
 
+jest.mock("axios", () => ({
+  __esModule: true,
+  default: { get: jest.fn() },
+}));
 jest.mock("@/config/axiosConfig", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
   axiosAuxiliary: { get: jest.fn() },
 }));
 
+const mockAxiosGet = axios.get as jest.Mock;
 const mockAuxGet = axiosAuxiliary.get as jest.Mock;
 
 describe("fetchAnnouncementsForBanner", () => {
@@ -44,6 +50,19 @@ describe("fetchAnnouncementsForBanner", () => {
         "filter[announcement]": "active==true;scope==GLOBAL",
       },
     });
+  });
+
+  it("falls back to body serverTime when x-server-time header is unparseable", async () => {
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        serverTime: "2026-05-01T12:00:00Z",
+        announcements: [],
+      },
+      headers: { "x-server-time": "2026-05-01T12:00:00Z, 2026-05-01T12:00:00Z" },
+    });
+
+    const result = await fetchPublicLoginAnnouncements();
+    expect(result.serverTimeMs).toBe(Date.parse("2026-05-01T12:00:00Z"));
   });
 });
 

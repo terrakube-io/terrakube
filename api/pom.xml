@@ -32,7 +32,6 @@
         <aws-sdk.version>2.59.1</aws-sdk.version>
         <gcp-libraries-bom.version>26.93.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
-        <jedis.version>8.0.2</jedis.version>
         <commons-text.version>1.15.0</commons-text.version>
         <commons-lang3.version>3.22.0</commons-lang3.version>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
@@ -96,6 +95,11 @@
         </plugins>
     </build>
     <dependencies>
+        <dependency>
+            <groupId>io.terrakube.common</groupId>
+            <artifactId>terrakube-common</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
