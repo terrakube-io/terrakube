@@ -342,7 +342,21 @@ export const WorkspaceDetails = ({
     }
   };
 
+  // The page stays mounted across its tabs, so a tab that shows other collections than the last one loads them.
+  const tabQuery = workspacePageRequest(selectedTab ?? "1", Boolean(runid)).query;
+  const loadedQuery = useRef(tabQuery);
+
   useEffect(() => {
+    // A load only replaces the collections its tab asks for, so another workspace's must not outlive the switch.
+    setJobs(null);
+    setVariables(null);
+    setEnvVariables(null);
+    setSchedule(null);
+    setCollectionVariables([]);
+    setCollectionEnvVariables([]);
+    setGlobalVariables([]);
+    setGlobalEnvVariables([]);
+    loadedQuery.current = tabQuery;
     setLoading(true);
     setLoadError(null);
     loadWorkspace(true, true, true);
@@ -359,9 +373,6 @@ export const WorkspaceDetails = ({
     setActiveKey(selectedTab ?? "1");
   }, [selectedTab]);
 
-  // The page stays mounted across its tabs, so a tab that shows other collections than the last one loads them.
-  const tabQuery = workspacePageRequest(selectedTab ?? "1", Boolean(runid)).query;
-  const loadedQuery = useRef(tabQuery);
   useEffect(() => {
     if (loadedQuery.current === tabQuery) return;
     loadedQuery.current = tabQuery;

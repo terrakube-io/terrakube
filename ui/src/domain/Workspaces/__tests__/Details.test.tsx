@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, NavigateFunction, Route, Routes, useNavigate } from "react-router-dom";
 import { WorkspaceDetails } from "../Details";
 
 window._env_ = {
@@ -213,6 +213,88 @@ describe("WorkspaceDetails", () => {
     showTab("1");
     expect(screen.getByRole("article", { name: "Latest run" })).toHaveTextContent("#7");
     await answer(OVERVIEW_URL, [run]);
+  });
+
+  describe("moving to another workspace while the page stays mounted", () => {
+    const variable = (key: string) => ({
+      id: `${key}-id`,
+      type: "variable",
+      attributes: { key, value: "x", category: "TERRAFORM", hcl: false, sensitive: false, description: "" },
+    });
+
+    // Workspace requests of both workspaces stay pending until the test answers them.
+    const pendingRequests = () => {
+      const pending = new Map<string, (included?: object[]) => void>();
+      getMock.mockImplementation((url: string) => {
+        const match = url.match(/^organization\/org-1\/workspace\/(ws-[12])(\?.*)?$/);
+        if (!match) return Promise.resolve({ data: { data: [] } });
+        const respond = (included: object[] = []) => ({
+          data: { ...workspaceResponse(included).data, data: { ...workspaceResponse().data.data, id: match[1] } },
+        });
+        if (!match[2]) return Promise.resolve(respond());
+        return new Promise((resolve) => pending.set(url, (included) => resolve(respond(included))));
+      });
+      return async (url: string, included?: object[]) => {
+        await waitFor(() => expect(pending.has(url)).toBe(true));
+        await act(async () => {
+          pending.get(url)!(included);
+          pending.delete(url);
+        });
+      };
+    };
+
+    const renderAt = (path: string) => {
+      let navigate: NavigateFunction = () => undefined;
+      const Navigator = () => {
+        navigate = useNavigate();
+        return null;
+      };
+      const page = (tab?: string) => (
+        <>
+          <Navigator />
+          <WorkspaceDetails setOrganizationName={jest.fn()} setWorkspaceManageState={jest.fn()} selectedTab={tab} />
+        </>
+      );
+      render(
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/organizations/:orgid/workspaces/:id" element={page()} />
+            <Route path="/organizations/:orgid/workspaces/:id/variables" element={page("4")} />
+            <Route path="/organizations/:orgid/workspaces/:id/schedules" element={page("5")} />
+          </Routes>
+        </MemoryRouter>
+      );
+      return (to: string) => act(async () => navigate(to));
+    };
+
+    const forWorkspace = (url: string, id: string) => url.replace("workspace/ws-1?", `workspace/${id}?`);
+
+    it("does not show the last workspace's variables while the next one's load", async () => {
+      const answer = pendingRequests();
+      const go = renderAt("/organizations/org-1/workspaces/ws-1/variables");
+      await answer(VARIABLES_URL, [variable("FIRST_VAR")]);
+      expect(await screen.findByText("FIRST_VAR")).toBeInTheDocument();
+
+      await go("/organizations/org-1/workspaces/ws-2");
+      await answer(forWorkspace(OVERVIEW_URL, "ws-2"));
+      await go("/organizations/org-1/workspaces/ws-2/variables");
+      await waitFor(() => expect(getMock).toHaveBeenCalledWith(forWorkspace(VARIABLES_URL, "ws-2")));
+      expect(screen.queryByText("FIRST_VAR")).not.toBeInTheDocument();
+
+      await answer(forWorkspace(VARIABLES_URL, "ws-2"), [variable("SECOND_VAR")]);
+      expect(await screen.findByText("SECOND_VAR")).toBeInTheDocument();
+    });
+
+    it("loads the next workspace once when the tab changes with it", async () => {
+      const answer = pendingRequests();
+      const go = renderAt("/organizations/org-1/workspaces/ws-1/variables");
+      await answer(VARIABLES_URL);
+
+      await go("/organizations/org-1/workspaces/ws-2/schedules");
+      await answer(forWorkspace(SCHEDULES_URL, "ws-2"));
+      const requests = getMock.mock.calls.map(([called]) => called).filter((called) => called.includes("ws-2?"));
+      expect(requests).toEqual([forWorkspace(SCHEDULES_URL, "ws-2")]);
+    });
   });
 
   const renderOverviewWithRuns = async (
