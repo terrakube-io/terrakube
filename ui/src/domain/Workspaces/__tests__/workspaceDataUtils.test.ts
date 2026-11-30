@@ -291,12 +291,66 @@ describe("WORKSPACE_PAGE_QUERY", () => {
     expect(jobFields).toContain("comments");
   });
 
-  it("asks for the plan and drift fields the run list, latest run and drift card show", () => {
+  it("asks for all workspace fields, since action scripts may read any of them", () => {
+    const allWorkspaceFields = [
+      "allowRemoteApply",
+      "branch",
+      "costCurrency",
+      "costUpdatedAt",
+      "createdBy",
+      "createdDate",
+      "currentMonthlyCost",
+      "defaultTemplate",
+      "deleted",
+      "description",
+      "driftFirstSeen",
+      "driftJobId",
+      "driftLastChecked",
+      "driftStatus",
+      "executionMode",
+      "folder",
+      "globalRemoteState",
+      "iacType",
+      "lastJobDate",
+      "lastJobStatus",
+      "lockDescription",
+      "locked",
+      "moduleSshKey",
+      "name",
+      "policyComplianceStatus",
+      "policyHardViolations",
+      "policySoftViolations",
+      "requireApproveToApply",
+      "restrictApplyToConfiguredBranch",
+      "sharedIds",
+      "source",
+      "terraformVersion",
+      "updatedBy",
+      "updatedDate",
+      "access",
+      "agent",
+      "history",
+      "job",
+      "notificationConfiguration",
+      "organization",
+      "project",
+      "reference",
+      "runTriggers",
+      "schedule",
+      "sourceRunTriggers",
+      "ssh",
+      "variable",
+      "vcs",
+      "webhook",
+      "workspaceTag",
+    ];
+    expect(params.get("fields[workspace]")!.split(",").sort()).toEqual([...allWorkspaceFields].sort());
+  });
+
+  it("asks for the job fields the run list, latest run and drift card show", () => {
     const jobFields = params.get("fields[job]")!.split(",");
-    ["planAdd", "planChange", "planDestroy", "driftResult"].forEach((field) => expect(jobFields).toContain(field));
-    const workspaceFields = params.get("fields[workspace]")!.split(",");
-    ["driftStatus", "driftFirstSeen", "driftLastChecked", "driftJobId"].forEach((field) =>
-      expect(workspaceFields).toContain(field)
+    ["prNumber", "planAdd", "planChange", "planDestroy", "driftResult"].forEach((field) =>
+      expect(jobFields).toContain(field)
     );
   });
 });
