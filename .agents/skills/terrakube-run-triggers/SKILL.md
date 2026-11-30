@@ -382,13 +382,13 @@ When extending or verifying run trigger capabilities, run the following automate
 ### Backend Unit & Integration Tests (`api`)
 ```bash
 # Run trigger event outbox, dispatching, and lifecycle tests
-mvn test -Dtest="WorkspaceRunTriggerTests,WorkspaceRunTriggerHookTest,RunTriggerPropertiesTest,RunTriggerDispatchServiceTest,RunTriggerEventBackoffTest,RunTriggerEventDispatchServiceTest,RunTriggerEventPollerJobTest,RunTriggerEventRetentionJobTest,RunTriggerEventTransactionsTest,RunTriggerEventWriterTest,RunTriggerJobWriterTest"
+mvn test -Dtest="WorkspaceRunTriggerTests,WorkspaceRunTriggerHookTest,RunTriggerPropertiesTest,RunTriggerDispatchServiceTest,RunTriggerEventBackoffTest,RunTriggerEventDispatchServiceTest,RunTriggerEventPollerJobTest,RunTriggerEventRetentionJobTest,RunTriggerEventTransactionsTest,RunTriggerEventWriterTest,RunTriggerJobWriterTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 
 # Real database integration tests (outbox crash recovery, stuck sweep, state identity)
-mvn test -Dtest="RunTriggerEventIntegrationTest,RunTriggerDispatchIntegrationTest"
+mvn test -Dtest="RunTriggerEventIntegrationTest,RunTriggerDispatchIntegrationTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 
 # Concurrency and pessimistic locking tests
-mvn test -Dtest="WorkspaceGraphLockConcurrencyTest,WorkspaceFanOutLockConcurrencyTest"
+mvn test -Dtest="WorkspaceGraphLockConcurrencyTest,WorkspaceFanOutLockConcurrencyTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ### Frontend Tests (`ui`)

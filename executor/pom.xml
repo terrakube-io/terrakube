@@ -34,7 +34,6 @@
 		<slf4j.version>2.0.20</slf4j.version>
 		<gcp-libraries-bom.version>26.93.0</gcp-libraries-bom.version>
 		<commons-compress.version>1.28.0</commons-compress.version>
-		<jedis.version>8.0.2</jedis.version>
 		<sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
 		</sonar.coverage.jacoco.xmlReportPaths>
 		<!--BUILDPACK DATA-->
@@ -43,6 +42,11 @@
 		<buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.4</buildpack.telemetry>
 	</properties>
 	<dependencies>
+		<dependency>
+			<groupId>io.terrakube.common</groupId>
+			<artifactId>terrakube-common</artifactId>
+			<version>${revision}</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter</artifactId>
