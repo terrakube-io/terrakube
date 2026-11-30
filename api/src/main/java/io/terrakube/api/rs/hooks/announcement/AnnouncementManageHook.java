@@ -13,7 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.core5.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-import java.util.Date;
+import java.time.Instant;
 import java.util.Optional;
 
 @Slf4j
@@ -36,7 +36,7 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
             if (operation == LifeCycleHookBinding.Operation.CREATE
                     || operation == LifeCycleHookBinding.Operation.UPDATE
                     || operation == LifeCycleHookBinding.Operation.DELETE) {
-                publicAnnouncementCacheService.evict();
+                publicAnnouncementCacheService.refresh();
             }
             return;
         }
@@ -54,36 +54,40 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
         if (announcement == null) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "Announcement payload is required");
         }
+        validateTitleAndMessage(announcement);
+        validateScopeAndOrganization(announcement);
+        validateScheduleWindow(announcement);
+    }
 
+    private void validateTitleAndMessage(Announcement announcement) {
         String title = announcement.getTitle();
         if (title == null || title.isBlank()) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "title is required");
         }
-        if (title.length() > MAX_TITLE_LENGTH) {
+        String trimmedTitle = title.trim();
+        if (trimmedTitle.length() > MAX_TITLE_LENGTH) {
             throw new AnnouncementValidationException(
                     HttpStatus.SC_BAD_REQUEST, "title must be at most " + MAX_TITLE_LENGTH + " characters");
         }
-        announcement.setTitle(title.trim());
+        announcement.setTitle(trimmedTitle);
 
         if (announcement.getMessage() == null || announcement.getMessage().isBlank()) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "message is required");
         }
+    }
+
+    private void validateScopeAndOrganization(Announcement announcement) {
         if (announcement.getSeverity() == null) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "severity is required");
         }
         if (announcement.getScope() == null) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "scope is required");
         }
-        if (announcement.getScheduleType() == null) {
-            throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "scheduleType is required");
+        if (announcement.getScope() == AnnouncementScope.GLOBAL && announcement.getOrganization() != null) {
+            throw new AnnouncementValidationException(
+                    HttpStatus.SC_BAD_REQUEST, "Global announcements cannot be linked to an organization");
         }
-
-        if (announcement.getScope() == AnnouncementScope.GLOBAL) {
-            if (announcement.getOrganization() != null) {
-                throw new AnnouncementValidationException(
-                        HttpStatus.SC_BAD_REQUEST, "Global announcements cannot be linked to an organization");
-            }
-        } else if (announcement.getScope() == AnnouncementScope.ORGANIZATION) {
+        if (announcement.getScope() == AnnouncementScope.ORGANIZATION) {
             if (announcement.getOrganization() == null) {
                 throw new AnnouncementValidationException(
                         HttpStatus.SC_BAD_REQUEST, "Organization-scoped announcements must reference an organization");
@@ -93,18 +97,19 @@ public class AnnouncementManageHook implements LifeCycleHook<Announcement> {
                         HttpStatus.SC_BAD_REQUEST, "Only global announcements can be displayed on the login screen");
             }
         }
+    }
 
-        Date startsAt = announcement.getStartsAt();
-        Date endsAt = announcement.getEndsAt();
-        if (announcement.getScheduleType() == AnnouncementScheduleType.SCHEDULED) {
-            if (startsAt == null || endsAt == null) {
-                throw new AnnouncementValidationException(
-                        HttpStatus.SC_BAD_REQUEST, "Scheduled announcements require both startsAt and endsAt");
-            }
-            if (!endsAt.after(startsAt)) {
-                throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "endsAt must be after startsAt");
-            }
-        } else if (startsAt != null && endsAt != null && !endsAt.after(startsAt)) {
+    private void validateScheduleWindow(Announcement announcement) {
+        if (announcement.getScheduleType() == null) {
+            throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "scheduleType is required");
+        }
+        Instant startsAt = announcement.getStartsAt();
+        Instant endsAt = announcement.getEndsAt();
+        if (announcement.getScheduleType() == AnnouncementScheduleType.SCHEDULED && (startsAt == null || endsAt == null)) {
+            throw new AnnouncementValidationException(
+                    HttpStatus.SC_BAD_REQUEST, "Scheduled announcements require both startsAt and endsAt");
+        }
+        if (startsAt != null && endsAt != null && !endsAt.isAfter(startsAt)) {
             throw new AnnouncementValidationException(HttpStatus.SC_BAD_REQUEST, "endsAt must be after startsAt");
         }
     }

@@ -6,7 +6,8 @@ export const SEVERITY_RANK: Record<AnnouncementSeverity, number> = {
   INFO: 2,
 };
 
-const MAX_TIMEOUT_MS = 2_147_483_647;
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+export const SCHEDULE_BOUNDARY_SLACK_MS = 250;
 
 function parseTimestampMs(value: string | null | undefined): number | null {
   if (!value) {
@@ -103,10 +104,10 @@ export function getNextScheduleBoundaryMs(
       }
     }
   }
-  if (nearestDelay === null) {
+  if (nearestDelay === null || nearestDelay > MAX_TIMEOUT_MS - SCHEDULE_BOUNDARY_SLACK_MS) {
     return null;
   }
-  return Math.min(nearestDelay, MAX_TIMEOUT_MS);
+  return nearestDelay;
 }
 
 function formatUtcClock(ms: number): string {

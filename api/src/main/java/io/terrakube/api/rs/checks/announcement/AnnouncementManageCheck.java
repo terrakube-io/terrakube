@@ -11,25 +11,21 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.announcement.Announcement;
 import io.terrakube.api.rs.announcement.AnnouncementScope;
 import io.terrakube.api.rs.checks.membership.MembershipService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
 @Slf4j
+@RequiredArgsConstructor
 @SecurityCheck(AnnouncementManageCheck.RULE)
 public class AnnouncementManageCheck extends OperationCheck<Announcement> {
 
     public static final String RULE = "announcement manage check";
 
-    @Autowired
-    AuthenticatedUser authenticatedUser;
-
-    @Autowired
-    MembershipService membershipService;
-
-    @Autowired
-    RbacService rbacService;
+    private final AuthenticatedUser authenticatedUser;
+    private final MembershipService membershipService;
+    private final RbacService rbacService;
 
     @Override
     public boolean ok(Announcement announcement, RequestScope requestScope, Optional<ChangeSpec> changeSpec) {

@@ -19,8 +19,6 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.Temporal;
-import jakarta.persistence.TemporalType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -28,7 +26,7 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 
 import java.sql.Types;
-import java.util.Date;
+import java.time.Instant;
 import java.util.UUID;
 
 @ReadPermission(expression = "announcement read check")
@@ -93,13 +91,11 @@ public class Announcement extends GenericAuditFields {
     @JoinColumn(name = "organization_id")
     private Organization organization;
 
-    @Temporal(TemporalType.TIMESTAMP)
     @Column(name = "starts_at")
-    private Date startsAt;
+    private Instant startsAt;
 
-    @Temporal(TemporalType.TIMESTAMP)
     @Column(name = "ends_at")
-    private Date endsAt;
+    private Instant endsAt;
 
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
@@ -109,4 +105,8 @@ public class Announcement extends GenericAuditFields {
 
     @Column(name = "display_on_login", nullable = false)
     private boolean displayOnLogin = false;
+
+    public void setTitle(String title) {
+        this.title = title == null ? null : title.trim();
+    }
 }

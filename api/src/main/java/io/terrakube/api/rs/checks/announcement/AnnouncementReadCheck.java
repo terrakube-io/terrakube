@@ -12,29 +12,23 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.announcement.Announcement;
 import io.terrakube.api.rs.announcement.AnnouncementScope;
 import io.terrakube.api.rs.checks.membership.MembershipService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 
-import java.util.Date;
+import java.time.Instant;
 import java.util.Optional;
 
 @Slf4j
+@RequiredArgsConstructor
 @SecurityCheck(AnnouncementReadCheck.RULE)
 public class AnnouncementReadCheck extends OperationCheck<Announcement> {
 
     public static final String RULE = "announcement read check";
 
-    @Autowired
-    AuthenticatedUser authenticatedUser;
-
-    @Autowired
-    MembershipService membershipService;
-
-    @Autowired
-    GroupService groupService;
-
-    @Autowired
-    RbacService rbacService;
+    private final AuthenticatedUser authenticatedUser;
+    private final MembershipService membershipService;
+    private final GroupService groupService;
+    private final RbacService rbacService;
 
     @Override
     public boolean ok(Announcement announcement, RequestScope requestScope, Optional<ChangeSpec> changeSpec) {
@@ -48,7 +42,7 @@ public class AnnouncementReadCheck extends OperationCheck<Announcement> {
         if (authenticatedUser.isSuperUser(user)) {
             return true;
         }
-        Date now = new Date();
+        Instant now = Instant.now();
         if (announcement.getScope() == AnnouncementScope.GLOBAL) {
             return isCurrentlyPublished(announcement, now);
         }
@@ -68,13 +62,13 @@ public class AnnouncementReadCheck extends OperationCheck<Announcement> {
         return false;
     }
 
-    private static boolean isCurrentlyPublished(Announcement announcement, Date now) {
+    private static boolean isCurrentlyPublished(Announcement announcement, Instant now) {
         if (!announcement.isActive()) {
             return false;
         }
-        if (announcement.getStartsAt() != null && announcement.getStartsAt().after(now)) {
+        if (announcement.getStartsAt() != null && announcement.getStartsAt().isAfter(now)) {
             return false;
         }
-        return announcement.getEndsAt() == null || announcement.getEndsAt().after(now);
+        return announcement.getEndsAt() == null || announcement.getEndsAt().isAfter(now);
     }
 }

@@ -12,7 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
@@ -45,6 +47,9 @@ class AnnouncementTests extends ServerApplicationTests {
 
     @Autowired
     private AnnouncementRepository announcementRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private final List<UUID> createdAnnouncements = new ArrayList<>();
     private final List<UUID> createdOrganizations = new ArrayList<>();
@@ -87,7 +92,7 @@ class AnnouncementTests extends ServerApplicationTests {
                 .assertThat()
                 .statusCode(HttpStatus.OK.value())
                 .header("X-Server-Time", notNullValue())
-                .header("Cache-Control", equalTo("public, max-age=30"))
+                .header("Cache-Control", equalTo("private, no-cache"))
                 .body("serverTime", notNullValue())
                 .body("announcements", not(empty()))
                 .body("announcements.key", everyItem(matchesPattern("^[a-f0-9]{64}$")))
@@ -143,6 +148,11 @@ class AnnouncementTests extends ServerApplicationTests {
                 .path("announcements.find { it.title == 'Planned API Upgrade' }.key");
         assertThat(initialPublicKey).matches("^[a-f0-9]{64}$");
 
+        jdbcTemplate.update(
+                "UPDATE announcement SET updated_date = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(10)),
+                id);
+
         String initialUpdatedDate = given()
                 .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
                 .when()
@@ -151,12 +161,6 @@ class AnnouncementTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.OK.value())
                 .extract()
                 .path("data.attributes.updatedDate");
-
-        try {
-            Thread.sleep(1050);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
 
         // Update bumps updatedDate
         String patchedUpdatedDate = given()
@@ -817,7 +821,7 @@ class AnnouncementTests extends ServerApplicationTests {
     @Test
     void validationHookTrimsTrailingWhitespaceBeforeTitleLengthCheck() {
         String paddedTitle118 = "B".repeat(118) + "     ";
-        given()
+        String id118 = given()
                 .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", JSON_API_CONTENT_TYPE)
                 .body("""
                         {
@@ -836,32 +840,11 @@ class AnnouncementTests extends ServerApplicationTests {
                 .when()
                 .post("/api/v1/announcement")
                 .then()
-                .statusCode(HttpStatus.BAD_REQUEST.value());
-
-        String trimmedId = given()
-                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", JSON_API_CONTENT_TYPE)
-                .body("""
-                        {
-                          "data": {
-                            "type": "announcement",
-                            "attributes": {
-                              "title": "  Trimmed Title  ",
-                              "message": "Valid message",
-                              "severity": "INFO",
-                              "scope": "GLOBAL",
-                              "scheduleType": "IMMEDIATE"
-                            }
-                          }
-                        }
-                        """)
-                .when()
-                .post("/api/v1/announcement")
-                .then()
                 .statusCode(HttpStatus.CREATED.value())
-                .body("data.attributes.title", equalTo("Trimmed Title"))
+                .body("data.attributes.title", equalTo("B".repeat(118)))
                 .extract()
                 .path("data.id");
-        createdAnnouncements.add(UUID.fromString(trimmedId));
+        createdAnnouncements.add(UUID.fromString(id118));
 
         String over120WithSpaces = "B".repeat(121) + "  ";
         given()
@@ -935,6 +918,81 @@ class AnnouncementTests extends ServerApplicationTests {
 
         assertThat(organizationRepository.findById(UUID.fromString(orgId))).isEmpty();
         assertThat(announcementRepository.findById(UUID.fromString(orgAnnouncementId))).isEmpty();
+    }
+
+    @Test
+    void superuserCanChangeAnnouncementScopeAndOrganizationWithoutDeletingIt() {
+        String id = createAnnouncementViaApi(
+                "TERRAKUBE_ADMIN",
+                "/api/v1/organization/" + SIMPLE_ANNOUNCEMENTS_ORG_ID + "/announcement",
+                "Movable Org Announcement",
+                "IMMEDIATE",
+                null,
+                null,
+                true);
+
+        // Move ORGANIZATION -> another ORGANIZATION (OTHER_ORG_ID)
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", JSON_API_CONTENT_TYPE)
+                .body("""
+                        {
+                          "data": {
+                            "type": "announcement",
+                            "id": "%s",
+                            "relationships": {
+                              "organization": {
+                                "data": { "type": "organization", "id": "%s" }
+                              }
+                            }
+                          }
+                        }
+                        """.formatted(id, OTHER_ORG_ID))
+                .when()
+                .patch("/api/v1/announcement/" + id)
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"))
+                .when()
+                .get("/api/v1/announcement/" + id)
+                .then()
+                .statusCode(HttpStatus.OK.value())
+                .body("data.attributes.scope", equalTo("ORGANIZATION"))
+                .body("data.relationships.organization.data.id", equalTo(OTHER_ORG_ID));
+
+        // Promote ORGANIZATION -> GLOBAL (clearing organization relationship)
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", JSON_API_CONTENT_TYPE)
+                .body("""
+                        {
+                          "data": {
+                            "type": "announcement",
+                            "id": "%s",
+                            "attributes": {
+                              "scope": "GLOBAL"
+                            },
+                            "relationships": {
+                              "organization": {
+                                "data": null
+                              }
+                            }
+                          }
+                        }
+                        """.formatted(id))
+                .when()
+                .patch("/api/v1/announcement/" + id)
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"))
+                .when()
+                .get("/api/v1/announcement/" + id)
+                .then()
+                .statusCode(HttpStatus.OK.value())
+                .body("data.attributes.scope", equalTo("GLOBAL"))
+                .body("data.relationships.organization.data", nullValue());
     }
 
     @Test

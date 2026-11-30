@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnnouncementContext } from "./AnnouncementStore";
 import { fetchAnnouncementsForBanner } from "./announcementService";
-import { getNextScheduleBoundaryMs, isAnnouncementCurrentlyActive, sortAnnouncements } from "./announcementUtils";
+import {
+  getNextScheduleBoundaryMs,
+  isAnnouncementCurrentlyActive,
+  MAX_TIMEOUT_MS,
+  SCHEDULE_BOUNDARY_SLACK_MS,
+  sortAnnouncements,
+} from "./announcementUtils";
 import {
   dismissAnnouncement,
   getDismissedMap,
@@ -71,10 +77,11 @@ export function AnnouncementProvider({ orgId, children }: { orgId: string | null
     if (nextBoundaryMs === null) {
       return;
     }
+    const timeoutDelay = Math.min(nextBoundaryMs + SCHEDULE_BOUNDARY_SLACK_MS, MAX_TIMEOUT_MS);
     const timeoutId = window.setTimeout(() => {
       setTick((t) => t + 1);
       void refreshAnnouncements();
-    }, nextBoundaryMs + 250);
+    }, timeoutDelay);
     return () => window.clearTimeout(timeoutId);
   }, [announcements, clockOffsetMs, refreshAnnouncements, tick]);
 

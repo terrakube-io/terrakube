@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
-import java.util.Date;
 import java.util.List;
 
 @RestController
@@ -24,7 +23,7 @@ public class PublicAnnouncementController {
         List<PublicAnnouncementDto> announcements = publicAnnouncementCacheService.getActiveLoginAnnouncements(now);
 
         return ResponseEntity.ok()
-                .header("Cache-Control", "public, max-age=30")
+                .header("Cache-Control", "private, no-cache")
                 .header(ServerTimeResponseFilter.SERVER_TIME_HEADER, now.toString())
                 .body(new PublicAnnouncementsResponse(now, announcements));
     }
@@ -36,7 +35,7 @@ public class PublicAnnouncementController {
             String title,
             String message,
             AnnouncementSeverity severity,
-            Date startsAt,
-            Date endsAt,
-            Date updatedDate) {}
+            Instant startsAt,
+            Instant endsAt,
+            Instant updatedDate) {}
 }

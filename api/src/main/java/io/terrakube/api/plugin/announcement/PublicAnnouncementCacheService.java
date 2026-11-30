@@ -5,38 +5,37 @@ import io.terrakube.api.repository.AnnouncementRepository;
 import io.terrakube.api.rs.announcement.Announcement;
 import io.terrakube.api.rs.announcement.AnnouncementSeverity;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Per-pod in-memory cache for active login-screen global announcements so steady-state
- * unauthenticated traffic to {@code /public/v1/announcements} avoids hitting the database
- * and does not expose internal announcement UUIDs.
+ * Per-pod in-memory snapshot for active login-screen global announcements.
+ * Refreshed on application startup, on write commits via {@link io.terrakube.api.rs.hooks.announcement.AnnouncementManageHook},
+ * and periodically on a background schedule so unauthenticated requests to {@code /public/v1/announcements}
+ * never query the database and never expose internal announcement UUIDs.
  */
 @Service
 @RequiredArgsConstructor
 public class PublicAnnouncementCacheService {
 
-    static final Duration CACHE_TTL = Duration.ofSeconds(30);
-
     private final AnnouncementRepository announcementRepository;
 
-    private volatile CachedSnapshot cachedSnapshot;
+    private final AtomicReference<List<CachedEntry>> snapshot = new AtomicReference<>(List.of());
 
     public List<PublicAnnouncementDto> getActiveLoginAnnouncements(Instant now) {
-        CachedSnapshot snapshot = getOrRefreshSnapshot();
-        Date nowDate = Date.from(now);
-        return snapshot.entries().stream()
-                .filter(entry -> isWithinScheduleWindow(entry, nowDate))
+        return snapshot.get().stream()
+                .filter(entry -> isWithinScheduleWindow(entry, now))
                 .map(entry -> new PublicAnnouncementDto(
                         entry.key(),
                         entry.title(),
@@ -48,69 +47,62 @@ public class PublicAnnouncementCacheService {
                 .toList();
     }
 
-    public void evict() {
-        cachedSnapshot = null;
+    @EventListener(ApplicationReadyEvent.class)
+    public void onApplicationReady() {
+        refresh();
     }
 
-    private CachedSnapshot getOrRefreshSnapshot() {
-        CachedSnapshot current = cachedSnapshot;
-        Instant now = Instant.now();
-        if (current != null && now.isBefore(current.loadedAt().plus(CACHE_TTL))) {
-            return current;
-        }
-        synchronized (this) {
-            current = cachedSnapshot;
-            now = Instant.now();
-            if (current != null && now.isBefore(current.loadedAt().plus(CACHE_TTL))) {
-                return current;
-            }
-            List<CachedEntry> entries = announcementRepository.findActiveLoginGlobalAnnouncements().stream()
-                    .map(CachedEntry::from)
-                    .toList();
-            CachedSnapshot refreshed = new CachedSnapshot(now, entries);
-            cachedSnapshot = refreshed;
-            return refreshed;
-        }
+    @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
+    public void scheduledRefresh() {
+        refresh();
     }
 
-    private static boolean isWithinScheduleWindow(CachedEntry entry, Date now) {
-        if (entry.startsAt() != null && entry.startsAt().after(now)) {
+    public synchronized void refresh() {
+        List<CachedEntry> entries = announcementRepository.findActiveLoginGlobalAnnouncements().stream()
+                .map(CachedEntry::from)
+                .toList();
+        snapshot.set(entries);
+    }
+
+    private static boolean isWithinScheduleWindow(CachedEntry entry, Instant now) {
+        if (entry.startsAt() != null && entry.startsAt().isAfter(now)) {
             return false;
         }
-        return entry.endsAt() == null || entry.endsAt().after(now);
+        return entry.endsAt() == null || entry.endsAt().isAfter(now);
     }
-
-    private static String computeOpaqueKey(UUID id, Date updatedDate) {
-        String raw = id + ":" + (updatedDate != null ? updatedDate.getTime() : 0L);
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(raw.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 unavailable", ex);
-        }
-    }
-
-    private record CachedSnapshot(Instant loadedAt, List<CachedEntry> entries) {}
 
     private record CachedEntry(
             String key,
             String title,
             String message,
             AnnouncementSeverity severity,
-            Date startsAt,
-            Date endsAt,
-            Date updatedDate) {
+            Instant startsAt,
+            Instant endsAt,
+            Instant updatedDate) {
 
         static CachedEntry from(Announcement announcement) {
+            Instant updatedAt = announcement.getUpdatedDate() != null
+                    ? announcement.getUpdatedDate().toInstant()
+                    : null;
             return new CachedEntry(
-                    computeOpaqueKey(announcement.getId(), announcement.getUpdatedDate()),
+                    computeOpaqueKey(announcement.getId(), updatedAt),
                     announcement.getTitle(),
                     announcement.getMessage(),
                     announcement.getSeverity(),
                     announcement.getStartsAt(),
                     announcement.getEndsAt(),
-                    announcement.getUpdatedDate());
+                    updatedAt);
+        }
+
+        private static String computeOpaqueKey(UUID id, Instant updatedDate) {
+            String raw = id + ":" + (updatedDate != null ? updatedDate.toEpochMilli() : 0L);
+            try {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                byte[] hash = digest.digest(raw.getBytes(StandardCharsets.UTF_8));
+                return HexFormat.of().formatHex(hash);
+            } catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException("SHA-256 unavailable", ex);
+            }
         }
     }
 }

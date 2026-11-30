@@ -42,6 +42,7 @@ public class TeamTokenController {
     private final TokenIssuancePolicy tokenIssuancePolicy;
     private final AuthenticatedUser authenticatedUser;
 
+    @SuppressWarnings("java:S107")
     public TeamTokenController(
             WorkspaceRepository workspaceRepository,
             ProjectAccessResolver projectAccessResolver,

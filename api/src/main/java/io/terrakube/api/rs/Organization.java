@@ -157,6 +157,6 @@ public class Organization {
     private List<io.terrakube.api.rs.policy.PolicyExemption> policyExemption;
 
     @UpdatePermission(expression = "user belongs organization")
-    @OneToMany(mappedBy = "organization", cascade = CascadeType.REMOVE, orphanRemoval = true)
+    @OneToMany(mappedBy = "organization", cascade = CascadeType.REMOVE)
     private List<io.terrakube.api.rs.announcement.Announcement> announcement;
 }

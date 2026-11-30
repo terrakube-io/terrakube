@@ -143,7 +143,7 @@ class TeamTokenControllerTest {
         JwtAuthenticationToken auth = createJwtAuth();
         UUID orgId = UUID.randomUUID();
         when(teamTokenService.getCurrentGroups(auth)).thenReturn(List.of("admin"));
-        when(teamRepository.findAllByOrganizationIdAndNameIn(eq(orgId), eq(List.of("admin")))).thenReturn(List.of());
+        when(teamRepository.findAllByOrganizationIdAndNameIn(orgId, List.of("admin"))).thenReturn(List.of());
         when(authenticatedUser.isSuperUser(any())).thenReturn(true);
 
         ResponseEntity<?> response = controller.getPermissions(auth, orgId.toString());
@@ -162,7 +162,7 @@ class TeamTokenControllerTest {
         team.setName("DEV_TEAM");
         team.setRole("write");
         when(teamTokenService.getCurrentGroups(auth)).thenReturn(List.of("DEV_TEAM"));
-        when(teamRepository.findAllByOrganizationIdAndNameIn(eq(orgId), eq(List.of("DEV_TEAM"))))
+        when(teamRepository.findAllByOrganizationIdAndNameIn(orgId, List.of("DEV_TEAM")))
                 .thenReturn(List.of(team));
         when(authenticatedUser.isSuperUser(any())).thenReturn(false);
         when(rbacService.canManageAnnouncements(team)).thenReturn(false);

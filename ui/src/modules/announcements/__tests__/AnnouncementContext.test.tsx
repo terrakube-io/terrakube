@@ -94,4 +94,44 @@ describe("AnnouncementProvider polling and visibility", () => {
     });
     await waitFor(() => expect(mockAuxGet).toHaveBeenCalledTimes(3));
   });
+
+  it("does not enter a tight refetch loop when an active announcement ends in the far future", async () => {
+    mockAuxGet.mockResolvedValue({
+      data: {
+        data: [
+          {
+            id: "far-future-ann",
+            type: "announcement",
+            attributes: {
+              title: "Long-lived Maintenance Window",
+              message: "Active through 2030",
+              severity: "WARNING",
+              scope: "GLOBAL",
+              scheduleType: "SCHEDULED",
+              startsAt: "2025-01-01T00:00:00Z",
+              endsAt: "2030-12-31T23:59:59Z",
+              active: true,
+              dismissible: true,
+              displayOnLogin: false,
+            },
+          },
+        ],
+      },
+      headers: { "x-server-time": "2026-05-01T12:00:00Z" },
+    });
+
+    render(
+      <AnnouncementProvider orgId="org-1">
+        <TestConsumer />
+      </AnnouncementProvider>
+    );
+
+    await waitFor(() => expect(mockAuxGet).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+    });
+
+    expect(mockAuxGet).toHaveBeenCalledTimes(1);
+  });
 });

@@ -87,4 +87,11 @@ describe("announcementUtils", () => {
 
     expect(getNextScheduleBoundaryMs(items, now)).toBe(5 * 60_000);
   });
+
+  it("returns null when nearest boundary exceeds signed 32-bit timer max minus slack", () => {
+    const now = Date.parse("2026-05-01T12:00:00Z");
+    const farFuture = [makeAnnouncement({ active: true, endsAt: "2030-12-31T23:59:59Z" })];
+
+    expect(getNextScheduleBoundaryMs(farFuture, now)).toBeNull();
+  });
 });
