@@ -38,9 +38,9 @@
 		<sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
 		</sonar.coverage.jacoco.xmlReportPaths>
 		<!--BUILDPACK DATA-->
-		<buildpack.builder>paketobuildpacks/builder-jammy-base:0.4.689</buildpack.builder>
-		<buildpack.java>paketobuildpacks/java:22.9.1</buildpack.java>
-		<buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.3</buildpack.telemetry>
+		<buildpack.builder>paketobuildpacks/ubuntu-noble-builder:0.0.237</buildpack.builder>
+		<buildpack.java>paketobuildpacks/java:22.11.0</buildpack.java>
+		<buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.4</buildpack.telemetry>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -252,6 +252,10 @@
                     <env>
                         <BP_OPENTELEMETRY_ENABLED>true</BP_OPENTELEMETRY_ENABLED>
 						<BP_JVM_VERSION>25</BP_JVM_VERSION>
+						<!-- Paketo otherwise calculates -XX:MaxDirectMemorySize=10M, too small for Netty 4.2 (see docs/ops/jvm-direct-memory.md).
+						     Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
+						<BPE_DELIM_JAVA_TOOL_OPTIONS xml:space="preserve"> </BPE_DELIM_JAVA_TOOL_OPTIONS>
+						<BPE_PREPEND_JAVA_TOOL_OPTIONS>-XX:MaxDirectMemorySize=64M</BPE_PREPEND_JAVA_TOOL_OPTIONS>
                     </env>
                 	</image>
 				</configuration>

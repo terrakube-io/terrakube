@@ -174,7 +174,7 @@ public class AccessTests extends ServerApplicationTests {
                             "type": "workspace",
                             "attributes": {
                               "name": "manageWorkspaceAccessWithWorkspaceAdminRole",
-                              "source": "https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git",
+                              "source": "https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git",
                               "branch": "main",
                               "terraformVersion": "1.0.11"
                             }
@@ -293,7 +293,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"searchWorkspacesWithLimitedAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -378,7 +378,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"MANAGE_WITH_LIMITED_ACCESS\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -546,7 +546,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"testDownloadStateStorageJSON\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -648,7 +648,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"viewTemplateAsUserWithLimitedAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -724,7 +724,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"viewVcsUserWithLimitedAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -800,7 +800,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"viewModuleUserWithLimitedAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -897,7 +897,7 @@ public class AccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"validateAccessTokenForWorkspace\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +

@@ -87,7 +87,7 @@ class JobTests extends ServerApplicationTests {
 
         workspace = new Workspace();
         workspace.setName(UUID.randomUUID().toString());
-        workspace.setSource("https://github.com/AzBuilder/terrakube-docker-compose.git");
+        workspace.setSource("https://github.com/terrakube-io/terrakube-docker-compose.git");
         workspace.setBranch("main");
         workspace.setTerraformVersion("1.2.5");
         workspace.setOrganization(organization);
