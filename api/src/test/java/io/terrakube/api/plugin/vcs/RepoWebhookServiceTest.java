@@ -2774,7 +2774,7 @@ class RepoWebhookServiceTest {
             result.setVia(JobVia.BITBUCKET.getValue());
             result.setPrFilesUrl("https://api.bitbucket.org/2.0/repositories/owner/repo/diff/deadbeef");
 
-            when(bitBucketWebhookService.parseBitBucketPayload(eq(payload), any())).thenReturn(result);
+            when(bitBucketWebhookService.parseBitBucketPayloads(eq(payload), any())).thenReturn(List.of(result));
             when(bitBucketWebhookService.fetchDiffFileChanges(rw.getVcs(), result.getPrFilesUrl()))
                     .thenReturn(List.of("infra/main.tf"));
             when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
@@ -2794,6 +2794,68 @@ class RepoWebhookServiceTest {
             verify(gitHubWebhookService, never()).sendCommitStatus(any(), any(), any());
             verify(gitLabWebhookService, never()).sendCommitStatus(any(), any(), any());
             verify(azDevOpsWebhookService, never()).sendCommitStatus(any(), any(), any());
+        }
+
+        @Test
+        void fansOutBitBucketMultiChangePushAndMultipleTags() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            String payload = "{\"push\":{\"changes\":[]}}";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            Workspace ws = bitbucketWorkspace(repoUrl);
+            Webhook wh = new Webhook();
+            wh.setMigratedV2(true);
+            WebhookEvent ev = new WebhookEvent();
+            ev.setEvent(WebhookEventType.RELEASE);
+            ev.setBranch(".*");
+            ev.setPath(".*");
+            ev.setTemplateId("release-template");
+            wh.setEvents(List.of(ev));
+            ws.setWebhook(wh);
+
+            WebhookResult branchPush = new WebhookResult();
+            branchPush.setValid(true);
+            branchPush.setEvent("push");
+            branchPush.setBranch("main");
+            branchPush.setCommit("aaa111");
+            branchPush.setVia(JobVia.BITBUCKET.getValue());
+
+            WebhookResult tagOne = new WebhookResult();
+            tagOne.setValid(true);
+            tagOne.setEvent("release");
+            tagOne.setBranch("vpc-v1.0");
+            tagOne.setTag("vpc-v1.0");
+            tagOne.setRelease(true);
+            tagOne.setCommit("aaa111");
+            tagOne.setVia(JobVia.BITBUCKET.getValue());
+
+            WebhookResult tagTwo = new WebhookResult();
+            tagTwo.setValid(true);
+            tagTwo.setEvent("release");
+            tagTwo.setBranch("eks-v2.0");
+            tagTwo.setTag("eks-v2.0");
+            tagTwo.setRelease(true);
+            tagTwo.setCommit("bbb222");
+            tagTwo.setVia(JobVia.BITBUCKET.getValue());
+
+            when(bitBucketWebhookService.parseBitBucketPayloads(eq(payload), any()))
+                    .thenReturn(List.of(branchPush, tagOne, tagTwo));
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+            when(webhookEventRepository.findByWebhookAndEventOrderByPriorityAsc(wh, WebhookEventType.PUSH))
+                    .thenReturn(List.of());
+            when(webhookEventRepository.findByWebhookAndEventOrderByPriorityAsc(wh, WebhookEventType.RELEASE))
+                    .thenReturn(List.of(ev));
+            when(jobRepository.save(any(Job.class))).thenAnswer(inv -> {
+                Job j = inv.getArgument(0);
+                j.setId(201);
+                return j;
+            });
+
+            subject.processClaimedDelivery(rw, payload, Map.of("x-event-key", "repo:push"));
+
+            verify(moduleRefreshTransactions).markDueBySource(repoUrl, "vpc-v1.0");
+            verify(moduleRefreshTransactions).markDueBySource(repoUrl, "eks-v2.0");
+            verify(jobRepository, times(2)).save(any(Job.class));
         }
     }
 }

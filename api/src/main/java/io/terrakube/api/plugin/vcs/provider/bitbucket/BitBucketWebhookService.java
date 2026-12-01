@@ -73,17 +73,34 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     }
 
     public WebhookResult parseBitBucketPayload(String jsonPayload, Map<String, String> headers) {
+        List<WebhookResult> results = parseBitBucketPayloads(jsonPayload, headers);
+        if (!results.isEmpty()) {
+            return results.getFirst();
+        }
+        WebhookResult empty = new WebhookResult();
+        empty.setBranch("");
+        empty.setVia(JobVia.BITBUCKET.getValue());
+        empty.setValid(false);
+        return empty;
+    }
+
+    public List<WebhookResult> parseBitBucketPayloads(String jsonPayload, Map<String, String> headers) {
         WebhookResult result = new WebhookResult();
         result.setBranch("");
         result.setVia(JobVia.BITBUCKET.getValue());
         result.setValid(true);
         try {
-            result = handleEvent(jsonPayload, result, headers);
+            String event = headers.get("x-event-key");
+            log.info("Bitbucket event: {}", event);
+            if ("repo:push".equals(event)) {
+                return handlePushEventResults(jsonPayload, result);
+            }
+            return List.of(handleEvent(jsonPayload, result, headers));
         } catch (Exception e) {
             log.error("Error processing Bitbucket webhook payload", e);
             result.setValid(false);
+            return List.of(result);
         }
-        return result;
     }
 
     public WebhookResult handleEvent(String jsonPayload, WebhookResult result, Map<String, String> headers) {
@@ -106,51 +123,47 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     }
 
     private WebhookResult handlePushEvent(String jsonPayload, WebhookResult result) {
-        result.setEvent("push");
+        List<WebhookResult> results = handlePushEventResults(jsonPayload, result);
+        if (!results.isEmpty()) {
+            return results.getFirst();
+        }
+        result.setBranch("");
+        result.setValid(false);
+        return result;
+    }
+
+    private List<WebhookResult> handlePushEventResults(String jsonPayload, WebhookResult template) {
+        List<WebhookResult> results = new ArrayList<>();
         try {
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
             JsonNode changesArray = rootNode.path("push").path("changes");
             if (!changesArray.isArray() || changesArray.isEmpty()) {
                 log.error("Bitbucket push event contains no changes");
-                result.setBranch("");
-                return result;
+                return results;
             }
 
-            JsonNode firstBranchChange = null;
-            JsonNode firstTagChange = null;
             for (JsonNode change : changesArray) {
                 String changeType = change.path("new").path("type").asText("");
                 String targetType = change.path("new").path("target").path("type").asText("");
-                if (firstBranchChange == null && "branch".equals(changeType) && "commit".equals(targetType)) {
-                    firstBranchChange = change;
-                } else if (firstTagChange == null && "tag".equals(changeType)) {
-                    firstTagChange = change;
+                if ("branch".equals(changeType) && "commit".equals(targetType)) {
+                    WebhookResult branchResult = template.copy();
+                    branchResult.setEvent("push");
+                    results.add(handlePushCommit(rootNode, branchResult, change));
+                } else if ("tag".equals(changeType)) {
+                    WebhookResult tagResult = template.copy();
+                    results.add(handleTagCreationEvent(change, tagResult));
+                } else if (changeType.isEmpty()) {
+                    String oldName = change.path("old").path("name").asText("");
+                    log.debug("Ignoring Bitbucket delete-only push change for {}", oldName);
+                } else {
+                    log.warn("Unsupported Bitbucket push change type: {}", changeType);
                 }
             }
-
-            if (firstBranchChange != null) {
-                handlePushCommit(rootNode, result, firstBranchChange);
-                if (firstTagChange != null) {
-                    String tagName = firstTagChange.path("new").path("name").asText("");
-                    if (!tagName.isBlank()) {
-                        result.setTag(tagName);
-                    }
-                }
-                return result;
-            }
-            if (firstTagChange != null) {
-                return handleTagCreationEvent(firstTagChange, result);
-            }
-
-            String firstChangeType = changesArray.get(0).path("new").path("type").asText("");
-            log.error("Unsupported Bitbucket change type: {}", firstChangeType);
-            result.setBranch("");
         } catch (Exception e) {
             log.error("Error parsing push event JSON response", e);
-            result.setBranch("");
         }
 
-        return result;
+        return results;
     }
 
     private WebhookResult handlePushCommit(JsonNode rootNode, WebhookResult result, JsonNode changesNode) {
@@ -183,10 +196,9 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         if (!changeDiff.isBlank()) {
             return changeDiff;
         }
-        String targetDiff = changesNode.path("new").path("target").path("links").path("diff").path("href").asText("");
-        if (!targetDiff.isBlank()) {
-            return targetDiff;
-        }
+        // Fallback for new-branch pushes when Bitbucket omits links.diff; note /diff/{hash}
+        // diffs the tip commit against its first parent, so multi-commit new-branch pushes
+        // only inspect files from the tip commit.
         if (commit != null && !commit.isBlank()) {
             String repoSelfHref = rootNode.path("repository").path("links").path("self").path("href").asText("");
             if (!repoSelfHref.isBlank()) {

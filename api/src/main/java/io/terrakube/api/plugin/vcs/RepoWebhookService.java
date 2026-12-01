@@ -264,34 +264,48 @@ public class RepoWebhookService {
         boolean gitlab = isGitLab(repoWebhook);
         boolean bitbucket = isBitBucket(repoWebhook);
 
-        WebhookResult webhookResult;
+        List<WebhookResult> webhookResults;
         if (azureDevOps) {
-            webhookResult = azDevOpsWebhookService.parseAzDevOpsPayload(jsonPayload, headers);
+            webhookResults = List.of(azDevOpsWebhookService.parseAzDevOpsPayload(jsonPayload, headers));
         } else if (gitlab) {
-            webhookResult = gitLabWebhookService.parseGitLabPayload(jsonPayload, headers);
+            webhookResults = List.of(gitLabWebhookService.parseGitLabPayload(jsonPayload, headers));
         } else if (bitbucket) {
-            webhookResult = bitBucketWebhookService.parseBitBucketPayload(jsonPayload, headers);
+            webhookResults = bitBucketWebhookService.parseBitBucketPayloads(jsonPayload, headers);
         } else {
-            webhookResult = gitHubWebhookService.parseGitHubPayload(jsonPayload, headers);
+            webhookResults = List.of(gitHubWebhookService.parseGitHubPayload(jsonPayload, headers));
         }
 
-        if (webhookResult.getEvent() != null && webhookResult.getEvent().equals("ping")) {
-            log.info("Received ping for repo webhook {}", repoWebhook.getId());
-            return;
-        }
-
-        if (!webhookResult.isValid()) {
-            log.warn("Invalid webhook result for repo webhook {}", repoWebhook.getId());
+        if (webhookResults.isEmpty()) {
+            log.debug("No actionable events in webhook delivery for repo webhook {}", repoWebhook.getId());
             return;
         }
 
         String normalizedUrl = repoWebhook.getRepositoryUrl();
+        List<Workspace> cachedWorkspaces = null;
+        for (WebhookResult webhookResult : webhookResults) {
+            cachedWorkspaces = processParsedWebhookResult(
+                    repoWebhook, normalizedUrl, azureDevOps, gitlab, bitbucket, webhookResult, cachedWorkspaces);
+        }
+    }
+
+    private List<Workspace> processParsedWebhookResult(RepoWebhook repoWebhook, String normalizedUrl,
+            boolean azureDevOps, boolean gitlab, boolean bitbucket, WebhookResult webhookResult,
+            List<Workspace> cachedWorkspaces) {
+        if (webhookResult.getEvent() != null && webhookResult.getEvent().equals("ping")) {
+            log.info("Received ping for repo webhook {}", repoWebhook.getId());
+            return cachedWorkspaces;
+        }
+
+        if (!webhookResult.isValid()) {
+            log.warn("Invalid webhook result for repo webhook {}", repoWebhook.getId());
+            return cachedWorkspaces;
+        }
 
         if (webhookResult.getTag() != null) {
             moduleRefreshTransactions.markDueBySource(normalizedUrl, webhookResult.getTag());
         }
         if (webhookResult.isModuleOnly()) {
-            return;
+            return cachedWorkspaces;
         }
 
         // GitHub/GitLab PR file changes are a repo-level fact (which files a PR touched doesn't
@@ -337,8 +351,9 @@ public class RepoWebhookService {
             log.warn("PR webhook delivery for repository {} has no target branch (baseBranch); workspaces will fail closed and skip speculative plans", normalizedUrl);
         }
 
-        List<Workspace> workspaces = workspaceRepository
-                .findByNormalizedSourceWithMigratedWebhook(normalizedUrl);
+        List<Workspace> workspaces = cachedWorkspaces != null
+                ? cachedWorkspaces
+                : workspaceRepository.findByNormalizedSourceWithMigratedWebhook(normalizedUrl);
 
         log.info("Processing v2 webhook for {} workspaces on repo {}", workspaces.size(), normalizedUrl);
 
@@ -360,6 +375,7 @@ public class RepoWebhookService {
                 }, workspaceFanoutExecutor))
                 .toList();
         CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).join();
+        return workspaces;
     }
 
     private void processWorkspaceWebhook(Workspace workspace, WebhookResult webhookResult) {

@@ -310,7 +310,7 @@ class BitBucketWebhookServiceTest {
     }
 
     @Test
-    void parseBitBucketPayloadHandlesMultiChangePushWithFollowTags() {
+    void parseBitBucketPayloadsHandlesMultiChangePushWithFollowTags() {
         String payload = """
                 {
                   "push": {
@@ -345,20 +345,29 @@ class BitBucketWebhookServiceTest {
                 }
                 """.formatted(server.port());
 
-        WebhookResult result = subject.parseBitBucketPayload(payload, Map.of("x-event-key", "repo:push"));
+        List<WebhookResult> results = subject.parseBitBucketPayloads(payload, Map.of("x-event-key", "repo:push"));
 
-        assertTrue(result.isValid());
-        assertEquals("push", result.getEvent());
-        assertEquals("main", result.getBranch());
-        assertEquals("deadbeef", result.getCommit());
-        assertEquals("v2.1.0", result.getTag());
-        assertFalse(result.isRelease());
+        assertEquals(2, results.size());
+
+        WebhookResult pushResult = results.get(0);
+        assertTrue(pushResult.isValid());
+        assertEquals("push", pushResult.getEvent());
+        assertEquals("main", pushResult.getBranch());
+        assertEquals("deadbeef", pushResult.getCommit());
+        assertFalse(pushResult.isRelease());
         assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/deadbeef",
-                result.getPrFilesUrl());
+                pushResult.getPrFilesUrl());
+
+        WebhookResult releaseResult = results.get(1);
+        assertTrue(releaseResult.isValid());
+        assertEquals("release", releaseResult.getEvent());
+        assertEquals("v2.1.0", releaseResult.getTag());
+        assertTrue(releaseResult.isRelease());
+        assertEquals("deadbeef", releaseResult.getCommit());
     }
 
     @Test
-    void parseBitBucketPayloadHandlesMultiBranchPush() {
+    void parseBitBucketPayloadsHandlesMultiBranchPush() {
         String payload = """
                 {
                   "push": {
@@ -396,46 +405,78 @@ class BitBucketWebhookServiceTest {
                 }
                 """.formatted(server.port(), server.port());
 
-        WebhookResult result = subject.parseBitBucketPayload(payload, Map.of("x-event-key", "repo:push"));
+        List<WebhookResult> results = subject.parseBitBucketPayloads(payload, Map.of("x-event-key", "repo:push"));
 
-        assertTrue(result.isValid());
-        assertEquals("push", result.getEvent());
-        assertEquals("feature-a", result.getBranch());
-        assertEquals("aaa111", result.getCommit());
+        assertEquals(2, results.size());
+
+        assertTrue(results.get(0).isValid());
+        assertEquals("push", results.get(0).getEvent());
+        assertEquals("feature-a", results.get(0).getBranch());
+        assertEquals("aaa111", results.get(0).getCommit());
         assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/aaa111",
-                result.getPrFilesUrl());
+                results.get(0).getPrFilesUrl());
+
+        assertTrue(results.get(1).isValid());
+        assertEquals("push", results.get(1).getEvent());
+        assertEquals("feature-b", results.get(1).getBranch());
+        assertEquals("bbb222", results.get(1).getCommit());
+        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/bbb222",
+                results.get(1).getPrFilesUrl());
     }
 
     @Test
-    void parseBitBucketPayloadFallsBackToCommitDiffOnNewBranchPush() {
-        String targetDiffPayload = """
+    void parseBitBucketPayloadsHandlesMultiTagAndDeleteOnlyPushes() {
+        String multiTagPayload = """
                 {
                   "push": {
                     "changes": [
                       {
-                        "old": null,
                         "new": {
-                          "type": "branch",
-                          "name": "new-branch",
-                          "target": {
-                            "type": "commit",
-                            "hash": "ccc333",
-                            "author": {"raw": "Dev <dev@example.com>"},
-                            "links": {
-                              "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/ccc333"}
-                            }
-                          }
+                          "type": "tag",
+                          "name": "vpc-v1.0",
+                          "target": {"type": "commit", "hash": "111aaa", "author": {"raw": "Dev <dev@example.com>"}}
+                        }
+                      },
+                      {
+                        "new": {
+                          "type": "tag",
+                          "name": "eks-v2.0",
+                          "target": {"type": "commit", "hash": "222bbb", "author": {"raw": "Dev <dev@example.com>"}}
                         }
                       }
                     ]
                   }
                 }
-                """.formatted(server.port());
+                """;
 
-        WebhookResult targetResult = subject.parseBitBucketPayload(targetDiffPayload, Map.of("x-event-key", "repo:push"));
-        assertEquals("http://localhost:" + server.port() + "/repositories/owner/repo/diff/ccc333",
-                targetResult.getPrFilesUrl());
+        List<WebhookResult> tagResults = subject.parseBitBucketPayloads(
+                multiTagPayload, Map.of("x-event-key", "repo:push"));
+        assertEquals(2, tagResults.size());
+        assertEquals("vpc-v1.0", tagResults.get(0).getTag());
+        assertTrue(tagResults.get(0).isRelease());
+        assertEquals("eks-v2.0", tagResults.get(1).getTag());
+        assertTrue(tagResults.get(1).isRelease());
 
+        String deleteOnlyPayload = """
+                {
+                  "push": {
+                    "changes": [
+                      {
+                        "old": {"type": "branch", "name": "stale-branch"},
+                        "new": null
+                      }
+                    ]
+                  }
+                }
+                """;
+
+        List<WebhookResult> deleteResults = subject.parseBitBucketPayloads(
+                deleteOnlyPayload, Map.of("x-event-key", "repo:push"));
+        assertTrue(deleteResults.isEmpty());
+    }
+
+    @Test
+    void parseBitBucketPayloadFallsBackToCommitDiffOnNewBranchPush() {
         String repoSelfPayload = """
                 {
                   "repository": {
