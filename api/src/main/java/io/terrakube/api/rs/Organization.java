@@ -156,6 +156,10 @@ public class Organization {
     @OneToMany(mappedBy = "organization")
     private List<io.terrakube.api.rs.policy.PolicyExemption> policyExemption;
 
+    @UpdatePermission(expression = "user belongs organization")
+    @OneToMany(mappedBy = "organization", cascade = CascadeType.REMOVE)
+    private List<io.terrakube.api.rs.announcement.Announcement> announcement;
+
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = OrganizationManageHook.class)
     @Column(name = "default_project_id")

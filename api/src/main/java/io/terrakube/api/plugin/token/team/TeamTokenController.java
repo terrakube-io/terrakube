@@ -1,16 +1,16 @@
 package io.terrakube.api.plugin.token.team;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.yahoo.elide.core.security.User;
 import io.terrakube.api.plugin.project.ProjectAccessResolver;
 import io.terrakube.api.plugin.security.rbac.RbacService;
+import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.plugin.token.TokenIssuancePolicy;
-import io.terrakube.api.repository.AccessRepository;
 import io.terrakube.api.repository.TeamRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.token.group.Group;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -26,7 +26,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 @Slf4j
@@ -41,8 +40,18 @@ public class TeamTokenController {
     private final TeamRepository teamRepository;
     private final String instanceOwner;
     private final TokenIssuancePolicy tokenIssuancePolicy;
+    private final AuthenticatedUser authenticatedUser;
 
-    public TeamTokenController(WorkspaceRepository workspaceRepository, ProjectAccessResolver projectAccessResolver, RbacService rbacService, TeamTokenService teamTokenService, TeamRepository teamRepository, @Value("${io.terrakube.owner}") String instanceOwner, TokenIssuancePolicy tokenIssuancePolicy) {
+    @SuppressWarnings("java:S107")
+    public TeamTokenController(
+            WorkspaceRepository workspaceRepository,
+            ProjectAccessResolver projectAccessResolver,
+            RbacService rbacService,
+            TeamTokenService teamTokenService,
+            TeamRepository teamRepository,
+            @Value("${io.terrakube.owner}") String instanceOwner,
+            TokenIssuancePolicy tokenIssuancePolicy,
+            AuthenticatedUser authenticatedUser) {
         this.workspaceRepository = workspaceRepository;
         this.projectAccessResolver = projectAccessResolver;
         this.rbacService = rbacService;
@@ -50,6 +59,7 @@ public class TeamTokenController {
         this.teamRepository = teamRepository;
         this.instanceOwner = instanceOwner;
         this.tokenIssuancePolicy = tokenIssuancePolicy;
+        this.authenticatedUser = authenticatedUser;
     }
 
     @PostMapping
@@ -76,12 +86,15 @@ public class TeamTokenController {
 
     @GetMapping("/current-teams")
     public ResponseEntity<CurrentGroupsResponse> SearchTeams(Principal principal) {
-        JwtAuthenticationToken principalJwt = ((JwtAuthenticationToken) principal);
         CurrentGroupsResponse groupList = new CurrentGroupsResponse();
         groupList.setGroups(new ArrayList<String>());
-        teamTokenService.getCurrentGroups(principalJwt).forEach(group -> {
-            groupList.getGroups().add(group);
-        });
+        if (!(principal instanceof JwtAuthenticationToken principalJwt)) {
+            groupList.setSuperUser(false);
+            return new ResponseEntity<>(groupList, HttpStatus.ACCEPTED);
+        }
+        List<String> groups = teamTokenService.getCurrentGroups(principalJwt);
+        groups.forEach(group -> groupList.getGroups().add(group));
+        groupList.setSuperUser(isSuperUser(principalJwt));
         return new ResponseEntity<>(groupList, HttpStatus.ACCEPTED);
     }
 
@@ -91,7 +104,7 @@ public class TeamTokenController {
         JwtAuthenticationToken principalJwt = ((JwtAuthenticationToken) principal);
         PermissionSet permissions = new PermissionSet();
         List<String> groups = teamTokenService.getCurrentGroups(principalJwt);
-        mergeOrganizationGrants(permissions, UUID.fromString(organizationId), groups, false);
+        mergeOrganizationGrants(permissions, UUID.fromString(organizationId), groups, false, principalJwt);
         permissions.settleAccessLevel();
 
         log.debug("Permissions: {}", permissions);
@@ -111,7 +124,7 @@ public class TeamTokenController {
         Workspace workspace = workspaceRepository.findById(UUID.fromString(workspaceId))
                 .filter(found -> found.getOrganization() != null && organizationUuid.equals(found.getOrganization().getId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Workspace not found"));
-        mergeOrganizationGrants(permissions, organizationUuid, groups, false);
+        mergeOrganizationGrants(permissions, organizationUuid, groups, false, principalJwt);
 
         // Only the access rows of the caller's own teams count: the others are other people's access, and counting them
         // would hand their rights, and their names, to anyone who knows the workspace id.
@@ -154,7 +167,7 @@ public class TeamTokenController {
         List<String> groups = teamTokenService.getCurrentGroups(principalJwt);
         // The same rule as the project read filter: a caller who could not list the project gets the answer for a
         // project that does not exist, so this endpoint cannot be used to find out which projects exist.
-        boolean canSeeProject = groups.contains(instanceOwner)
+        boolean canSeeProject = isSuperUser(principalJwt)
                 || teamRepository.findAllByOrganizationIdAndNameIn(project.getOrganization().getId(), groups).stream()
                         .anyMatch(team -> rbacService.canManageWorkspace(team))
                 || project.getProjectAccess().stream().anyMatch(access -> groups.contains(access.getName()));
@@ -162,7 +175,7 @@ public class TeamTokenController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found");
         }
         // Only a team that can manage workspaces gives access to a project; a read or plan team does not.
-        mergeOrganizationGrants(permissions, project.getOrganization().getId(), groups, true);
+        mergeOrganizationGrants(permissions, project.getOrganization().getId(), groups, true, principalJwt);
         project.getProjectAccess().stream()
                 .filter(access -> groups.contains(access.getName()))
                 .forEach(access -> mergeProjectAccess(permissions, access));
@@ -177,7 +190,7 @@ public class TeamTokenController {
      * as a grant would raise the access shown. For the organization and a workspace every team of the caller counts.
      */
     private void mergeOrganizationGrants(PermissionSet permissions, UUID organizationId, List<String> groups,
-            boolean onlyManagersGrant) {
+            boolean onlyManagersGrant, JwtAuthenticationToken principalJwt) {
         teamRepository.findAllByOrganizationIdAndNameIn(organizationId, groups).forEach(group -> {
             if (!onlyManagersGrant || rbacService.canManageWorkspace(group)) {
                 permissions.addGrant(group.getName(), group.getRole());
@@ -194,12 +207,15 @@ public class TeamTokenController {
             permissions.setApproveJob(permissions.approveJob || rbacService.canApproveJob(group));
             permissions.setManagePermission(permissions.managePermission || rbacService.canManageWorkspace(group));
             permissions.setManagePolicies(permissions.managePolicies || rbacService.canManagePolicies(group));
+            permissions.setManageAnnouncements(permissions.manageAnnouncements || rbacService.canManageAnnouncements(group));
         });
 
-        if (groups.contains(instanceOwner)) {
+        if (isSuperUser(principalJwt)) {
             permissions.addGrant(instanceOwner, "admin");
+            permissions.setSuperUser(true);
             permissions.setManagePermission(true);
             permissions.setManagePolicies(true);
+            permissions.setManageAnnouncements(true);
         }
     }
 
@@ -230,10 +246,18 @@ public class TeamTokenController {
                 HttpStatus.ACCEPTED);
     }
 
+    private boolean isSuperUser(JwtAuthenticationToken principalJwt) {
+        if (principalJwt == null) {
+            return false;
+        }
+        return authenticatedUser.isSuperUser(new User(principalJwt));
+    }
+
     @Getter
     @Setter
     private class CurrentGroupsResponse {
         private List<String> groups;
+        private boolean superUser;
     }
 
     @Getter
@@ -268,6 +292,8 @@ public class TeamTokenController {
         private boolean approveJob;
         private boolean managePermission;
         private boolean managePolicies;
+        private boolean manageAnnouncements;
+        private boolean superUser;
         private boolean manageProject;
 
         // Which teams grant the access and the highest role among them. Left out of the JSON when empty, so a response
