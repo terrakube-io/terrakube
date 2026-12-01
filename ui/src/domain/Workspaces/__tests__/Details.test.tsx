@@ -222,10 +222,25 @@ describe("WorkspaceDetails", () => {
     expect(await screen.findByRole("article", { name: "Latest run" })).toHaveTextContent("#7");
 
     showTab("3");
-    await answer(BASE_URL);
     showTab("1");
     expect(screen.getByRole("article", { name: "Latest run" })).toHaveTextContent("#7");
     await answer(OVERVIEW_URL, [run]);
+  });
+
+  it("does not reload the workspace for a tab that shows no collection the last request lacked", async () => {
+    const answer = pendingWorkspaceRequests();
+    const showTab = renderTab("4");
+    await answer(VARIABLES_URL);
+    expect(await screen.findByText(/Terraform Variables/)).toBeInTheDocument();
+
+    showTab("3");
+    showTab("6");
+    await act(async () => undefined);
+    const workspaceRequests = getMock.mock.calls.map(([called]) => called).filter((called) => called.includes("?"));
+    expect(workspaceRequests).toEqual([VARIABLES_URL]);
+
+    showTab("4");
+    await answer(VARIABLES_URL);
   });
 
   describe("moving to another workspace while the page stays mounted", () => {
@@ -586,6 +601,20 @@ describe("WorkspaceDetails", () => {
           actions: before.actions + 1,
         })
       );
+    });
+
+    it("opens a run from the runs list without reloading the workspace", async () => {
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(url.includes("/workspace/ws-1") ? workspaceResponse : { data: { data: [] } })
+      );
+      renderRuns("/organizations/org-1/workspaces/ws-1/runs");
+      await waitFor(() => expect(workspaceLoads()).toBe(1));
+
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1/runs/r1"));
+      expect(await screen.findByText("run r1")).toBeInTheDocument();
+      await waitFor(() => expect(pageLoadRefreshes().actions).toBe(2));
+
+      expect(workspaceLoads()).toBe(1);
     });
 
     it("reloads the workspace once when a run closes, so the runs list is current", async () => {

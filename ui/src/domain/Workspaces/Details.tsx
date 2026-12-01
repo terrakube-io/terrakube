@@ -73,6 +73,7 @@ import {
   fixSshURL,
   StateOutputVariableWithName,
   workspacePageRequest,
+  addsCollection,
 } from "./workspaceDataUtils";
 import VcsLogo from "@/components/display/VcsLogo";
 import { formatDateTime, formatDuration, relativeTime } from "@/modules/utils/dates";
@@ -343,9 +344,10 @@ export const WorkspaceDetails = ({
     }
   };
 
-  // The page stays mounted across its tabs, so a tab that shows other collections than the last one loads them.
-  const tabQuery = workspacePageRequest(selectedTab ?? "1", Boolean(runid)).query;
-  const loadedQuery = useRef(tabQuery);
+  // The page stays mounted across tabs and runs, so only a collection the last request lacked needs a load;
+  // the poll and job events keep the rest current.
+  const tabRequest = workspacePageRequest(selectedTab ?? "1", Boolean(runid));
+  const loadedRequest = useRef(tabRequest);
 
   useEffect(() => {
     // A load only replaces the collections its tab asks for, so another workspace's must not outlive the switch.
@@ -357,7 +359,7 @@ export const WorkspaceDetails = ({
     setCollectionEnvVariables([]);
     setGlobalVariables([]);
     setGlobalEnvVariables([]);
-    loadedQuery.current = tabQuery;
+    loadedRequest.current = tabRequest;
     setLoading(true);
     setLoadError(null);
     loadWorkspace(true, true, true);
@@ -375,10 +377,10 @@ export const WorkspaceDetails = ({
   }, [selectedTab]);
 
   useEffect(() => {
-    if (loadedQuery.current === tabQuery) return;
-    loadedQuery.current = tabQuery;
-    loadWorkspace(false);
-  }, [tabQuery]);
+    const loaded = loadedRequest.current;
+    loadedRequest.current = tabRequest;
+    if (addsCollection(tabRequest, loaded)) loadWorkspace(false);
+  }, [tabRequest]);
 
   // Keep the Runs view in sync with the URL: viewing /runs/:runid shows that job's
   // details, but navigating back to the bare /runs list (e.g. via the sidebar) must

@@ -128,6 +128,11 @@ const SCHEDULES_REQUEST: WorkspacePageRequest = {
 };
 
 /** The workspace page request for a tab; an open run loads its own data, so the Runs tab skips the job list then. */
+/** Whether `next` asks for a collection `loaded` did not carry. */
+export function addsCollection(next: WorkspacePageRequest, loaded: WorkspacePageRequest): boolean {
+  return (next.jobs && !loaded.jobs) || (next.variables && !loaded.variables) || (next.schedule && !loaded.schedule);
+}
+
 export function workspacePageRequest(tab: string, runOpen: boolean): WorkspacePageRequest {
   switch (tab) {
     case "1":
