@@ -10,6 +10,8 @@ import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -19,9 +21,11 @@ import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Service
@@ -116,6 +120,13 @@ public class JobContextService {
     record Attempt(PatchResult result, boolean retryable) {
     }
 
+    /** Tells the {@link RetryTemplate} in {@link #patchContextFresh} that an attempt FAILED retryably. */
+    private static final class RetryableAttemptFailed extends RuntimeException {
+        RetryableAttemptFailed() {
+            super(null, null, false, false);
+        }
+    }
+
     private static boolean retryable(int statusCode) {
         return statusCode >= 500 || statusCode == 408 || statusCode == 429;
     }
@@ -171,7 +182,7 @@ public class JobContextService {
             try {
                 JsonNode response = objectMapper.readTree(responseBody);
                 applied = response == null ? null : response.get("applied");
-            } catch (JsonProcessingException e) {
+            } catch (JsonProcessingException _) {
                 applied = null;
             }
             if (applied == null || !applied.canConvertToLong()) {
@@ -256,20 +267,29 @@ public class JobContextService {
      */
     public PatchResult patchContextFresh(String organizationId, String jobId, Map<String, Object> set) {
         long revision = ContextRevision.next(jobId);
-        Attempt attempt = attemptPatch(organizationId, jobId, revision, set);
-        int attempts = 1;
-        while (attempt.result() == PatchResult.FAILED && attempt.retryable() && attempts < FRESH_PATCH_ATTEMPTS) {
-            try {
-                Thread.sleep(retryBackoffMs << (attempts - 1));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        RetryTemplate retryTemplate = new RetryTemplate(RetryPolicy.builder()
+                .maxRetries(FRESH_PATCH_ATTEMPTS - 1L)
+                .delay(Duration.ofMillis(retryBackoffMs))
+                .multiplier(2)
+                .predicate(RetryableAttemptFailed.class::isInstance)
+                .build());
+        AtomicInteger attempts = new AtomicInteger();
+        PatchResult result;
+        try {
+            result = retryTemplate.invoke(() -> {
+                attempts.incrementAndGet();
+                Attempt attempt = attemptPatch(organizationId, jobId, revision, set);
+                if (attempt.result() == PatchResult.FAILED && attempt.retryable()) {
+                    throw new RetryableAttemptFailed();
+                }
                 return attempt.result();
-            }
-            attempt = attemptPatch(organizationId, jobId, revision, set);
-            attempts++;
+            });
+        } catch (RetryableAttemptFailed _) {
+            // Attempts exhausted, or interrupted during a backoff (RetryTemplate restored the interrupt flag).
+            return PatchResult.FAILED;
         }
-        if (attempt.result() == PatchResult.SKIPPED) {
-            if (attempts == 1) {
+        if (result == PatchResult.SKIPPED) {
+            if (attempts.get() == 1) {
                 log.warn("Context patch for job {} entries {} was skipped: an equal or newer revision of this entry already landed",
                         jobId, set.keySet());
             } else {
@@ -277,7 +297,7 @@ public class JobContextService {
                         jobId, set.keySet());
             }
         }
-        return attempt.result();
+        return result;
     }
 
     HttpURLConnection buildConnection(String endpoint, String method) throws IOException {
