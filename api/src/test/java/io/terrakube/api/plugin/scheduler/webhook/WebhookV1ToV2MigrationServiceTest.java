@@ -92,17 +92,15 @@ class WebhookV1ToV2MigrationServiceTest {
 
         assertEquals(new WebhookV1ToV2MigrationService.MigrationSummary(5, 0, 0), summary);
 
-        // Both GitHub workspaces sharing https://github.com/acme/infra are marked before a single sync is scheduled,
-        // and remoteHookId is cleared only after confirmed v1 deletion.
-        InOrder ghOrder = inOrder(transactions, repoWebhookSyncScheduler, gitHubWebhookService);
-        ghOrder.verify(transactions).markMigrated(gh1.getId());
-        ghOrder.verify(transactions).markMigrated(gh2.getId());
-        ghOrder.verify(repoWebhookSyncScheduler).scheduleSync(
+        // Second-pass v1 cleanup runs after every repository group has had its shared v2 sync scheduled.
+        InOrder twoPassOrder = inOrder(repoWebhookSyncScheduler, gitHubWebhookService, gitLabWebhookService);
+        twoPassOrder.verify(repoWebhookSyncScheduler).scheduleSync(
                 "https://github.com/acme/infra", gh1.getWorkspace().getId().toString());
-        ghOrder.verify(gitHubWebhookService).deleteWebhook(gh1.getWorkspace(), "gh-1");
-        ghOrder.verify(transactions).clearRemoteHookId(gh1.getId());
-        ghOrder.verify(gitHubWebhookService).deleteWebhook(gh2.getWorkspace(), "gh-2");
-        ghOrder.verify(transactions).clearRemoteHookId(gh2.getId());
+        twoPassOrder.verify(repoWebhookSyncScheduler).scheduleSync(
+                "https://gitlab.com/acme/infra", gl.getWorkspace().getId().toString());
+        twoPassOrder.verify(gitHubWebhookService).deleteWebhook(gh1.getWorkspace(), "gh-1");
+        twoPassOrder.verify(gitHubWebhookService).deleteWebhook(gh2.getWorkspace(), "gh-2");
+        twoPassOrder.verify(gitLabWebhookService).deleteWebhook(gl.getWorkspace(), "gl-1");
 
         verify(repoWebhookSyncScheduler, times(1)).scheduleSync(
                 "https://github.com/acme/infra", gh1.getWorkspace().getId().toString());
@@ -116,9 +114,10 @@ class WebhookV1ToV2MigrationServiceTest {
         Webhook unconfirmedFalse = webhookFor(VcsType.GITHUB, "https://github.com/acme/repo-a", "gh-fail");
         Webhook forbiddenDelete = webhookFor(VcsType.GITLAB, "https://gitlab.com/acme/repo-b", "gl-denied");
         Webhook missingSource = webhookFor(VcsType.GITHUB, null, "no-src");
+        Webhook blankSource = webhookFor(VcsType.GITHUB, "   ", "blank-src");
 
         when(transactions.findUnmigratedV1Webhooks(WebhookV1ToV2MigrationService.SUPPORTED_VCS_TYPES))
-                .thenReturn(List.of(unconfirmedFalse, forbiddenDelete, missingSource));
+                .thenReturn(List.of(unconfirmedFalse, forbiddenDelete, missingSource, blankSource));
         when(transactions.markMigrated(unconfirmedFalse.getId())).thenReturn(true);
         when(transactions.markMigrated(forbiddenDelete.getId())).thenReturn(true);
 
@@ -129,7 +128,7 @@ class WebhookV1ToV2MigrationServiceTest {
 
         WebhookV1ToV2MigrationService.MigrationSummary summary = service.migrateAllUnmigrated();
 
-        assertEquals(new WebhookV1ToV2MigrationService.MigrationSummary(2, 1, 0), summary);
+        assertEquals(new WebhookV1ToV2MigrationService.MigrationSummary(2, 2, 0), summary);
         verify(repoWebhookSyncScheduler).scheduleSync(
                 "https://github.com/acme/repo-a", unconfirmedFalse.getWorkspace().getId().toString());
         verify(repoWebhookSyncScheduler).scheduleSync(

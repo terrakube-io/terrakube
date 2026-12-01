@@ -64,12 +64,13 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                                 elideEntity.setMigratedV2(true);
                             }
                             if (isMigratedV2Shared(elideEntity)) {
-                                // Delete the old per-workspace hook, if any — this is
-                                // workspace-specific cleanup, not the shared-repo setup
-                                // that used to race, so it stays inline here.
+                                // Best-effort cleanup of the old per-workspace hook; only clear
+                                // remoteHookId when deletion is confirmed so transient errors do
+                                // not block saving or orphan remote hooks.
                                 if (elideEntity.getRemoteHookId() != null && !elideEntity.getRemoteHookId().isEmpty()) {
-                                    deleteWorkspaceHook(elideEntity);
-                                    elideEntity.setRemoteHookId(null);
+                                    if (deleteWorkspaceHook(elideEntity)) {
+                                        elideEntity.setRemoteHookId(null);
+                                    }
                                 }
                             } else if (operation == Operation.UPDATE && isWebhookV1Disabled()
                                     && isSharedWebhookProvider(elideEntity)) {
@@ -165,16 +166,22 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                 : null;
     }
 
-    private void deleteWorkspaceHook(Webhook elideEntity) {
+    private boolean deleteWorkspaceHook(Webhook elideEntity) {
         VcsType type = vcsType(elideEntity);
-        if (type == VcsType.GITLAB) {
-            gitLabWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
-        } else if (type == VcsType.AZURE_SP_MI || type == VcsType.AZURE_DEVOPS) {
-            azDevOpsWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
-        } else if (type == VcsType.BITBUCKET) {
-            bitBucketWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
-        } else {
-            gitHubWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+        try {
+            if (type == VcsType.GITLAB) {
+                return gitLabWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            } else if (type == VcsType.AZURE_SP_MI || type == VcsType.AZURE_DEVOPS) {
+                return azDevOpsWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            } else if (type == VcsType.BITBUCKET) {
+                return bitBucketWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            } else {
+                return gitHubWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            }
+        } catch (Exception e) {
+            log.warn("Failed to delete legacy v1 hook {} for workspace {}; keeping remoteHookId for retry: {}",
+                    elideEntity.getRemoteHookId(), elideEntity.getWorkspace().getId(), e.getMessage());
+            return false;
         }
     }
 

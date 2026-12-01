@@ -70,11 +70,12 @@ public class WebhookV1ToV2MigrationService {
             log.info("Found {} unmigrated v1 webhook(s); grouping by repository for migration to v2",
                     unmigrated.size());
             Map<String, List<Webhook>> groupedByRepo = new LinkedHashMap<>();
+            List<Webhook> pendingCleanup = new ArrayList<>();
             for (Webhook webhook : unmigrated) {
                 Workspace workspace = webhook.getWorkspace();
                 Vcs vcs = workspace != null ? workspace.getVcs() : null;
                 String normalizedUrl = workspace != null ? RepoUrlNormalizer.normalize(workspace.getSource()) : null;
-                if (workspace == null || vcs == null || normalizedUrl == null) {
+                if (workspace == null || vcs == null || normalizedUrl == null || normalizedUrl.isBlank()) {
                     log.warn("Skipping v1 webhook {} migration: missing workspace, VCS connection, or source URL",
                             webhook.getId());
                     skipped++;
@@ -121,13 +122,14 @@ public class WebhookV1ToV2MigrationService {
                         }
                         failed += markedInGroup.size();
                     }
-
-                    // Best-effort cleanup of legacy v1 remote hooks after v2 sync has been queued;
-                    // failures keep remoteHookId intact so a later startup can retry cleanup without blocking v2.
-                    for (Webhook webhook : markedInGroup) {
-                        cleanupLegacyHookIfConfirmed(webhook);
-                    }
+                    pendingCleanup.addAll(markedInGroup);
                 }
+            }
+
+            // Second pass: run best-effort legacy v1 hook deletion only after every repository group
+            // has had its shared v2 sync scheduled, so earlier deletes never delay later repos.
+            for (Webhook webhook : pendingCleanup) {
+                cleanupLegacyHookIfConfirmed(webhook);
             }
         }
 
@@ -139,7 +141,7 @@ public class WebhookV1ToV2MigrationService {
                 Workspace workspace = webhook.getWorkspace();
                 Vcs vcs = workspace != null ? workspace.getVcs() : null;
                 String normalizedUrl = workspace != null ? RepoUrlNormalizer.normalize(workspace.getSource()) : null;
-                if (workspace == null || vcs == null || normalizedUrl == null) {
+                if (workspace == null || vcs == null || normalizedUrl == null || normalizedUrl.isBlank()) {
                     continue;
                 }
                 if (webhook.getSyncError() != null && !webhook.getSyncError().isBlank()) {

@@ -378,6 +378,16 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
                     workspace.getSource());
             return false;
         }
+        String token = resolveToken(workspace.getVcs());
+        if (token == null || token.isEmpty()) {
+            log.error("No Azure DevOps access token available for vcs {}", workspace.getVcs().getId());
+            return false;
+        }
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Accept", "application/json");
+        headers.set("Content-Type", "application/json");
+        headers.set("Authorization", "Bearer " + token);
 
         boolean allDeleted = true;
         for (String subscriptionId : webhookRemoteId.split(",")) {
@@ -388,7 +398,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
             String apiUrl = String.format("%s/_apis/hooks/subscriptions/%s?api-version=%s",
                     repo.orgBaseUrl, subscriptionId, HOOKS_API_VERSION);
             try {
-                ResponseEntity<String> response = callAzureApi(workspace.getVcs(), "", apiUrl, HttpMethod.DELETE);
+                ResponseEntity<String> response = makeApiRequest(headers, "", apiUrl, HttpMethod.DELETE);
                 if (response != null && response.getStatusCode().is2xxSuccessful()) {
                     log.info("Azure DevOps subscription {} deleted successfully", subscriptionId);
                 } else {
@@ -398,6 +408,9 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
                 }
             } catch (HttpClientErrorException.NotFound _) {
                 log.info("Azure DevOps subscription {} no longer exists", subscriptionId);
+            } catch (RestClientException e) {
+                log.warn("Failed to delete Azure DevOps subscription {}: {}", subscriptionId, e.getMessage());
+                allDeleted = false;
             }
         }
         return allDeleted;

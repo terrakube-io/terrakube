@@ -635,6 +635,11 @@ public class GitLabWebhookService extends WebhookServiceBase {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
             String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
+            if (projectId == null || projectId.isBlank()) {
+                log.warn("Unable to resolve GitLab project ID for {}; keeping remote hook {}",
+                        ownerAndRepo, webhookRemoteId);
+                return false;
+            }
             String apiUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhookRemoteId;
 
             ResponseEntity<String> response;
