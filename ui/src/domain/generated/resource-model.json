@@ -302,6 +302,152 @@
       ]
     },
     {
+      "name": "announcement",
+      "root": true,
+      "attributes": [
+        {
+          "name": "active",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "dismissible",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "displayOnLogin",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "endsAt",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-fraction-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "message",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "scheduleType",
+          "type": {
+            "kind": "enum",
+            "name": "AnnouncementScheduleType",
+            "values": [
+              "IMMEDIATE",
+              "SCHEDULED"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "scope",
+          "type": {
+            "kind": "enum",
+            "name": "AnnouncementScope",
+            "values": [
+              "GLOBAL",
+              "ORGANIZATION"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "severity",
+          "type": {
+            "kind": "enum",
+            "name": "AnnouncementSeverity",
+            "values": [
+              "INFO",
+              "WARNING",
+              "CRITICAL"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "startsAt",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-fraction-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "organization",
+          "target": "organization",
+          "many": false,
+          "required": false
+        }
+      ]
+    },
+    {
       "name": "collection",
       "root": false,
       "attributes": [
@@ -1741,6 +1887,14 @@
       "root": true,
       "attributes": [
         {
+          "name": "default_project_id",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "description",
           "type": {
             "kind": "string"
@@ -1814,6 +1968,12 @@
         {
           "name": "agent",
           "target": "agent",
+          "many": true,
+          "required": false
+        },
+        {
+          "name": "announcement",
+          "target": "announcement",
           "many": true,
           "required": false
         },
@@ -4492,6 +4652,14 @@
             "kind": "number"
           },
           "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "projectRemoteState",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
           "optional": false
         },
         {
