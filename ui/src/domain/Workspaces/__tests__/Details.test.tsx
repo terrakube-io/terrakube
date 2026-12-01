@@ -94,18 +94,20 @@ describe("WorkspaceDetails", () => {
   });
 
   const WORKSPACE_FIELDS =
-    "fields[workspace]=allowRemoteApply,branch,createdBy,createdDate,defaultTemplate,deleted,description," +
-    "executionMode,folder,globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey," +
-    "name,policyComplianceStatus,requireApproveToApply,restrictApplyToConfiguredBranch,sharedIds,source," +
-    "terraformVersion,updatedBy,updatedDate,access,agent,history,job,notificationConfiguration,organization,project," +
-    "reference,runTriggers,schedule,sourceRunTriggers,ssh,variable,vcs,webhook,workspaceTag";
+    "fields[workspace]=allowRemoteApply,branch,costCurrency,costUpdatedAt,createdBy,createdDate,currentMonthlyCost," +
+    "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
+    "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
+    "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
+    "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion,updatedBy,updatedDate,access,agent,history,job," +
+    "notificationConfiguration,organization,project,reference,runTriggers,schedule,sourceRunTriggers,ssh,variable," +
+    "vcs,webhook,workspaceTag";
   const BASE_FIELDS =
     `&${WORKSPACE_FIELDS}&fields[history]=jobReference,output,createdBy,createdDate&fields[vcs]=vcsType` +
     "&fields[organization]=name&fields[project]=name";
   const OVERVIEW_URL =
     `organization/org-1/workspace/ws-1?include=job,history,vcs,organization,project${BASE_FIELDS}` +
     "&fields[job]=status,via,comments,createdBy,createdDate,updatedDate,commitId,templateReference,approvedBy," +
-    "approvedAt,approvalTeam,prCommentError";
+    "approvedAt,approvalTeam,prCommentError,prNumber,planAdd,planChange,planDestroy,driftResult";
   const VARIABLES_URL =
     `organization/org-1/workspace/ws-1?include=variable,reference,history,vcs,organization,project${BASE_FIELDS}` +
     "&fields[variable]=key,value,category,hcl,sensitive,incomplete,description&fields[reference]=";

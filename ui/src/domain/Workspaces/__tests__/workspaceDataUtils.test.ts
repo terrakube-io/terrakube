@@ -297,7 +297,6 @@ describe("workspacePageRequest", () => {
 
   it("keeps every workspace attribute and relationship on every tab", () => {
     const workspaceFields = params("1").get("fields[workspace]")!;
-    expect(workspaceFields.split(",")).toHaveLength(41);
     tabs.forEach((tab) => {
       expect(params(tab).get("fields[workspace]")).toBe(workspaceFields);
       includes(tab).forEach((relationship) => expect(workspaceFields.split(",")).toContain(relationship));
@@ -309,6 +308,70 @@ describe("workspacePageRequest", () => {
     expect(jobFields).not.toContain("planDurationMs");
     expect(jobFields).not.toContain("applyDurationMs");
     expect(jobFields).toContain("comments");
+  });
+
+  it("asks for all workspace fields, since action scripts may read any of them", () => {
+    const allWorkspaceFields = [
+      "allowRemoteApply",
+      "branch",
+      "costCurrency",
+      "costUpdatedAt",
+      "createdBy",
+      "createdDate",
+      "currentMonthlyCost",
+      "defaultTemplate",
+      "deleted",
+      "description",
+      "driftFirstSeen",
+      "driftJobId",
+      "driftLastChecked",
+      "driftStatus",
+      "executionMode",
+      "folder",
+      "globalRemoteState",
+      "iacType",
+      "lastJobDate",
+      "lastJobStatus",
+      "lockDescription",
+      "locked",
+      "moduleSshKey",
+      "name",
+      "policyComplianceStatus",
+      "policyHardViolations",
+      "policySoftViolations",
+      "projectRemoteState",
+      "requireApproveToApply",
+      "restrictApplyToConfiguredBranch",
+      "sharedIds",
+      "source",
+      "terraformVersion",
+      "updatedBy",
+      "updatedDate",
+      "access",
+      "agent",
+      "history",
+      "job",
+      "notificationConfiguration",
+      "organization",
+      "project",
+      "reference",
+      "runTriggers",
+      "schedule",
+      "sourceRunTriggers",
+      "ssh",
+      "variable",
+      "vcs",
+      "webhook",
+      "workspaceTag",
+    ];
+    expect(params("1").get("fields[workspace]")!.split(",").sort()).toEqual([...allWorkspaceFields].sort());
+  });
+
+  it("asks for the job fields the run list, latest run and drift card show", () => {
+    const jobFields = params("1").get("fields[job]")!.split(",");
+    ["prNumber", "planAdd", "planChange", "planDestroy", "driftResult"].forEach((field) =>
+      expect(jobFields).toContain(field)
+    );
   });
 });
 
