@@ -54,6 +54,23 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "      AND j.workspace.lockDescription = CONCAT('Locked by PR #', CAST(j.prNumber AS string), ' apply') ) )";
 
     List<Job> findAllByOrganizationAndStatusNotInOrderByIdAsc(Organization organization, List<JobStatus> status);
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select j from job j where j.organization.id = :organizationId and j.status in :statuses"
+            + " and j.workspace.inheritExecutionMode = true"
+            + " and not exists (select p.id from project p where p = j.workspace.project and p.defaultExecutionMode is not null)")
+    List<Job> lockActiveInheritingOrganizationMode(@Param("organizationId") UUID organizationId,
+                                                    @Param("statuses") Collection<JobStatus> statuses);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select j from job j where j.workspace.project.id = :projectId"
+            + " and j.workspace.inheritExecutionMode = true and j.status in :statuses")
+    List<Job> lockActiveInheritingProjectMode(@Param("projectId") UUID projectId,
+                                               @Param("statuses") Collection<JobStatus> statuses);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select j from job j where j.workspace.id = :workspaceId and j.status in :statuses")
+    List<Job> lockActiveForWorkspace(@Param("workspaceId") UUID workspaceId,
+                                     @Param("statuses") Collection<JobStatus> statuses);
     List<Job> findAllByStatusInOrderByIdAsc(List<JobStatus> status);
     List<Job> findAllByOrganizationNameAndStatusInOrderByIdAsc(String organizationName, List<JobStatus> status);
 

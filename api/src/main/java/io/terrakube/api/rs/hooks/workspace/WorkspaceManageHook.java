@@ -10,11 +10,13 @@ import java.util.stream.Collectors;
 import org.apache.hc.core5.http.HttpStatus;
 
 import io.terrakube.api.plugin.softdelete.SoftDeleteService;
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.validation.ResourceNameValidator;
+import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.workspace.Workspace;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
@@ -34,6 +36,8 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
     WebhookRepository webhookRepository;
     GlobalVarRepository globalVarRepository;
     WorkspaceRepository workspaceRepository;
+    ProjectRepository projectRepository;
+    ExecutionModeGuard executionModeGuard;
 
     @Override
     public void execute(LifeCycleHookBinding.Operation operation,
@@ -60,7 +64,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             String fieldName = optional.get().getFieldName();
                             if ("name".equals(fieldName)) {
                                 validateWorkspaceNameConflict(workspace);
-                            } else if ("agent".equals(fieldName) || "vcs".equals(fieldName) || "ssh".equals(fieldName) || "project".equals(fieldName)) {
+                            } else if ("agent".equals(fieldName) || "vcs".equals(fieldName) || "ssh".equals(fieldName) || "project".equals(fieldName) || "organization".equals(fieldName)) {
                                 validateWorkspaceRelationships(workspace);
                             } else if ("globalRemoteState".equals(fieldName) || "projectRemoteState".equals(fieldName)) {
                                 validateStateSharing(workspace);
@@ -214,9 +218,8 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
             }
         }
         if (workspace.getProject() != null) {
-            UUID projectOrgId = workspace.getProject().getOrganization() != null
-                    ? workspace.getProject().getOrganization().getId()
-                    : null;
+            executionModeGuard.lockOrganization(workspace.getOrganization());
+            UUID projectOrgId = projectRepository.findOrganizationId(workspace.getProject().getId()).orElse(null);
             if (projectOrgId == null || !orgId.equals(projectOrgId)) {
                 throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,
                         "Project does not belong to the workspace organization");

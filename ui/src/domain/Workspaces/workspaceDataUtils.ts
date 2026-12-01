@@ -67,6 +67,7 @@ export const include = {
 const WORKSPACE_FIELDS =
   "fields[workspace]=allowRemoteApply,branch,costCurrency,costUpdatedAt,createdBy,createdDate,currentMonthlyCost," +
   "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
+  "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
   "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
   "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
   "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion," +

@@ -22,17 +22,20 @@ import static org.mockito.Mockito.verify;
 class RunTriggerJobWriterTest {
 
     JobRepository jobRepository;
+    io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     RunTriggerJobWriter subject;
 
     @BeforeEach
     void setup() {
         jobRepository = mock(JobRepository.class);
+        jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        doAnswer(i -> jobRepository.save(i.getArgument(0))).when(jobCreationWriter).create(any());
         doAnswer(i -> {
             Job saved = i.getArgument(0);
             saved.setId(1001);
             return saved;
         }).when(jobRepository).save(any(Job.class));
-        subject = new RunTriggerJobWriter(jobRepository);
+        subject = new RunTriggerJobWriter(jobCreationWriter);
     }
 
     @Test

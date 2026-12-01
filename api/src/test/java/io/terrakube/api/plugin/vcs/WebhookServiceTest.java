@@ -62,6 +62,7 @@ public class WebhookServiceTest {
     BitBucketWebhookService bitBucketWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     JobRepository jobRepository;
+    io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     ObjectMapper objectMapper;
     WorkspaceRepository workspaceRepository;
@@ -86,6 +87,8 @@ public class WebhookServiceTest {
         bitBucketWebhookService = mock(BitBucketWebhookService.class);
         azDevOpsWebhookService = mock(AzDevOpsWebhookService.class);
         jobRepository = mock(JobRepository.class);
+        jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
         scheduleJobService = mock(ScheduleJobService.class);
         objectMapper = new ObjectMapper();
         workspaceRepository = mock(WorkspaceRepository.class);
@@ -104,6 +107,7 @@ public class WebhookServiceTest {
                 bitBucketWebhookService,
                 azDevOpsWebhookService,
                 jobRepository,
+                jobCreationWriter,
                 scheduleJobService,
                 objectMapper,
                 workspaceRepository,
@@ -242,7 +246,8 @@ public class WebhookServiceTest {
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         assertTrue(workspace.isLocked());
-        verify(workspaceRepository, times(1)).save(workspace);
+        verify(workspaceRepository, times(1)).updateLockState(workspace.getId(), true,
+                WebhookService.buildPrApplyLockDescription(7));
         verify(scheduleJobService, times(1)).createJobContext(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
     }

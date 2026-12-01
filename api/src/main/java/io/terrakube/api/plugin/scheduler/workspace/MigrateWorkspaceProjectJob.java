@@ -36,6 +36,9 @@ public class MigrateWorkspaceProjectJob implements Job {
     @Autowired
     private OrganizationRepository organizationRepository;
 
+    @Autowired
+    private WorkspaceProjectAssignmentWriter workspaceProjectAssignmentWriter;
+
     @Override
     @Transactional
     public void execute(JobExecutionContext context) throws JobExecutionException {
@@ -63,8 +66,7 @@ public class MigrateWorkspaceProjectJob implements Job {
             for (Workspace workspace : workspaces) {
                 // If the workspace does not already have this project assigned
                 if (workspace.getProject() == null || !workspace.getProject().getId().equals(projId)) {
-                    workspace.setProject(project);
-                    workspaceRepository.save(workspace);
+                    workspaceProjectAssignmentWriter.assign(workspace.getId(), project);
                     log.info("Workspace {} updated to project {}", workspace.getId(), project.getId());
                 }
             }

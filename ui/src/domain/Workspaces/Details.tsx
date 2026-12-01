@@ -535,7 +535,9 @@ export const WorkspaceDetails = ({
             }
             setOrganizationNameLocal(sessionStorage.getItem(ORGANIZATION_NAME)!);
             setWorkspaceName(response.data.data.attributes.name);
-            setExecutionMode(response.data.data.attributes.executionMode ?? "remote");
+            setExecutionMode(
+              response.data.data.attributes.effectiveExecutionMode ?? response.data.data.attributes.executionMode ?? "remote"
+            );
             if (_loadVersions) fetchActions();
             setLoadError(null);
           })
