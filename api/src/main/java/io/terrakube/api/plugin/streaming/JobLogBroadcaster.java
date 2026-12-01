@@ -423,15 +423,16 @@ public class JobLogBroadcaster {
     }
 
     /**
-     * SSE clients strip one space after {@code data:} and end a line at {@code \r}, {@code \n} or {@code \r\n};
-     * Spring writes {@code data:} right before the text. Normalising line breaks to {@code \n} and starting
-     * every line with a space lets a client recover the exact text, leading spaces included.
+     * SSE clients strip one space after {@code data:} and end a line at {@code \r}, {@code \n} or {@code \r\n}.
+     * Since Spring Framework 7.1 {@code SseEmitter} writes {@code data: } (with the separating space) itself, so
+     * only line breaks are normalised to {@code \n} here; the client recovers the exact text, leading spaces
+     * included.
      */
     private static String sseData(String output) {
         if (output == null) {
             return null;
         }
-        return " " + output.replace("\r\n", "\n").replace('\r', '\n').replace("\n", "\n ");
+        return output.replace("\r\n", "\n").replace('\r', '\n');
     }
 
     private static long sizeOf(String output) {
