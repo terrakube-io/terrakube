@@ -46,7 +46,7 @@ public class WebHookController {
     @PostMapping("/webhook/v1/{webhookId}")
     public ResponseEntity<String> processWebhook(@PathVariable String webhookId,@RequestBody Map<String, Object> payload,@RequestHeader Map<String, String> headers) {
         if (webhookProperties != null && webhookProperties.getV1().isDisabled()) {
-            log.warn("Webhook v1 is disabled, returning 404 for webhook {}", webhookId);
+            log.debug("Webhook v1 is disabled, returning 404");
             return ResponseEntity.notFound().build();
         }
         if (!UUID_PATTERN.matcher(webhookId).matches()) {

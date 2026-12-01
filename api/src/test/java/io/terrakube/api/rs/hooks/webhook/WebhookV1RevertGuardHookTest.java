@@ -45,7 +45,7 @@ class WebhookV1RevertGuardHookTest {
         ChangeSpec change = changeSpec("migratedV2", true, false);
 
         WebhookManagementException exception = assertThrows(WebhookManagementException.class,
-                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRESECURITY, webhook, requestScope,
                         Optional.of(change)));
 
         assertEquals(400, exception.getStatus());
@@ -59,9 +59,9 @@ class WebhookV1RevertGuardHookTest {
         ChangeSpec unchanged = changeSpec("migratedV2", false, false);
 
         assertDoesNotThrow(() -> hook.execute(
-                Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.of(unchanged)));
+                Operation.UPDATE, TransactionPhase.PRESECURITY, webhook, requestScope, Optional.of(unchanged)));
         assertDoesNotThrow(() -> hook.execute(
-                Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.empty()));
+                Operation.UPDATE, TransactionPhase.PRESECURITY, webhook, requestScope, Optional.empty()));
     }
 
     @Test
@@ -71,7 +71,7 @@ class WebhookV1RevertGuardHookTest {
         ChangeSpec change = changeSpec("migratedV2", true, false);
 
         assertDoesNotThrow(() -> hook.execute(
-                Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.of(change)));
+                Operation.UPDATE, TransactionPhase.PRESECURITY, webhook, requestScope, Optional.of(change)));
     }
 
     private Webhook webhookFor(VcsType vcsType, boolean migratedV2) {

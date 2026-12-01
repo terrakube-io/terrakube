@@ -368,7 +368,7 @@ class WebhookManageHookTest {
     }
 
     @Test
-    void execute_update_whenV1Disabled_allowsUntouchedV1WebhookUpdate() {
+    void execute_update_whenV1Disabled_rejectsUnmigratedV1WebhookUpdate() {
         webhookProperties.getV1().setDisabled(true);
 
         Workspace workspace = new Workspace();
@@ -382,8 +382,13 @@ class WebhookManageHookTest {
         webhook.setWorkspace(workspace);
         webhook.setMigratedV2(false);
 
-        subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.empty());
+        WebhookManagementException exception = org.junit.jupiter.api.Assertions.assertThrows(
+                WebhookManagementException.class,
+                () -> subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope,
+                        Optional.empty()));
 
-        verify(webhookService).createOrUpdateWorkspaceWebhook(webhook);
+        assertEquals(400, exception.getStatus());
+        assertTrue(exception.getMessage().contains("migrate this webhook to the shared v2 webhook first"));
+        verify(webhookService, never()).createOrUpdateWorkspaceWebhook(any());
     }
 }

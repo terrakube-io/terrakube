@@ -57,7 +57,7 @@ public class Webhook extends GenericAuditFields {
     @OneToOne(fetch = FetchType.LAZY, optional = false)
     private Workspace workspace;
     
-    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WebhookV1RevertGuardHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = WebhookV1RevertGuardHook.class)
     @Column(name = "migrated_v2")
     private boolean migratedV2 = false;
 

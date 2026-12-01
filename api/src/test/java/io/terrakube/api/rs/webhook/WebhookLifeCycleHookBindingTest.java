@@ -56,7 +56,7 @@ class WebhookLifeCycleHookBindingTest {
         boolean hasRevertGuardBinding = java.util.Arrays.stream(fieldBindings)
                 .anyMatch(b -> b.hook() == WebhookV1RevertGuardHook.class
                         && b.operation() == LifeCycleHookBinding.Operation.UPDATE
-                        && b.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT);
+                        && b.phase() == LifeCycleHookBinding.TransactionPhase.PRESECURITY);
         assertThat(hasRevertGuardBinding).isTrue();
     }
 }
