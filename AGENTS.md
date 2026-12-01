@@ -14,6 +14,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * NEVER modify a JPA `@Entity` field, table name, column definition, or relationship constraint without adding a corresponding Liquibase migration file.
 * Migration files must be created in `api/src/main/resources/db/changelog/local/changelog-<version>-<feature>.xml`.
 * Every new migration file MUST be registered in `api/src/main/resources/db/changelog/changelog.xml` using `<include file="/db/changelog/local/changelog-....xml"/>`.
+* Whenever an Elide `@Entity` or Liquibase schema migration changes, regenerate `ui/src/domain/generated/resource-model.json` using `ResourceModelExportTest` (see [.agents/skills/terrakube-elide-api/SKILL.md](.agents/skills/terrakube-elide-api/SKILL.md)).
 
 ## 3. Ephemeral Executor (`io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral`)
 * The Ephemeral Executor builds Kubernetes `batch/v1` Jobs via Fabric8 Kubernetes client and Server-Side Apply.
