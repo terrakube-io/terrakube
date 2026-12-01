@@ -16,6 +16,7 @@ import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.WebhookEventRepository;
 import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -46,6 +47,7 @@ public class WebhookService {
     BitBucketWebhookService bitBucketWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     JobRepository jobRepository;
+    JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     ObjectMapper objectMapper;
     WorkspaceRepository workspaceRepository;
@@ -205,7 +207,7 @@ public class WebhookService {
             enforceBranchPolicy(workspace, webhookResult, templateId);
             workspace.setLocked(true);
             workspace.setLockDescription(buildPrApplyLockDescription(prNumber));
-            workspaceRepository.save(workspace);
+            workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
             Job savedJob = createAndScheduleJob(templateId, webhookResult, workspace);
             savedJob.setPrNumber(prNumber);
             savedJob.setAutoApply(true);
@@ -261,7 +263,7 @@ public class WebhookService {
         job.setCommitId(webhookResult.getCommit());
         // @PrePersist auditing runs during save, inside the outer webhook transaction.
         Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
-                () -> jobRepository.save(job));
+                () -> jobCreationWriter.create(job));
         scheduleJobService.createJobContext(savedJob);
         return savedJob;
     }

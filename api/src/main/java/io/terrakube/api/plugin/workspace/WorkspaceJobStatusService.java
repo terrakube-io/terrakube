@@ -102,7 +102,7 @@ public class WorkspaceJobStatusService {
                 changed.getId(), changed.getStatus());
         workspace.setLastJobStatus(shown.status());
         workspace.setLastJobDate(shown.date());
-        workspaceRepository.save(workspace);
+        workspaceRepository.updateLastJobStatus(workspace.getId(), shown.status(), shown.date());
     }
 
     /** A scheduled plan that finished well is a drift check. The service ignores any other run and a repeat. */

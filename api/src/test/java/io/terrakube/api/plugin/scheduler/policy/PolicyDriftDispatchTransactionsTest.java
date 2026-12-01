@@ -25,14 +25,17 @@ import static org.mockito.Mockito.*;
 class PolicyDriftDispatchTransactionsTest {
 
     private JobRepository jobRepository;
+    private io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     private ScheduleJobService scheduleJobService;
     private PolicyDriftDispatchTransactions transactions;
 
     @BeforeEach
     void setUp() {
         jobRepository = Mockito.mock(JobRepository.class);
+        jobCreationWriter = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
         scheduleJobService = Mockito.mock(ScheduleJobService.class);
-        transactions = new PolicyDriftDispatchTransactions(jobRepository, scheduleJobService);
+        transactions = new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService);
     }
 
     @Test

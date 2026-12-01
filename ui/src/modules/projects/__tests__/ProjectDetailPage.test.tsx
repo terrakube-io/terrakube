@@ -278,7 +278,11 @@ describe("ProjectDetailPage", () => {
 
       renderAt("/organizations/org/projects/p1/settings");
 
-      expect(await screen.findByText("Defaulted from organisation (remote)")).toBeInTheDocument();
+      expect(await screen.findByText(/Organization: remote, pool: default executor/)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Manage organization default" })).toHaveAttribute(
+        "href",
+        "/organizations/org/settings/general"
+      );
       expect(screen.getByText("Not set: the create form suggests the latest")).toBeInTheDocument();
     });
 

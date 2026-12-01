@@ -37,14 +37,22 @@ const projectsResponse = (items: Array<{ id: string; name: string }> = []) => ({
   },
 });
 
-const renderPage = () =>
-  render(
+const renderPage = () => {
+  const getOtherResources = get.getMockImplementation();
+  get.mockImplementation((url: string) =>
+    url.endsWith("/agent") ? Promise.resolve({ data: { data: [] } }) : getOtherResources?.(url)
+  );
+  return render(
     <MemoryRouter initialEntries={["/organizations/org-1/settings/general"]}>
       <Routes>
-        <Route path="/organizations/:orgid/settings/general" element={<GeneralSettings managePermission />} />
+        <Route
+          path="/organizations/:orgid/settings/general"
+          element={<GeneralSettings managePermission manageExecutionPermission />}
+        />
       </Routes>
     </MemoryRouter>
   );
+};
 
 const save = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Update organization" }));
@@ -81,6 +89,16 @@ describe("organization General settings, managed in code", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalled());
     expect(sentAttributes().managedInCodeMode).toBe("warn");
+  });
+
+  it("saves the default agent with the organization settings", async () => {
+    get.mockResolvedValue(organization());
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Save execution settings" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1].data.relationships.defaultAgent).toEqual({ data: null });
   });
 
   it("clears the repository and the mode together when the repository is blank, never sending an empty mode", async () => {

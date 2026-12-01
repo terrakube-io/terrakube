@@ -16,7 +16,6 @@ import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryProperties;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
-import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 
 /** ScheduleJobService.wakeQueueHead: the one place that wakes the front of the FIFO dispatch queue. */
@@ -36,8 +35,8 @@ class ScheduleJobServiceWakeQueueHeadTest {
     }
 
     private ScheduleJobService subject() {
-        return new ScheduleJobService(scheduler, mock(StepRepository.class), mock(WorkspaceRepository.class),
-                jobRepository, reconciliationProperties, dispatchRetryProperties);
+        return new ScheduleJobService(scheduler, mock(StepRepository.class), jobRepository,
+                reconciliationProperties, dispatchRetryProperties);
     }
 
     private Job job(int id) {

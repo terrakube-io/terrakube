@@ -169,7 +169,8 @@ public class PolicyEvaluationService {
                 } else {
                     workspace.setPolicyComplianceStatus(PolicyComplianceStatus.COMPLIANT);
                 }
-                workspaceRepository.save(workspace);
+                workspaceRepository.updatePolicyCompliance(workspace.getId(), hardViolations, softViolations,
+                        workspace.getPolicyComplianceStatus());
                 log.info("Updated Workspace {} policy compliance status to {}",
                         workspace.getName(), workspace.getPolicyComplianceStatus());
             }

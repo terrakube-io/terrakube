@@ -3,6 +3,7 @@ package io.terrakube.api.repository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.project.Project;
+import io.terrakube.api.rs.policy.PolicyComplianceStatus;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
@@ -25,6 +26,11 @@ import java.util.UUID;
 
 public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
+    @Query("select w.organization.id from workspace w where w.id = :id")
+    Optional<UUID> lockOrganizationId(@Param("id") UUID id);
+
     /**
      * Counts the workspaces a person can still see in a project. Native so it is explicit about {@code deleted}. The
      * flag is compared as an integer because SQL Server has no boolean literals.
@@ -32,6 +38,9 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Query(value = "select count(w.id) from workspace w where w.project_id = :projectId and cast(w.deleted as integer) = 0",
             nativeQuery = true)
     long countLiveByProject(@Param("projectId") String projectId);
+
+    @Query(value = "select count(w.id) from workspace w where w.project_id = :projectId", nativeQuery = true)
+    long countAllByProject(@Param("projectId") String projectId);
 
     /**
      * Records a drift check on its own columns, so it cannot write back what a concurrent save of the entity changed,
@@ -96,6 +105,70 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                              @Param("newStatus") JobStatus newStatus,
                              @Param("newDate") Date newDate,
                              @Param("activeStatuses") List<JobStatus> activeStatuses);
+
+    // Load a fresh managed row and mutate only the fields requested. Merging detached workspaces here
+    // can restore stale execution settings written by a concurrent, guarded mode change.
+    @Transactional
+    default int updateLastJobStatus(UUID id, JobStatus status, Date date) {
+        return findById(id).map(workspace -> {
+            workspace.setLastJobStatus(status);
+            workspace.setLastJobDate(date);
+            return 1;
+        }).orElse(0);
+    }
+
+    @Transactional
+    default int updatePolicyCompliance(UUID id, int hard, int soft,
+                                       PolicyComplianceStatus status) {
+        return findById(id).map(workspace -> {
+            workspace.setPolicyHardViolations(hard);
+            workspace.setPolicySoftViolations(soft);
+            workspace.setPolicyComplianceStatus(status);
+            return 1;
+        }).orElse(0);
+    }
+
+    @Transactional
+    default int updateLockState(UUID id, boolean locked, String description) {
+        return findById(id).map(workspace -> {
+            workspace.setLocked(locked);
+            workspace.setLockDescription(description);
+            return 1;
+        }).orElse(0);
+    }
+
+    @Transactional
+    default int markDeletedAndRename(UUID id, String name) {
+        return findById(id).map(workspace -> {
+            workspace.setDeleted(true);
+            workspace.setName(name);
+            return 1;
+        }).orElse(0);
+    }
+
+    @Transactional
+    default int markDeleted(UUID id) {
+        return findById(id).map(workspace -> {
+            workspace.setDeleted(true);
+            return 1;
+        }).orElse(0);
+    }
+
+    @Transactional
+    default int updateSource(UUID id, String source) {
+        return findById(id).map(workspace -> {
+            workspace.setSource(source);
+            return 1;
+        }).orElse(0);
+    }
+
+    @Transactional
+    default int updateTerraformVersion(UUID id, String version) {
+        return findById(id).map(workspace -> {
+            workspace.setTerraformVersion(version);
+            return 1;
+        }).orElse(0);
+    }
 
     Workspace getByOrganizationNameAndName(String organizationName, String workspaceName);
 

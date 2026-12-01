@@ -3,7 +3,7 @@ import { ManagedInCodeBanner } from "@/components/settings/ManagedInCodeBanner";
 import { useManagedInCode } from "@/modules/organizations/managedInCode";
 import { Alert, Button, Flex, Form, Input, Select, Space, Spin, Typography, message } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import projectService, { OrganizationTemplate } from "./projectService";
 import { useProjectPermissions } from "@/modules/permissions/useProjectPermissions";
@@ -21,7 +21,8 @@ import ProjectVariablesTab from "./ProjectVariablesTab";
 import { PROJECT_TAB_LABELS, ProjectTab, resolveLandingTab } from "./projectLandingTab";
 import { SECTION_LABELS, projectPath, sectionForTab, sectionFromParam } from "./projectNav";
 import useApiRequest from "@/modules/api/useApiRequest";
-import { ProjectModel, ProjectSummaryModel } from "@/domain/types";
+import { Agent, ProjectModel, ProjectSummaryModel } from "@/domain/types";
+import axiosInstance, { getErrorMessage } from "@/config/axiosConfig";
 import { ORGANIZATION_NAME } from "../../config/actionTypes";
 import { PROJECT_NAME_PATTERN } from "../../config/validation";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
@@ -43,6 +44,7 @@ type ProjectForm = {
   landingTab?: string;
   defaultTerraformVersion?: string;
   defaultExecutionMode?: string;
+  agentSelection?: string;
   defaultTemplate?: string;
   ownerTeam?: string;
 };
@@ -78,12 +80,20 @@ function ProjectGeneralSettings({
   const navigate = useNavigate();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [templates, setTemplates] = useState<OrganizationTemplate[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
 
   useEffect(() => {
     projectService
       .listOrganizationTemplates(orgid)
       .then(setTemplates)
       .catch(() => setTemplates([]));
+  }, [orgid]);
+
+  useEffect(() => {
+    axiosInstance
+      .get(`organization/${orgid}/agent`)
+      .then((response) => setAgents(response.data.data))
+      .catch((error) => message.error(`Could not load agent pools: ${getErrorMessage(error)}`));
   }, [orgid]);
 
   useEffect(() => {
@@ -94,6 +104,7 @@ function ProjectGeneralSettings({
         landingTab: project.landingTab ?? "default",
         defaultTerraformVersion: project.defaultTerraformVersion,
         defaultExecutionMode: project.defaultExecutionMode ?? "default",
+        agentSelection: project.inheritAgent !== false ? "inherit" : (project.defaultAgentId ?? "default"),
         defaultTemplate: project.defaultTemplate ?? "default",
         ownerTeam: project.ownerTeam,
       });
@@ -111,6 +122,11 @@ function ProjectGeneralSettings({
           !values.defaultExecutionMode || values.defaultExecutionMode === "default"
             ? null
             : values.defaultExecutionMode,
+        inheritAgent: values.agentSelection === "inherit",
+        defaultAgentId:
+          !values.agentSelection || values.agentSelection === "inherit" || values.agentSelection === "default"
+            ? null
+            : values.agentSelection,
         defaultTemplate:
           !values.defaultTemplate || values.defaultTemplate === "default" ? null : values.defaultTemplate,
         ownerTeam: values.ownerTeam?.trim() || null,
@@ -181,7 +197,8 @@ function ProjectGeneralSettings({
           </Form.Item>
           <Typography.Title level={5}>Defaults for new workspaces</Typography.Title>
           <Typography.Paragraph type="secondary">
-            Copied onto a workspace when it is created in this project. Existing workspaces are not changed.
+            Terraform version and template are copied to new workspaces. Execution settings are inherited by workspaces
+            that select the project default.
           </Typography.Paragraph>
           <Form.Item
             name="defaultTerraformVersion"
@@ -198,20 +215,45 @@ function ProjectGeneralSettings({
             name="defaultExecutionMode"
             label="Execution mode"
             extra={
-              project?.defaultExecutionMode
-                ? "Defaulted from project"
-                : `Defaulted from organisation${project?.organizationExecutionMode ? ` (${project.organizationExecutionMode})` : ""}`
+              project?.defaultExecutionMode ? (
+                "Defaulted from project"
+              ) : (
+                <>
+                  Organization: {project?.organizationExecutionMode ?? "remote"}, pool:{" "}
+                  {project?.organizationAgentName ?? "default executor"}.{" "}
+                  <Link to={`/organizations/${orgid}/settings/general`}>Manage organization default</Link>
+                </>
+              )
             }
           >
             <Select
               disabled={!canEdit}
               options={[
                 { value: "default", label: "Organization default" },
-                { value: "remote", label: "Remote" },
-                { value: "local", label: "Local" },
+                { value: "remote", label: "Agent (custom)" },
+                { value: "local", label: "Local (custom)" },
               ]}
             />
           </Form.Item>
+          <Form.Item
+            name="agentSelection"
+            label="Agent pool"
+            extra="Pool inheritance is independent of execution mode."
+          >
+            <Select
+              disabled={!canEdit}
+              options={[
+                { value: "inherit", label: "Organization default" },
+                { value: "default", label: "Default executor (custom)" },
+                ...agents.map((agent) => ({ value: agent.id, label: agent.attributes.name })),
+              ]}
+            />
+          </Form.Item>
+          <Alert
+            type="warning"
+            showIcon
+            message="An execution mode change is blocked while affected workspaces have active runs."
+          />
           <Form.Item
             name="defaultTemplate"
             label="Template"

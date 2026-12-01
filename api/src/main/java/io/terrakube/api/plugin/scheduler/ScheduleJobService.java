@@ -22,11 +22,9 @@ import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryProperties;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
-import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
-import io.terrakube.api.rs.workspace.Workspace;
 
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,8 +41,6 @@ public class ScheduleJobService {
     Scheduler scheduler;
 
     StepRepository stepRepository;
-
-    WorkspaceRepository workspaceRepository;
 
     JobRepository jobRepository;
 
@@ -99,10 +95,6 @@ public class ScheduleJobService {
 
         log.info("Create Job Context {}", jobDetail.getKey());
 
-        Workspace workspace = job.getWorkspace();
-        if (workspace != null) {
-            workspaceRepository.save(workspace);
-        }
         scheduler.scheduleJob(jobDetail, trigger);
         scheduler.triggerJob(jobDetail.getKey());
     }
