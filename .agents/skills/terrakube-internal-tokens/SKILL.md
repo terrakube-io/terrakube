@@ -348,14 +348,14 @@ Always execute the following test suites after modifying authentication or autho
 
 ### API Token & Step Validator Tests (`api`)
 ```bash
-mvn test -Dtest="InternalTokenSecurityTest,ActiveStepTokenValidatorTest"
+mvn test -Dtest="InternalTokenSecurityTest,ActiveStepTokenValidatorTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 * **`InternalTokenSecurityTest`**: Verifies 5-tier classification, `IsExecutorService`, `IsRegistryService`, and sensitive credential checks (`ReadPrivateKey`, `ReadAccessToken`, `ReadGitHubAppInstallationToken`).
 * **`ActiveStepTokenValidatorTest`**: Verifies compound `jti` parsing, step existence lookups, and immediate revocation on terminal step statuses.
 
 ### Executor Security & Isolation Tests (`executor`)
 ```bash
-mvn test -Dtest="WorkspaceSecurityTest,InternalSecretLoaderTest,ExecutorSecretEnvironmentPostProcessorTest,ProcessLauncherSecurityTest,GroovyEngineSecurityTest"
+mvn test -Dtest="WorkspaceSecurityTest,InternalSecretLoaderTest,ExecutorSecretEnvironmentPostProcessorTest,ProcessLauncherSecurityTest,GroovyEngineSecurityTest" -pl executor -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 * **`WorkspaceSecurityTest`**: Verifies JWT claim construction (`jti = jobId-stepId`, `workspaceId`, `organizationId`).
 * **`InternalSecretLoaderTest`**: Verifies directory ingestion and in-place zero-overwrite file shredding.

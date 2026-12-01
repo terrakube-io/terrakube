@@ -612,7 +612,7 @@ public class PrCommentService {
 
                 Object addressRaw = change.get("address");
                 String address = addressRaw == null ? "?" : String.valueOf(addressRaw);
-                table.append("| ").append(actionIcon(action)).append(" | `").append(address).append("` | ")
+                table.append("| ").append(actionIcon(action)).append(" | `").append(escapeTableCell(address)).append("` | ")
                         .append(action).append(" |\n");
                 shown++;
             }
@@ -633,6 +633,14 @@ public class PrCommentService {
             case "import" -> "⬇️";
             default -> "⚪";
         };
+    }
+
+    /**
+     * Escapes "|" so a value cannot split a markdown table cell. GitHub and GitLab split cells on
+     * "|" even inside code spans, so for_each keys such as {@code grants["WH|ROLE"]} broke the row.
+     */
+    static String escapeTableCell(String value) {
+        return value == null ? null : value.replace("|", "\\|");
     }
 
     /** How a run that waited for approval ended, for the comment that was published during the wait. */
@@ -776,7 +784,8 @@ public class PrCommentService {
                                     details.append("<br/>").append(ev.get("message").asText());
                                 }
                                 tableRows.add(String.format("| `%s` | 🛡️ **EXEMPTED** | `%s` | %s |",
-                                        policySetName, address, details.toString()));
+                                        escapeTableCell(policySetName), escapeTableCell(address),
+                                        escapeTableCell(details.toString())));
                             }
                         }
 
@@ -814,7 +823,8 @@ public class PrCommentService {
                                 }
 
                                 tableRows.add(String.format("| `%s` | %s | `%s` | %s |",
-                                        policySetName, sev, address, details.toString()));
+                                        escapeTableCell(policySetName), sev, escapeTableCell(address),
+                                        escapeTableCell(details.toString())));
                             }
                         }
                     }

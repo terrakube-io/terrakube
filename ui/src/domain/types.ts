@@ -72,6 +72,7 @@ export type OrganizationAttributes = {
   description?: string;
   name: string;
   executionMode?: string;
+  default_project_id?: string | null;
   icon?: string;
   projectLandingTab?: string;
   managedInCodeRepository?: string;
@@ -654,6 +655,7 @@ export type WorkspaceAttributes = {
   source: string;
   terraformVersion: string;
   globalRemoteState?: boolean;
+  projectRemoteState?: boolean;
   sharedIds?: string;
   policyComplianceStatus?: "COMPLIANT" | "NON_COMPLIANT" | "EXEMPTED" | "UNKNOWN";
   currentMonthlyCost?: number | string | null;
@@ -667,6 +669,7 @@ export type WorkspaceAttributes = {
   driftLastChecked?: string | null;
   /** The run of the last drift check, so its plan can be opened. */
   driftJobId?: number | null;
+  lastJobDate?: string;
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;
   requireApproveToApply?: boolean;

@@ -196,7 +196,7 @@ Terrakube platform modules (`executor`, `api`, `registry`) require **JDK 25** (`
 sdk use java 25.0.1-librca
 
 # Or execute Maven with an explicit JDK 25 JAVA_HOME:
-mvn compile -pl executor
+mvn compile -pl executor -am
 ```
 
 ---

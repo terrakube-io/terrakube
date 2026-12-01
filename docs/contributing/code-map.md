@@ -6,11 +6,12 @@ For coding conventions and deep subsystem guides, see [AGENTS.md](../../AGENTS.m
 
 ## Repository layout and stack
 
-The Maven reactor in [`pom.xml`](../../pom.xml) builds four modules (`api`, `registry`, `executor`, `coverage`) on **Java 25** and **Spring Boot 4.1.2**, alongside the React/TypeScript web console in [`ui/`](../../ui) and Playwright suites in [`e2e/`](../../e2e).
+The Maven reactor in [`pom.xml`](../../pom.xml) builds five modules (`common`, `api`, `registry`, `executor`, `coverage`) on **Java 25** and **Spring Boot 4.1.2**, alongside the React/TypeScript web console in [`ui/`](../../ui) and Playwright suites in [`e2e/`](../../e2e).
 
 | Directory | Stack / Key libraries | Source layout | Tracked files |
 | --- | --- | --- | --- |
 | [`api/`](../../api) | Java 25, Spring Boot 4.1.2, Yahoo Elide 7.2.0, Quartz 2.5.2, Fabric8 8.0.0 | 690 `src/main` Java, 309 `src/test` Java, 155 XML (incl. Liquibase) | 1,162 |
+| [`common/`](../../common) | Java 25 library jar `terrakube-common` (no Spring Boot repackaging); Spring Boot, Spring Data Redis, Jedis and Micrometer as `provided` | `io.terrakube.common.*`, code shared by `api` and `executor` | 6 |
 | [`executor/`](../../executor) | Java 25, `terraform-spring-boot-starter` 1.9.1, `terrakube-spring-boot-starter` 1.11.0, Groovy 6.0.0 | 108 `src/main` Java, 72 `src/test` Java | 186 |
 | [`registry/`](../../registry) | Java 25, JGit 7.8.1, `terrakube-spring-boot-starter` 1.11.0 | 49 `src/main` Java, 23 `src/test` Java | 77 |
 | [`ui/`](../../ui) | Node 24, Yarn 4.15.0, React 19.3.1, TypeScript 6.0.3, Ant Design 6.7.0, Vite 8.3.6 | 176 `.ts`, 242 `.tsx`, 2 `.js` under `ui/src/` | 1,718 |
@@ -18,6 +19,10 @@ The Maven reactor in [`pom.xml`](../../pom.xml) builds four modules (`api`, `reg
 | [`docs/`](../../docs) | Markdown | Operational runbooks, template notes, and contributor docs | 14 |
 | [`ephemeral-executor-config/`](../../ephemeral-executor-config) | Kubernetes YAML | `service_account.yml`, `rbac_role.yml`, `rbac_role_binding.yml` | 3 |
 | [`scripts/`](../../scripts) & [`.devcontainer/`](../../.devcontainer) | Shell, Docker Compose, SQL | Local stack (`*.localhost`), Dex/LDAP, Valkey, PostgreSQL, Silo/MinIO | 27 |
+
+`common` holds code that `api` and `executor` would otherwise duplicate. Both depend on it; `registry` does not. Build `api` or `executor` on its own with `-am`, so Maven builds `common` in the same reactor (for example `mvn -pl api -am package`, or `mvn -pl api -am test -Dtest=... -Dsurefire.failIfNoSpecifiedTests=false`):
+- `io.terrakube.common.redis`: `RedisEnvironmentPostProcessorSupport` (maps `io.terrakube.<app>.redis.*` onto `spring.data.redis.*`) and `RedisConfigurationSupport` (`redisTemplate` and the Jedis hostname-verification customizer). Each application extends both: its post-processor subclass is registered in its own `META-INF/spring.factories`, and its configuration subclass is found by its component scan. `common` registers nothing and is never component-scanned.
+- `io.terrakube.common.storage`: `StorageRetrySupport`, the bounded retry, the `<prefix>.failures` and `<prefix>.duration` metrics and the application's own "storage unavailable" exception behind the API's `plugin/storage/StorageRetryMetrics` and the executor's `plugin/tfstate/StorageRetryMetrics`.
 
 Cloud storage backends currently live inside each service rather than a shared module:
 - `api/src/main/java/io/terrakube/api/plugin/storage/` (`aws`, `azure`, `gcp`, `local`)
@@ -53,6 +58,7 @@ The 690 production Java files in `api` split into three top-level packages (`Ser
 - `service/scripts/`: `ScriptEngineService`, `ProcessLauncher` (environment sanitization and PID namespace isolation), `BashEngine`, `GroovyEngine`, and `GroovyProcessRunner`.
 - `service/logs/` & `service/status/`: `LogsServiceRedis`, `LogsServiceApi`, `StepOutputBuffer`, `StepOutputArchiveService`, and `UpdateJobStatusImpl`.
 - `plugin/tfstate/`: `TerraformState` implementations (`aws`, `azure`, `gcp`, `http`, `local`).
+- `plugin/tfstate/StorageRetryMetrics`: bounded retry and storage metrics around each backend call. It extends `io.terrakube.common.storage.StorageRetrySupport` from `common`, as the API's `plugin/storage/StorageRetryMetrics` does.
 
 ### Registry (`registry/src/main/java/io/terrakube/registry/`)
 

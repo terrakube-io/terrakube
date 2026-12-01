@@ -125,6 +125,16 @@ public class RbacV2Service implements RbacService {
         };
     }
 
+    /**
+     * Organization-scoped announcement management is intentionally restricted to teams with the
+     * {@code admin} role. Unlike workspace/module/policy permissions, {@link Team} does not define a
+     * dedicated announcement flag column, so {@code custom} (and legacy null) roles are excluded.
+     */
+    @Override
+    public boolean canManageAnnouncements(Team team) {
+        return ROLE_ADMIN.equals(normalizeRole(team.getRole()));
+    }
+
     @Override
     public boolean canPlanJob(Team team) {
         String role = normalizeRole(team.getRole());

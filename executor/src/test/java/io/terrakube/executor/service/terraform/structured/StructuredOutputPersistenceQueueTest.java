@@ -510,4 +510,40 @@ class StructuredOutputPersistenceQueueTest {
         pool.shutdownNow();
         queue.stop();
     }
+
+    @Test
+    void anInterruptDuringBackoffWhileRunningStillMakesTheRemainingAttempts() throws Exception {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean interruptedOnLastAttempt = new java.util.concurrent.atomic.AtomicBoolean();
+        CountDownLatch lastAttempt = new CountDownLatch(1);
+        StructuredSnapshotPersister persister = s -> {
+            int call = calls.incrementAndGet();
+            if (call == 1) {
+                // The backoff sleep after this attempt is interrupted while the queue is still running.
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            if (call == 2) {
+                return false;
+            }
+            interruptedOnLastAttempt.set(Thread.currentThread().isInterrupted());
+            lastAttempt.countDown();
+            return true;
+        };
+        StructuredOutputProperties properties = props(256);
+        properties.setMaxPersistAttempts(3);
+        StructuredOutputPersistenceQueue queue =
+                new StructuredOutputPersistenceQueue(properties, flags(false), registry, persister);
+        queue.start();
+
+        queue.submit(snap("step-1", 1, "a"));
+
+        assertTrue(lastAttempt.await(5, TimeUnit.SECONDS), "the remaining attempts were not made");
+        assertEquals(3, calls.get());
+        assertTrue(interruptedOnLastAttempt.get(), "the interrupt flag must be restored, not swallowed");
+        assertTrue(queue.awaitDrain(Duration.ofSeconds(5)));
+        assertEquals(1.0, registry.get("terrakube.executor.structured.output.persist").tag("outcome", "success").counter().count());
+        queue.stop();
+    }
 }

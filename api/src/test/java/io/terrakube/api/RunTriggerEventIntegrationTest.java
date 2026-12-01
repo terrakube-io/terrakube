@@ -64,7 +64,10 @@ public class RunTriggerEventIntegrationTest extends ServerApplicationTests {
     private Set<UUID> triggersBefore;
 
     @BeforeEach
-    public void setup() {
+    public void setup() throws Exception {
+        // The run-trigger event poller fires every 10s in the shared context and would claim the
+        // events these tests write before the test processes them, so Quartz stays in standby.
+        pauseScheduler();
         MockitoAnnotations.openMocks(this);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         jobsBefore = jobRepository.findAll().stream().map(Job::getId).collect(Collectors.toSet());
@@ -75,7 +78,7 @@ public class RunTriggerEventIntegrationTest extends ServerApplicationTests {
     // See RunTriggerDispatchIntegrationTest.cleanup for why soft-delete, not delete, and why
     // only rows created during this test are touched.
     @AfterEach
-    public void cleanup() {
+    public void cleanup() throws Exception {
         triggerRepository.findAll().stream()
                 .filter(trigger -> !triggersBefore.contains(trigger.getId()))
                 .forEach(triggerRepository::delete);
@@ -85,6 +88,7 @@ public class RunTriggerEventIntegrationTest extends ServerApplicationTests {
                     job.setDeleted(true);
                     jobRepository.save(job);
                 });
+        resumeScheduler();
     }
 
     private Workspace workspace(String id) {
