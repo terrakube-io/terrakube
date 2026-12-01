@@ -11,6 +11,7 @@ import io.terrakube.api.rs.hooks.job.JobBranchPolicyHook;
 import io.terrakube.api.rs.hooks.job.JobRunRightsHook;
 import io.terrakube.api.rs.hooks.job.JobVariablesHook;
 import io.terrakube.api.rs.hooks.job.JobApprovalHook;
+import io.terrakube.api.rs.hooks.job.JobCreationLockHook;
 import io.terrakube.api.rs.hooks.job.JobArtifactsCleanupHook;
 import io.terrakube.api.rs.hooks.notification.JobNotificationHook;
 import io.terrakube.api.rs.job.address.Address;
@@ -49,6 +50,7 @@ import lombok.Setter;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = JobVariablesHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = JobBranchPolicyHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = JobRunRightsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = JobCreationLockHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = JobManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = JobManageHook.class)
 @ReadPermission(expression = "team view job OR team project limited view job OR team limited view job OR executor read job OR user is an executor service OR user is a registry service")

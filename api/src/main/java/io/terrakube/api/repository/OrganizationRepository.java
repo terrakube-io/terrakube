@@ -1,6 +1,8 @@
 package io.terrakube.api.repository;
 
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.ExecutionMode;
+import io.terrakube.api.rs.agent.Agent;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,6 +17,8 @@ import java.util.UUID;
 public interface OrganizationRepository extends JpaRepository<Organization, UUID> {
 
     Organization getOrganizationByName(String name);
+
+    boolean existsByDefaultAgent(Agent agent);
 
     // Duplicate organization name checks. The comparison ignores case so that names like "Acme" and "acme"
     // count as the same organization on every database, not only on case-insensitive collations. They only
@@ -36,4 +40,8 @@ public interface OrganizationRepository extends JpaRepository<Organization, UUID
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
     @Query("SELECT o FROM organization o WHERE o.id = :id")
     Optional<Organization> lockForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select o.executionMode from organization o where o.id = :id")
+    Optional<ExecutionMode> lockExecutionMode(@Param("id") UUID id);
 }

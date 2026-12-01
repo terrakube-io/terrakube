@@ -33,6 +33,7 @@ import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.RepoWebhookRepository;
 import io.terrakube.api.repository.WebhookEventRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -64,6 +65,7 @@ public class RepoWebhookService {
     GitLabWebhookService gitLabWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     JobRepository jobRepository;
+    JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
     RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions;
@@ -502,7 +504,7 @@ public class RepoWebhookService {
         enforceBranchPolicy(workspace, webhookResult, templateId);
         workspace.setLocked(true);
         workspace.setLockDescription(WebhookService.buildPrApplyLockDescription(prNumber != null ? prNumber.intValue() : null));
-        workspaceRepository.save(workspace);
+        workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
 
         Job job = buildJob(workspace, webhookResult, templateId);
         job.setPrNumber(prNumber != null ? prNumber.intValue() : null);
@@ -552,7 +554,7 @@ public class RepoWebhookService {
         // Auditing runs on this worker, which has no request authentication. Supplying the
         // verified actor here prevents @CreatedBy from replacing it with Internal.
         Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
-                () -> jobRepository.save(job));
+                () -> jobCreationWriter.create(job));
         if (!webhookResult.isRelease() && workspace.getVcs() != null) {
             if (isAzureDevOps(workspace)) {
                 azDevOpsWebhookService.sendCommitStatus(savedJob, JobStatus.pending, null);

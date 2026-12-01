@@ -3,8 +3,12 @@ package io.terrakube.api.rs.project;
 import com.yahoo.elide.annotation.*;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.project.ProjectDefaultTemplateHook;
 import io.terrakube.api.rs.hooks.project.ProjectDeleteGuardHook;
+import io.terrakube.api.rs.hooks.project.ProjectExecutionSettingsHook;
+import io.terrakube.api.rs.hooks.project.ProjectExecutionModeHook;
+import io.terrakube.api.rs.hooks.project.ProjectOrganizationChangeHook;
 import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.project.tag.ProjectTag;
 import jakarta.persistence.*;
@@ -32,6 +36,8 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectDeleteGuardHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectDefaultTemplateHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectDefaultTemplateHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = ProjectExecutionSettingsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = ProjectExecutionSettingsHook.class)
 @Include
 @Getter
 @Setter
@@ -74,10 +80,19 @@ public class Project extends GenericAuditFields {
     private String defaultTemplate;
 
     @Pattern(regexp = "remote|local", message = "Default execution mode must be remote or local")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectExecutionModeHook.class)
     @Column(name = "default_execution_mode")
     private String defaultExecutionMode;
 
+    @Column(name = "inherit_agent", nullable = false)
+    private boolean inheritAgent = true;
+
     @ManyToOne
+    @JoinColumn(name = "default_agent_id")
+    private Agent defaultAgent;
+
+    @ManyToOne
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectOrganizationChangeHook.class)
     private Organization organization;
 
     @UpdatePermission(expression = "team manage project OR team project admin manages project access field")

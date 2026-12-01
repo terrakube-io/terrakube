@@ -486,6 +486,8 @@ export const CreateWorkspace = () => {
               iacType: iacType.id,
               defaultTemplate: values.defaultTemplate,
               executionMode: executionMode ? (projectDefaultMode ?? executionMode) : executionMode,
+              inheritExecutionMode: !executionMode || Boolean(projectDefaultMode),
+              inheritAgent: true,
             },
             relationships: {},
           },

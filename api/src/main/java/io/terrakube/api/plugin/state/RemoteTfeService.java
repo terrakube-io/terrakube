@@ -106,6 +106,7 @@ import java.nio.charset.StandardCharsets;
 import com.yahoo.elide.core.security.User;
 import io.terrakube.api.plugin.execution.CliRunVariables;
 import io.terrakube.api.plugin.execution.JobRunRights;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.plugin.execution.JobVariablesAccess;
 import io.terrakube.api.rs.project.access.ProjectAccess;
@@ -122,6 +123,12 @@ import java.util.regex.Pattern;
 @Slf4j
 @Service
 public class RemoteTfeService {
+
+    @Autowired
+    private JobCreationWriter jobCreationWriter;
+
+    @Autowired
+    private io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter workspaceProjectAssignmentWriter;
 
     private final ProjectRepository projectRepository;
     private AddressRepository addressRepository;
@@ -710,7 +717,7 @@ public class RemoteTfeService {
             attributes.put("terraform-version", toExposedTerraformVersion(workspace.getTerraformVersion()));
             attributes.put("locked", workspace.isLocked());
             attributes.put("auto-apply", false);
-            attributes.put("execution-mode", workspace.getExecutionMode());
+            attributes.put("execution-mode", io.terrakube.api.plugin.execution.ExecutionSettings.mode(workspace));
 
             attributes.put("global-remote-state", workspace.isGlobalRemoteState());
             attributes.put("project-remote-state", workspace.isProjectRemoteState());
@@ -1236,7 +1243,8 @@ public class RemoteTfeService {
         updatedWorkspace
                 .setTerraformVersion(workspaceData.getData().getAttributes().get("terraform-version").toString());
 
-        workspaceRepository.save(updatedWorkspace);
+        workspaceRepository.updateTerraformVersion(updatedWorkspace.getId(),
+                updatedWorkspace.getTerraformVersion());
 
         return getWorkspace(updatedWorkspace.getOrganization().getName(), updatedWorkspace.getName(), new HashMap<>(),
                 currentUser);
@@ -1327,7 +1335,7 @@ public class RemoteTfeService {
                 validateTagCount(List.of(), requestedKeys);
             }
 
-            newWorkspace = workspaceRepository.save(newWorkspace);
+            newWorkspace = workspaceProjectAssignmentWriter.create(newWorkspace);
 
             if (relationships != null) {
                 addKeyOnlyTags(newWorkspace, relationships.getTags());
@@ -1370,7 +1378,7 @@ public class RemoteTfeService {
             // A PR apply lock's description must not outlive the lock (see JobRepository.JOB_NOT_LOCKED_OUT).
             workspace.setLockDescription(null);
         }
-        workspaceRepository.save(workspace);
+        workspaceRepository.updateLockState(workspace.getId(), locked, workspace.getLockDescription());
         if (wasLocked && !locked) {
             // This path does not go through Elide, so WorkspaceUnlockHook never sees it (#3728).
             log.info("Workspace {} unlocked, waking the job queue", workspace.getName());
@@ -1422,7 +1430,7 @@ public class RemoteTfeService {
         job.setRefresh(true);
         job.setPlanChanges(true);
         job.setRefreshOnly(false);
-        job = jobRepository.save(job);
+        job = jobCreationWriter.create(job);
 
         // dummy step
         Step step = new Step();
@@ -2041,7 +2049,7 @@ public class RemoteTfeService {
             job.setOverrideSource(sourceTarGz);
         }
 
-        job = jobRepository.save(job);
+        job = jobCreationWriter.create(job);
         jobNotificationTrigger.notifyStatusChanged(job);
         log.info("Job Created");
 
@@ -2378,7 +2386,7 @@ public class RemoteTfeService {
                 job.setTcl(cliTemplate.getTcl());
                 jobApprovalService.recordApproval(job, currentUser);
                 job.setStatus(JobStatus.pending);
-                job = jobRepository.save(job);
+                job = jobCreationWriter.activate(job);
                 jobNotificationTrigger.notifyStatusChanged(job);
                 log.warn("Update job {} to status PENDING to continue execution", job.getId());
             }

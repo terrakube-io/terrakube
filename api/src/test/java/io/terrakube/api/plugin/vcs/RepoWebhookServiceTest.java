@@ -73,6 +73,7 @@ class RepoWebhookServiceTest {
     GitLabWebhookService gitLabWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     JobRepository jobRepository;
+    io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
     WorkspaceBranchPolicy workspaceBranchPolicy;
@@ -94,6 +95,8 @@ class RepoWebhookServiceTest {
         gitLabWebhookService = mock(GitLabWebhookService.class);
         azDevOpsWebhookService = mock(AzDevOpsWebhookService.class);
         jobRepository = mock(JobRepository.class);
+        jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
         scheduleJobService = mock(ScheduleJobService.class);
         prCommentService = mock(PrCommentService.class);
         repoWebhookDeliveryTransactions = mock(RepoWebhookDeliveryTransactions.class);
@@ -113,6 +116,7 @@ class RepoWebhookServiceTest {
                 gitLabWebhookService,
                 azDevOpsWebhookService,
                 jobRepository,
+                jobCreationWriter,
                 scheduleJobService,
                 prCommentService,
                 repoWebhookDeliveryTransactions,
@@ -970,7 +974,8 @@ class RepoWebhookServiceTest {
             subject.processClaimedDelivery(rw, payload, headers);
 
             assertThat(ws.isLocked()).isTrue();
-            verify(workspaceRepository).save(ws);
+            verify(workspaceRepository).updateLockState(ws.getId(), true,
+                    WebhookService.buildPrApplyLockDescription(12));
 
             ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
             verify(jobRepository).save(jobCaptor.capture());
@@ -2349,6 +2354,7 @@ class RepoWebhookServiceTest {
                         gitLabWebhookService,
                         azDevOpsWebhookService,
                         jobRepository,
+                        jobCreationWriter,
                         scheduleJobService,
                         prCommentService,
                         repoWebhookDeliveryTransactions,

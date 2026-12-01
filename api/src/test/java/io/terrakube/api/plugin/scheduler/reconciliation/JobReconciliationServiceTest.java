@@ -32,6 +32,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -64,6 +65,7 @@ class JobReconciliationServiceTest {
         lenient().doReturn(true).when(scheduler).deleteJob(any());
         lenient().doAnswer(i -> i.getArgument(0)).when(jobRepository).save(any());
         lenient().doAnswer(i -> i.getArgument(0)).when(workspaceRepository).save(any());
+        lenient().doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         lenient().doReturn(null).when(jobRepository).findNextDispatchableExecutableJobId();
         lenient().doReturn(Optional.empty()).when(jobRepository).findFirstByWorkspaceAndIdNotAndStatusInOrderByIdAsc(any(), anyInt(), any());
         lenient().doReturn(Optional.empty()).when(jobRepository).findFirstByWorkspaceOrderByIdDesc(any());
@@ -105,7 +107,8 @@ class JobReconciliationServiceTest {
         assertThat(j.getStatus()).isEqualTo(JobStatus.completed);
         verify(jobRepository).save(j);
         verify(jobNotificationTrigger, times(1)).notifyStatusChanged(j);
-        verify(workspaceRepository, times(1)).save(j.getWorkspace());
+        verify(workspaceRepository, times(1))
+                .updateLastJobStatus(any(), eq(JobStatus.completed), any());
         verify(scheduler, times(1)).deleteJob(any());
     }
 

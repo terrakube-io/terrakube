@@ -948,7 +948,8 @@ class NewSecurityChecksTest {
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("projectRemoteState").getAnnotation(LifeCycleHookBinding.class));
 
-        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, mock(WorkspaceRepository.class));
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, mock(WorkspaceRepository.class),
+                mock(io.terrakube.api.repository.ProjectRepository.class), mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
         Organization organization = new Organization();
         organization.setName("org");
         Workspace workspace = new Workspace();
@@ -975,7 +976,8 @@ class NewSecurityChecksTest {
     @Test
     void testProjectSharingRequiresProjectOnCreate() {
         WorkspaceRepository repo = mock(WorkspaceRepository.class);
-        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo,
+                mock(io.terrakube.api.repository.ProjectRepository.class), mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
         Organization organization = new Organization();
         organization.setName("org");
         Workspace workspace = new Workspace();
@@ -993,13 +995,16 @@ class NewSecurityChecksTest {
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("sharedIds").getAnnotation(LifeCycleHookBinding.class));
         WorkspaceRepository repo = mock(WorkspaceRepository.class);
-        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo);
+        var projects = mock(io.terrakube.api.repository.ProjectRepository.class);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo, projects,
+                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
         Organization organization = new Organization();
         organization.setId(UUID.randomUUID());
         organization.setName("org");
         Project project = new Project();
         project.setId(UUID.randomUUID());
         project.setOrganization(organization);
+        when(projects.findOrganizationId(project.getId())).thenReturn(Optional.of(organization.getId()));
         Workspace source = new Workspace();
         source.setOrganization(organization);
         source.setProject(project);
@@ -1058,7 +1063,8 @@ class NewSecurityChecksTest {
                 Workspace.class.getDeclaredField("deleted").getAnnotation(LifeCycleHookBinding.class));
 
         WorkspaceRepository wsRepo = mock(WorkspaceRepository.class);
-        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, wsRepo);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, wsRepo,
+                mock(io.terrakube.api.repository.ProjectRepository.class), mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
 
         Organization orgA = new Organization();
         orgA.setId(UUID.randomUUID());

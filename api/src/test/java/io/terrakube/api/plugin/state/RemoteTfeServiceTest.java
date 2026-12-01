@@ -103,6 +103,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -760,6 +761,9 @@ class RemoteTfeServiceTest {
     @CsvSource({"false, auditor@example.com", "true, auditor@example.com", "false,", "true,"})
     void cliApprovalRecordsActorAndDoesNotOverwriteOnRetry(boolean planOnly, String auditor) {
         RemoteTfeService service = Mockito.spy(remoteTfeService());
+        var jobWriter = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        Mockito.lenient().when(jobWriter.activate(any(Job.class))).thenAnswer(call -> call.getArgument(0));
+        ReflectionTestUtils.setField(service, "jobCreationWriter", jobWriter);
         ReflectionTestUtils.setField(service, "jobApprovalService",
                 new JobApprovalService(() -> Optional.ofNullable(auditor)));
         JwtAuthenticationToken user = new JwtAuthenticationToken(Jwt.withTokenValue("token")
@@ -791,6 +795,9 @@ class RemoteTfeServiceTest {
         TransactionSynchronizationManager.initSynchronization();
         try {
             service.runApply(3554, user);
+            if (planOnly) {
+                verify(jobWriter).activate(job);
+            }
             assertEquals(auditor == null ? "cli-user-id" : auditor, job.getApprovedBy());
             assertNotNull(job.getApprovedAt());
             var approvedAt = job.getApprovedAt();
@@ -1610,7 +1617,7 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.completed, workspace.getLastJobStatus());
         assertTrue(workspace.getLastJobDate().getTime() >= beforeUpload);
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(eq(workspace.getId()), eq(JobStatus.completed), any());
         verify(publisher).publish(new JobStatusEvent(7, workspace.getId().toString(), "completed"),
                 workspace.getOrganization().getId().toString());
         ArgumentCaptor<Job> job = ArgumentCaptor.forClass(Job.class);
@@ -1638,7 +1645,8 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.waitingApproval, workspace.getLastJobStatus());
         assertEquals(waiting.getUpdatedDate(), workspace.getLastJobDate());
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(eq(workspace.getId()), eq(JobStatus.waitingApproval),
+                eq(waiting.getUpdatedDate()));
     }
 
     @Test
@@ -1656,7 +1664,7 @@ class RemoteTfeServiceTest {
                 workspace.getId().toString(), uploadedState(), currentUser()));
 
         assertEquals(JobStatus.NeverExecuted, workspace.getLastJobStatus());
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
         verify(statusChanges, never()).afterStatusChanged(any());
         verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
     }
@@ -1713,12 +1721,22 @@ class RemoteTfeServiceTest {
     }
 
     private RemoteTfeService newRemoteTfeService() {
-        return new RemoteTfeService(jobRepository, contentRepository, organizationRepository, workspaceRepository,
+        RemoteTfeService service = new RemoteTfeService(jobRepository, contentRepository, organizationRepository, workspaceRepository,
                 historyRepository, templateRepository, scheduleJobService, "https://localhost", storageTypeService,
                 stepRepository, redisTemplate, 1, tagRepository, workspaceTagRepository, teamTokenService,
                 archiveRepository, accessRepository, encryptionService, addressRepository, projectRepository,
                 variableRepository, globalVarRepository, rbacService, jobNotificationTrigger,
                 projectDefaultTagService);
+        var writer = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        Mockito.lenient().when(writer.create(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
+        Mockito.lenient().when(writer.activate(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
+        ReflectionTestUtils.setField(service, "jobCreationWriter", writer);
+        var workspaceWriter = Mockito.mock(
+                io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter.class);
+        Mockito.lenient().when(workspaceWriter.create(any(Workspace.class)))
+                .thenAnswer(call -> workspaceRepository.save(call.getArgument(0)));
+        ReflectionTestUtils.setField(service, "workspaceProjectAssignmentWriter", workspaceWriter);
+        return service;
     }
 
     private JwtAuthenticationToken currentUser() {
