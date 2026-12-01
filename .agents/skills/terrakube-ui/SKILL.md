@@ -24,6 +24,8 @@ Key module paths:
 - `src/components/`: Shared UI components (`display`, `feedback`, `forms`, `layout`, `modals`, `navigation`, `settings`)
 - `src/hooks/`: Custom hooks (including SSE/streaming hooks like `useEventStream` and `useStructuredOutputStream`)
 - `src/config/`, `src/context/`, `src/types/`: App configuration, auth/OIDC context, and shared TypeScript types
+- `src/domain/generated/`: Generated files, never hand-edited — `resource-model.json` (written by the API's `ResourceModelExportTest`) and `apiResources.ts` (rendered from it; see section 5)
+- `scripts/api-types/`: The `apiResources.ts` generator and its tests, run directly by Node (`.mts`, type stripping), not by Vite or Jest
 
 ---
 
@@ -36,7 +38,7 @@ CI lints, format-checks, and type-checks all of `src` on every UI pull request. 
 - **Check Prettier**: `yarn format:check`
 - **Auto-Fix Prettier**: `yarn format`
 - **Type-Check** (app and tests): `yarn typecheck`
-- **Everything CI runs** (lint, format, typecheck, tests): `yarn check`
+- **Everything CI runs** (lint, format, typecheck, tests, generated API types): `yarn check`
 
 ### Common Lint Gotchas
 - **Unused imports & variables**: Any unused import (e.g. `fireEvent` from `@testing-library/react`) triggers `@typescript-eslint/no-unused-vars` and blocks CI.
@@ -86,9 +88,19 @@ The test suite runs with Jest. By default in local environments, `yarn test` run
 
 ---
 
-## 5. Pre-Commit / Pre-PR Checklist
+## 5. Generated API Types
+
+`src/domain/generated/apiResources.ts` describes every JSON:API resource the API serves (attributes with their types and nullability, relationships, enums). It is rendered from `src/domain/generated/resource-model.json`, which the API exports; see the `terrakube-elide-api` skill for regenerating the JSON after an entity or migration change.
+
+- **Regenerate** after the JSON changes: `yarn api-types:generate`, then commit both files.
+- **Check** (CI and `yarn check` run it): `yarn api-types:test` runs `scripts/api-types/__tests__/*.test.mts` under `node --test`. It fails if the committed `apiResources.ts` is not an exact render of the committed JSON, so never hand-edit the generated file.
+- **Type-check the scripts** after changing `scripts/api-types/`: `yarn tsc -p tsconfig.node.json --noEmit` (not part of `yarn typecheck`). Node only strips types, so the config enforces `erasableSyntaxOnly`: no enums, namespaces or parameter properties in `.mts` files.
+
+---
+
+## 6. Pre-Commit / Pre-PR Checklist
 
 Before pushing frontend changes to Git:
 1. `yarn lint` (auto-fix lint and formatting)
-2. `yarn check` (lint, format, typecheck, and tests must pass)
+2. `yarn check` (lint, format, typecheck, tests and generated API types must pass)
 3. `yarn build` (verify bundle builds cleanly without TypeScript or bundler errors)
