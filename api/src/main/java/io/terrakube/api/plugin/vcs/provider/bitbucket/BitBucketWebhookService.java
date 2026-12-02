@@ -125,6 +125,18 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private WebhookResult handlePushEvent(String jsonPayload, WebhookResult result) {
         List<WebhookResult> results = handlePushEventResults(jsonPayload, result);
         if (!results.isEmpty()) {
+            WebhookResult preferredPush = results.stream()
+                    .filter(r -> "push".equals(r.getEvent()))
+                    .findFirst()
+                    .orElse(null);
+            if (preferredPush != null) {
+                results.stream()
+                        .map(WebhookResult::getTag)
+                        .filter(tag -> tag != null && !tag.isBlank())
+                        .findFirst()
+                        .ifPresent(preferredPush::setTag);
+                return preferredPush;
+            }
             return results.getFirst();
         }
         result.setBranch("");

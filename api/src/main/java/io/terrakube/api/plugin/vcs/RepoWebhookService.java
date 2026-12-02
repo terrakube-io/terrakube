@@ -281,33 +281,46 @@ public class RepoWebhookService {
         }
 
         String normalizedUrl = repoWebhook.getRepositoryUrl();
-        List<Workspace> cachedWorkspaces = null;
+        List<WebhookResult> actionableResults = new java.util.ArrayList<>();
         for (WebhookResult webhookResult : webhookResults) {
-            cachedWorkspaces = processParsedWebhookResult(
-                    repoWebhook, normalizedUrl, azureDevOps, gitlab, bitbucket, webhookResult, cachedWorkspaces);
+            if (webhookResult.getEvent() != null && webhookResult.getEvent().equals("ping")) {
+                log.info("Received ping for repo webhook {}", repoWebhook.getId());
+                continue;
+            }
+            if (!webhookResult.isValid()) {
+                log.warn("Invalid webhook result for repo webhook {}", repoWebhook.getId());
+                continue;
+            }
+            if (webhookResult.getTag() != null) {
+                moduleRefreshTransactions.markDueBySource(normalizedUrl, webhookResult.getTag());
+            }
+            if (!webhookResult.isModuleOnly()) {
+                actionableResults.add(webhookResult);
+            }
+        }
+
+        if (actionableResults.isEmpty()) {
+            return;
+        }
+
+        for (WebhookResult webhookResult : actionableResults) {
+            prepareRepoLevelWebhookContext(repoWebhook, normalizedUrl, azureDevOps, gitlab, bitbucket, webhookResult);
+        }
+
+        List<Workspace> workspaces = workspaceRepository
+                .findByNormalizedSourceWithMigratedWebhook(normalizedUrl);
+
+        for (WebhookResult webhookResult : actionableResults) {
+            try {
+                fanOutWorkspaces(normalizedUrl, workspaces, webhookResult);
+            } catch (Exception e) {
+                log.error("Error fanning out v2 webhook for repo {}: {}", normalizedUrl, e.getMessage(), e);
+            }
         }
     }
 
-    private List<Workspace> processParsedWebhookResult(RepoWebhook repoWebhook, String normalizedUrl,
-            boolean azureDevOps, boolean gitlab, boolean bitbucket, WebhookResult webhookResult,
-            List<Workspace> cachedWorkspaces) {
-        if (webhookResult.getEvent() != null && webhookResult.getEvent().equals("ping")) {
-            log.info("Received ping for repo webhook {}", repoWebhook.getId());
-            return cachedWorkspaces;
-        }
-
-        if (!webhookResult.isValid()) {
-            log.warn("Invalid webhook result for repo webhook {}", repoWebhook.getId());
-            return cachedWorkspaces;
-        }
-
-        if (webhookResult.getTag() != null) {
-            moduleRefreshTransactions.markDueBySource(normalizedUrl, webhookResult.getTag());
-        }
-        if (webhookResult.isModuleOnly()) {
-            return cachedWorkspaces;
-        }
-
+    private void prepareRepoLevelWebhookContext(RepoWebhook repoWebhook, String normalizedUrl,
+            boolean azureDevOps, boolean gitlab, boolean bitbucket, WebhookResult webhookResult) {
         // GitHub/GitLab PR file changes are a repo-level fact (which files a PR touched doesn't
         // depend on whose credentials asked), but processWorkspaceWebhook used to fetch them fresh
         // per workspace - on a shared webhook with N workspaces, that's N redundant paginated API
@@ -350,11 +363,9 @@ public class RepoWebhookService {
                 && (webhookResult.getBaseBranch() == null || webhookResult.getBaseBranch().isBlank())) {
             log.warn("PR webhook delivery for repository {} has no target branch (baseBranch); workspaces will fail closed and skip speculative plans", normalizedUrl);
         }
+    }
 
-        List<Workspace> workspaces = cachedWorkspaces != null
-                ? cachedWorkspaces
-                : workspaceRepository.findByNormalizedSourceWithMigratedWebhook(normalizedUrl);
-
+    private void fanOutWorkspaces(String normalizedUrl, List<Workspace> workspaces, WebhookResult webhookResult) {
         log.info("Processing v2 webhook for {} workspaces on repo {}", workspaces.size(), normalizedUrl);
 
         // Bounded concurrency (workspaceFanoutExecutor, default 4 - see WorkspaceFanoutExecutorConfig)
@@ -375,7 +386,6 @@ public class RepoWebhookService {
                 }, workspaceFanoutExecutor))
                 .toList();
         CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).join();
-        return workspaces;
     }
 
     private void processWorkspaceWebhook(Workspace workspace, WebhookResult webhookResult) {

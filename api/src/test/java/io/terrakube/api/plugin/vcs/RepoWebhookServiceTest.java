@@ -2857,5 +2857,39 @@ class RepoWebhookServiceTest {
             verify(moduleRefreshTransactions).markDueBySource(repoUrl, "eks-v2.0");
             verify(jobRepository, times(2)).save(any(Job.class));
         }
+
+        @Test
+        void runsAllMarkDueBySourceBeforeAnyFanOutSoRetryNeverDuplicatesJobs() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            String payload = "{\"push\":{\"changes\":[]}}";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            WebhookResult branchPush = new WebhookResult();
+            branchPush.setValid(true);
+            branchPush.setEvent("push");
+            branchPush.setBranch("main");
+            branchPush.setCommit("aaa111");
+            branchPush.setVia(JobVia.BITBUCKET.getValue());
+
+            WebhookResult tagRelease = new WebhookResult();
+            tagRelease.setValid(true);
+            tagRelease.setEvent("release");
+            tagRelease.setBranch("v1.0.0");
+            tagRelease.setTag("v1.0.0");
+            tagRelease.setRelease(true);
+            tagRelease.setCommit("aaa111");
+            tagRelease.setVia(JobVia.BITBUCKET.getValue());
+
+            when(bitBucketWebhookService.parseBitBucketPayloads(eq(payload), any()))
+                    .thenReturn(List.of(branchPush, tagRelease));
+            org.mockito.Mockito.doThrow(new RuntimeException("transient DB error"))
+                    .when(moduleRefreshTransactions).markDueBySource(repoUrl, "v1.0.0");
+
+            assertThatThrownBy(() -> subject.processClaimedDelivery(rw, payload, Map.of("x-event-key", "repo:push")))
+                    .isInstanceOf(RuntimeException.class);
+
+            verify(workspaceRepository, never()).findByNormalizedSourceWithMigratedWebhook(any());
+            verify(jobRepository, never()).save(any(Job.class));
+        }
     }
 }

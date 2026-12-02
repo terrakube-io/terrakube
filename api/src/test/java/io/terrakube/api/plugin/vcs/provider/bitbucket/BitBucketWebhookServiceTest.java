@@ -508,6 +508,49 @@ class BitBucketWebhookServiceTest {
                 selfResult.getPrFilesUrl());
     }
 
+    @Test
+    void v1HandleEventPrefersBranchPushWhenTagPrecedesBranchInChanges() {
+        String payload = """
+                {
+                  "push": {
+                    "changes": [
+                      {
+                        "new": {
+                          "type": "tag",
+                          "name": "v1.0.0",
+                          "target": {"type": "commit", "hash": "deadbeef", "author": {"raw": "Dev <dev@example.com>"}}
+                        }
+                      },
+                      {
+                        "new": {
+                          "type": "branch",
+                          "name": "main",
+                          "target": {"type": "commit", "hash": "deadbeef", "author": {"raw": "Dev <dev@example.com>"}}
+                        },
+                        "links": {
+                          "diff": {"href": "http://localhost:%d/repositories/owner/repo/diff/deadbeef"}
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.formatted(server.port());
+
+        List<WebhookResult> v2Results = subject.parseBitBucketPayloads(payload, Map.of("x-event-key", "repo:push"));
+        assertEquals(2, v2Results.size());
+        assertEquals("release", v2Results.get(0).getEvent());
+        assertEquals("push", v2Results.get(1).getEvent());
+
+        WebhookResult base = new WebhookResult();
+        base.setValid(true);
+        WebhookResult v1Result = subject.handleEvent(payload, base, Map.of("x-event-key", "repo:push"));
+        assertTrue(v1Result.isValid());
+        assertEquals("push", v1Result.getEvent());
+        assertEquals("main", v1Result.getBranch());
+        assertEquals("v1.0.0", v1Result.getTag());
+        assertFalse(v1Result.isRelease());
+    }
+
     private void assertUtf8JsonBody(String markdown) throws Exception {
         assertEquals(1, server.getAllServeEvents().size());
         var request = server.getAllServeEvents().getFirst().getRequest();
