@@ -60,6 +60,9 @@ jobs:
     - name: Update POM Version
       run: mvn versions:set-property -Dproperty=revision -DnewVersion=${{ env.VERSION }} -DgenerateBackupPoms=false
 
+    - name: Install Common Module
+      run: mvn -pl common install -B --file pom.xml -Dmaven.test.skip=true
+
     - name: Build Image with Maven
       run: |
         if [ "${{ matrix.os }}" == "alpaquita" ]; then
