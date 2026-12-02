@@ -37,7 +37,7 @@ CI lints, format-checks, and type-checks all of `src` on every UI pull request. 
 - **Auto-Fix Linting & Formatting**: `yarn lint`
 - **Check Prettier**: `yarn format:check`
 - **Auto-Fix Prettier**: `yarn format`
-- **Type-Check** (app and tests): `yarn typecheck`
+- **Type-Check** (app, tests, and the Node scripts): `yarn typecheck`
 - **Everything CI runs** (lint, format, typecheck, tests, generated API types): `yarn check`
 
 ### Common Lint Gotchas
@@ -94,7 +94,7 @@ The test suite runs with Jest. By default in local environments, `yarn test` run
 
 - **Regenerate** after the JSON changes: `yarn api-types:generate`, then commit both files.
 - **Check** (CI and `yarn check` run it): `yarn api-types:test` runs `scripts/api-types/__tests__/*.test.mts` under `node --test`. It fails if the committed `apiResources.ts` is not an exact render of the committed JSON, so never hand-edit the generated file.
-- **Type-check the scripts** after changing `scripts/api-types/`: `yarn tsc -p tsconfig.node.json --noEmit` (not part of `yarn typecheck`). Node only strips types, so the config enforces `erasableSyntaxOnly`: no enums, namespaces or parameter properties in `.mts` files.
+- **Scripts under `scripts/api-types/`** are type-checked by `yarn typecheck` (`tsconfig.node.json`). Node only strips types, so the config enforces `erasableSyntaxOnly`: no enums, namespaces or parameter properties in `.mts` files.
 
 ---
 

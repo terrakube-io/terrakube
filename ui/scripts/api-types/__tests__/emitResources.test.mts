@@ -64,6 +64,57 @@ test("one enum name used twice emits one const", () => {
   assert.equal(source.split("export const WidgetStatus").length, 2);
 });
 
+test("one enum name with different values throws", () => {
+  assert.throws(
+    () =>
+      emitResources(
+        model([
+          type("widget", { attributes: [attr("status", { enumName: "Status", enumValues: ["pending", "failed"] })] }),
+          type("gadget", { attributes: [attr("state", { enumName: "Status", enumValues: ["on", "off"] })] }),
+        ]),
+        []
+      ),
+    /enum Status has different values on widget\.status/
+  );
+});
+
+test("an enum name that is not an identifier throws", () => {
+  assert.throws(
+    () =>
+      emitResources(
+        model([type("widget", { attributes: [attr("status", { enumName: "Widget-Status", enumValues: ["a"] })] })]),
+        []
+      ),
+    /enum name is not a TypeScript identifier: "Widget-Status"/
+  );
+});
+
+test("quotes attribute and relationship names that are not identifiers", () => {
+  const source = emitResources(
+    model([type("widget", { attributes: [attr("display-name")], relationships: [rel("owned-by")] })]),
+    []
+  );
+  assert.match(source, /    "display-name"\?: string \| null;/);
+  assert.match(source, /      "owned-by": \{ type:/);
+});
+
+test("sorts types and enums by code unit, not locale", () => {
+  const source = emitResources(
+    model([
+      type("alpha", { attributes: [attr("kind", { enumName: "alphaKind", enumValues: ["a"] })] }),
+      type("Zulu", { attributes: [attr("kind", { enumName: "ZuluKind", enumValues: ["z"] })] }),
+    ]),
+    []
+  );
+  assert.ok(source.indexOf('  "Zulu": {') < source.indexOf('  "alpha": {'));
+  assert.ok(source.indexOf("export const ZuluKind") < source.indexOf("export const alphaKind"));
+});
+
+test("closes ApiAttributes without a stray semicolon", () => {
+  const source = emitResources(model([type("widget")]), []);
+  assert.match(source, /\n}\n\n\/\*\* The runtime facts/);
+});
+
 test("API_SCHEMA carries root, attribute names and relationship facts", () => {
   const source = emitResources(
     model([

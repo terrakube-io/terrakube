@@ -68,6 +68,19 @@ test("nested array and map", () => {
   );
 });
 
+test("an array of a multi-value enum parenthesises the union", () => {
+  assert.equal(tsTypeOf({ kind: "array", items: { kind: "enum", values: ["A", "B"] } }), '("A" | "B")[]');
+  assert.equal(
+    tsTypeOf({ kind: "array", items: { kind: "enum", name: "Letter", values: ["A", "B"] } }),
+    '("A" | "B")[]'
+  );
+});
+
+test("an enum with no values is never", () => {
+  assert.equal(tsTypeOf({ kind: "enum", values: [] }), "never");
+  assert.equal(tsTypeOf({ kind: "array", items: { kind: "enum", values: [] } }), "never[]");
+});
+
 test("an unsupported kind throws and names it", () => {
   const descriptor: TypeDescriptorJson = JSON.parse('{"kind":"tuple"}');
   assert.throws(() => tsTypeOf(descriptor), /unsupported type descriptor kind: tuple/);

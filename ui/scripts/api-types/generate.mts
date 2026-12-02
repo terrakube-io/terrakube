@@ -22,6 +22,6 @@ const json = JSON.parse(readFileSync(model, "utf8")) as ModelJson;
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, await renderResources(json));
 console.error(`wrote ${out}`);
-for (const problem of json.problems) {
+for (const problem of json.problems ?? []) {
   console.error(`warning: ${problem}`);
 }

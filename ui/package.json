@@ -51,7 +51,7 @@
     "lint": "eslint --fix ./src ./vite",
     "format:check": "prettier ./src ./vite --check",
     "format": "prettier ./src ./vite --write",
-    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "check": "yarn lint:check && yarn format:check && yarn typecheck && yarn test && yarn api-types:test",
     "preinstall": "node -e \"const want=require('./package.json').engines.node.split('.')[0]; if (process.versions.node.split('.')[0] !== want) { console.error('Terrakube UI needs Node ' + want + '.x (see .node-version), not ' + process.version); process.exit(1); }\"",
     "prestart": "chmod +x ./env.sh && ./env.sh && cp env-config.js ./public/",

@@ -4,10 +4,19 @@ import type { ResourceModel } from "./resourceModel.mts";
 
 const isIdentifier = (name: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
 
+const propertyKey = (name: string): string => (isIdentifier(name) ? name : JSON.stringify(name));
+
+// Code-unit order, as Java's String.compareTo sorts the export, so output never depends on the host's locale.
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const sameValues = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
 const enumConst = (name: string, values: readonly string[]): string => {
-  const members = values.map(
-    (value) => `  ${isIdentifier(value) ? value : JSON.stringify(value)}: ${JSON.stringify(value)},`
-  );
+  if (!isIdentifier(name)) {
+    throw new Error(`enum name is not a TypeScript identifier: ${JSON.stringify(name)}`);
+  }
+  const members = values.map((value) => `  ${propertyKey(value)}: ${JSON.stringify(value)},`);
   return [
     `/** The values the API serialises for the \`${name}\` Java enum. */`,
     `export const ${name} = {`,
@@ -20,20 +29,20 @@ const enumConst = (name: string, values: readonly string[]): string => {
 
 /** Renders the generated module below the caller's header: enum consts, the attribute map, API_SCHEMA and ApiTypeName. */
 export const emitResources = (model: ResourceModel, header: readonly string[]): string => {
-  const byName = [...model.types].sort((a, b) => a.name.localeCompare(b.name));
+  const byName = [...model.types].sort((a, b) => byCodeUnit(a.name, b.name));
   const enums = new Map<string, readonly string[]>();
   const attributeEntries: string[] = [];
   const schemaEntries: string[] = [];
   for (const resource of byName) {
     const attributeLines = resource.attributes.map(
       (attribute) =>
-        `    ${attribute.name}${attribute.optional ? "?" : ""}: ${attribute.enumName ?? attribute.tsType}${attribute.nullable ? " | null" : ""};`
+        `    ${propertyKey(attribute.name)}${attribute.optional ? "?" : ""}: ${attribute.enumName ?? attribute.tsType}${attribute.nullable ? " | null" : ""};`
     );
     attributeEntries.push([`  ${JSON.stringify(resource.name)}: {`, ...attributeLines, "  };"].join("\n"));
 
     const relationshipLines = resource.relationships.map(
       (relationship) =>
-        `      ${relationship.name}: { type: ${JSON.stringify(relationship.target ?? "string")}, many: ${relationship.many}, required: ${relationship.required} },`
+        `      ${propertyKey(relationship.name)}: { type: ${JSON.stringify(relationship.target ?? "string")}, many: ${relationship.many}, required: ${relationship.required} },`
     );
     schemaEntries.push(
       [
@@ -48,14 +57,23 @@ export const emitResources = (model: ResourceModel, header: readonly string[]): 
     );
 
     for (const attribute of resource.attributes) {
-      if (attribute.enumName && !enums.has(attribute.enumName)) {
-        enums.set(attribute.enumName, attribute.enumValues ?? []);
+      if (!attribute.enumName) {
+        continue;
+      }
+      const values = attribute.enumValues ?? [];
+      const seen = enums.get(attribute.enumName);
+      if (seen === undefined) {
+        enums.set(attribute.enumName, values);
+      } else if (!sameValues(seen, values)) {
+        throw new Error(
+          `enum ${attribute.enumName} has different values on ${resource.name}.${attribute.name}: ${JSON.stringify(values)} vs ${JSON.stringify(seen)}`
+        );
       }
     }
   }
 
   const enumDecls = [...enums.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => byCodeUnit(a, b))
     .map(([name, values]) => enumConst(name, values))
     .join("\n\n");
 
@@ -66,7 +84,7 @@ export const emitResources = (model: ResourceModel, header: readonly string[]): 
     "/** Attribute values by JSON:API type name, for reading a resource's attributes with their real types. */",
     "export interface ApiAttributes {",
     ...attributeEntries,
-    "};",
+    "}",
     "",
     "/** The runtime facts the query layer reads: root level, attribute names, and per-relationship target, cardinality and requiredness. */",
     "export const API_SCHEMA = {",

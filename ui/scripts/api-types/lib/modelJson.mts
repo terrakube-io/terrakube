@@ -31,7 +31,7 @@ export type ModelJson = {
     attributes: { name: string; type: TypeDescriptorJson; nullable: boolean; optional: boolean }[];
     relationships: { name: string; target?: string; many: boolean; required: boolean }[];
   }[];
-  problems: string[];
+  problems?: string[];
 };
 
 /** The TypeScript type one descriptor's values carry; "unknown" when the export could not type them. */
@@ -45,9 +45,13 @@ export const tsTypeOf = (descriptor: TypeDescriptorJson): string => {
     case "unknown":
       return descriptor.kind;
     case "enum":
-      return descriptor.values.map((value) => JSON.stringify(value)).join(" | ");
-    case "array":
-      return `${tsTypeOf(descriptor.items)}[]`;
+      return descriptor.values.length === 0
+        ? "never"
+        : descriptor.values.map((value) => JSON.stringify(value)).join(" | ");
+    case "array": {
+      const items = tsTypeOf(descriptor.items);
+      return descriptor.items.kind === "enum" && descriptor.items.values.length > 1 ? `(${items})[]` : `${items}[]`;
+    }
     case "map":
       return `Record<string, ${tsTypeOf(descriptor.values)}>`;
     default: {
