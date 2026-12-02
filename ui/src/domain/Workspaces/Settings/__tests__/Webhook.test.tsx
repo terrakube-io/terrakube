@@ -253,6 +253,14 @@ describe("WorkspaceWebhook", () => {
       expect(screen.getByText(new RegExp(String(attributes.syncError)))).toBeInTheDocument();
     });
 
+    it("shows an info notice while the shared webhook is pending initial setup", async () => {
+      mockWebhook({ migratedV2: true, remoteHookId: null, syncError: "Pending shared repository webhook sync." });
+      renderWebhook();
+
+      expect(await screen.findByText("Setting up the shared webhook…")).toBeInTheDocument();
+      expect(screen.queryByText("The repository webhook is not working")).not.toBeInTheDocument();
+    });
+
     it.each([
       [{ migratedV2: true, remoteHookId: null, syncError: null }],
       [{ migratedV2: false, remoteHookId: "1", syncError: null }],

@@ -149,16 +149,17 @@ class WebhookV1ToV2MigrationServiceTest {
         when(transactions.findUnmigratedV1Webhooks(WebhookV1ToV2MigrationService.SUPPORTED_VCS_TYPES))
                 .thenReturn(List.of());
         when(transactions.findMigratedWebhooksNeedingRetry(WebhookV1ToV2MigrationService.SUPPORTED_VCS_TYPES))
-                .thenReturn(List.of(syncErrorRow, leftoverHookRow));
+                .thenReturn(List.of(leftoverHookRow, syncErrorRow));
         when(bitBucketWebhookService.deleteWebhook(leftoverHookRow.getWorkspace(), "{bb-left}")).thenReturn(true);
 
         WebhookV1ToV2MigrationService.MigrationSummary summary = service.migrateAllUnmigrated();
 
         assertEquals(new WebhookV1ToV2MigrationService.MigrationSummary(0, 0, 0), summary);
-        verify(repoWebhookSyncScheduler).scheduleSync(
+        InOrder retryOrder = inOrder(repoWebhookSyncScheduler, bitBucketWebhookService, transactions);
+        retryOrder.verify(repoWebhookSyncScheduler).scheduleSync(
                 "https://github.com/acme/retry-sync", syncErrorRow.getWorkspace().getId().toString());
-        verify(bitBucketWebhookService).deleteWebhook(leftoverHookRow.getWorkspace(), "{bb-left}");
-        verify(transactions).clearRemoteHookId(leftoverHookRow.getId());
+        retryOrder.verify(bitBucketWebhookService).deleteWebhook(leftoverHookRow.getWorkspace(), "{bb-left}");
+        retryOrder.verify(transactions).clearRemoteHookId(leftoverHookRow.getId());
     }
 
     private Webhook webhookFor(VcsType vcsType, String source, String remoteHookId) {

@@ -24,7 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class WebhookV1ToV2MigrationTransactions {
 
-    static final String PENDING_SYNC_MARKER = "Pending shared repository webhook sync";
+    static final String PENDING_SYNC_MARKER = "Pending shared repository webhook sync.";
 
     private final WebhookRepository webhookRepository;
 

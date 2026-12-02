@@ -137,6 +137,7 @@ public class WebhookV1ToV2MigrationService {
             log.info("Found {} migrated webhook(s) needing retry for syncError or legacy v1 hook cleanup",
                     needsRetry.size());
             Map<String, String> reposToResync = new LinkedHashMap<>();
+            List<Webhook> retryCleanup = new ArrayList<>();
             for (Webhook webhook : needsRetry) {
                 Workspace workspace = webhook.getWorkspace();
                 Vcs vcs = workspace != null ? workspace.getVcs() : null;
@@ -148,7 +149,7 @@ public class WebhookV1ToV2MigrationService {
                     reposToResync.putIfAbsent(normalizedUrl,
                             workspace.getId() != null ? workspace.getId().toString() : null);
                 }
-                cleanupLegacyHookIfConfirmed(webhook);
+                retryCleanup.add(webhook);
             }
             for (Map.Entry<String, String> entry : reposToResync.entrySet()) {
                 try {
@@ -159,6 +160,9 @@ public class WebhookV1ToV2MigrationService {
                             entry.getKey(), e.getMessage(), e);
                     failed++;
                 }
+            }
+            for (Webhook webhook : retryCleanup) {
+                cleanupLegacyHookIfConfirmed(webhook);
             }
         }
 

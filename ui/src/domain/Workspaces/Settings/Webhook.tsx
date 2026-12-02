@@ -377,14 +377,24 @@ export const WorkspaceWebhook = ({
                 disabled={!manageWorkspace}
               />
             </Form.Item>
-            {webhookEnabled && webhookId && syncError && (
-              <Alert
-                type="warning"
-                showIcon
-                title="The repository webhook is not working"
-                description={`${syncError} Save the webhook again to try again.`}
-              />
-            )}
+            {webhookEnabled &&
+              webhookId &&
+              syncError &&
+              (syncError.startsWith("Pending shared repository webhook sync") ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="Setting up the shared webhook…"
+                  description="The shared repository webhook is being registered in the background. Refresh this page in a moment."
+                />
+              ) : (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="The repository webhook is not working"
+                  description={`${syncError} Save the webhook again to try again.`}
+                />
+              ))}
             {webhookEnabled && webhookId && (
               <>
                 <IdField id="webhook-id" label="Webhook ID" value={webhookId} copiedMessage="Webhook ID copied" />
