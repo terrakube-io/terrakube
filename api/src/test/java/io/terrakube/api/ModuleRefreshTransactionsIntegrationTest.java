@@ -328,9 +328,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module github = seedSource(repo + ".git", null, null);
         github.setVcs(vcs(organization, VcsType.GITHUB));
         moduleRepository.save(github);
-        Module bitbucket = seedSource(repo, null, null);
-        bitbucket.setVcs(vcs(organization, VcsType.BITBUCKET));
-        moduleRepository.save(bitbucket);
+        Module pub = seedSource(repo, null, null);
+        pub.setVcs(vcs(organization, VcsType.PUBLIC));
+        moduleRepository.save(pub);
         seedSource(repo, null, null);
 
         assertThat(transactions.findWebhookEligibleBySource(repo)).extracting(Module::getId)

@@ -690,19 +690,15 @@ public class WebhookServiceTest {
     }
 
     @Test
-    public void processWebhookStillProcessesBitbucketWhenMigratedV2FlagIsSet() {
+    public void processWebhookIgnoresMigratedV2WebhookForBitbucket() {
         UUID webhookId = UUID.randomUUID();
         workspace.setId(UUID.randomUUID());
         workspace.getVcs().setVcsType(VcsType.BITBUCKET);
         webhook.setMigratedV2(true);
         doReturn(Optional.of(webhook)).when(webhookRepository).findById(webhookId);
 
-        WebhookResult bbResult = new WebhookResult();
-        bbResult.setValid(false);
-        doReturn(bbResult).when(bitBucketWebhookService).processWebhook(any(), any(), any());
-
         assertEquals("", subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
-        verify(bitBucketWebhookService, times(1)).processWebhook(any(), any(), any());
+        verify(bitBucketWebhookService, never()).processWebhook(any(), any(), any());
     }
 }
