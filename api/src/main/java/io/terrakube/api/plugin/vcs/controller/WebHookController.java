@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import io.terrakube.api.plugin.vcs.RepoWebhookDispatchService;
 import io.terrakube.api.plugin.vcs.RepoWebhookService;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookService;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,8 +40,15 @@ public class WebHookController {
     @Autowired
     ObjectMapper objectMapper;
 
+    @Autowired
+    WebhookProperties webhookProperties;
+
     @PostMapping("/webhook/v1/{webhookId}")
     public ResponseEntity<String> processWebhook(@PathVariable String webhookId,@RequestBody Map<String, Object> payload,@RequestHeader Map<String, String> headers) {
+        if (webhookProperties != null && webhookProperties.getV1().isDisabled()) {
+            log.debug("Webhook v1 is disabled, returning 404");
+            return ResponseEntity.notFound().build();
+        }
         if (!UUID_PATTERN.matcher(webhookId).matches()) {
             return ResponseEntity.status(401).build();
         }

@@ -1,6 +1,7 @@
 package io.terrakube.api.rs.hooks.webhook;
 
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
@@ -53,6 +55,9 @@ class WebhookManageHookTest {
 
     @Mock
     RepoWebhookSyncScheduler repoWebhookSyncScheduler;
+
+    @Spy
+    WebhookProperties webhookProperties = new WebhookProperties();
 
     @InjectMocks
     WebhookManageHook subject;
@@ -339,5 +344,51 @@ class WebhookManageHookTest {
 
         assertEquals(424, exception.getStatus());
         assertTrue(exception.getMessage().contains("'Pull requests: write' permission"));
+    }
+
+    @Test
+    void execute_create_whenV1Disabled_forcesMigratedV2True() {
+        webhookProperties.getV1().setDisabled(true);
+
+        Workspace workspace = new Workspace();
+        workspace.setId(java.util.UUID.fromString("66666666-6666-6666-6666-666666666666"));
+        workspace.setSource("https://github.com/owner/repo");
+        Vcs vcs = new Vcs();
+        vcs.setVcsType(VcsType.GITHUB);
+        workspace.setVcs(vcs);
+
+        Webhook webhook = new Webhook();
+        webhook.setWorkspace(workspace);
+        webhook.setMigratedV2(false);
+
+        subject.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.empty());
+
+        assertTrue(webhook.isMigratedV2());
+        verify(webhookService, never()).createOrUpdateWorkspaceWebhook(any());
+    }
+
+    @Test
+    void execute_update_whenV1Disabled_rejectsUnmigratedV1WebhookUpdate() {
+        webhookProperties.getV1().setDisabled(true);
+
+        Workspace workspace = new Workspace();
+        workspace.setId(java.util.UUID.fromString("77777777-7777-7777-7777-777777777777"));
+        workspace.setSource("https://bitbucket.org/owner/repo");
+        Vcs vcs = new Vcs();
+        vcs.setVcsType(VcsType.BITBUCKET);
+        workspace.setVcs(vcs);
+
+        Webhook webhook = new Webhook();
+        webhook.setWorkspace(workspace);
+        webhook.setMigratedV2(false);
+
+        WebhookManagementException exception = org.junit.jupiter.api.Assertions.assertThrows(
+                WebhookManagementException.class,
+                () -> subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope,
+                        Optional.empty()));
+
+        assertEquals(400, exception.getStatus());
+        assertTrue(exception.getMessage().contains("migrate this webhook to the shared v2 webhook first"));
+        verify(webhookService, never()).createOrUpdateWorkspaceWebhook(any());
     }
 }
