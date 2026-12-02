@@ -219,11 +219,13 @@ class JobManageHookTest {
         job.setWorkspace(workspace);
         job.setOrganization(organization);
         job.setStatus(JobStatus.pending);
-        when(workspaceRepository.save(any())).thenThrow(new org.springframework.dao.QueryTimeoutException("lock timeout"));
+        when(workspaceRepository.updateLastJobStatus(any(), any(), any()))
+                .thenThrow(new org.springframework.dao.QueryTimeoutException("lock timeout"));
 
         JobManageHook hook = new JobManageHook(scheduleJobService, new WorkspaceJobStatusService(jobRepository, workspaceRepository), jobStatusPublisher, addressRepository);
         hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, job, null, Optional.empty());
 
+        verify(workspaceRepository).updateLastJobStatus(any(), any(), any());
         verify(scheduleJobService).createJobContext(job);
         verify(jobStatusPublisher).publish(any(), any());
     }
