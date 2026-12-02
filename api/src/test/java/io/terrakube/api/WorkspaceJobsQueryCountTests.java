@@ -1,5 +1,9 @@
 package io.terrakube.api;
 
+import io.terrakube.api.plugin.announcement.PublicAnnouncementCacheService;
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshPoller;
+import io.terrakube.api.plugin.token.login.CliAuthSessionCleanupTask;
+import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsPollingService;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -14,7 +18,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,12 +35,28 @@ import static org.mockito.Mockito.when;
 
 // The workspace page includes every job, and Elide reads each job's step, address and policyEvaluation linkage.
 // Unbatched, that is one statement per job per collection, so the number of statements must not grow with the jobs.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "spring.quartz.auto-startup=false")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class WorkspaceJobsQueryCountTests extends ServerApplicationTests {
 
     private static final String ORGANIZATION_ID = "d9b58bd3-f3fc-4056-a026-1163297e80a8";
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+
+    // Hibernate statistics are SessionFactory-wide, so this dedicated context must not run background SQL.
+    @MockitoBean
+    private PublicAnnouncementCacheService publicAnnouncementCacheService;
+
+    @MockitoBean
+    private ModuleRefreshPoller moduleRefreshPoller;
+
+    @MockitoBean
+    private CliAuthSessionCleanupTask cliAuthSessionCleanupTask;
+
+    @MockitoBean
+    private AzDevOpsPollingService azDevOpsPollingService;
 
     private final List<Workspace> workspaces = new ArrayList<>();
 
@@ -82,12 +105,13 @@ class WorkspaceJobsQueryCountTests extends ServerApplicationTests {
     }
 
     private long statements(Workspace workspace, int jobs) {
+        String token = generatePAT("TERRAKUBE_ADMIN");
         Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         statistics.setStatisticsEnabled(true);
         statistics.clear();
         try {
             given()
-                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"))
+                    .headers("Authorization", "Bearer " + token)
                     .when()
                     .get("/api/v1/organization/" + ORGANIZATION_ID + "/workspace/" + workspace.getId() + "?include=job")
                     .then()
