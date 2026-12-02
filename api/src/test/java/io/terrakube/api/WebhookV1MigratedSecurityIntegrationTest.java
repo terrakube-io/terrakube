@@ -111,7 +111,7 @@ class WebhookV1MigratedSecurityIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void bitbucketWorkspaceWithMigratedV2StillProcessesV1AndBlocksAttackerDiff() throws Exception {
+    void bitbucketMigratedV2WorkspaceReturnsUniformOkAndNeverContactsAttackerOrVcs() throws Exception {
         Fixture fixture = createWorkspaceWithWebhook(VcsType.BITBUCKET, "https://bitbucket.org/acme/repo.git", true);
 
         Map<String, Object> payloadMap = new LinkedHashMap<>();
@@ -134,6 +134,7 @@ class WebhookV1MigratedSecurityIntegrationTest extends ServerApplicationTests {
                 .statusCode(HttpStatus.OK.value());
 
         assertThat(attackerServer.getAllServeEvents()).isEmpty();
+        assertThat(wireMockServer.getAllServeEvents()).isEmpty();
     }
 
     @Test

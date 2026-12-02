@@ -79,8 +79,8 @@ public class ModuleRefreshProperties implements EnvironmentAware {
     @Setter
     public static class Webhook {
         /**
-         * Register the repository webhook (with tag events) for modules that have a GitHub, GitLab or Azure DevOps
-         * connection. Tags received on a webhook refresh modules either way.
+         * Register the repository webhook (with tag events) for modules that have a GitHub, GitLab, Azure DevOps,
+         * or Bitbucket Cloud connection. Tags received on a webhook refresh modules either way.
          */
         private boolean enabled = false;
     }

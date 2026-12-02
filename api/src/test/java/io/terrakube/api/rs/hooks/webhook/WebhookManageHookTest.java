@@ -3,6 +3,7 @@ package io.terrakube.api.rs.hooks.webhook;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -46,6 +47,9 @@ class WebhookManageHookTest {
 
     @Mock
     AzDevOpsWebhookService azDevOpsWebhookService;
+
+    @Mock
+    BitBucketWebhookService bitBucketWebhookService;
 
     @Mock
     RepoWebhookSyncScheduler repoWebhookSyncScheduler;
@@ -132,9 +136,9 @@ class WebhookManageHookTest {
     @Test
     void execute_nonSharedProvider_postcommitDoesNotScheduleSync() {
         Workspace workspace = new Workspace();
-        workspace.setSource("https://bitbucket.org/owner/repo");
+        workspace.setSource("https://github.com/owner/repo");
         Vcs vcs = new Vcs();
-        vcs.setVcsType(VcsType.BITBUCKET);
+        vcs.setVcsType(VcsType.PUBLIC);
         workspace.setVcs(vcs);
 
         Webhook webhook = new Webhook();
@@ -144,6 +148,30 @@ class WebhookManageHookTest {
         subject.execute(Operation.UPDATE, TransactionPhase.POSTCOMMIT, webhook, requestScope, Optional.empty());
 
         verifyNoInteractions(repoWebhookSyncScheduler);
+    }
+
+    @Test
+    void execute_bitbucket_migrationV2_precommitDeletesV1HookAndPostcommitSchedulesSync() {
+        Workspace workspace = new Workspace();
+        workspace.setId(java.util.UUID.fromString("55555555-5555-5555-5555-555555555555"));
+        workspace.setSource("https://bitbucket.org/owner/repo");
+        Vcs vcs = new Vcs();
+        vcs.setVcsType(VcsType.BITBUCKET);
+        workspace.setVcs(vcs);
+
+        Webhook webhook = new Webhook();
+        webhook.setWorkspace(workspace);
+        webhook.setMigratedV2(true);
+        webhook.setRemoteHookId("bb-v1-hook-id");
+
+        subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, webhook, requestScope, Optional.empty());
+        verify(bitBucketWebhookService).deleteWebhook(workspace, "bb-v1-hook-id");
+        assertNull(webhook.getRemoteHookId());
+        verifyNoInteractions(repoWebhookSyncScheduler);
+
+        subject.execute(Operation.UPDATE, TransactionPhase.POSTCOMMIT, webhook, requestScope, Optional.empty());
+        verify(repoWebhookSyncScheduler).scheduleSync(
+                "https://bitbucket.org/owner/repo", "55555555-5555-5555-5555-555555555555");
     }
 
     @Test
