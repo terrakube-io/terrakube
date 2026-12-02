@@ -547,7 +547,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return remoteHookId;
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         String apiUrl = webhookRemoteId;
         String ownerAndRepo = String.join("/", extractOwnerAndRepo(workspace.getSource()));
 
@@ -555,18 +555,24 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             apiUrl = workspace.getVcs().getApiUrl() + "/repositories/" + ownerAndRepo + "/hooks/" + webhookRemoteId;
         } else if (!VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), apiUrl)) {
             log.warn("Blocked Bitbucket webhook deletion to URL outside configured VCS API origin");
-            return;
+            return false;
         }
 
-        ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), "", apiUrl,
-                HttpMethod.DELETE);
-        if (response.getStatusCode().value() == 204) {
+        ResponseEntity<String> response;
+        try {
+            response = callBitBucketApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+        } catch (HttpClientErrorException.NotFound _) {
+            log.info("Webhook {} on repository {} no longer exists on Bitbucket", webhookRemoteId, ownerAndRepo);
+            return true;
+        }
+        if (response != null && response.getStatusCode().is2xxSuccessful()) {
             log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId,
                     ownerAndRepo);
-        } else {
-            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId,
-                    ownerAndRepo, response.getBody());
+            return true;
         }
+        log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId,
+                ownerAndRepo, response != null ? response.getBody() : "no response");
+        return false;
     }
 
     /**

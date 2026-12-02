@@ -551,6 +551,20 @@ class BitBucketWebhookServiceTest {
         assertFalse(v1Result.isRelease());
     }
 
+    @Test
+    void deleteWebhookReturnsTrueOn2xxAnd404AndFalseWhenNullResponse() {
+        Workspace workspace = job.getWorkspace();
+        server.stubFor(delete(urlEqualTo("/repositories/owner/repo/hooks/%7Bhook-ok%7D"))
+                .willReturn(aResponse().withStatus(204)));
+        assertTrue(subject.deleteWebhook(workspace, "{hook-ok}"));
+
+        server.stubFor(delete(urlEqualTo("/repositories/owner/repo/hooks/%7Bhook-404%7D"))
+                .willReturn(aResponse().withStatus(404)));
+        assertTrue(subject.deleteWebhook(workspace, "{hook-404}"));
+
+        assertFalse(subject.deleteWebhook(workspace, "https://evil.example.com/repositories/owner/repo/hooks/1234"));
+    }
+
     private void assertUtf8JsonBody(String markdown) throws Exception {
         assertEquals(1, server.getAllServeEvents().size());
         var request = server.getAllServeEvents().getFirst().getRequest();

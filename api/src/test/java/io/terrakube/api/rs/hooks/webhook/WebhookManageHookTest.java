@@ -67,6 +67,17 @@ class WebhookManageHookTest {
 
     @BeforeEach
     void setUp() {
+        webhookProperties.getV1().setDisabled(false);
+        org.mockito.Mockito.lenient().when(gitHubWebhookService.deleteWebhook(any(), any())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(gitLabWebhookService.deleteWebhook(any(), any())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(azDevOpsWebhookService.deleteWebhook(any(), any())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(bitBucketWebhookService.deleteWebhook(any(), any())).thenReturn(true);
+    }
+
+    @Test
+    void webhookPropertiesDefaultsV1DisabledToTrue() {
+        assertTrue(new WebhookProperties().getV1().isDisabled());
+        assertTrue(new WebhookProperties().getV1().isMigrationOnStartup());
     }
 
     @Test
@@ -390,5 +401,45 @@ class WebhookManageHookTest {
         assertEquals(400, exception.getStatus());
         assertTrue(exception.getMessage().contains("migrate this webhook to the shared v2 webhook first"));
         verify(webhookService, never()).createOrUpdateWorkspaceWebhook(any());
+    }
+
+    @Test
+    void execute_update_migratedV2_preservesRemoteHookIdOnUnconfirmedOrFailedDelete() {
+        Workspace workspace = new Workspace();
+        workspace.setId(java.util.UUID.fromString("88888888-8888-8888-8888-888888888888"));
+        workspace.setSource("https://github.com/owner/repo");
+        Vcs vcs = new Vcs();
+        vcs.setVcsType(VcsType.GITHUB);
+        workspace.setVcs(vcs);
+
+        Webhook unconfirmed = new Webhook();
+        unconfirmed.setWorkspace(workspace);
+        unconfirmed.setMigratedV2(true);
+        unconfirmed.setRemoteHookId("hook-false");
+        when(gitHubWebhookService.deleteWebhook(workspace, "hook-false")).thenReturn(false);
+
+        subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, unconfirmed, requestScope, Optional.empty());
+        assertEquals("hook-false", unconfirmed.getRemoteHookId());
+
+        Webhook throwing = new Webhook();
+        throwing.setWorkspace(workspace);
+        throwing.setMigratedV2(true);
+        throwing.setRemoteHookId("hook-403");
+        when(gitHubWebhookService.deleteWebhook(workspace, "hook-403"))
+                .thenThrow(org.springframework.web.client.HttpClientErrorException.create(
+                        org.springframework.http.HttpStatus.FORBIDDEN, "Forbidden",
+                        org.springframework.http.HttpHeaders.EMPTY, new byte[0], java.nio.charset.StandardCharsets.UTF_8));
+
+        subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, throwing, requestScope, Optional.empty());
+        assertEquals("hook-403", throwing.getRemoteHookId());
+
+        Webhook confirmed = new Webhook();
+        confirmed.setWorkspace(workspace);
+        confirmed.setMigratedV2(true);
+        confirmed.setRemoteHookId("hook-ok");
+        when(gitHubWebhookService.deleteWebhook(workspace, "hook-ok")).thenReturn(true);
+
+        subject.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, confirmed, requestScope, Optional.empty());
+        assertEquals(null, confirmed.getRemoteHookId());
     }
 }
