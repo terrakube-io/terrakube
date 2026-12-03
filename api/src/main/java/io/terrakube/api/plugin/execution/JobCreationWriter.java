@@ -36,7 +36,7 @@ public class JobCreationWriter {
                 || !job.getWorkspace().getOrganization().getId().equals(job.getOrganization().getId())) {
             throw new IllegalArgumentException("The job and workspace must belong to the same organization");
         }
-        organizationRepository.lockForUpdate(job.getWorkspace().getOrganization().getId())
+        organizationRepository.lockForJobCreation(job.getWorkspace().getOrganization().getId())
                 .orElseThrow(() -> new IllegalArgumentException("The job organization does not exist"));
         var currentOrganizationId = workspaceRepository.lockOrganizationId(job.getWorkspace().getId())
                 .orElseThrow(() -> new IllegalArgumentException("The job workspace does not exist"));

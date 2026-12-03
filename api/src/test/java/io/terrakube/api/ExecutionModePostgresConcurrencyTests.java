@@ -3,16 +3,21 @@ package io.terrakube.api;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.security.ChangeSpec;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.project.ProjectOrganizationChangeHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.project.Project;
+import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.quartz.JobKey;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -26,18 +31,22 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 @EnabledIfEnvironmentVariable(named = "EXECUTION_TEST_POSTGRES_HOST", matches = ".+")
 class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTests {
     @Autowired private JobCreationWriter jobWriter;
+    @Autowired private ExecutionModeGuard executionModeGuard;
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ProjectOrganizationChangeHook projectMoveHook;
+    @Autowired private ScheduleJobService scheduleJobService;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
@@ -48,6 +57,278 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
         registry.add("io.terrakube.api.plugin.datasource.databaseUser", () -> System.getenv("EXECUTION_TEST_POSTGRES_USER"));
         registry.add("io.terrakube.api.plugin.datasource.databasePassword", () -> System.getenv("EXECUTION_TEST_POSTGRES_PASSWORD"));
         registry.add("io.terrakube.api.plugin.scheduler.instanceName", () -> "executionModePostgresIT");
+    }
+
+    @Test
+    void jobCreationsInDifferentWorkspacesCanCommitConcurrently() throws Exception {
+        Organization organization = organizationRepository.findById(
+                UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow();
+        Workspace first = new Workspace();
+        first.setName("parallel-jobs-" + UUID.randomUUID());
+        first.setOrganization(organization);
+        first.setInheritExecutionMode(true);
+        first.setSource("empty");
+        first.setBranch("remote-content");
+        first.setTerraformVersion("1.6.0");
+        UUID firstId = workspaceRepository.save(first).getId();
+        Workspace second = new Workspace();
+        second.setName("parallel-jobs-" + UUID.randomUUID());
+        second.setOrganization(organization);
+        second.setInheritExecutionMode(true);
+        second.setSource("empty");
+        second.setBranch("remote-content");
+        second.setTerraformVersion("1.6.0");
+        UUID secondId = workspaceRepository.save(second).getId();
+        CountDownLatch firstCreated = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        AtomicInteger firstJobId = new AtomicInteger();
+        AtomicInteger secondJobId = new AtomicInteger();
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var firstCreation = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Workspace workspace = workspaceRepository.findById(firstId).orElseThrow();
+                Job job = new Job();
+                job.setWorkspace(workspace);
+                job.setOrganization(workspace.getOrganization());
+                job.setStatus(JobStatus.pending);
+                firstJobId.set(jobWriter.create(job).getId());
+                firstCreated.countDown();
+                try {
+                    if (!releaseFirst.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release first creation");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertThat(firstCreated.await(10, TimeUnit.SECONDS)).isTrue();
+                var secondCreation = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    Workspace workspace = workspaceRepository.findById(secondId).orElseThrow();
+                    Job job = new Job();
+                    job.setWorkspace(workspace);
+                    job.setOrganization(workspace.getOrganization());
+                    job.setStatus(JobStatus.pending);
+                    secondJobId.set(jobWriter.create(job).getId());
+                }));
+                secondCreation.get(3, TimeUnit.SECONDS);
+                var modeChange = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status ->
+                        executionModeGuard.organizationModeChange(
+                                organizationRepository.findById(organization.getId()).orElseThrow())));
+                assertThatThrownBy(() -> modeChange.get(300, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(TimeoutException.class);
+                releaseFirst.countDown();
+                firstCreation.get(10, TimeUnit.SECONDS);
+                assertThatThrownBy(() -> modeChange.get(10, TimeUnit.SECONDS))
+                        .hasCauseInstanceOf(WorkspaceManagementException.class);
+            } finally {
+                releaseFirst.countDown();
+                firstCreation.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            if (firstJobId.get() != 0) {
+                jobRepository.deleteById(firstJobId.get());
+            }
+            if (secondJobId.get() != 0) {
+                jobRepository.deleteById(secondJobId.get());
+            }
+            workspaceRepository.deleteById(firstId);
+            workspaceRepository.deleteById(secondId);
+        }
+    }
+
+    @Test
+    void elideJobCreationDoesNotWaitForAnotherWorkspaceCreation() throws Exception {
+        pauseScheduler();
+        Organization organization = organizationRepository.findById(
+                UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow();
+        Workspace first = new Workspace();
+        first.setName("parallel-api-" + UUID.randomUUID());
+        first.setOrganization(organization);
+        first.setSource("empty");
+        first.setBranch("remote-content");
+        first.setTerraformVersion("1.6.0");
+        UUID firstId = workspaceRepository.save(first).getId();
+        Workspace second = new Workspace();
+        second.setName("parallel-api-" + UUID.randomUUID());
+        second.setOrganization(organization);
+        second.setSource("empty");
+        second.setBranch("remote-content");
+        second.setTerraformVersion("1.6.0");
+        UUID secondId = workspaceRepository.save(second).getId();
+        Team team = new Team();
+        team.setName("PARALLEL_API_" + UUID.randomUUID().toString().replace("-", ""));
+        team.setOrganization(organization);
+        team.setRole("plan");
+        team.setManageState(false);
+        team.setManageCollection(false);
+        team.setManageJob(false);
+        team.setManageWorkspace(false);
+        team.setManageModule(false);
+        team.setManageProvider(false);
+        team.setManageVcs(false);
+        team.setManageTemplate(false);
+        team.setManagePolicies(false);
+        team.setPlanJob(false);
+        team.setApproveJob(false);
+        team.setDestroyJob(false);
+        team = teamRepository.save(team);
+        CountDownLatch firstCreated = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger firstJobId = new AtomicInteger();
+        String token = generatePAT(team.getName());
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var firstCreation = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                firstJobId.set(jobWriter.create(pendingJob(firstId)).getId());
+                firstCreated.countDown();
+                try {
+                    if (!release.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release first creation");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertThat(firstCreated.await(10, TimeUnit.SECONDS)).isTrue();
+                var create = workers.submit(() -> given()
+                        .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                        .body("{\"data\":{\"type\":\"job\",\"attributes\":{\"templateReference\":"
+                                + "\"2db36f7c-f549-4341-a789-315d47eb061d\"},"
+                                + "\"relationships\":{\"workspace\":{\"data\":{\"type\":\"workspace\",\"id\":\""
+                                + secondId + "\"}}}}}")
+                        .post("/api/v1/organization/" + organization.getId() + "/job"));
+                var response = create.get(8, TimeUnit.SECONDS);
+                assertThat(response.statusCode()).as(response.asString()).isEqualTo(201);
+            } finally {
+                release.countDown();
+                firstCreation.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            var jobs = jdbc.queryForList("select id from job where workspace_id = ?", Integer.class, secondId.toString());
+            for (Integer id : jobs) {
+                scheduler.deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + id));
+                jobRepository.deleteById(id);
+            }
+            if (firstJobId.get() != 0) {
+                jobRepository.deleteById(firstJobId.get());
+            }
+            workspaceRepository.deleteById(firstId);
+            workspaceRepository.deleteById(secondId);
+            teamRepository.delete(team);
+            resumeScheduler();
+        }
+    }
+
+    @Test
+    void lockingWorkspaceOrganizationAlsoLocksTheWorkspaceRow() throws Exception {
+        Organization organization = organizationRepository.findById(
+                UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow();
+        Workspace workspace = new Workspace();
+        workspace.setName("workspace-row-lock-" + UUID.randomUUID());
+        workspace.setOrganization(organization);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        UUID workspaceId = workspaceRepository.save(workspace).getId();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var holder = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                assertThat(workspaceRepository.lockOrganizationId(workspaceId)).contains(organization.getId());
+                locked.countDown();
+                try {
+                    if (!release.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release workspace lock");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                var update = workers.submit(() -> jdbc.update(
+                        "update workspace set description = ? where id = ?", "changed", workspaceId.toString()));
+                await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+                    var waiting = jdbc.queryForList("select lower(query) from pg_stat_activity "
+                            + "where datname = current_database() and wait_event_type = 'Lock'", String.class);
+                    assertThat(waiting).anyMatch(sql -> sql.startsWith("update workspace"));
+                });
+                release.countDown();
+                holder.get(10, TimeUnit.SECONDS);
+                assertThat(update.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            } finally {
+                release.countDown();
+            }
+        } finally {
+            workspaceRepository.deleteById(workspaceId);
+        }
+    }
+
+    @Test
+    void quartzSchedulingHappensAfterJobCommitAndIsSkippedOnRollback() throws Exception {
+        pauseScheduler();
+        Organization organization = organizationRepository.findById(
+                UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow();
+        Workspace workspace = new Workspace();
+        workspace.setName("postcommit-job-" + UUID.randomUUID());
+        workspace.setOrganization(organization);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        UUID workspaceId = workspaceRepository.save(workspace).getId();
+        AtomicInteger committedJob = new AtomicInteger();
+        AtomicInteger rolledBackJob = new AtomicInteger();
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Job job = pendingJob(workspaceId);
+                committedJob.set(jobWriter.create(job).getId());
+                scheduleAfterCommit(job);
+                assertThat(quartzContextCount(job.getId())).isZero();
+            });
+            assertThat(jobRepository.findById(committedJob.get())).isPresent();
+            assertThat(quartzContextCount(committedJob.get())).isEqualTo(1);
+
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Job job = pendingJob(workspaceId);
+                rolledBackJob.set(jobWriter.create(job).getId());
+                scheduleAfterCommit(job);
+                status.setRollbackOnly();
+            });
+            assertThat(jobRepository.findById(rolledBackJob.get())).isEmpty();
+            assertThat(quartzContextCount(rolledBackJob.get())).isZero();
+        } finally {
+            if (committedJob.get() != 0) {
+                scheduler.deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + committedJob.get()));
+                jobRepository.deleteById(committedJob.get());
+            }
+            workspaceRepository.deleteById(workspaceId);
+            resumeScheduler();
+        }
+    }
+
+    private Job pendingJob(UUID workspaceId) {
+        Workspace workspace = workspaceRepository.findById(workspaceId).orElseThrow();
+        Job job = new Job();
+        job.setWorkspace(workspace);
+        job.setOrganization(workspace.getOrganization());
+        job.setStatus(JobStatus.pending);
+        return job;
+    }
+
+    private void scheduleAfterCommit(Job job) {
+        try {
+            scheduleJobService.createJobContextAfterCommit(job);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private int quartzContextCount(int jobId) {
+        return jdbc.queryForObject("select count(*) from qrtz_job_details where job_name = ?", Integer.class,
+                ScheduleJobService.PREFIX_JOB_CONTEXT + jobId);
     }
 
     @Test

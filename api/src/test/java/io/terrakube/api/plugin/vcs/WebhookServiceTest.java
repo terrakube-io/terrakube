@@ -173,7 +173,7 @@ public class WebhookServiceTest {
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -188,7 +188,7 @@ public class WebhookServiceTest {
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         verify(jobRepository, times(2)).save(any());
-        verify(scheduleJobService, times(1)).createJobContext(any());
+        verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
     }
 
@@ -247,7 +247,7 @@ public class WebhookServiceTest {
         assertTrue(workspace.isLocked());
         verify(workspaceRepository, times(1)).updateLockState(workspace.getId(), true,
                 WebhookService.buildPrApplyLockDescription(7));
-        verify(scheduleJobService, times(1)).createJobContext(any());
+        verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
     }
 
@@ -265,7 +265,7 @@ public class WebhookServiceTest {
         assertFalse(workspace.isLocked());
         verify(workspaceRepository, never()).save(any());
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
         verify(prCommentService).postApplyNotAuthorizedNotice(workspace, 7, "`reader` cannot apply");
         verify(prCommentService).acknowledgeRefusal(workspace, "comment-7", 7);
     }
@@ -281,7 +281,7 @@ public class WebhookServiceTest {
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         verify(prApplyAuthorizationService, never()).refusalReason(any(), any());
-        verify(scheduleJobService).createJobContext(any());
+        verify(scheduleJobService).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -340,7 +340,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -448,7 +448,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postBranchPolicyNotice(any(), any(), any());
     }
 
@@ -492,7 +492,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -514,7 +514,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -543,7 +543,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, times(1)).save(any());
-        verify(scheduleJobService, times(1)).createJobContext(any());
+        verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
     }
 
     @Test
