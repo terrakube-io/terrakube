@@ -21,4 +21,7 @@ runs to finish before changing the setting. Changing a pool does not itself chan
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
 To migrate a workspace to another organization, first remove any project or agent pool belonging
-to the source organization. A project with attached workspaces cannot be moved between organizations.
+to the source organization. Use the workspace migration endpoint, which requires management rights
+on the source workspace and target organization. Direct organization relationship changes through
+the Elide API are restricted to platform superusers. A project with attached workspaces cannot be
+moved between organizations.
