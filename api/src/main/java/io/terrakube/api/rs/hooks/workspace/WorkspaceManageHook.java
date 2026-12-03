@@ -81,6 +81,12 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                 break;
             case CREATE:
                 switch (transactionPhase) {
+                    case PREFLUSH:
+                        if (workspace.getProject() != null && workspace.getOrganization() != null
+                                && workspace.getOrganization().getId() != null) {
+                            executionModeGuard.lockOrganization(workspace.getOrganization());
+                        }
+                        break;
                     case PRECOMMIT:
                         validateWorkspaceNameConflict(workspace);
                         validateWorkspaceRelationships(workspace);
@@ -196,7 +202,8 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
             }
         }
         if (workspace.getProject() != null) {
-            executionModeGuard.lockOrganization(workspace.getOrganization());
+            // Creation and project/organization changes lock before flush; unchanged assignments
+            // cannot move across organizations while the workspace remains attached.
             UUID projectOrgId = projectRepository.findOrganizationId(workspace.getProject().getId()).orElse(null);
             if (projectOrgId == null || !orgId.equals(projectOrgId)) {
                 throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,

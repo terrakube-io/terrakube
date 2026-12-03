@@ -88,6 +88,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.security.Principal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -1037,6 +1038,42 @@ class NewSecurityChecksTest {
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
                 hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
                         source, requestScope, Optional.of(added)));
+    }
+
+    @Test
+    void workspaceProjectValidationLocksOnCreateBeforeFlush() throws NoSuchFieldException {
+        assertTrue(Arrays.stream(Workspace.class.getAnnotationsByType(LifeCycleHookBinding.class))
+                .anyMatch(binding -> binding.operation() == LifeCycleHookBinding.Operation.CREATE
+                        && binding.phase() == LifeCycleHookBinding.TransactionPhase.PREFLUSH
+                        && binding.hook() == WorkspaceManageHook.class));
+        assertTrue(Arrays.stream(Workspace.class.getDeclaredField("project").getAnnotationsByType(LifeCycleHookBinding.class))
+                .anyMatch(binding -> binding.operation() == LifeCycleHookBinding.Operation.UPDATE
+                        && binding.phase() == LifeCycleHookBinding.TransactionPhase.PREFLUSH
+                        && binding.hook() == io.terrakube.api.rs.hooks.workspace.WorkspaceExecutionModeHook.class));
+        assertTrue(Arrays.stream(Workspace.class.getDeclaredField("organization").getAnnotationsByType(LifeCycleHookBinding.class))
+                .anyMatch(binding -> binding.operation() == LifeCycleHookBinding.Operation.UPDATE
+                        && binding.phase() == LifeCycleHookBinding.TransactionPhase.PREFLUSH
+                        && binding.hook() == io.terrakube.api.rs.hooks.workspace.WorkspaceOrganizationChangeHook.class));
+
+        var guard = mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class);
+        var projects = mock(io.terrakube.api.repository.ProjectRepository.class);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null,
+                mock(WorkspaceRepository.class), projects, guard);
+        Organization organization = new Organization();
+        organization.setId(UUID.randomUUID());
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+        Workspace workspace = new Workspace();
+        workspace.setOrganization(organization);
+        workspace.setProject(project);
+        when(projects.findOrganizationId(project.getId())).thenReturn(Optional.of(organization.getId()));
+
+        hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.PREFLUSH,
+                workspace, requestScope, Optional.empty());
+        org.mockito.Mockito.verify(guard).lockOrganization(organization);
+        hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                workspace, requestScope, Optional.of(new ChangeSpec(null, "agent", null, null)));
+        org.mockito.Mockito.verifyNoMoreInteractions(guard);
     }
 
     @Test
