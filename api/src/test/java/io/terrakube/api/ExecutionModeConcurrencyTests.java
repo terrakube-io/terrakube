@@ -4,6 +4,7 @@ import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.migrate.WorkspaceMigrationWriter;
 import io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter;
+import io.terrakube.api.plugin.security.audit.AuditActorContext;
 import io.terrakube.api.rs.hooks.project.ProjectOrganizationChangeHook;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.security.ChangeSpec;
@@ -12,14 +13,22 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.policy.PolicyComplianceStatus;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
+import jakarta.persistence.EntityManager;
+import org.hibernate.Session;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.UUID;
+import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -38,6 +47,7 @@ class ExecutionModeConcurrencyTests extends ServerApplicationTests {
     @Autowired private WorkspaceMigrationWriter migrationWriter;
     @Autowired private WorkspaceProjectAssignmentWriter assignmentWriter;
     @Autowired private ProjectOrganizationChangeHook projectMoveHook;
+    @Autowired private EntityManager entityManager;
 
     @Test
     void committedJobPreventsAConcurrentModeChange() throws Exception {
@@ -404,6 +414,103 @@ class ExecutionModeConcurrencyTests extends ServerApplicationTests {
     }
 
     @Test
+    void targetedWorkspaceUpdatesAvoidHydrationAndPreserveAuditOnNoOp() {
+        UUID id = createWorkspace().getId();
+        Date jobDate = new Date(1700000000000L);
+        AuditActorContext.withActor("hotpath-actor", () -> transaction().execute(status -> {
+            assertThat(workspaceRepository.updateLastJobStatus(id, JobStatus.running, jobDate)).isEqualTo(1);
+            assertThat(workspaceRepository.updatePolicyCompliance(id, 2, 1, PolicyComplianceStatus.NON_COMPLIANT)).isEqualTo(1);
+            assertThat(workspaceRepository.updateLockState(id, true, "test lock")).isEqualTo(1);
+            assertThat(workspaceRepository.updateSource(id, "new-source")).isEqualTo(1);
+            assertThat(workspaceRepository.updateTerraformVersion(id, "1.7.0")).isEqualTo(1);
+            assertThat(entityManager.unwrap(Session.class).getStatistics().getEntityCount()).isZero();
+            return null;
+        }));
+        Workspace updated = workspaceRepository.findById(id).orElseThrow();
+        assertThat(updated.getLastJobStatus()).isEqualTo(JobStatus.running);
+        assertThat(updated.getLastJobDate().getTime()).isEqualTo(jobDate.getTime());
+        assertThat(updated.getPolicyHardViolations()).isEqualTo(2);
+        assertThat(updated.getPolicySoftViolations()).isEqualTo(1);
+        assertThat(updated.getPolicyComplianceStatus()).isEqualTo(PolicyComplianceStatus.NON_COMPLIANT);
+        assertThat(updated.isLocked()).isTrue();
+        assertThat(updated.getLockDescription()).isEqualTo("test lock");
+        assertThat(updated.getSource()).isEqualTo("new-source");
+        assertThat(updated.getTerraformVersion()).isEqualTo("1.7.0");
+        assertThat(updated.getUpdatedBy()).isEqualTo("hotpath-actor");
+        Date updatedAt = updated.getUpdatedDate();
+        AuditActorContext.withActor("different-actor", () -> transaction().execute(status -> {
+            workspaceRepository.updateLastJobStatus(id, JobStatus.running, jobDate);
+            workspaceRepository.updatePolicyCompliance(id, 2, 1, PolicyComplianceStatus.NON_COMPLIANT);
+            workspaceRepository.updateLockState(id, true, "test lock");
+            workspaceRepository.updateSource(id, "new-source");
+            workspaceRepository.updateTerraformVersion(id, "1.7.0");
+            return null;
+        }));
+        Workspace unchanged = workspaceRepository.findById(id).orElseThrow();
+        assertThat(unchanged.getUpdatedBy()).isEqualTo("hotpath-actor");
+        assertThat(unchanged.getUpdatedDate()).isEqualTo(updatedAt);
+
+        var originalContext = SecurityContextHolder.getContext();
+        try {
+            var anonymousContext = SecurityContextHolder.createEmptyContext();
+            anonymousContext.setAuthentication(new AnonymousAuthenticationToken(
+                    "test", "anonymous", List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS"))));
+            SecurityContextHolder.setContext(anonymousContext);
+            assertThat(workspaceRepository.updateSource(id, "anonymous-update")).isEqualTo(1);
+        } finally {
+            SecurityContextHolder.setContext(originalContext);
+        }
+        assertThat(workspaceRepository.findById(id).orElseThrow().getUpdatedBy()).isEqualTo("hotpath-actor");
+    }
+
+    @Test
+    void targetedUpdatePreservesAnAlreadyManagedWorkspaceAndOtherChanges() {
+        UUID id = createWorkspace().getId();
+        transaction().executeWithoutResult(status -> {
+            Workspace current = workspaceRepository.findById(id).orElseThrow();
+            current.setSource("managed-source");
+            current.setDescription("unrelated change");
+            workspaceRepository.updateSource(id, current.getSource());
+            assertThat(current.getSource()).isEqualTo("managed-source");
+            assertThat(current.getDescription()).isEqualTo("unrelated change");
+        });
+        Workspace updated = workspaceRepository.findById(id).orElseThrow();
+        assertThat(updated.getSource()).isEqualTo("managed-source");
+        assertThat(updated.getDescription()).isEqualTo("unrelated change");
+    }
+
+    @Test
+    void targetedWorkspaceUpdatesIgnoreMissingAndDeletedRows() {
+        UUID missing = UUID.randomUUID();
+        assertThat(workspaceRepository.updateLastJobStatus(missing, JobStatus.running, new Date())).isZero();
+        assertThat(workspaceRepository.updatePolicyCompliance(missing, 1, 0, PolicyComplianceStatus.COMPLIANT)).isZero();
+        assertThat(workspaceRepository.updateLockState(missing, true, "lock")).isZero();
+        assertThat(workspaceRepository.updateSource(missing, "source")).isZero();
+        assertThat(workspaceRepository.updateTerraformVersion(missing, "1.7.0")).isZero();
+        assertThat(workspaceRepository.markDeleted(missing)).isZero();
+        assertThat(workspaceRepository.markDeletedAndRename(missing, "deleted")).isZero();
+
+        UUID deleted = createWorkspace().getId();
+        UUID renamed = createWorkspace().getId();
+        AuditActorContext.withActor("delete-actor", () -> transaction().execute(status -> {
+            assertThat(workspaceRepository.markDeleted(deleted)).isEqualTo(1);
+            assertThat(workspaceRepository.markDeletedAndRename(renamed, "deleted-" + renamed)).isEqualTo(1);
+            assertThat(entityManager.unwrap(Session.class).getStatistics().getEntityCount()).isZero();
+            return null;
+        }));
+        assertThat(workspaceRepository.findById(deleted)).isEmpty();
+        assertThat(workspaceRepository.findById(renamed)).isEmpty();
+        assertThat(workspaceRepository.updateSource(deleted, "source")).isZero();
+        assertThat(workspaceRepository.markDeleted(renamed)).isZero();
+        transaction().executeWithoutResult(status -> {
+            Object[] row = (Object[]) entityManager.createNativeQuery(
+                    "select name, updated_by from workspace where id = :id")
+                    .setParameter("id", renamed.toString()).getSingleResult();
+            assertThat(row).containsExactly("deleted-" + renamed, "delete-actor");
+        });
+    }
+
+    @Test
     void managedWorkspaceEditDoesNotUndoConcurrentModeChange() throws Exception {
         Workspace workspace = createWorkspace();
         UUID workspaceId = workspace.getId();
@@ -440,7 +547,7 @@ class ExecutionModeConcurrencyTests extends ServerApplicationTests {
         }
     }
 
-    private Workspace createWorkspace() {
+    protected Workspace createWorkspace() {
         return transaction().execute(status -> {
             Organization organization = new Organization();
             organization.setName("org-" + UUID.randomUUID().toString().substring(0, 8));

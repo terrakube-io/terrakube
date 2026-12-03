@@ -205,10 +205,11 @@ public class WebhookService {
             log.info("PR comment apply for workspace {}, using default template {}", workspace.getName(), templateId);
             // Before the lock below, so a refused command does not leave the workspace locked.
             enforceBranchPolicy(workspace, webhookResult, templateId);
+            // Create first: its organization -> workspace locks must precede the workspace update.
+            Job savedJob = createAndScheduleJob(templateId, webhookResult, workspace);
             workspace.setLocked(true);
             workspace.setLockDescription(buildPrApplyLockDescription(prNumber));
             workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
-            Job savedJob = createAndScheduleJob(templateId, webhookResult, workspace);
             savedJob.setPrNumber(prNumber);
             savedJob.setAutoApply(true);
             savedJob.setCommandCommentId(webhookResult.getCommentId());
