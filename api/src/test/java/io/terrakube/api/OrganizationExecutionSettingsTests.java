@@ -6,8 +6,12 @@ import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.AgentUrlValidator;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.PersistentExecutorService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.UUID;
 
@@ -18,6 +22,7 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
     private static final UUID ORGANIZATION_ID = UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8");
     private Team team;
     private Agent agent;
+    private Agent projectAgent;
     private Project project;
     private Workspace workspace;
 
@@ -38,6 +43,9 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         }
         if (agent != null) {
             agentRepository.deleteById(agent.getId());
+        }
+        if (projectAgent != null) {
+            agentRepository.deleteById(projectAgent.getId());
         }
     }
 
@@ -92,6 +100,52 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
                 .then().extract().statusCode();
         assertThat(status).isEqualTo(409);
         assertThat(agentRepository.findById(agent.getId())).isPresent();
+    }
+
+    @Test
+    void detachedWorkspaceRoutesToProjectAndOrganizationDefaultAgents() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        agent = new Agent();
+        agent.setName("detached-routing-agent");
+        agent.setUrl("http://127.0.0.1:8090");
+        agent.setOrganization(organization);
+        agent = agentRepository.save(agent);
+        organization.setDefaultAgent(agent);
+        organizationRepository.save(organization);
+        projectAgent = new Agent();
+        projectAgent.setName("detached-routing-project-agent");
+        projectAgent.setUrl("http://127.0.0.2:8090");
+        projectAgent.setOrganization(organization);
+        projectAgent = agentRepository.save(projectAgent);
+
+        project = new Project();
+        project.setName("detached-routing-project");
+        project.setOrganization(organization);
+        project.setInheritAgent(false);
+        project.setDefaultAgent(projectAgent);
+        project = projectRepository.save(project);
+        workspace = new Workspace();
+        workspace.setName("detached-routing-workspace");
+        workspace.setOrganization(organization);
+        workspace.setProject(project);
+        workspace.setInheritAgent(true);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.14.0");
+        workspace = workspaceRepository.save(workspace);
+
+        PersistentExecutorService executor = new PersistentExecutorService("http://default", null, null, "unused");
+        executor.setAgentUrlValidator(new AgentUrlValidator(false));
+        Job job = new Job();
+        job.setWorkspace(workspaceRepository.findById(workspace.getId()).orElseThrow());
+        assertThat((String) ReflectionTestUtils.invokeMethod(executor, "getExecutorUrl", job))
+                .isEqualTo("http://127.0.0.2:8090/api/v1/terraform-rs");
+
+        project.setInheritAgent(true);
+        projectRepository.save(project);
+        job.setWorkspace(workspaceRepository.findById(workspace.getId()).orElseThrow());
+        assertThat((String) ReflectionTestUtils.invokeMethod(executor, "getExecutorUrl", job))
+                .isEqualTo("http://127.0.0.1:8090/api/v1/terraform-rs");
     }
 
     @Test
