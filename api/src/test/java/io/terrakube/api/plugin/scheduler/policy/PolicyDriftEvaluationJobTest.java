@@ -130,7 +130,7 @@ class PolicyDriftEvaluationJobTest {
 
         String decodedTcl = new String(Base64.getDecoder().decode(dispatched.getTcl()), StandardCharsets.UTF_8);
         assertTrue(decodedTcl.contains("type: policyEvaluation"));
-        verify(scheduleJobService).createJobContext(savedJob);
+        verify(scheduleJobService).createJobContextAfterCommit(savedJob);
     }
 
     @Test

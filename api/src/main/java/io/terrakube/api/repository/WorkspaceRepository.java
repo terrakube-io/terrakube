@@ -28,8 +28,17 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
+    @Query("select w.id from workspace w where w.id = :id")
+    Optional<UUID> lockWorkspaceId(@Param("id") UUID id);
+
     @Query("select w.organization.id from workspace w where w.id = :id")
-    Optional<UUID> lockOrganizationId(@Param("id") UUID id);
+    Optional<UUID> findOrganizationId(@Param("id") UUID id);
+
+    @Transactional
+    default Optional<UUID> lockOrganizationId(UUID id) {
+        // Lock the workspace itself: selecting w.organization.id with a lock targets the joined organization.
+        return lockWorkspaceId(id).isEmpty() ? Optional.empty() : findOrganizationId(id);
+    }
 
     /**
      * Counts the workspaces a person can still see in a project. Native so it is explicit about {@code deleted}. The

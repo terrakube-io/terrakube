@@ -74,7 +74,7 @@ class PolicyDriftDispatchTransactionsTest {
         String decodedTcl = new String(Base64.getDecoder().decode(captured.getTcl()), StandardCharsets.UTF_8);
         assertTrue(decodedTcl.contains("type: policyEvaluation"));
 
-        verify(scheduleJobService).createJobContext(saved);
+        verify(scheduleJobService).createJobContextAfterCommit(saved);
     }
 
     @Test
@@ -99,7 +99,7 @@ class PolicyDriftDispatchTransactionsTest {
         assertEquals("alice", captured.getCreatedBy());
         assertEquals("http://minio/plan2.json", captured.getTerraformPlan());
 
-        verify(scheduleJobService).createJobContext(saved);
+        verify(scheduleJobService).createJobContextAfterCommit(saved);
     }
 
     @Test
@@ -111,7 +111,7 @@ class PolicyDriftDispatchTransactionsTest {
         Job saved = new Job();
         saved.setId(303);
         when(jobRepository.save(any(Job.class))).thenReturn(saved);
-        doThrow(new RuntimeException("Quartz connection lost")).when(scheduleJobService).createJobContext(saved);
+        doThrow(new RuntimeException("Quartz connection lost")).when(scheduleJobService).createJobContextAfterCommit(saved);
 
         RuntimeException ex = assertThrows(RuntimeException.class, () ->
                 transactions.dispatchPolicyEvaluationJob(ws, "http://minio/plan.json", "alice", JobVia.UI.getValue())

@@ -76,7 +76,7 @@ public class PolicyDriftDispatchTransactions {
             job = jobCreationWriter.create(job);
             log.info("Dispatched policyEvaluation job {} for Workspace {} via {}", job.getId(), workspace.getName(), job.getVia());
 
-            scheduleJobService.createJobContext(job);
+            scheduleJobService.createJobContextAfterCommit(job);
             return job;
         } catch (Exception e) {
             log.error("Failed to dispatch policy evaluation job for Workspace {}: {}", workspace.getName(), e.getMessage());
