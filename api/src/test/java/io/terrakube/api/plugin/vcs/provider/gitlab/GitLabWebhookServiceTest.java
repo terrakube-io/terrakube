@@ -13,6 +13,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
@@ -285,6 +286,34 @@ public class GitLabWebhookServiceTest {
             }
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    public void getGitlabProjectIdFailsWhenGitLabCannotBeReached() {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(anyUrl()).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            assertThrows(java.io.IOException.class,
+                    () -> newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void getGitlabProjectIdReturnsEmptyWhenTheProjectIsNotListed() throws Exception {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+
+            assertEquals("", newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
         }
     }
 
