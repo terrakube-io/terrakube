@@ -13,12 +13,17 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.security.Principal;
+import java.util.HashSet;
+import java.util.Set;
 
 @AllArgsConstructor
 @RestController
 @Slf4j
 @RequestMapping("/logs")
 public class LogsController {
+    private static final String NOT_THE_EXECUTOR_OF_THE_JOB =
+            "Only the executor service token of a job is authorized to write its logs";
+
     private final LogsService logsService;
     private final LogsProperties properties;
     private final JobLogAccessService jobLogAccessService;
@@ -26,9 +31,8 @@ public class LogsController {
     @Transactional
     @PostMapping(produces = "application/vnd.api+json", value = "/{jobId}/setup-consumer-groups")
     public ResponseEntity<Void> setupConsumerGroups(@PathVariable("jobId") String jobId, Principal principal) {
-        if (!jobLogAccessService.canWriteLogs(principal instanceof Authentication auth ? auth : null)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Only internal executor service tokens are authorized to write logs");
+        if (!jobLogAccessService.canWriteLogs(principal instanceof Authentication auth ? auth : null, jobId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_THE_EXECUTOR_OF_THE_JOB);
         }
         log.info("Setting up consumer groups for job {}", jobId);
         logsService.setupConsumerGroups(jobId);
@@ -38,12 +42,23 @@ public class LogsController {
     @Transactional
     @PostMapping(produces = "application/vnd.api+json", value = "")
     public ResponseEntity<Void> appendLogs(@RequestBody LogsRequest logsRequest, Principal principal) {
-        if (!jobLogAccessService.canWriteLogs(principal instanceof Authentication auth ? auth : null)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Only internal executor service tokens are authorized to write logs");
-        }
+        Authentication authentication = principal instanceof Authentication auth ? auth : null;
         if (logsRequest == null || logsRequest.getData() == null || logsRequest.getData().isEmpty()) {
+            if (!jobLogAccessService.isExecutorDaemon(authentication)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_THE_EXECUTOR_OF_THE_JOB);
+            }
             return ResponseEntity.ok().build();
+        }
+        // The token names one job, so every line of the request has to belong to it. A line without a job
+        // is refused with the rest.
+        Set<Integer> jobIds = new HashSet<>();
+        for (Log line : logsRequest.getData()) {
+            jobIds.add(line == null ? null : line.getJobId());
+        }
+        for (Integer jobId : jobIds) {
+            if (jobId == null || !jobLogAccessService.canWriteLogs(authentication, jobId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_THE_EXECUTOR_OF_THE_JOB);
+            }
         }
 
         // Every line counts its text and a fixed overhead, so a request of thousands of empty lines

@@ -325,6 +325,40 @@ class PolicyEvaluationServiceTest {
         assertEquals(attachedPolicySetId, notifiedPolicySets.get(0).getId());
     }
 
+    // GHSA-jh8m-j8wq-fx4j: the context of one job never records an evaluation on a step of another job
+    @Test
+    void anEvaluationThatNamesAStepOfAnotherJobIsRecordedOnTheJobsOwnStep() {
+        Job job = new Job();
+        job.setId(300);
+        Workspace workspace = new Workspace();
+        workspace.setId(UUID.randomUUID());
+        job.setWorkspace(workspace);
+        Step ownStep = new Step();
+        ownStep.setId(UUID.randomUUID());
+        ownStep.setName("terraformPlan");
+        ownStep.setJob(job);
+
+        Job victim = new Job();
+        victim.setId(301);
+        Step foreignStep = new Step();
+        foreignStep.setId(UUID.randomUUID());
+        foreignStep.setName("terraformPlan");
+        foreignStep.setJob(victim);
+
+        when(jobRepository.findById(300)).thenReturn(Optional.of(job));
+        when(stepRepository.findById(foreignStep.getId())).thenReturn(Optional.of(foreignStep));
+        when(stepRepository.findByJobId(300)).thenReturn(List.of(ownStep));
+        when(policyEvaluationRepository.findByJobAndStep(job, ownStep)).thenReturn(Optional.empty());
+
+        policyEvaluationService.processPolicyEvaluationContext(300, "{\"policyEvaluation\":{\"stepId\":\""
+                + foreignStep.getId() + "\",\"status\":\"PASSED\",\"passedRules\":1,\"warningRules\":0,"
+                + "\"softMandatoryViolations\":0,\"hardMandatoryViolations\":0}}");
+
+        ArgumentCaptor<PolicyEvaluation> saved = ArgumentCaptor.forClass(PolicyEvaluation.class);
+        verify(policyEvaluationRepository).save(saved.capture());
+        assertEquals(ownStep.getId(), saved.getValue().getStep().getId());
+    }
+
     @Test
     void processesEvaluationWithStepIdInPayload() {
         Job job = new Job();
@@ -337,6 +371,7 @@ class PolicyEvaluationServiceTest {
         Step step = new Step();
         step.setId(explicitStepId);
         step.setName("customStep");
+        step.setJob(job);
 
         when(jobRepository.findById(300)).thenReturn(Optional.of(job));
         when(stepRepository.findById(explicitStepId)).thenReturn(Optional.of(step));

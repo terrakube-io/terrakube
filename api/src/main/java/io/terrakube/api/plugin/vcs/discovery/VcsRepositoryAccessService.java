@@ -44,10 +44,8 @@ public class VcsRepositoryAccessService {
             return false;
         }
 
-        InternalTokenType tokenType = InternalTokenClassifier.classify(jwt.getTokenAttributes());
-        if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            return true;
-        } else if (tokenType != InternalTokenType.NOT_INTERNAL) {
+        // Listing the repositories of a connection is for the people who manage it, never for an internal token
+        if (InternalTokenClassifier.classify(jwt.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
 

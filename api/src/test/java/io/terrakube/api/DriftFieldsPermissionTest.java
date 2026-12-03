@@ -102,7 +102,7 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
 
     @Test
     void theExecutorCannotWriteThemEither() {
-        assertThat(patchWorkspace(generateExecutorToken(), "{\"driftStatus\":\"drifted\",\"driftJobId\":1}"))
+        assertThat(patchWorkspace(generateExecutorToken(job.getId()), "{\"driftStatus\":\"drifted\",\"driftJobId\":1}"))
                 .isEqualTo(HttpStatus.FORBIDDEN.value());
 
         assertThat(workspace().getDriftStatus()).isNull();
@@ -112,7 +112,7 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
     void aTeamMemberAndTheExecutorCannotWriteWhatARunFoundOut() {
         assertThat(patchJob(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftResult\":\"clean\"}"))
                 .isEqualTo(HttpStatus.FORBIDDEN.value());
-        assertThat(patchJob(generateExecutorToken(), "{\"driftResult\":\"drift\"}")).isEqualTo(HttpStatus.FORBIDDEN.value());
+        assertThat(patchJob(generateExecutorToken(job.getId()), "{\"driftResult\":\"drift\"}")).isEqualTo(HttpStatus.FORBIDDEN.value());
 
         assertThat(jobRepository.findById(job.getId()).orElseThrow().getDriftResult()).isNull();
     }

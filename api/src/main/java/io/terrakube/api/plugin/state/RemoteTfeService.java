@@ -96,6 +96,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 import org.springframework.web.server.ResponseStatusException;
@@ -198,6 +199,9 @@ public class RemoteTfeService {
     private MembershipService membershipService;
 
     @Autowired
+    private ExecutorServiceScope executorServiceScope;
+
+    @Autowired
     private JobRunRights jobRunRights;
 
     @Autowired
@@ -291,9 +295,17 @@ public class RemoteTfeService {
         this.projectDefaultTagService = projectDefaultTagService;
     }
 
-    private boolean isExecutorService(JwtAuthenticationToken currentUser) {
-        if (currentUser == null) return false;
-        return InternalTokenClassifier.classify(currentUser.getTokenAttributes()) == InternalTokenType.EXECUTOR_SERVICE;
+    // The executor daemon is not an identity of its own here. Its token names one job and reaches the
+    // workspace and the organization of that job; it never queues, approves or manages anything through
+    // the Terraform CLI API.
+    private boolean isExecutorServiceFor(Workspace workspace, JwtAuthenticationToken currentUser) {
+        if (currentUser == null || workspace == null || executorServiceScope == null) return false;
+        return executorServiceScope.coversWorkspace(currentUser.getTokenAttributes(), workspace);
+    }
+
+    private boolean isExecutorServiceForOrg(Organization organization, JwtAuthenticationToken currentUser) {
+        if (currentUser == null || organization == null || executorServiceScope == null) return false;
+        return executorServiceScope.coversOrganization(currentUser.getTokenAttributes(), organization.getId());
     }
 
     private boolean isWorkspaceExecutorFor(Workspace workspace, JwtAuthenticationToken currentUser) {
@@ -318,7 +330,7 @@ public class RemoteTfeService {
         if (organization == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser) || isWorkspaceExecutorForOrg(organization, currentUser)) {
+        if (isExecutorServiceForOrg(organization, currentUser) || isWorkspaceExecutorForOrg(organization, currentUser)) {
             return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
@@ -355,9 +367,6 @@ public class RemoteTfeService {
         if (organization == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser)) {
-            return true;
-        }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
@@ -393,9 +402,6 @@ public class RemoteTfeService {
         if (workspace == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser)) {
-            return true;
-        }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
@@ -421,13 +427,15 @@ public class RemoteTfeService {
 
     /**
      * Validates that the current user has state management permission for the workspace.
+     *
+     * <p>No internal token has it. A run keeps its state through the storage backend of the executor or the
+     * HTTP backend (/tfstate/v1), where a plan step is refused the write, and it reads the state of a
+     * workspace through {@link #authorizeStateRead}. Here a runner token, which the code of a plan holds,
+     * could otherwise upload a state version for its workspace past that guard and past the approval.
      */
     private boolean validateUserManageState(Workspace workspace, JwtAuthenticationToken currentUser) {
         if (workspace == null || currentUser == null) {
             return false;
-        }
-        if (isExecutorService(currentUser) || isWorkspaceExecutorFor(workspace, currentUser)) {
-            return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
@@ -473,7 +481,7 @@ public class RemoteTfeService {
         if (workspace == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser) || isWorkspaceExecutorFor(workspace, currentUser)) {
+        if (isExecutorServiceFor(workspace, currentUser) || isWorkspaceExecutorFor(workspace, currentUser)) {
             return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
@@ -500,9 +508,6 @@ public class RemoteTfeService {
     private boolean validateUserPlanJob(Workspace workspace, JwtAuthenticationToken currentUser) {
         if (workspace == null || currentUser == null) {
             return false;
-        }
-        if (isExecutorService(currentUser)) {
-            return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
@@ -537,9 +542,6 @@ public class RemoteTfeService {
     private boolean validateUserApproveJob(Workspace workspace, JwtAuthenticationToken currentUser) {
         if (workspace == null || currentUser == null) {
             return false;
-        }
-        if (isExecutorService(currentUser)) {
-            return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
@@ -1015,10 +1017,10 @@ public class RemoteTfeService {
         if (workspace.isEmpty()) {
             return null;
         }
-        Organization organization = workspace.get().getOrganization();
-        // Answer 403, never 404: the CLI reads a 404 here as "server has no key/value tag support"
-        if (!validateUserIsMemberOrg(organization, currentUser)
-                && !validateUserLimitedWorkspaceAccess(organization, currentUser)) {
+        // The tags of a workspace are for those who may see that workspace. A member of the organization
+        // sees all of them; an internal token sees the workspace of its job and not the others of the
+        // organization. Answer 403, never 404: the CLI reads a 404 here as "server has no key/value tag support"
+        if (!validateUserViewWorkspace(workspace.get(), currentUser)) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "User does not have permission to read tags for this workspace");
         }
@@ -1656,7 +1658,13 @@ public class RemoteTfeService {
                 throw new org.springframework.security.access.AccessDeniedException(errorMessage);
             }
         } else if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            // Backend executor daemon is authorized
+            // The executor daemon reads the state of the workspace its job runs in, and of no other
+            if (!isExecutorServiceFor(workspace, currentUser)) {
+                log.warn("Executor service token for job {} cannot read the state of workspace {}",
+                        currentUser.getTokenAttributes().get("jobId"), workspace.getId());
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Executor service token not authorized to read the state of this workspace");
+            }
         } else if (tokenType != InternalTokenType.NOT_INTERNAL) {
             log.warn("Internal token cannot read state: {}", currentUser.getTokenAttributes().get("sub"));
             throw new org.springframework.security.access.AccessDeniedException("Internal token not authorized to read state");
@@ -2872,6 +2880,13 @@ public class RemoteTfeService {
     public ProjectList searchOrganizationProjects(String organizationName, JwtAuthenticationToken currentUser){
         Organization organization = organizationRepository.getOrganizationByName(organizationName);
 
+        // An internal token counts as a member of the organization of its job so that it can read that
+        // organization and its own workspace. It does not list the projects of the organization.
+        if (currentUser == null
+                || InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
+            return null;
+        }
+
         if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
             log.info("Searching projects for organization {}", organizationName);
             ProjectList projectList = new ProjectList();
@@ -2898,6 +2913,13 @@ public class RemoteTfeService {
 
     public ProjectData createOrganizationProject(String organizationName, ProjectData projectData, JwtAuthenticationToken currentUser){
         Organization organization = organizationRepository.getOrganizationByName(organizationName);
+
+        // An internal token counts as a member of the organization of its job so that it can read it. It
+        // creates nothing there.
+        if (currentUser == null
+                || InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
+            return null;
+        }
 
         if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
             Project project = new Project();

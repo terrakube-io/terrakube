@@ -169,45 +169,6 @@ class ExecutorSecurityChecksTest {
         assertFalse(check.ok(job, requestScope, Optional.empty()));
     }
 
-    // --- ExecutorManageJob ---
-
-    @Test
-    void testExecutorManageJob_MatchingClaims_Allowed() {
-        ExecutorManageJob check = new ExecutorManageJob();
-        mockScopeWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", wsId.toString(),
-                "jobId", String.valueOf(jobId)
-        ));
-
-        assertTrue(check.ok(job, requestScope, Optional.empty()));
-    }
-
-    @Test
-    void testExecutorManageJob_MissingJobIdClaim_Denied() {
-        ExecutorManageJob check = new ExecutorManageJob();
-        mockScopeWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", wsId.toString()
-        ));
-
-        assertFalse(check.ok(job, requestScope, Optional.empty()));
-    }
-
-    @Test
-    void testExecutorManageJob_MismatchedJobId_Denied() {
-        ExecutorManageJob check = new ExecutorManageJob();
-        mockScopeWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", wsId.toString(),
-                "jobId", "999"
-        ));
-
-        assertFalse(check.ok(job, requestScope, Optional.empty()));
-    }
-
-    // --- ExecutorReadJobStep ---
-
     @Test
     void testExecutorReadJobStep_MatchingStepId_Allowed() {
         ExecutorReadJobStep check = new ExecutorReadJobStep();
@@ -240,46 +201,6 @@ class ExecutorSecurityChecksTest {
                 "workspaceId", wsId.toString(),
                 "stepId", UUID.randomUUID().toString(),
                 "jobId", "999"
-        ));
-
-        assertFalse(check.ok(step, requestScope, Optional.empty()));
-    }
-
-    // --- ExecutorManageJobStep ---
-
-    @Test
-    void testExecutorManageJobStep_MatchingClaims_Allowed() {
-        ExecutorManageJobStep check = new ExecutorManageJobStep();
-        mockScopeWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", wsId.toString(),
-                "jobId", String.valueOf(jobId),
-                "stepId", stepId.toString()
-        ));
-
-        assertTrue(check.ok(step, requestScope, Optional.empty()));
-    }
-
-    @Test
-    void testExecutorManageJobStep_MissingStepId_Denied() {
-        ExecutorManageJobStep check = new ExecutorManageJobStep();
-        mockScopeWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", wsId.toString(),
-                "jobId", String.valueOf(jobId)
-        ));
-
-        assertFalse(check.ok(step, requestScope, Optional.empty()));
-    }
-
-    @Test
-    void testExecutorManageJobStep_MismatchedStepId_Denied() {
-        ExecutorManageJobStep check = new ExecutorManageJobStep();
-        mockScopeWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", wsId.toString(),
-                "jobId", String.valueOf(jobId),
-                "stepId", UUID.randomUUID().toString()
         ));
 
         assertFalse(check.ok(step, requestScope, Optional.empty()));

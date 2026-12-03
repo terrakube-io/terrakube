@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.FeignException;
 import feign.RetryableException;
 import io.terrakube.client.TerrakubeClient;
+import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -305,7 +307,14 @@ public class JobContextService {
         connection.setRequestMethod(method);
         connection.setConnectTimeout(connectTimeoutMs);
         connection.setReadTimeout(readTimeoutMs);
-        connection.setRequestProperty("Authorization", "Bearer " + workspaceSecurity.generateAccessToken(1));
+        // The context endpoints name their job in the path, and the token is for that job only. A path that
+        // names none is refused, and not sent with the token of whichever job this thread is running.
+        ApiRequestScope.Scope scope = ApiRequestScope.fromPath(URI.create(endpoint).getPath());
+        if (scope == null) {
+            throw new IOException("Refusing to call the Terrakube API without a job: " + method + " " + endpoint);
+        }
+        connection.setRequestProperty("Authorization", "Bearer "
+                + workspaceSecurity.generateServiceToken(1, scope.organizationId(), scope.jobId(), scope.stepId()));
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setUseCaches(false);
         return connection;

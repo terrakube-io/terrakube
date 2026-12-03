@@ -185,8 +185,32 @@ class ServerApplicationTests {
         return generateSystemToken(new HashMap<>());
     }
 
+    /**
+     * An executor service token that names no job. The executor does not send one any more
+     * (GHSA-jh8m-j8wq-fx4j) and it reaches nothing; tests use it to show that.
+     */
     public String generateExecutorToken() {
         return generateSystemToken("TerrakubeInternal (EXECUTOR)", new HashMap<>());
+    }
+
+    /** A running job in a workspace, for a test that acts as the executor of that job. */
+    public io.terrakube.api.rs.job.Job newRunningJob(String organizationId, String workspaceId) {
+        io.terrakube.api.rs.job.Job job = new io.terrakube.api.rs.job.Job();
+        job.setOrganization(organizationRepository.findById(UUID.fromString(organizationId)).orElseThrow());
+        job.setWorkspace(workspaceRepository.findById(UUID.fromString(workspaceId)).orElseThrow());
+        job.setStatus(io.terrakube.api.rs.job.JobStatus.running);
+        return jobRepository.saveAndFlush(job);
+    }
+
+    /** What the executor daemon sends for a job: a token that reaches that job, its workspace and its organization. */
+    public String generateExecutorToken(int jobId) {
+        return generateSystemToken("TerrakubeInternal (EXECUTOR)", new HashMap<>(Map.of("jobId", String.valueOf(jobId))));
+    }
+
+    /** What the executor daemon sends when it reports on one step of a job. */
+    public String generateExecutorToken(int jobId, Object stepId) {
+        return generateSystemToken("TerrakubeInternal (EXECUTOR)",
+                new HashMap<>(Map.of("jobId", String.valueOf(jobId), "stepId", String.valueOf(stepId))));
     }
 
     public String generateRegistryToken() {

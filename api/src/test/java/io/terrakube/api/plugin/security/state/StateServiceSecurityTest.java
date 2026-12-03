@@ -97,15 +97,63 @@ class StateServiceSecurityTest {
         assertFalse(stateService.hasManageStatePermission(jwt, otherOrgId.toString(), wsId.toString()));
     }
 
+    // GHSA-jh8m-j8wq-fx4j: the executor service token reaches the state of the workspace its job runs in
     @Test
-    void testManageStateExecutorServiceReturnsTrue() {
+    void testManageStateExecutorServiceOfAJobInTheWorkspaceReturnsTrue() {
+        JwtAuthenticationToken jwt = executorServiceTokenOfJob42();
+
+        assertTrue(stateService.hasManageStatePermission(jwt, orgId.toString(), wsId.toString()));
+        assertTrue(stateService.hasReadStatePermission(jwt, orgId.toString(), wsId.toString()));
+    }
+
+    @Test
+    void testManageStateExecutorServiceOfAJobInAnotherWorkspaceReturnsFalse() {
+        JwtAuthenticationToken jwt = executorServiceTokenOfJob42();
+
+        String anotherWorkspace = UUID.randomUUID().toString();
+        assertFalse(stateService.hasManageStatePermission(jwt, orgId.toString(), anotherWorkspace));
+        assertFalse(stateService.hasReadStatePermission(jwt, orgId.toString(), anotherWorkspace));
+        // The workspace of the job, asked for under another organization
+        assertFalse(stateService.hasManageStatePermission(jwt, UUID.randomUUID().toString(), wsId.toString()));
+    }
+
+    @Test
+    void testManageStateExecutorServiceWithoutAJobReturnsFalse() {
+        executorServiceTokenOfJob42();
         JwtAuthenticationToken jwt = mock(JwtAuthenticationToken.class);
         when(jwt.getTokenAttributes()).thenReturn(Map.of(
                 "iss", "TerrakubeInternal",
                 "sub", "TerrakubeInternal (EXECUTOR)"
         ));
 
-        assertTrue(stateService.hasManageStatePermission(jwt, orgId.toString(), wsId.toString()));
+        assertFalse(stateService.hasManageStatePermission(jwt, orgId.toString(), wsId.toString()));
+        assertFalse(stateService.hasReadStatePermission(jwt, orgId.toString(), wsId.toString()));
+    }
+
+    // Job 42 runs in the workspace of these tests; the token names it.
+    private JwtAuthenticationToken executorServiceTokenOfJob42() {
+        io.terrakube.api.rs.Organization organization = new io.terrakube.api.rs.Organization();
+        organization.setId(orgId);
+        Workspace jobWorkspace = new Workspace();
+        jobWorkspace.setId(wsId);
+        jobWorkspace.setOrganization(organization);
+        io.terrakube.api.rs.job.Job job = new io.terrakube.api.rs.job.Job();
+        job.setId(42);
+        job.setOrganization(organization);
+        job.setWorkspace(jobWorkspace);
+        io.terrakube.api.repository.JobRepository jobRepository = mock(io.terrakube.api.repository.JobRepository.class);
+        when(jobRepository.findById(42)).thenReturn(Optional.of(job));
+        ReflectionTestUtils.setField(stateService, "executorServiceScope",
+                new io.terrakube.api.plugin.security.token.ExecutorServiceScope(jobRepository));
+
+        JwtAuthenticationToken jwt = mock(JwtAuthenticationToken.class);
+        when(jwt.getTokenAttributes()).thenReturn(Map.of(
+                "iss", "TerrakubeInternal",
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42",
+                "organizationId", orgId.toString()
+        ));
+        return jwt;
     }
 
     @Test

@@ -362,23 +362,236 @@ class JobTests extends ServerApplicationTests {
         claims.put("stepId", activeStep.getId().toString());
         String runnerToken = generateSystemToken("TerrakubeInternal (EXECUTOR)", claims);
 
-        // Update status to running
+        // GHSA-jh8m-j8wq-fx4j: the runner token is in the hands of the code the step runs. It reads its job, but
+        // it does not report on it, name its approvers, or change what the steps after an approval run.
+        given()
+                .headers("Authorization", "Bearer " + runnerToken)
+                .when()
+                .get("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                .then()
+                .statusCode(HttpStatus.OK.value());
+        for (String attributes : new String[] {
+                "\"status\":\"running\"",
+                "\"status\":\"pending\"",
+                "\"status\":\"completed\"",
+                "\"status\":\"waitingApproval\",\"approvalTeam\":\"TERRAKUBE_DEVELOPERS\"",
+                "\"approvalTeam\":\"\"",
+                "\"commitId\":\"0000000\"",
+                "\"overrideBranch\":\"attacker\"",
+                "\"terraformPlan\":\"https://attacker.example.com/plan\"",
+                "\"terraformPlanArtifacts\":\"https://attacker.example.com/artifacts\"",
+                "\"refresh\":false"}) {
+            given()
+                    .headers("Authorization", "Bearer " + runnerToken, "Content-Type", "application/vnd.api+json")
+                    .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{%s}}}", jobId, attributes))
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                    .then()
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+        }
+        // Nor does it complete its own step, which would send the next one to an executor
         given()
                 .headers("Authorization", "Bearer " + runnerToken, "Content-Type", "application/vnd.api+json")
+                .body(String.format("{\"data\":{\"type\":\"step\",\"id\":\"%s\",\"attributes\":{\"status\":\"completed\"}}}", activeStep.getId()))
+                .when()
+                .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId + "/step/" + activeStep.getId())
+                .then()
+                .statusCode(HttpStatus.FORBIDDEN.value());
+        assertEquals(JobStatus.pending, jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getStatus());
+        assertEquals(JobStatus.running, stepRepository.findById(activeStep.getId()).orElseThrow().getStatus());
+
+        // The executor daemon reports that the job runs
+        given()
+                .headers("Authorization", "Bearer " + generateExecutorToken(Integer.parseInt(jobId)), "Content-Type", "application/vnd.api+json")
                 .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{\"status\":\"running\",\"commitId\":\"123\"}}}", jobId))
                 .when()
                 .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
 
-        // Update status to waitingApproval with approvalTeam
+        // The executor daemon reports that the plan has to be approved, and by whom
+        String executorToken = generateExecutorToken(Integer.parseInt(jobId));
         given()
-                .headers("Authorization", "Bearer " + runnerToken, "Content-Type", "application/vnd.api+json")
+                .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
                 .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{\"status\":\"waitingApproval\",\"approvalTeam\":\"TERRAKUBE_DEVELOPERS\"}}}", jobId))
                 .when()
                 .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
+        assertEquals("TERRAKUBE_DEVELOPERS", jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getApprovalTeam());
+
+        // Neither token approves the run it executes, and neither takes it out of the wait by reporting it
+        // pending or finished: only a member of the approval team decides
+        for (String internalToken : new String[] {runnerToken, executorToken}) {
+            for (JobStatus decided : new JobStatus[] {JobStatus.approved, JobStatus.pending, JobStatus.completed, JobStatus.rejected}) {
+                given()
+                        .headers("Authorization", "Bearer " + internalToken, "Content-Type", "application/vnd.api+json")
+                        .body(statusChangePayload(jobId, decided))
+                        .when()
+                        .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                        .then()
+                        .statusCode(HttpStatus.FORBIDDEN.value());
+                assertEquals(JobStatus.waitingApproval, jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getStatus());
+            }
+        }
+
+        // While the run waits, the executor token changes nothing else on it either: not the plan a person is
+        // about to approve, its artifacts, the commit, the branch or the approvers.
+        assertExecutorWritesNothingOn(jobId, executorToken);
+        Job waiting = jobRepository.findById(Integer.parseInt(jobId)).orElseThrow();
+        assertEquals("TERRAKUBE_DEVELOPERS", waiting.getApprovalTeam());
+        assertEquals("123", waiting.getCommitId());
+        org.junit.jupiter.api.Assertions.assertNull(waiting.getTerraformPlan());
+        org.junit.jupiter.api.Assertions.assertNull(waiting.getTerraformPlanArtifacts());
+        org.junit.jupiter.api.Assertions.assertNull(waiting.getOverrideBranch());
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: the executor writes a job while it is executing. The request that completes a plan
+    // changes the status and records the plan with it; once the job is finished the same token writes nothing.
+    @Test
+    public void theExecutorTokenWritesAJobOnlyWhileItIsExecuting() {
+        devsManageJobs(true);
+        String jobId = createJob(jobDefinition("2db36f7c-f549-4341-a789-315d47eb061d"));
+        String executorToken = generateExecutorToken(Integer.parseInt(jobId));
+
+        given()
+                .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                .body(statusChangePayload(jobId, JobStatus.running))
+                .when()
+                .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+
+        // The status comes first in the request and the job is finished by it: the fields after it are
+        // still written, because the job was running when the request read it
+        given()
+                .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{\"status\":\"completed\","
+                        + "\"planChanges\":false,\"output\":\"done\",\"terraformPlan\":\"https://storage.example.com/plan\","
+                        + "\"commitId\":\"456\"}}}", jobId))
+                .when()
+                .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+        Job finished = jobRepository.findById(Integer.parseInt(jobId)).orElseThrow();
+        assertEquals(JobStatus.completed, finished.getStatus());
+        assertEquals("https://storage.example.com/plan", finished.getTerraformPlan());
+        assertEquals("done", finished.getOutput());
+        assertEquals("456", finished.getCommitId());
+
+        assertExecutorWritesNothingOn(jobId, executorToken);
+        finished = jobRepository.findById(Integer.parseInt(jobId)).orElseThrow();
+        assertEquals("https://storage.example.com/plan", finished.getTerraformPlan());
+        assertEquals("done", finished.getOutput());
+        assertEquals("456", finished.getCommitId());
+        org.junit.jupiter.api.Assertions.assertNull(finished.getTerraformPlanArtifacts());
+
+        // It still reads the job
+        given()
+                .headers("Authorization", "Bearer " + executorToken)
+                .when()
+                .get("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                .then()
+                .statusCode(HttpStatus.OK.value());
+
+        // The same holds in every status in which nothing is executing, however the run got there
+        for (JobStatus held : new JobStatus[] {JobStatus.waitingApproval, JobStatus.failed, JobStatus.rejected,
+                JobStatus.cancelled, JobStatus.noChanges, JobStatus.notExecuted, JobStatus.unknown}) {
+            setStatus(jobId, held);
+            assertExecutorWritesNothingOn(jobId, executorToken);
+            // Nor with the status it already has in the same request, or after the other fields
+            for (String attributes : new String[] {
+                    "\"status\":\"" + held + "\",\"terraformPlan\":\"https://attacker.example.com/plan\"",
+                    "\"terraformPlan\":\"https://attacker.example.com/plan\",\"status\":\"" + held + "\""}) {
+                given()
+                        .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                        .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{%s}}}", jobId, attributes))
+                        .when()
+                        .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                        .then()
+                        .statusCode(HttpStatus.FORBIDDEN.value());
+            }
+            assertEquals("https://storage.example.com/plan",
+                    jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getTerraformPlan());
+        }
+
+        // An approved run is dispatched again: the executor that takes its apply reports it running, and it
+        // does not matter where in the request the status stands
+        setStatus(jobId, JobStatus.approved);
+        given()
+                .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{\"commitId\":\"789\",\"status\":\"running\"}}}", jobId))
+                .when()
+                .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+        Job applying = jobRepository.findById(Integer.parseInt(jobId)).orElseThrow();
+        assertEquals(JobStatus.running, applying.getStatus());
+        assertEquals("789", applying.getCommitId());
+    }
+
+    private void setStatus(String jobId, JobStatus status) {
+        Job job = jobRepository.findById(Integer.parseInt(jobId)).orElseThrow();
+        job.setStatus(status);
+        jobRepository.saveAndFlush(job);
+    }
+
+    // Every field of a job the executor token could otherwise write, each in a request that leaves the status alone
+    private void assertExecutorWritesNothingOn(String jobId, String executorToken) {
+        for (String attributes : new String[] {
+                "\"terraformPlan\":\"https://attacker.example.com/plan\"",
+                "\"terraformPlanArtifacts\":\"https://attacker.example.com/artifacts\"",
+                "\"terraformPlanArtifactsChecksum\":\"0000\"",
+                "\"approvalTeam\":\"\"",
+                "\"commitId\":\"0000000\"",
+                "\"overrideBranch\":\"attacker\"",
+                "\"output\":\"rewritten\"",
+                "\"comments\":\"rewritten\"",
+                "\"planChanges\":false",
+                "\"refresh\":false"}) {
+            given()
+                    .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                    .body(String.format("{\"data\":{\"type\":\"job\",\"id\":\"%s\",\"attributes\":{%s}}}", jobId, attributes))
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                    .then()
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+        }
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: the executor service token of one job changes nothing on another job
+    @Test
+    public void theExecutorTokenOfAnotherJobCannotUpdateAJob() {
+        devsManageJobs(true);
+        String jobId = createJob(jobDefinition("2db36f7c-f549-4341-a789-315d47eb061d"));
+        String otherJobId = createJob(jobDefinition("2db36f7c-f549-4341-a789-315d47eb061d"));
+
+        // Refused as forbidden or as not found, depending on whether the token can see the organization at all
+        org.hamcrest.Matcher<Integer> refused = org.hamcrest.Matchers.anyOf(
+                org.hamcrest.Matchers.is(HttpStatus.FORBIDDEN.value()), org.hamcrest.Matchers.is(HttpStatus.NOT_FOUND.value()));
+        for (String token : new String[] {generateExecutorToken(Integer.parseInt(otherJobId)), generateExecutorToken()}) {
+            given()
+                    .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                    .body(statusChangePayload(jobId, JobStatus.running))
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                    .then()
+                    .statusCode(refused);
+            given()
+                    .headers("Authorization", "Bearer " + token)
+                    .when()
+                    .get("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + jobId)
+                    .then()
+                    .statusCode(refused);
+        }
+        // Its own job is still within reach of the first token
+        given()
+                .headers("Authorization", "Bearer " + generateExecutorToken(Integer.parseInt(otherJobId)))
+                .when()
+                .get("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/job/" + otherJobId)
+                .then()
+                .statusCode(HttpStatus.OK.value());
+        assertEquals(JobStatus.pending, jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getStatus());
     }
 
 
@@ -397,7 +610,7 @@ class JobTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.NO_CONTENT.value());
 
         // The token the executor's API client sends with its status updates.
-        String runnerToken = generateExecutorToken();
+        String runnerToken = generateExecutorToken(Integer.parseInt(jobId));
 
         for (JobStatus reported : new JobStatus[] {JobStatus.running, JobStatus.completed}) {
             given()

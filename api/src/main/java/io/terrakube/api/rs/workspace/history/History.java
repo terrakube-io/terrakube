@@ -16,10 +16,12 @@ import java.util.UUID;
 
 @Include(rootLevel = false)
 @ReadPermission(expression = "team read history OR executor read history OR user is an executor service")
-// History.output is a state URL the UI fetches with the user's token, so only the executor service
-// (which records state after a run) and super services may write it; per-job runner tokens may not.
-@CreatePermission(expression = "user is a super service OR user is an executor service")
-@UpdatePermission(expression = "user is a super service OR user is an executor service")
+// History.output is a state URL the UI fetches with the user's token, so only the executor service and super
+// services may write it; per-job runner tokens may not. The executor daemon reads the state versions of the
+// workspace of its job, records one under the name of that job ("executor service create history") and never
+// changes one afterwards.
+@CreatePermission(expression = "user is a super service OR executor service create history")
+@UpdatePermission(expression = "user is a super service")
 @DeletePermission(expression = "user is a super service")
 @Getter
 @Setter
