@@ -1,6 +1,10 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
+import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.vcs.VcsConnectionType;
+import io.terrakube.api.rs.vcs.VcsType;
 import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.lib.Ref;
 import org.junit.jupiter.api.Test;
@@ -18,6 +22,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
@@ -142,6 +147,32 @@ class ModuleRefreshWorkerTest {
 
         verify(metrics, never()).timeLsRemote(any());
         verify(transactions, never()).recordFailure(any(), any(), any());
+    }
+
+    @Test
+    void rejectsUntrustedSourceHostBeforeRequestingVcsToken() throws Exception {
+        UUID id = UUID.randomUUID();
+        Date lease = new Date();
+        TokenService tokenService = mock(TokenService.class);
+        when(metrics.timeLsRemote(any())).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.Callable<Map<String, Ref>> call = inv.getArgument(0);
+            return call.call();
+        });
+        ModuleRefreshWorker workerWithTokenService =
+                new ModuleRefreshWorker(transactions, metrics, tokenService, null);
+
+        Vcs vcs = new Vcs();
+        vcs.setVcsType(VcsType.GITHUB);
+        vcs.setConnectionType(VcsConnectionType.STANDALONE);
+        when(transactions.loadTarget(id)).thenReturn(
+                new ModuleRefreshTarget(id, "network", "acme", "https://attacker.example.com/acme/r.git", null, vcs, null));
+
+        workerWithTokenService.refresh(id, lease);
+
+        verify(tokenService, never()).getAccessToken(anyString(), any());
+        verify(transactions).recordFailure(eq(id), eq(lease), startsWith("other: "));
+        verify(transactions, never()).recordSuccess(any(), any(), anyMap(), anyMap());
     }
 
     private static ModuleRefreshTarget target(UUID id) {

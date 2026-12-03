@@ -107,6 +107,144 @@ class GitServiceImplTest {
         assertThat(cloneDirectory.exists() ? cloneDirectory.listFiles() : new File[0]).isEmpty();
     }
 
+    @Test
+    void moduleFolderOutsideTheCloneIsRejected() throws Exception {
+        Path repository = taggedRepository();
+        Files.writeString(tempDir.resolve("home/outside.tf"), "secret");
+        GitServiceImpl gitService = new GitServiceImpl();
+        ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
+                "PUBLIC", null, null, null, "/../../");
+        List<File> handled = new ArrayList<>();
+
+        assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("outside the repository");
+        assertThat(handled).isEmpty();
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @Test
+    void moduleFolderSymlinkOutsideTheCloneIsRejected() throws Exception {
+        Path repository = taggedRepository();
+        try (Git git = Git.open(repository.toFile())) {
+            Files.createSymbolicLink(repository.resolve("modules/escape"), tempDir.resolve("home"));
+            git.add().addFilepattern("modules/escape").call();
+            git.commit().setMessage("symlink").setSign(false).call();
+            git.tag().setName("v1.0.1").setSigned(false).call();
+        }
+        GitServiceImpl gitService = new GitServiceImpl();
+        ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.1", "v1.0.1",
+                "PUBLIC", null, null, null, "/modules/escape");
+        List<File> handled = new ArrayList<>();
+
+        assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("outside the repository");
+        assertThat(handled).isEmpty();
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @Test
+    void missingModuleFolderIsRejected() throws Exception {
+        Path repository = taggedRepository();
+        GitServiceImpl gitService = new GitServiceImpl();
+        ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
+                "PUBLIC", null, null, null, "/modules/nonexistent");
+        List<File> handled = new ArrayList<>();
+
+        assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("does not exist");
+        assertThat(handled).isEmpty();
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @Test
+    void moduleFolderInsideTheCloneIsPackaged() throws Exception {
+        Path repository = taggedRepository();
+        List<String> names = new ArrayList<>();
+
+        new GitServiceImpl().withModuleZip(new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
+                "PUBLIC", null, null, null, "/modules/network"), moduleZip -> {
+            try (ZipFile zip = new ZipFile(moduleZip)) {
+                zip.stream().forEach(entry -> names.add(entry.getName()));
+            }
+        });
+
+        assertThat(names).containsExactly("network.tf");
+    }
+
+    @Test
+    void sshKeyFolderIsRemovedAfterDownload() {
+        GitServiceImpl gitService = new GitServiceImpl();
+        // A file:// remote is not an SSH transport, so the clone fails after the key has been written.
+        ModuleVersionDownload download = new ModuleVersionDownload(tempDir.resolve("missing").toUri().toString(),
+                "1.0.0", "v1.0.0", "SSH~rsa", null, "-----BEGIN OPENSSH PRIVATE KEY-----", null, null);
+
+        assertThatThrownBy(() -> gitService.withModuleZip(download, moduleZip -> { }));
+
+        File sshDirectory = tempDir.resolve("home/.terraform-spring-boot/ssh/registry").toFile();
+        assertThat(sshDirectory).isDirectory();
+        assertThat(sshDirectory.listFiles()).isEmpty();
+    }
+
+    @Test
+    void fileSymlinkInsideModuleFolderIsRejected() throws Exception {
+        Path repository = taggedRepository();
+        Files.writeString(tempDir.resolve("home/outside.tf"), "secret");
+        try (Git git = Git.open(repository.toFile())) {
+            Files.createSymbolicLink(repository.resolve("modules/network/leak.tf"), tempDir.resolve("home/outside.tf"));
+            git.add().addFilepattern("modules/network/leak.tf").call();
+            git.commit().setMessage("file symlink").setSign(false).call();
+            git.tag().setName("v1.0.2").setSigned(false).call();
+        }
+        GitServiceImpl gitService = new GitServiceImpl();
+        ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.2", "v1.0.2",
+                "PUBLIC", null, null, null, "/modules/network");
+        List<File> handled = new ArrayList<>();
+
+        assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
+                .isInstanceOf(InvalidModuleSourceException.class)
+                .hasMessageContaining("symbolic link");
+        assertThat(handled).isEmpty();
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @Test
+    void directorySymlinkInsideRootModuleIsRejected() throws Exception {
+        Path repository = taggedRepository();
+        try (Git git = Git.open(repository.toFile())) {
+            Files.createSymbolicLink(repository.resolve("k"), tempDir.resolve("home"));
+            git.add().addFilepattern("k").call();
+            git.commit().setMessage("dir symlink").setSign(false).call();
+            git.tag().setName("v1.0.3").setSigned(false).call();
+        }
+        GitServiceImpl gitService = new GitServiceImpl();
+        ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.3", "v1.0.3",
+                "PUBLIC", null, null, null, null);
+        List<File> handled = new ArrayList<>();
+
+        assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
+                .isInstanceOf(InvalidModuleSourceException.class)
+                .hasMessageContaining("symbolic link");
+        assertThat(handled).isEmpty();
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    private Path taggedRepository() throws Exception {
+        Path repository = tempDir.resolve("repo");
+        Files.createDirectories(tempDir.resolve("home"));
+        try (Git git = Git.init().setDirectory(repository.toFile()).call()) {
+            Files.writeString(repository.resolve("main.tf"), "resource \"null_resource\" \"this\" {}");
+            Files.createDirectories(repository.resolve("modules/network"));
+            Files.writeString(repository.resolve("modules/network/network.tf"), "variable \"cidr\" {}");
+            git.add().addFilepattern(".").call();
+            git.commit().setMessage("first").setSign(false).call();
+            git.tag().setName("v1.0.0").setSigned(false).call();
+        }
+        return repository;
+    }
+
     private File cloneDirectory() {
         return tempDir.resolve("home/.terraform-spring-boot/git").toFile();
     }

@@ -8,17 +8,18 @@ import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.ModuleRequest;
 import io.terrakube.client.model.organization.ssh.Ssh;
-import io.terrakube.client.model.organization.vcs.Vcs;
 import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppToken;
 import io.terrakube.client.model.response.Response;
+import io.terrakube.common.vcs.VcsGitSourceValidator;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.service.git.InvalidModuleSourceException;
 import io.terrakube.registry.service.git.ModuleVersionDownload;
 import io.terrakube.registry.service.search.CommonSearchService;
 import io.terrakube.registry.service.search.RegistryPathValidator;
 import jakarta.annotation.PreDestroy;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -33,24 +34,38 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
-@AllArgsConstructor
 @Slf4j
 @Service
 public class ModuleServiceImpl implements ModuleService {
 
+    private static final Pattern GITHUB_OWNER_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,100}$");
+    private static final Pattern GITHUB_APP_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
+
     TerrakubeClient terrakubeClient;
     StorageService storageService;
     CommonSearchService commonSearchService;
+    RegistryVcsClient registryVcsClient;
 
+    @Autowired
+    public ModuleServiceImpl(TerrakubeClient terrakubeClient, StorageService storageService,
+            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
+        this.terrakubeClient = terrakubeClient;
+        this.storageService = storageService;
+        this.commonSearchService = commonSearchService;
+        this.registryVcsClient = registryVcsClient;
+    }
+
+    // Path values travel as GraphQL variables so they can never change the query itself.
     public static final String SEARCH_ORGANIZATION_MODULE_VERSION = """
-        {
-          organization(filter: "name==%s") {
+        query ($organizationFilter: String, $moduleFilter: String) {
+          organization(filter: $organizationFilter) {
             edges {
               node {
                 id
                 name
-                module(filter: "name==%s;provider==%s") {
+                module(filter: $moduleFilter) {
                   edges {
                     node {
                       id
@@ -74,19 +89,19 @@ public class ModuleServiceImpl implements ModuleService {
         """;
 
     public static final String SEARCH_REMOVED_MODULE_VERSION = """
-        {
-          organization(filter: "name==%s") {
+        query ($organizationFilter: String, $moduleFilter: String, $versionFilter: String) {
+          organization(filter: $organizationFilter) {
             edges {
               node {
                 id
                 name
-                module(filter: "name==%s;provider==%s") {
+                module(filter: $moduleFilter) {
                   edges {
                     node {
                       id
                       name
                       provider
-                      version(filter: "version==%s;status==removed") {
+                      version(filter: $versionFilter) {
                         edges {
                           node {
                             id
@@ -116,8 +131,10 @@ public class ModuleServiceImpl implements ModuleService {
                 || !RegistryPathValidator.isValidVersion(version)) {
             return true;
         }
-        GraphQLRequest query = new GraphQLRequest();
-        query.setQuery(String.format(SEARCH_REMOVED_MODULE_VERSION, organizationName, moduleName, providerName, version));
+        GraphQLRequest query = new GraphQLRequest(SEARCH_REMOVED_MODULE_VERSION, Map.of(
+                "organizationFilter", "name==" + organizationName,
+                "moduleFilter", "name==" + moduleName + ";provider==" + providerName,
+                "versionFilter", "version==" + version + ";status==removed"));
         var orgEdges = terrakubeClient.searchOrganizationModules(query).getData().getOrganization().getEdges().stream()
                 .filter(edge -> edge != null && edge.getNode() != null && organizationName.equals(edge.getNode().getName()))
                 .toList();
@@ -148,8 +165,9 @@ public class ModuleServiceImpl implements ModuleService {
         }
         log.info("Search Module versions {}/{} in Organization {}", moduleName, providerName, organizationName);
 
-        GraphQLRequest query = new GraphQLRequest();
-        query.setQuery(String.format(SEARCH_ORGANIZATION_MODULE_VERSION, organizationName, moduleName, providerName));
+        GraphQLRequest query = new GraphQLRequest(SEARCH_ORGANIZATION_MODULE_VERSION, Map.of(
+                "organizationFilter", "name==" + organizationName,
+                "moduleFilter", "name==" + moduleName + ";provider==" + providerName));
 
         AtomicInteger count = new AtomicInteger();
         List<String> definitionVersions = new ArrayList<>();
@@ -215,11 +233,26 @@ public class ModuleServiceImpl implements ModuleService {
                 .orElse(null);
 
         if (module.getRelationships().getVcs().getData() != null) {
-            Vcs vcsInformation = getVcsInformation(organizationId,
+            if (registryVcsClient == null) {
+                throw new IllegalStateException("RegistryVcsClient is not configured");
+            }
+            RegistryVcsClient.VcsData vcsData = getVcsInformation(organizationId,
                     module.getRelationships().getVcs().getData().getId());
-            vcsType = vcsInformation.getAttributes().getVcsType();
-            vcsConnectionType = vcsInformation.getAttributes().getConnectionType();
-            accessToken = getAccessToken(vcsInformation, moduleSource);
+            if (vcsData == null || vcsData.attributes() == null) {
+                throw new IllegalStateException("VCS connection details not found for module");
+            }
+            RegistryVcsClient.VcsAttributes vcsAttributes = vcsData.attributes();
+            if (!VcsGitSourceValidator.isAllowedGitSource(
+                    vcsAttributes.vcsType(), vcsAttributes.endpoint(), vcsAttributes.apiUrl(), moduleSource)) {
+                throw new InvalidModuleSourceException(
+                        "Module source URL is not allowed for VCS connection host ("
+                                + String.join(", ", VcsGitSourceValidator.allowedGitHosts(
+                                        vcsAttributes.vcsType(), vcsAttributes.endpoint(), vcsAttributes.apiUrl()))
+                                + ")");
+            }
+            vcsType = vcsAttributes.vcsType();
+            vcsConnectionType = vcsAttributes.connectionType();
+            accessToken = getAccessToken(vcsAttributes, moduleSource);
         }
 
         if (module.getRelationships().getSsh().getData() != null) {
@@ -312,14 +345,14 @@ public class ModuleServiceImpl implements ModuleService {
         terrakubeClient.updateModule(moduleRequest, organizationId, module.getId());
     }
 
-    private String getAccessToken(Vcs vcs, String repository_source) {
-        String token = vcs.getAttributes().getAccessToken();
-        if (token == null && vcs.getAttributes().getConnectionType().equals("STANDALONE")) {
+    private String getAccessToken(RegistryVcsClient.VcsAttributes vcs, String repository_source) {
+        String token = vcs.accessToken();
+        if (token == null && "STANDALONE".equals(vcs.connectionType())) {
             log.info("The VCS connection is on a standalone app, getting the GitHub App token");
-            GitHubAppToken gitHubAppToken = getGitHubAppTokenInformation(vcs.getAttributes().getClientId(), repository_source);
+            GitHubAppToken gitHubAppToken = getGitHubAppTokenInformation(vcs.clientId(), repository_source);
             if (gitHubAppToken == null || gitHubAppToken.getAttributes() == null) {
                 log.warn("No GitHub App token found for VCS client id {} and repository source {}",
-                        vcs.getAttributes().getClientId(), repository_source);
+                        vcs.clientId(), repository_source);
                 return null;
             }
             token = gitHubAppToken.getAttributes().getToken();
@@ -327,20 +360,41 @@ public class ModuleServiceImpl implements ModuleService {
         return token;
     }
 
-    private Vcs getVcsInformation(String organizationId, String vcsId) {
-        return terrakubeClient.getVcsById(organizationId, vcsId).getData();
+    private RegistryVcsClient.VcsData getVcsInformation(String organizationId, String vcsId) {
+        RegistryVcsClient.VcsResponse response = registryVcsClient.getVcsById(organizationId, vcsId);
+        return response != null ? response.data() : null;
     }
 
     private Ssh getSshInformation(String organizationId, String sshId) {
         return terrakubeClient.getSshById(organizationId, sshId).getData();
     }
-    
-    private GitHubAppToken getGitHubAppTokenInformation(String vcsClientId, String repository_source) {
-        URI uri = URI.create(repository_source);
-        String owner = uri.getPath().split("/")[1];
-        List<GitHubAppToken> gitHubAppTokens = terrakubeClient.getGitHubAppTokenByVcsIdAndOwner(owner, vcsClientId).getData();
-        if (gitHubAppTokens.isEmpty())  return null;
 
-        return gitHubAppTokens.get(0);
+    private GitHubAppToken getGitHubAppTokenInformation(String vcsClientId, String repository_source) {
+        URI uri;
+        try {
+            uri = URI.create(repository_source);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            log.warn("Refusing GitHub App token lookup for invalid repository source {}", repository_source);
+            return null;
+        }
+        String[] pathSegments = uri.getPath() == null ? new String[0] : uri.getPath().split("/");
+        String owner = pathSegments.length > 1 ? pathSegments[1] : "";
+        // Both values go into the API's RSQL filter; anything else could widen it to other owners' tokens.
+        if (!GITHUB_OWNER_PATTERN.matcher(owner).matches()
+                || vcsClientId == null || !GITHUB_APP_ID_PATTERN.matcher(vcsClientId).matches()) {
+            log.warn("Refusing GitHub App token lookup for repository source {}: invalid owner or app id", repository_source);
+            return null;
+        }
+        Response<List<GitHubAppToken>> response = terrakubeClient.getGitHubAppTokenByVcsIdAndOwner(owner, vcsClientId);
+        List<GitHubAppToken> gitHubAppTokens = response != null ? response.getData() : null;
+        if (gitHubAppTokens == null) {
+            return null;
+        }
+
+        // Only a token minted for exactly this owner may be used for its repository.
+        return gitHubAppTokens.stream()
+                .filter(token -> token.getAttributes() != null && owner.equalsIgnoreCase(token.getAttributes().getOwner()))
+                .findFirst()
+                .orElse(null);
     }
 }

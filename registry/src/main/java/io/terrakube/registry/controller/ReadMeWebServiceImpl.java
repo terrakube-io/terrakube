@@ -7,6 +7,7 @@ import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import io.terrakube.registry.service.module.ModuleService;
 import io.terrakube.registry.service.ReadMeServiceImpl;
+import io.terrakube.registry.service.search.RegistryPathValidator;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -39,6 +40,10 @@ public class ReadMeWebServiceImpl {
         if (moduleAuthorizationService == null || !moduleAuthorizationService.isAuthorized(authentication, organization)) {
             log.warn("Unauthorized access to module readme for {}/{}/{}", organization, module, provider);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (!RegistryPathValidator.isValidIdentifiers(organization, module, provider)
+                || !RegistryPathValidator.isValidVersion(version)) {
+            return ResponseEntity.notFound().build();
         }
 
         if (moduleService.isVersionRemoved(organization, module, provider, version)) {
