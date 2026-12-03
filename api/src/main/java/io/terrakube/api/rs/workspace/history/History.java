@@ -16,8 +16,10 @@ import java.util.UUID;
 
 @Include(rootLevel = false)
 @ReadPermission(expression = "team read history OR executor read history OR user is an executor service")
-@CreatePermission(expression = "user is a super service OR executor manage history OR user is an executor service")
-@UpdatePermission(expression = "user is a super service OR executor manage history OR user is an executor service")
+// History.output is a state URL the UI fetches with the user's token, so only the executor service
+// (which records state after a run) and super services may write it; per-job runner tokens may not.
+@CreatePermission(expression = "user is a super service OR user is an executor service")
+@UpdatePermission(expression = "user is a super service OR user is an executor service")
 @DeletePermission(expression = "user is a super service")
 @Getter
 @Setter

@@ -280,9 +280,14 @@ export const States = ({
   );
 
   const handleRollback = () => {
+    if (!isApiUrl(current!.output)) {
+      message.error("Failed to roll back the state: the state is not stored on the Terrakube API.");
+      setRollbackOpen(false);
+      return;
+    }
     setRollingBack(true);
     axiosInstance
-      .put(current!.output.replace("/state/", "/rollback/"))
+      .put(stateRequestUrl(current!.output).replace("/state/", "/rollback/"))
       .then(() => {
         message.success(
           `Rolled back to state version #${current!.id}. Check that the workspace's version is compatible with this state.`

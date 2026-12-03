@@ -18,7 +18,7 @@ All development across Terrakube API, Executor, and Client modules MUST strictly
   ```
 * All tokens handled by Terrakube API MUST be classified using `InternalTokenClassifier` into `InternalTokenType`:
   - `NOT_INTERNAL`: Real user or federated identities. Only these tokens can evaluate user group claims or claim platform administrator/superuser roles.
-  - `WORKSPACE_EXECUTOR`: Ephemeral step-runner tokens (`iss=TerrakubeInternal` with `workspaceId`). Effective groups MUST return an empty set (`[]`), superuser MUST return `false`, and access MUST be strictly constrained to matching entity UUIDs (`workspaceId`/`organizationId`/`jobId`) via `ExecutorManageJob`, `ExecutorManageJobStep`, `ExecutorManageHistory`, etc.
+  - `WORKSPACE_EXECUTOR`: Ephemeral step-runner tokens (`iss=TerrakubeInternal` with `workspaceId`). Effective groups MUST return an empty set (`[]`), superuser MUST return `false`, and access MUST be strictly constrained to matching entity UUIDs (`workspaceId`/`organizationId`/`jobId`) via `ExecutorManageJob`, `ExecutorManageJobStep`, `ExecutorReadHistory`, etc. (`History` writes are restricted to `EXECUTOR_SERVICE` and super services.)
   - `EXECUTOR_SERVICE`: Backend Executor service daemon (`sub=TerrakubeInternal (EXECUTOR)`). Zero group membership, zero superuser status. Authorized exclusively via dedicated Elide checks (`IsExecutorService`).
   - `REGISTRY_SERVICE`: Backend Registry service daemon (`sub=TerrakubeInternal (REGISTRY)`). Zero group membership, zero superuser status. Authorized exclusively via `IsRegistryService`.
   - `UNKNOWN_INTERNAL`: Any internal token with unrecognized subject, or legacy `TerrakubeInternal (TOKEN)` without `workspaceId`. Fails closed with zero permissions.

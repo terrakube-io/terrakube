@@ -205,7 +205,7 @@ public class Workspace extends GenericAuditFields {
     @OneToMany(mappedBy = "workspace")
     private List<Variable> variable;
 
-    @UpdatePermission(expression = "user is a super service OR executor manage workspace history OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR user is an executor service")
     @OneToMany(mappedBy = "workspace")
     private List<History> history;
 

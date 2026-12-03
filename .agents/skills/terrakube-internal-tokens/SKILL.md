@@ -92,7 +92,7 @@ public enum InternalTokenType {
 |---|---|---|
 | `NOT_INTERNAL` | `claims == null` OR `iss != "TerrakubeInternal"` | Human users, Personal Access Tokens (PAT), or Federated OIDC (GitHub Actions). Evaluated for user groups and platform administrator roles. |
 | `WORKSPACE_EXECUTOR` | `iss == "TerrakubeInternal"` AND non-empty `workspaceId` | Ephemeral step runner tokens passed to Terraform CLI, Bash scripts, or Groovy runners. Scoped to exact `organizationId`, `workspaceId`, `jobId`, `stepId`, with deterministic `jti = jobId-stepId`. |
-| `EXECUTOR_SERVICE` | `iss == "TerrakubeInternal"` AND no `workspaceId` AND `sub == "TerrakubeInternal (EXECUTOR)"` | Backend Executor daemon. Zero user groups, zero superuser status. Authorized only via dedicated microservice checks (`IsExecutorService`, `ExecutorManageHistory`). |
+| `EXECUTOR_SERVICE` | `iss == "TerrakubeInternal"` AND no `workspaceId` AND `sub == "TerrakubeInternal (EXECUTOR)"` | Backend Executor daemon. Zero user groups, zero superuser status. Authorized only via dedicated microservice checks (`IsExecutorService`). |
 | `REGISTRY_SERVICE` | `iss == "TerrakubeInternal"` AND no `workspaceId` AND `sub == "TerrakubeInternal (REGISTRY)"` | Backend Registry daemon. Zero user groups, zero superuser status. Authorized only via dedicated microservice checks (`IsRegistryService`). |
 | `UNKNOWN_INTERNAL` | `iss == "TerrakubeInternal"` without `workspaceId` and unrecognized or legacy subject (e.g. `TerrakubeInternal (TOKEN)`) | **Fails closed**. Categorized with zero permissions across all endpoints. |
 
@@ -194,11 +194,9 @@ public boolean ok(User user) {
 Microservice operations are strictly partitioned using dedicated Elide `@SecurityCheck` components:
 
 * **`IsExecutorService` (`user is an executor service`)**:
-  Matches exclusively `InternalTokenType.EXECUTOR_SERVICE`.
+  Matches exclusively `InternalTokenType.EXECUTOR_SERVICE` (including `History` create/update, which is restricted to `EXECUTOR_SERVICE` and super services — per-job runner tokens may not write `History`).
 * **`IsRegistryService` (`user is a registry service`)**:
   Matches exclusively `InternalTokenType.REGISTRY_SERVICE`.
-* **`ExecutorManageHistory` (`executor manage history`)**:
-  A `WORKSPACE_EXECUTOR` check validating `workspaceId`, `organizationId`, and `jobId` claims when creating state history records (paired on `History` with `executor manage history OR user is an executor service`).
 
 ### 2. Granular Workspace Runner Security Checks (`io.terrakube.api.rs.checks.executor.*`)
 
@@ -213,7 +211,6 @@ Ephemeral runner tokens (`WORKSPACE_EXECUTOR`) are strictly bounded by exact ent
 | `ExecutorReadJobStep` | `executor read job step` | `token.jobId == step.job.id && token.stepId == step.id` |
 | `ExecutorManageJobStep` | `executor manage job step` | Same as read, allows step status update |
 | `ExecutorReadHistory` | `executor read history` | `token.workspaceId == history.workspace.id` |
-| `ExecutorManageWorkspaceHistory` | `executor manage workspace history` | `token.workspaceId == workspace.id && token.organizationId == workspace.organization.id` |
 
 ### 3. Sensitive Resource Invariants
 Runner tokens are explicitly rejected from reading sensitive infrastructure credentials:

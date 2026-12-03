@@ -5,11 +5,12 @@ import { States, stateRequestUrl } from "../States";
 import { FlatJobHistory, Workspace } from "../../types";
 
 const apiGet = jest.fn();
+const apiPut = jest.fn();
 const clientGet = jest.fn();
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
-  default: { get: (...args: unknown[]) => apiGet(...args), put: jest.fn() },
+  default: { get: (...args: unknown[]) => apiGet(...args), put: (...args: unknown[]) => apiPut(...args) },
   axiosClient: { get: (...args: unknown[]) => clientGet(...args) },
   getErrorMessage: (error: Error) => error.message,
 }));
@@ -60,6 +61,7 @@ const StatefulStates = ({ history }: { history: FlatJobHistory[] }) => {
 
 beforeEach(() => {
   apiGet.mockReset();
+  apiPut.mockReset();
   clientGet.mockReset();
 });
 
@@ -103,6 +105,20 @@ describe("States", () => {
     expect(clientGet).toHaveBeenCalledTimes(1);
     expect(clientGet).toHaveBeenCalledWith(`${storage}/2.json?sv=2024&sig=abc.json`);
     expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it("blocks rollback when the state URL is not on the Terrakube API", async () => {
+    const storage = "https://bucket.blob.core.windows.net/tfstate";
+    clientGet.mockResolvedValue({ data: { values: {} } });
+    render(<StatefulStates history={[version("1", `${storage}/1.json`, "2026-01-01")]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Version 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Roll back to this version/ }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Roll back" }));
+
+    expect(apiPut).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 

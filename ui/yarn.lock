@@ -5320,6 +5320,7 @@ __metadata:
     cron-to-quartz: "npm:^1.4.16"
     cronstrue: "npm:^3.51.0"
     dayjs: "npm:^1.11.20"
+    dompurify: "npm:3.4.17"
     eslint: "npm:^10.16.0"
     eslint-config-prettier: "npm:^10.1.9"
     eslint-import-resolver-typescript: "npm:^4.4.5"

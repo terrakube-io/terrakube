@@ -127,8 +127,29 @@ class ExecutorTokenIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void createHistoryAsExecutorToken_MatchingWorkspace_Success() {
+    void createHistoryAsExecutorToken_MatchingWorkspace_Forbidden() {
         String token = createMatchingToken();
+
+        given()
+                .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"history\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"output\": \"executorOutput\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/api/v1/organization/" + ORG_ID + "/workspace/" + WORKSPACE_ID + "/history")
+                .then()
+                .assertThat()
+                .statusCode(HttpStatus.FORBIDDEN.value());
+    }
+
+    @Test
+    void createHistoryAsExecutorServiceToken_Success() {
+        String token = generateExecutorToken();
 
         given()
                 .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
