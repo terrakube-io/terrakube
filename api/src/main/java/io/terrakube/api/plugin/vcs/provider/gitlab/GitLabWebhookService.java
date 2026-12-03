@@ -145,7 +145,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
     }
 
     private WebhookResult handleMergeRequestEvent(WebhookResult result, String jsonPayload, Workspace workspace) throws IOException, InterruptedException {
-        String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         try {
             GitlabMergeRequestModel mrModel = objectMapper.readValue(jsonPayload, GitlabMergeRequestModel.class);
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
@@ -171,13 +170,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                         result.setCommit(mrModel.getObjectAttributes().getLastCommit().getId());
                     }
 
-                    result.setFileChanges(
-                            getFileChanges(
-                                mrModel.getObjectAttributes().getIid().toString(),
-                                getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl()),
-                                workspace.getVcs().getAccessToken(),
-                                workspace.getVcs().getApiUrl()
-                            ));
+                    result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                            mrModel.getObjectAttributes().getIid().toString()));
 
                     log.info("Processing merge request event: {} - {} ({})",
                             mrModel.getObjectAttributes().getAction(),
@@ -253,14 +247,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 result.setCommit(mrNode.path("last_commit").path("id").asText());
             }
 
-            String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
-            result.setFileChanges(getFileChanges(
-                    String.valueOf(mrNode.path("iid").asInt()),
-                    projectId,
-                    workspace.getVcs().getAccessToken(),
-                    workspace.getVcs().getApiUrl()
-            ));
+            result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                    String.valueOf(mrNode.path("iid").asInt())));
 
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
@@ -471,13 +459,17 @@ public class GitLabWebhookService extends WebhookServiceBase {
         log.info(body);
         // Create the entity
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
-        String projectId = "";
+        String projectId;
         try {
             log.info("Search gitlab project id using {}, {}", ownerAndRepo, workspace.getVcs().getApiUrl());
             projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
-        } catch (InterruptedException | IOException e) {
+        } catch (IOException e) {
+            log.error(e.getMessage());
+            throw new IllegalStateException("Could not resolve the GitLab project of " + workspace.getSource(), e);
+        } catch (InterruptedException e) {
             log.error(e.getMessage());
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted resolving the GitLab project of " + workspace.getSource(), e);
         }
 
 
@@ -618,7 +610,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     throw e;
                 }
                 log.error("Failed to retrieve project ID. Error: {}", e.getMessage());
-                hasMorePages.set(false);
+                throw new IOException("Failed to retrieve the GitLab project id of " + ownerAndRepo, e);
             }
         }
         
