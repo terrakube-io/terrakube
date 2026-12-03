@@ -10,6 +10,8 @@ import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
 import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
@@ -17,6 +19,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class ExecutionModeGuard {
+    private static final Pageable ONE_JOB = PageRequest.of(0, 1);
     private final OrganizationRepository organizations;
     private final JobRepository jobs;
 
@@ -52,14 +55,14 @@ public class ExecutionModeGuard {
 
     public void organizationModeChange(Organization organization) {
         lockOrganization(organization);
-        if (!jobs.lockActiveInheritingOrganizationMode(organization.getId(), JobStatus.holdingTheQueue()).isEmpty()) {
+        if (!jobs.lockActiveInheritingOrganizationMode(organization.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
             refuse();
         }
     }
 
     public void projectModeChange(Project project) {
         lockOrganization(project.getOrganization());
-        if (!jobs.lockActiveInheritingProjectMode(project.getId(), JobStatus.holdingTheQueue()).isEmpty()) {
+        if (!jobs.lockActiveInheritingProjectMode(project.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
             refuse();
         }
     }
@@ -70,7 +73,7 @@ public class ExecutionModeGuard {
     }
 
     public void ensureNoActiveWorkspaceRuns(Workspace workspace) {
-        if (!jobs.lockActiveForWorkspace(workspace.getId(), JobStatus.holdingTheQueue()).isEmpty()) {
+        if (!jobs.lockActiveForWorkspace(workspace.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
             refuse();
         }
     }

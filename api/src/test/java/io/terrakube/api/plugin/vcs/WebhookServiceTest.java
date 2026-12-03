@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -247,6 +248,10 @@ public class WebhookServiceTest {
 
         assertTrue(workspace.isLocked());
         verify(workspaceRepository, times(1)).updateLockState(workspace.getId(), true,
+                WebhookService.buildPrApplyLockDescription(7));
+        var lockOrder = inOrder(jobCreationWriter, workspaceRepository);
+        lockOrder.verify(jobCreationWriter).create(any());
+        lockOrder.verify(workspaceRepository).updateLockState(workspace.getId(), true,
                 WebhookService.buildPrApplyLockDescription(7));
         verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());

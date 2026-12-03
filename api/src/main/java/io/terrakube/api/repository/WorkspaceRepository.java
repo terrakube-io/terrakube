@@ -115,69 +115,78 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                              @Param("newDate") Date newDate,
                              @Param("activeStatuses") List<JobStatus> activeStatuses);
 
-    // Load a fresh managed row and mutate only the fields requested. Merging detached workspaces here
-    // can restore stale execution settings written by a concurrent, guarded mode change.
+    // Bulk updates bypass auditing callbacks, so retain their timestamp and actor explicitly. The
+    // conditional audit assignments preserve the no-op behavior of a managed entity update. Use the
+    // JVM clock, like @UpdateTimestamp, rather than a database transaction-start timestamp. Callers
+    // holding a workspace must also update that instance: bulk updates do not refresh managed entities.
     @Transactional
-    default int updateLastJobStatus(UUID id, JobStatus status, Date date) {
-        return findById(id).map(workspace -> {
-            workspace.setLastJobStatus(status);
-            workspace.setLastJobDate(date);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.lastJobStatus = :status, w.lastJobDate = :date, "
+            + "w.updatedDate = case when w.lastJobStatus is distinct from :status or w.lastJobDate is distinct from :date "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.lastJobStatus is distinct from :status or w.lastJobDate is distinct from :date "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateLastJobStatus(@Param("id") UUID id, @Param("status") JobStatus status, @Param("date") Date date);
 
     @Transactional
-    default int updatePolicyCompliance(UUID id, int hard, int soft,
-                                       PolicyComplianceStatus status) {
-        return findById(id).map(workspace -> {
-            workspace.setPolicyHardViolations(hard);
-            workspace.setPolicySoftViolations(soft);
-            workspace.setPolicyComplianceStatus(status);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.policyHardViolations = :hard, w.policySoftViolations = :soft, "
+            + "w.policyComplianceStatus = :status, "
+            + "w.updatedDate = case when w.policyHardViolations is distinct from :hard "
+            + "or w.policySoftViolations is distinct from :soft or w.policyComplianceStatus is distinct from :status "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.policyHardViolations is distinct from :hard "
+            + "or w.policySoftViolations is distinct from :soft or w.policyComplianceStatus is distinct from :status "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updatePolicyCompliance(@Param("id") UUID id, @Param("hard") int hard, @Param("soft") int soft,
+                               @Param("status") PolicyComplianceStatus status);
 
     @Transactional
-    default int updateLockState(UUID id, boolean locked, String description) {
-        return findById(id).map(workspace -> {
-            workspace.setLocked(locked);
-            workspace.setLockDescription(description);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.locked = :locked, w.lockDescription = :description, "
+            + "w.updatedDate = case when w.locked is distinct from :locked or w.lockDescription is distinct from :description "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.locked is distinct from :locked or w.lockDescription is distinct from :description "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateLockState(@Param("id") UUID id, @Param("locked") boolean locked, @Param("description") String description);
 
     @Transactional
-    default int markDeletedAndRename(UUID id, String name) {
-        return findById(id).map(workspace -> {
-            workspace.setDeleted(true);
-            workspace.setName(name);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.deleted = true, w.name = :name, "
+            + "w.updatedDate = case when w.deleted = false or w.name is distinct from :name "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.deleted = false or w.name is distinct from :name "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int markDeletedAndRename(@Param("id") UUID id, @Param("name") String name);
 
     @Transactional
-    default int markDeleted(UUID id) {
-        return findById(id).map(workspace -> {
-            workspace.setDeleted(true);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.deleted = true, w.updatedDate = :#{new java.util.Date()}, "
+            + "w.updatedBy = coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) "
+            + "where w.id = :id")
+    int markDeleted(@Param("id") UUID id);
 
     @Transactional
-    default int updateSource(UUID id, String source) {
-        return findById(id).map(workspace -> {
-            workspace.setSource(source);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.source = :source, "
+            + "w.updatedDate = case when w.source is distinct from :source then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.source is distinct from :source "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateSource(@Param("id") UUID id, @Param("source") String source);
 
     @Transactional
-    default int updateTerraformVersion(UUID id, String version) {
-        return findById(id).map(workspace -> {
-            workspace.setTerraformVersion(version);
-            return 1;
-        }).orElse(0);
-    }
+    @Modifying
+    @Query("update workspace w set w.terraformVersion = :version, "
+            + "w.updatedDate = case when w.terraformVersion is distinct from :version then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.terraformVersion is distinct from :version "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateTerraformVersion(@Param("id") UUID id, @Param("version") String version);
 
     Workspace getByOrganizationNameAndName(String organizationName, String workspaceName);
 

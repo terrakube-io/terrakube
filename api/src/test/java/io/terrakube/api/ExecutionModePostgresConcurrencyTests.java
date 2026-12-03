@@ -15,10 +15,13 @@ import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.workspace.Workspace;
+import jakarta.persistence.EntityManager;
+import org.hibernate.Session;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.quartz.JobKey;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -27,12 +30,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,6 +52,7 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ProjectOrganizationChangeHook projectMoveHook;
     @Autowired private ScheduleJobService scheduleJobService;
+    @Autowired private EntityManager entityManager;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
@@ -58,6 +64,114 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
         registry.add("io.terrakube.api.plugin.datasource.databasePassword", () -> System.getenv("EXECUTION_TEST_POSTGRES_PASSWORD"));
         registry.add("io.terrakube.api.plugin.scheduler.instanceName", () -> "executionModePostgresIT");
     }
+
+    @Test
+    void activeJobQueriesLockOnlyOneJobAndDoNotLockJoinedRows() throws Exception {
+        LockQueryFixture fixture = createLockQueryFixture();
+        for (Supplier<List<Integer>> query : activeJobQueries(fixture)) {
+            CountDownLatch locked = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            try (var workers = Executors.newFixedThreadPool(2)) {
+                var reader = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    List<Integer> ids = query.get();
+                    assertThat(ids).hasSize(1);
+                    assertThat(entityManager.unwrap(Session.class).getStatistics().getEntityCount()).isZero();
+                    fixture.selectedId().set(ids.getFirst());
+                    locked.countDown();
+                    awaitLatch(release);
+                }));
+                try {
+                    assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                    var unrelated = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                        jdbc.update("update workspace set description = description where id = ?", fixture.workspaceId().toString());
+                        jdbc.update("update organization set name = name where id = ?", fixture.organizationId().toString());
+                    }));
+                    unrelated.get(3, TimeUnit.SECONDS);
+                    var jobUpdate = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status ->
+                            jdbc.update("update job set status = status where id = ?", fixture.selectedId().get())));
+                    assertThatThrownBy(() -> jobUpdate.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                    release.countDown();
+                    reader.get(10, TimeUnit.SECONDS);
+                    jobUpdate.get(10, TimeUnit.SECONDS);
+                } finally {
+                    release.countDown();
+                }
+            }
+        }
+    }
+
+    @Test
+    void activeJobQueriesTimeOutWhenJobRowIsLocked() throws Exception {
+        LockQueryFixture fixture = createLockQueryFixture();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            var writer = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                // Lock both matches so the bounded query cannot choose an unlocked row.
+                jdbc.update("update job set status = status where workspace_id = ?", fixture.workspaceId().toString());
+                locked.countDown();
+                awaitLatch(release);
+            }));
+            try {
+                assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                for (Supplier<List<Integer>> query : activeJobQueries(fixture)) {
+                    long start = System.nanoTime();
+                    assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(status -> query.get()))
+                            .rootCause().hasMessageContaining("canceling statement due to lock timeout");
+                    assertThat(Duration.ofNanos(System.nanoTime() - start))
+                            .isBetween(Duration.ofSeconds(4), Duration.ofSeconds(12));
+                }
+            } finally {
+                release.countDown();
+                writer.get(10, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private LockQueryFixture createLockQueryFixture() {
+        Workspace workspace = createWorkspace();
+        return new TransactionTemplate(transactions).execute(status -> {
+            Workspace current = workspaceRepository.findById(workspace.getId()).orElseThrow();
+            Project project = new Project();
+            project.setName("lock-query");
+            project.setOrganization(current.getOrganization());
+            project = projectRepository.save(project);
+            current.setProject(project);
+            current.setInheritExecutionMode(true);
+            workspaceRepository.save(current);
+            for (int i = 0; i < 2; i++) {
+                Job job = new Job();
+                job.setWorkspace(current);
+                job.setOrganization(current.getOrganization());
+                job.setStatus(JobStatus.pending);
+                jobRepository.save(job);
+            }
+            return new LockQueryFixture(current.getOrganization().getId(), project.getId(), current.getId(),
+                    new AtomicInteger());
+        });
+    }
+
+    private List<Supplier<List<Integer>>> activeJobQueries(LockQueryFixture fixture) {
+        var statuses = List.of(JobStatus.pending);
+        var one = PageRequest.of(0, 1);
+        return List.of(
+                () -> jobRepository.lockActiveInheritingOrganizationMode(fixture.organizationId(), statuses, one),
+                () -> jobRepository.lockActiveInheritingProjectMode(fixture.projectId(), statuses, one),
+                () -> jobRepository.lockActiveForWorkspace(fixture.workspaceId(), statuses, one));
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            if (!latch.await(60, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for the test transaction");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private record LockQueryFixture(UUID organizationId, UUID projectId, UUID workspaceId, AtomicInteger selectedId) {}
 
     @Test
     void jobCreationsInDifferentWorkspacesCanCommitConcurrently() throws Exception {
