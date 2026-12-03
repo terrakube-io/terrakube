@@ -9,6 +9,9 @@ import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.project.ProjectOrganizationChangeHook;
+import io.terrakube.api.rs.hooks.ExecutionAgentAssignment;
+import io.terrakube.api.rs.hooks.agent.AgentReferenceHook;
+import io.terrakube.api.rs.hooks.agent.AgentReferenceException;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -19,6 +22,8 @@ import jakarta.persistence.EntityManager;
 import org.hibernate.Session;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.quartz.JobKey;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
@@ -53,6 +58,8 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
     @Autowired private ProjectOrganizationChangeHook projectMoveHook;
     @Autowired private ScheduleJobService scheduleJobService;
     @Autowired private EntityManager entityManager;
+    @Autowired private ExecutionAgentAssignment agentAssignment;
+    @Autowired private AgentReferenceHook agentReferenceHook;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
@@ -63,6 +70,175 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
         registry.add("io.terrakube.api.plugin.datasource.databaseUser", () -> System.getenv("EXECUTION_TEST_POSTGRES_USER"));
         registry.add("io.terrakube.api.plugin.datasource.databasePassword", () -> System.getenv("EXECUTION_TEST_POSTGRES_PASSWORD"));
         registry.add("io.terrakube.api.plugin.scheduler.instanceName", () -> "executionModePostgresIT");
+    }
+
+    @Test
+    void agentDeletionWaitsForConcurrentAssignmentAndRejectsTheReference() throws Exception {
+        Workspace workspace = createWorkspace();
+        UUID organizationId = workspace.getOrganization().getId();
+        Agent agent = new Agent();
+        agent.setName("assignment-first");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(workspace.getOrganization());
+        UUID agentId = agentRepository.save(agent).getId();
+        CountDownLatch assigned = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var assignment = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Organization org = organizationRepository.findById(organizationId).orElseThrow();
+                Agent selected = agentRepository.findById(agentId).orElseThrow();
+                agentAssignment.validate(org, selected);
+                org.setDefaultAgent(selected);
+                organizationRepository.saveAndFlush(org);
+                assigned.countDown();
+                awaitLatch(release);
+            }));
+            try {
+                assertThat(assigned.await(10, TimeUnit.SECONDS)).isTrue();
+                var deletion = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    Agent selected = agentRepository.findById(agentId).orElseThrow();
+                    agentReferenceHook.execute(LifeCycleHookBinding.Operation.DELETE,
+                            LifeCycleHookBinding.TransactionPhase.PREFLUSH, selected, null, Optional.empty());
+                    agentRepository.delete(selected);
+                }));
+                assertThatThrownBy(() -> deletion.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                release.countDown();
+                assignment.get(10, TimeUnit.SECONDS);
+                assertThatThrownBy(() -> deletion.get(10, TimeUnit.SECONDS))
+                        .hasCauseInstanceOf(AgentReferenceException.class);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void agentAssignmentRejectsAgentDeletedWhileWaitingForOrganizationLock() throws Exception {
+        Workspace workspace = createWorkspace();
+        UUID organizationId = workspace.getOrganization().getId();
+        Agent agent = new Agent();
+        agent.setName("deletion-first");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(workspace.getOrganization());
+        UUID agentId = agentRepository.save(agent).getId();
+        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch tryAssignment = new CountDownLatch(1);
+        CountDownLatch deleted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var assignment = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Organization org = organizationRepository.findById(organizationId).orElseThrow();
+                Agent selected = agentRepository.findById(agentId).orElseThrow();
+                loaded.countDown();
+                awaitLatch(tryAssignment);
+                agentAssignment.validate(org, selected);
+                org.setDefaultAgent(selected);
+                organizationRepository.save(org);
+            }));
+            try {
+                assertThat(loaded.await(10, TimeUnit.SECONDS)).isTrue();
+                var deletion = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    Agent selected = agentRepository.findById(agentId).orElseThrow();
+                    agentReferenceHook.execute(LifeCycleHookBinding.Operation.DELETE,
+                            LifeCycleHookBinding.TransactionPhase.PREFLUSH, selected, null, Optional.empty());
+                    agentRepository.delete(selected);
+                    agentRepository.flush();
+                    deleted.countDown();
+                    awaitLatch(release);
+                }));
+                assertThat(deleted.await(10, TimeUnit.SECONDS)).isTrue();
+                tryAssignment.countDown();
+                assertThatThrownBy(() -> assignment.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                release.countDown();
+                deletion.get(10, TimeUnit.SECONDS);
+                assertThatThrownBy(() -> assignment.get(10, TimeUnit.SECONDS))
+                        .hasCauseInstanceOf(AgentReferenceException.class);
+            } finally {
+                tryAssignment.countDown();
+                release.countDown();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"organization", "project", "workspace"})
+    void apiAgentAssignmentRejectsConcurrentDeletion(String type) throws Exception {
+        UUID organizationId = UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8");
+        Organization organization = organizationRepository.findById(organizationId).orElseThrow();
+        Project project = null;
+        Workspace workspace = null;
+        if ("project".equals(type)) {
+            project = new Project();
+            project.setName("agent-race-" + UUID.randomUUID());
+            project.setOrganization(organization);
+            project = projectRepository.save(project);
+        } else if ("workspace".equals(type)) {
+            workspace = new Workspace();
+            workspace.setName("agent-race-" + UUID.randomUUID());
+            workspace.setOrganization(organization);
+            workspace.setSource("empty");
+            workspace.setBranch("remote-content");
+            workspace.setTerraformVersion("1.6.0");
+            workspace = workspaceRepository.save(workspace);
+        }
+        UUID targetId = switch (type) {
+            case "project" -> project.getId();
+            case "workspace" -> workspace.getId();
+            default -> organizationId;
+        };
+        String path = "/api/v1/organization/" + organizationId
+                + ("organization".equals(type) ? "" : "/" + type + "/" + targetId);
+        String relationship = "workspace".equals(type) ? "agent" : "defaultAgent";
+        Agent agent = new Agent();
+        agent.setName("api-deletion-first");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(organization);
+        UUID agentId = agentRepository.save(agent).getId();
+        String token = generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS");
+        CountDownLatch deleted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var deletion = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Agent selected = agentRepository.findById(agentId).orElseThrow();
+                agentReferenceHook.execute(LifeCycleHookBinding.Operation.DELETE,
+                        LifeCycleHookBinding.TransactionPhase.PREFLUSH, selected, null, Optional.empty());
+                agentRepository.delete(selected);
+                agentRepository.flush();
+                deleted.countDown();
+                awaitLatch(release);
+            }));
+            try {
+                assertThat(deleted.await(10, TimeUnit.SECONDS)).isTrue();
+                var assignment = workers.submit(() -> given()
+                        .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                        .body("{\"data\":{\"type\":\"" + type + "\",\"id\":\"" + targetId
+                                + "\",\"relationships\":{\"" + relationship + "\":{\"data\":{\"type\":\"agent\",\"id\":\""
+                                + agentId + "\"}}}}}")
+                        .patch(path)
+                        .then().extract().statusCode());
+                assertThatThrownBy(() -> assignment.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                release.countDown();
+                deletion.get(10, TimeUnit.SECONDS);
+                assertThat(assignment.get(10, TimeUnit.SECONDS)).isIn(404, 409);
+                assertThat(agentRepository.findById(agentId)).isEmpty();
+                if ("organization".equals(type)) {
+                    assertThat(organizationRepository.findById(targetId).orElseThrow().getDefaultAgent()).isNull();
+                } else if ("project".equals(type)) {
+                    assertThat(projectRepository.findById(targetId).orElseThrow().getDefaultAgent()).isNull();
+                } else {
+                    assertThat(workspaceRepository.findById(targetId).orElseThrow().getAgent()).isNull();
+                }
+            } finally {
+                release.countDown();
+            }
+        } finally {
+            if (workspace != null) {
+                workspaceRepository.deleteById(workspace.getId());
+            }
+            if (project != null) {
+                projectRepository.deleteById(project.getId());
+            }
+        }
     }
 
     @Test
@@ -446,7 +622,7 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
     }
 
     @Test
-    void changingAgentDoesNotWaitForOrganizationAfterLockingWorkspace() throws Exception {
+    void changingAgentWaitsForOrganizationBeforeLockingWorkspace() throws Exception {
         UUID organizationId = UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8");
         var organization = organizationRepository.findById(organizationId).orElseThrow();
         Project project = new Project();
@@ -505,9 +681,10 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
                                 + agentId + "\"}}}}}")
                         .patch("/api/v1/organization/" + organizationId + "/workspace/" + workspaceId)
                         .then().extract().statusCode());
-                assertThat(patch.get(8, TimeUnit.SECONDS)).isEqualTo(204);
+                assertThatThrownBy(() -> patch.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 createJob.countDown();
                 creation.get(10, TimeUnit.SECONDS);
+                assertThat(patch.get(10, TimeUnit.SECONDS)).isEqualTo(204);
                 assertThat(workspaceRepository.findById(workspaceId).orElseThrow().getAgent().getId())
                         .isEqualTo(agentId);
                 assertThat(jobRepository.findById(jobId.get())).isPresent();

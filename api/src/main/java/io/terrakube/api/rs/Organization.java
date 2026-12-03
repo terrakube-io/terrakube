@@ -127,6 +127,7 @@ public class Organization {
     private ExecutionMode executionMode = ExecutionMode.remote;
 
     @UpdatePermission(expression = "user is a superuser OR team manage organization execution settings")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationExecutionSettingsHook.class)
     @ManyToOne
     @JoinColumn(name = "default_agent_id")
     private Agent defaultAgent;

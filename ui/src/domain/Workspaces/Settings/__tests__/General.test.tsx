@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { WorkspaceGeneral } from "../General";
 import axiosInstance from "../../../../config/axiosConfig";
+import projectService from "@/modules/projects/projectService";
 
 jest.mock("../../../../config/axiosConfig", () => ({
   __esModule: true,
@@ -66,6 +67,24 @@ beforeEach(() => {
   (axiosInstance.post as jest.Mock).mockResolvedValue({ status: 200 });
   (axiosInstance.patch as jest.Mock).mockResolvedValue({ status: 204 });
   (axiosInstance.delete as jest.Mock).mockResolvedValue({ status: 204 });
+});
+
+describe("WorkspaceGeneral inheritance labels", () => {
+  it("updates both inheritance choices when the selected project changes", async () => {
+    (projectService.listProjects as jest.Mock).mockResolvedValueOnce({
+      isError: false,
+      data: [{ id: "proj-1", name: "Platform" }],
+    });
+    renderGeneral(workspace(REPO));
+
+    expect(await screen.findByText("Organization default")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByLabelText("Project"));
+    fireEvent.click(await screen.findByText("Platform"));
+    expect(await screen.findByText("Project default")).toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByLabelText("Agent pool"));
+    expect((await screen.findAllByText("Project default")).length).toBeGreaterThan(1);
+  });
 });
 
 describe("WorkspaceGeneral repository URL", () => {

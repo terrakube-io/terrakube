@@ -34,10 +34,14 @@ public interface OrganizationRepository extends JpaRepository<Organization, UUID
      * Locks the organization's row for the rest of the transaction. A plain
      * {@code SELECT ... FOR UPDATE} rather than a database-specific advisory lock, for
      * portability. Bounded to 5s so contention fails the request instead of holding a pool
-     * connection indefinitely.
+     * connection indefinitely. Do not flush pending organization updates before the lock:
+     * execution-setting hooks must validate references under this lock before writing them.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
+    @QueryHints({
+            @QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "org.hibernate.flushMode", value = "COMMIT")
+    })
     @Query("SELECT o FROM organization o WHERE o.id = :id")
     Optional<Organization> lockForUpdate(@Param("id") UUID id);
 
