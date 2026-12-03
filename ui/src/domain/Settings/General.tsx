@@ -68,6 +68,7 @@ export const GeneralSettings = ({ managePermission = true, manageExecutionPermis
   const [organization, setOrganization] = useState<SparseOrganization>();
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentLoadError, setAgentLoadError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string>();
@@ -204,10 +205,14 @@ export const GeneralSettings = ({ managePermission = true, manageExecutionPermis
 
   useEffect(() => {
     setLoading(true);
+    setAgentLoadError(false);
     Promise.all([
       axiosInstance.get(`organization/${orgid}?${ORGANIZATION_FIELDS},defaultAgent`),
       axiosInstance.get(`organization/${orgid}/project`).catch(() => ({ data: { data: [] } })),
-      axiosInstance.get(`organization/${orgid}/agent`),
+      axiosInstance.get(`organization/${orgid}/agent`).catch(() => {
+        setAgentLoadError(true);
+        return { data: { data: [] } };
+      }),
     ])
       .then(([response, projectsResponse, agentsResponse]) => {
         const orgData = response.data.data;
@@ -376,8 +381,8 @@ export const GeneralSettings = ({ managePermission = true, manageExecutionPermis
               name="form-execution-settings"
               onFinish={onExecutionFinish}
               saveLabel="Save execution settings"
-              saveDisabled={!manageExecutionPermission}
-              disabled={!manageExecutionPermission}
+              saveDisabled={!manageExecutionPermission || agentLoadError}
+              disabled={!manageExecutionPermission || agentLoadError}
             >
               <Typography.Title level={4} className="general-settings-subtitle">
                 Organizational default execution mode
@@ -385,6 +390,13 @@ export const GeneralSettings = ({ managePermission = true, manageExecutionPermis
               <Typography.Paragraph type="secondary">
                 Projects and workspaces can inherit these settings or choose their own.
               </Typography.Paragraph>
+              {agentLoadError && (
+                <Alert
+                  type="error"
+                  showIcon
+                  message="Agent pools could not be loaded. Reload this page before changing execution settings."
+                />
+              )}
               <Form.Item name="executionMode" label="Workspaces">
                 <RadioChoices
                   options={[
