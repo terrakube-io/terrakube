@@ -232,6 +232,7 @@ public class Workspace extends GenericAuditFields {
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceOrganizationChangeHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     private Organization organization;
 

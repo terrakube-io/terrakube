@@ -91,6 +91,7 @@ public class Project extends GenericAuditFields {
     @JoinColumn(name = "default_agent_id")
     private Agent defaultAgent;
 
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectOrganizationChangeHook.class)
     private Organization organization;
