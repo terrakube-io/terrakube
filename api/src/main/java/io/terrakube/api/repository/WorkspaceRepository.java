@@ -51,6 +51,10 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Query(value = "select count(w.id) from workspace w where w.project_id = :projectId", nativeQuery = true)
     long countAllByProject(@Param("projectId") String projectId);
 
+    // Include soft-deleted workspaces: their foreign keys still prevent deleting the agent.
+    @Query(value = "select count(w.id) from workspace w where w.agent_id = :agentId", nativeQuery = true)
+    long countAllByAgentId(@Param("agentId") String agentId);
+
     /**
      * Records a drift check on its own columns, so it cannot write back what a concurrent save of the entity changed,
      * and only when no newer check is recorded: a late write of an older run must not replace a newer result.

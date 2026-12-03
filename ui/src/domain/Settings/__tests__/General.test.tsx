@@ -37,10 +37,14 @@ const projectsResponse = (items: Array<{ id: string; name: string }> = []) => ({
   },
 });
 
-const renderPage = () => {
+const renderPage = (agentLoadFails = false) => {
   const getOtherResources = get.getMockImplementation();
   get.mockImplementation((url: string) =>
-    url.endsWith("/agent") ? Promise.resolve({ data: { data: [] } }) : getOtherResources?.(url)
+    url.endsWith("/agent")
+      ? agentLoadFails
+        ? Promise.reject(new Error("Agent access denied"))
+        : Promise.resolve({ data: { data: [] } })
+      : getOtherResources?.(url)
   );
   return render(
     <MemoryRouter initialEntries={["/organizations/org-1/settings/general"]}>
@@ -99,6 +103,15 @@ describe("organization General settings, managed in code", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalled());
     expect(patch.mock.calls[0][1].data.relationships.defaultAgent).toEqual({ data: null });
+  });
+
+  it("keeps general settings available but prevents pool changes when agent loading fails", async () => {
+    get.mockResolvedValue(organization());
+    renderPage(true);
+
+    expect(await screen.findByText(/Agent pools could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update organization" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save execution settings" })).toBeDisabled();
   });
 
   it("clears the repository and the mode together when the repository is blank, never sending an empty mode", async () => {

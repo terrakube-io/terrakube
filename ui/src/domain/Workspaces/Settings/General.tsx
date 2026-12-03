@@ -50,6 +50,9 @@ type UpdateWorkspaceForm = {
 };
 
 export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace, onWorkspaceUpdate }: Props) => {
+  const [form] = Form.useForm<UpdateWorkspaceForm>();
+  const selectedProject = Form.useWatch("project", form) ?? workspaceData.relationships.project?.data?.id ?? "none";
+  const inheritedLabel = selectedProject === "none" ? "Organization default" : "Project default";
   const organizationId = workspaceData.relationships.organization.data.id;
   const id = workspaceData.id;
   const { Option } = Select;
@@ -256,6 +259,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
       />
       <Spin spinning={waiting}>
         <SettingsForm
+          form={form}
           onFinish={onFinish}
           saveDisabled={!manageWorkspace}
           initialValues={{
@@ -315,7 +319,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 options={[
                   {
                     value: "inherit",
-                    label: "Project default",
+                    label: inheritedLabel,
                     help: `Currently ${workspaceData.attributes?.effectiveExecutionMode ?? "remote"}.`,
                   },
                   { value: "remote", label: "Agent (custom)", help: "Terrakube runs plans and applies." },
@@ -342,7 +346,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
               }
             >
               <Select placeholder="Select an executor agent" disabled={!manageWorkspace}>
-                <Option key="inherit">Project default</Option>
+                <Option key="inherit">{inheritedLabel}</Option>
                 {agentList.map(function (agentKey) {
                   return <Option key={agentKey?.id}>{agentKey?.attributes?.name}</Option>;
                 })}
