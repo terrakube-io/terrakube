@@ -47,6 +47,7 @@ import io.terrakube.api.rs.checks.workspace.TeamViewWorkspaceTag;
 import io.terrakube.api.rs.checks.workspace.WorkspaceCheckSupport;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceAgentAssignmentHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManageHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.ssh.Ssh;
@@ -1097,8 +1098,14 @@ class NewSecurityChecksTest {
                         h.operation() == LifeCycleHookBinding.Operation.UPDATE
                                 && h.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT
                                 && h.hook() == WorkspaceManageHook.class));
-        org.junit.jupiter.api.Assertions.assertNotNull(
-                Workspace.class.getDeclaredField("agent").getAnnotation(LifeCycleHookBinding.class));
+        LifeCycleHookBinding[] agentHooks = Workspace.class.getDeclaredField("agent")
+                .getAnnotationsByType(LifeCycleHookBinding.class);
+        assertTrue(Arrays.stream(agentHooks).anyMatch(binding -> binding.operation() == LifeCycleHookBinding.Operation.UPDATE
+                && binding.phase() == LifeCycleHookBinding.TransactionPhase.PREFLUSH
+                && binding.hook() == WorkspaceAgentAssignmentHook.class));
+        assertTrue(Arrays.stream(agentHooks).anyMatch(binding -> binding.operation() == LifeCycleHookBinding.Operation.UPDATE
+                && binding.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT
+                && binding.hook() == WorkspaceManageHook.class));
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("vcs").getAnnotation(LifeCycleHookBinding.class));
         org.junit.jupiter.api.Assertions.assertNotNull(
