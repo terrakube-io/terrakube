@@ -10,7 +10,8 @@
     "minio",
     "minio-init",
     "redis-service",
-    "postgresql-service"
+    "postgresql-service",
+    "aws-emulator"
   ],
 
   "remoteEnv": {
@@ -49,7 +50,7 @@
   // Use 'postCreateCommand' to run commands after the container is created.
   // The Node feature installs global Yarn 1 and pnpm; Corepack replaces them with the
   // Yarn version pinned in ui/package.json (Node 25+ no longer bundles Corepack).
-  "postCreateCommand": "npm uninstall -g yarn pnpm && npm install -g corepack@0.36.0 && corepack enable && /workspaces/terrakube/scripts/setupDevelopmentEnvironment.sh -d POSTGRESQL -s MINIO",
+  "postCreateCommand": "npm uninstall -g yarn pnpm && npm install -g corepack@0.36.0 && corepack enable && /workspaces/terrakube/scripts/setupDevelopmentEnvironment.sh -d POSTGRESQL -s MINIO && mvn -pl common -am install -B --file /workspaces/terrakube/pom.xml -Dmaven.test.skip=true",
 
   // Configure tool-specific properties.
   "customizations": {
@@ -79,7 +80,7 @@
 
   // Uncomment to connect as root instead. More info: https://aka.ms/dev-containers-non-root.
   "remoteUser": "vscode",
-  "forwardPorts": [8080, 3000, 8075, 8090, 5556, 9000, 9001, 5556],
+  "forwardPorts": [8080, 3000, 8075, 8090, 5556, 9000, 9001, 9297],
   "portsAttributes": {
     "8080": {
       "label": "Terrakube API",
@@ -113,6 +114,11 @@
     },
     "9001": {
       "label": "MinIO Console",
+      "onAutoForward": "silent",
+      "visibility": "public"
+    },
+    "9297": {
+      "label": "AWS Emulator",
       "onAutoForward": "silent",
       "visibility": "public"
     }
