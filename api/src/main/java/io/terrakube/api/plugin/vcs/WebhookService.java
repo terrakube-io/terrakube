@@ -265,7 +265,7 @@ public class WebhookService {
         // @PrePersist auditing runs during save, inside the outer webhook transaction.
         Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
                 () -> jobCreationWriter.create(job));
-        scheduleJobService.createJobContext(savedJob);
+        scheduleJobService.createJobContextAfterCommit(savedJob);
         return savedJob;
     }
 

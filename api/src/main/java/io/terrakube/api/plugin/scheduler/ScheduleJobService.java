@@ -17,7 +17,12 @@ import org.quartz.SimpleScheduleBuilder;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryProperties;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties;
 import io.terrakube.api.repository.JobRepository;
@@ -48,6 +53,8 @@ public class ScheduleJobService {
     ReconciliationProperties reconciliationProperties;
 
     DispatchRetryProperties dispatchRetryProperties;
+
+    PlatformTransactionManager transactionManager;
 
     public void createJobTrigger(String cronExpression, String triggerId) throws ParseException, SchedulerException {
 
@@ -97,6 +104,35 @@ public class ScheduleJobService {
 
         scheduler.scheduleJob(jobDetail, trigger);
         scheduler.triggerJob(jobDetail.getKey());
+    }
+
+    public void createJobContextAfterCommit(Job job) throws ParseException, SchedulerException {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            createJobContext(job);
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Cannot schedule a job after commit without transaction synchronization");
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+                    transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                    transaction.executeWithoutResult(status -> {
+                        try {
+                            createJobContext(job);
+                        } catch (ParseException | SchedulerException exception) {
+                            throw new IllegalStateException("Could not schedule job " + job.getId(), exception);
+                        }
+                    });
+                } catch (RuntimeException exception) {
+                    log.error("Job {} committed but its Quartz context could not be created; reconciliation can retry",
+                            job.getId(), exception);
+                }
+            }
+        });
     }
 
     /**
