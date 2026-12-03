@@ -5,6 +5,7 @@ import {
   parseOldState,
   setupWorkspaceIncludes,
   workspacePageRequest,
+  addsCollection,
 } from "../workspaceDataUtils";
 import { Resource } from "../../types";
 
@@ -376,6 +377,18 @@ describe("workspacePageRequest", () => {
     ["prNumber", "planAdd", "planChange", "planDestroy", "driftResult"].forEach((field) =>
       expect(jobFields).toContain(field)
     );
+  });
+});
+
+describe("addsCollection", () => {
+  const request = (tab: string, runOpen = false) => workspacePageRequest(tab, runOpen);
+
+  it("is true only when the next request carries a collection the loaded one did not", () => {
+    expect(addsCollection(request("2"), request("2", true))).toBe(true);
+    expect(addsCollection(request("5"), request("4"))).toBe(true);
+    expect(addsCollection(request("2", true), request("2"))).toBe(false);
+    expect(addsCollection(request("3"), request("4"))).toBe(false);
+    expect(addsCollection(request("1"), request("2"))).toBe(false);
   });
 });
 

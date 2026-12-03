@@ -493,7 +493,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
 
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         String apiUrl = webhookRemoteId;
         String ownerAndRepo[] = extractOwnerAndRepo(workspace.getSource());
 
@@ -504,21 +504,27 @@ public class GitHubWebhookService extends WebhookServiceBase {
                     + webhookRemoteId;
         }
 
-        ResponseEntity<String> response = callGitHubApi(workspace.getVcs(), ownerAndRepo, "", apiUrl,
-                HttpMethod.DELETE);
+        ResponseEntity<String> response;
+        try {
+            response = callGitHubApi(workspace.getVcs(), ownerAndRepo, "", apiUrl, HttpMethod.DELETE);
+        } catch (HttpClientErrorException.NotFound _) {
+            log.info("Webhook {} on repository {} no longer exists on GitHub", webhookRemoteId, workspace.getSource());
+            return true;
+        }
         if (response == null) {
             log.error("Failed to delete webhook with remote hook id {} on repository {}/{}", webhookRemoteId,
                     ownerAndRepo[0], ownerAndRepo[1]);
-            return;
+            return false;
         }
 
-        if (response.getStatusCode().value() == 204) {
+        if (response.getStatusCode().is2xxSuccessful()) {
             log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId,
                     workspace.getSource());
-        } else {
-            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId,
-                    workspace.getSource(), response.getBody());
+            return true;
         }
+        log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId,
+                workspace.getSource(), response.getBody());
+        return false;
     }
 
     public String postPrComment(Job job, String markdownBody) {

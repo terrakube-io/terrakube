@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { MemoryRouter, NavigateFunction, Route, Routes, useNavigate } from "react-router-dom";
 import { WorkspaceDetails } from "../Details";
 
@@ -29,6 +30,17 @@ jest.mock("../../types.js", () => jest.requireActual("../../types"), { virtual: 
 jest.mock("../Icons.jsx", () => jest.requireActual("../Icons"), { virtual: true });
 jest.mock("../ResourceDrawer", () => ({ ResourceDrawer: () => null }));
 
+const mockRunMounts: string[] = [];
+jest.mock("../../Jobs/Details", () => ({
+  DetailsJob: ({ jobId }: { jobId: string }) => {
+    const { useEffect } = jest.requireActual("react");
+    useEffect(() => {
+      mockRunMounts.push(jobId);
+    }, []);
+    return <p>{`run ${jobId}`}</p>;
+  },
+}));
+
 jest.mock("../../../hooks", () => ({
   usePolling: jest.fn(),
   useJobStatusSubscription: jest.fn(),
@@ -38,9 +50,13 @@ describe("WorkspaceDetails", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     sessionStorage.clear();
+    mockRunMounts.length = 0;
   });
 
-  it("renders correctly with Remote fallback when executionMode is null (e.g. CLI driven workflow)", async () => {
+  it.each([
+    [null, undefined, "Remote"],
+    ["remote", "local", "Local"],
+  ])("shows the effective execution mode (stored: %s, effective: %s)", async (stored, effective, expected) => {
     getMock.mockImplementation((url: string) => {
       if (url.includes("/workspace/ws-1")) {
         return Promise.resolve({
@@ -54,7 +70,8 @@ describe("WorkspaceDetails", () => {
                 source:
                   "https://terrakube-api.localhost/remote/tfe/v2/configuration-versions/1/terraformContent.tar.gz",
                 branch: "remote-content",
-                executionMode: null,
+                executionMode: stored,
+                effectiveExecutionMode: effective,
                 terraformVersion: "1.5.0",
                 folder: "/",
               },
@@ -90,7 +107,7 @@ describe("WorkspaceDetails", () => {
       expect(screen.getByText("CLI/API-driven workflow")).toBeInTheDocument();
     });
 
-    expect(screen.getByText("Remote")).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   const WORKSPACE_FIELDS =
@@ -212,10 +229,25 @@ describe("WorkspaceDetails", () => {
     expect(await screen.findByRole("article", { name: "Latest run" })).toHaveTextContent("#7");
 
     showTab("3");
-    await answer(BASE_URL);
     showTab("1");
     expect(screen.getByRole("article", { name: "Latest run" })).toHaveTextContent("#7");
     await answer(OVERVIEW_URL, [run]);
+  });
+
+  it("does not reload the workspace for a tab that shows no collection the last request lacked", async () => {
+    const answer = pendingWorkspaceRequests();
+    const showTab = renderTab("4");
+    await answer(VARIABLES_URL);
+    expect(await screen.findByText(/Terraform Variables/)).toBeInTheDocument();
+
+    showTab("3");
+    showTab("6");
+    await act(async () => undefined);
+    const workspaceRequests = getMock.mock.calls.map(([called]) => called).filter((called) => called.includes("?"));
+    expect(workspaceRequests).toEqual([VARIABLES_URL]);
+
+    showTab("4");
+    await answer(VARIABLES_URL);
   });
 
   describe("moving to another workspace while the page stays mounted", () => {
@@ -491,6 +523,164 @@ describe("WorkspaceDetails", () => {
           "/organizations/org-1/projects/p-new"
         )
       );
+    });
+  });
+
+  describe("opening runs while the page stays mounted", () => {
+    const workspaceResponse = {
+      data: {
+        data: {
+          id: "ws-1",
+          type: "workspace",
+          attributes: { name: "sample-workspace", source: "https://github.com/example/repo.git", branch: "main" },
+          relationships: { organization: { data: { id: "org-1" } } },
+        },
+        included: [{ id: "org-1", type: "organization", attributes: { name: "test-org" } }],
+      },
+    };
+    const count = (match: (url: string) => boolean) => getMock.mock.calls.filter(([url]) => match(String(url))).length;
+    const workspaceLoads = () => count((url) => url.startsWith("organization/org-1/workspace/ws-1?"));
+    const pageLoadRefreshes = () => ({
+      permissions: count((url) => url.includes("/access-token/v1/teams/permissions/")),
+      templates: count((url) => url === "organization/org-1/template"),
+      actions: count((url) => url === "action"),
+    });
+
+    let navigate: NavigateFunction;
+    const CaptureNavigate = () => {
+      const nav = useNavigate();
+      useEffect(() => {
+        navigate = nav;
+      }, [nav]);
+      return null;
+    };
+
+    const renderRuns = (initial: string) => {
+      const page = (
+        <WorkspaceDetails setOrganizationName={jest.fn()} setWorkspaceManageState={jest.fn()} selectedTab="2" />
+      );
+      render(
+        <MemoryRouter initialEntries={[initial]}>
+          <CaptureNavigate />
+          <Routes>
+            <Route
+              path="/organizations/:orgid/workspaces/:id"
+              element={
+                <WorkspaceDetails setOrganizationName={jest.fn()} setWorkspaceManageState={jest.fn()} selectedTab="1" />
+              }
+            />
+            <Route path="/organizations/:orgid/workspaces/:id/runs" element={page} />
+            <Route path="/organizations/:orgid/workspaces/:id/runs/:runid" element={page} />
+          </Routes>
+        </MemoryRouter>
+      );
+    };
+
+    const loadedRun = async () => {
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(url.includes("/workspace/ws-1") ? workspaceResponse : { data: { data: [] } })
+      );
+      renderRuns("/organizations/org-1/workspaces/ws-1/runs/r1");
+      expect(await screen.findByText("run r1")).toBeInTheDocument();
+      await waitFor(() => expect(pageLoadRefreshes().actions).toBe(1));
+    };
+
+    it("shows each run it opens with fresh run details and no workspace reload", async () => {
+      await loadedRun();
+
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1/runs/r2"));
+      expect(await screen.findByText("run r2")).toBeInTheDocument();
+
+      expect(mockRunMounts).toEqual(["r1", "r2"]);
+      expect(workspaceLoads()).toBe(1);
+    });
+
+    it("refreshes permissions, templates and actions when the run changes, as a remount did", async () => {
+      await loadedRun();
+      const before = pageLoadRefreshes();
+
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1/runs/r2"));
+
+      await waitFor(() =>
+        expect(pageLoadRefreshes()).toEqual({
+          permissions: before.permissions + 2,
+          templates: before.templates + 1,
+          actions: before.actions + 1,
+        })
+      );
+    });
+
+    it("opens a run from the runs list without reloading the workspace", async () => {
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(url.includes("/workspace/ws-1") ? workspaceResponse : { data: { data: [] } })
+      );
+      renderRuns("/organizations/org-1/workspaces/ws-1/runs");
+      await waitFor(() => expect(workspaceLoads()).toBe(1));
+
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1/runs/r1"));
+      expect(await screen.findByText("run r1")).toBeInTheDocument();
+      await waitFor(() => expect(pageLoadRefreshes().actions).toBe(2));
+
+      expect(workspaceLoads()).toBe(1);
+    });
+
+    it("reloads the workspace once when a run closes, so the runs list is current", async () => {
+      await loadedRun();
+
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1/runs"));
+      await waitFor(() => expect(screen.queryByText(/^run r/)).not.toBeInTheDocument());
+
+      await waitFor(() => expect(workspaceLoads()).toBe(2));
+    });
+
+    it("keeps the run the URL names when the first workspace load lands after a run change", async () => {
+      let resolveWorkspace: (value: unknown) => void = () => {};
+      getMock.mockImplementation((url: string) =>
+        url.startsWith("organization/org-1/workspace/ws-1?")
+          ? new Promise((resolve) => {
+              resolveWorkspace = resolve;
+            })
+          : Promise.resolve(url.includes("/workspace/ws-1") ? workspaceResponse : { data: { data: [] } })
+      );
+      renderRuns("/organizations/org-1/workspaces/ws-1/runs/r1");
+      await waitFor(() => expect(workspaceLoads()).toBe(1));
+
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1/runs/r2"));
+      await act(async () => resolveWorkspace(workspaceResponse));
+
+      expect(await screen.findByText("run r2")).toBeInTheDocument();
+      expect(screen.queryByText("run r1")).not.toBeInTheDocument();
+    });
+
+    it("shows template names from the refresh a run change makes", async () => {
+      let templates: unknown[] = [];
+      getMock.mockImplementation((url: string) => {
+        if (url === "organization/org-1/template") return Promise.resolve({ data: { data: templates } });
+        if (url.includes("/workspace/ws-1")) {
+          return Promise.resolve({
+            data: {
+              ...workspaceResponse.data,
+              included: [
+                ...workspaceResponse.data.included,
+                {
+                  id: "1",
+                  type: "job",
+                  attributes: { status: "completed", templateReference: "tpl-1", createdDate: "2026-10-19T10:00:00Z" },
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({ data: { data: [] } });
+      });
+      renderRuns("/organizations/org-1/workspaces/ws-1/runs/r1");
+      expect(await screen.findByText("run r1")).toBeInTheDocument();
+      await waitFor(() => expect(pageLoadRefreshes().actions).toBe(1));
+
+      templates = [{ id: "tpl-1", type: "template", attributes: { name: "Fresh template" } }];
+      await act(() => navigate("/organizations/org-1/workspaces/ws-1"));
+
+      expect(await screen.findByText("Fresh template")).toBeInTheDocument();
     });
   });
 });
