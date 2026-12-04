@@ -64,6 +64,7 @@ import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.tag.Tag;
 import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
+import io.terrakube.api.rs.validation.ResourceNameValidator;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
 import io.terrakube.api.rs.workspace.content.Content;
@@ -1250,18 +1251,25 @@ public class RemoteTfeService {
 
     WorkspaceData createWorkspace(String organizationName, WorkspaceData workspaceData,
                                   JwtAuthenticationToken currentUser) {
-        Optional<Workspace> workspace = Optional.ofNullable(workspaceRepository.getByOrganizationNameAndName(
-                organizationName, workspaceData.getData().getAttributes().get("name").toString()));
-
-        if (!validateUserManageWorkspace(organizationRepository.getOrganizationByName(organizationName), currentUser))
+        Organization organization = organizationRepository.getOrganizationByName(organizationName);
+        if (!validateUserManageWorkspace(organization, currentUser))
             return null;
 
-        if (workspace.isEmpty()) {
-            log.info("Creating new workspace {} in {}", workspaceData.getData().getAttributes().get("name").toString(),
-                    organizationName);
+        String workspaceName = (workspaceData != null && workspaceData.getData() != null
+                && workspaceData.getData().getAttributes() != null
+                && workspaceData.getData().getAttributes().get("name") != null)
+                        ? workspaceData.getData().getAttributes().get("name").toString()
+                        : null;
+        ResourceNameValidator.validateWorkspaceName(workspaceName).ifPresent(error -> {
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(), error);
+        });
 
-            Organization organization = organizationRepository.getOrganizationByName(organizationName);
-            String workspaceName = workspaceData.getData().getAttributes().get("name").toString();
+        Optional<Workspace> workspace = Optional.ofNullable(workspaceRepository.getByOrganizationNameAndName(
+                organizationName, workspaceName));
+
+        if (workspace.isEmpty()) {
+            log.info("Creating new workspace {} in {}", workspaceName, organizationName);
+
             // This path saves through the repository, so the Elide workspace hook never runs. Apply the same
             // case-insensitive rule here: with "Payments" in the organization, asking for "payments" is a
             // conflict instead of a second workspace.
@@ -2940,8 +2948,17 @@ public class RemoteTfeService {
         }
 
         if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
+            String projectName = (projectData != null && projectData.getData() != null
+                    && projectData.getData().getAttributes() != null
+                    && projectData.getData().getAttributes().get("name") != null)
+                            ? projectData.getData().getAttributes().get("name").toString()
+                            : null;
+            ResourceNameValidator.validateProjectName(projectName).ifPresent(error -> {
+                throw new IllegalArgumentException(error);
+            });
+
             Project project = new Project();
-            project.setName(projectData.getData().getAttributes().get("name").toString());
+            project.setName(projectName);
             project.setOrganization(organization);
             project = projectRepository.save(project);
             projectData.getData().setId(project.getId().toString());

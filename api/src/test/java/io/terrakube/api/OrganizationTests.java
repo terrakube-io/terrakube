@@ -262,4 +262,75 @@ class OrganizationTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.UNAUTHORIZED.value());
     }
 
+    @Test
+    void invalidOrganizationNamesAreRejectedWithBadRequestAndMax32Accepted() {
+        for (String invalidName : new String[] {"bad:org", "bad#org", "bad org", "x".repeat(33)}) {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"organization\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"" + invalidName + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/api/v1/organization/")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"organization\",\n" +
+                            "    \"id\": \"3a130a1c-d96f-4f99-83b8-58d472567e3a\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"" + invalidName + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/3a130a1c-d96f-4f99-83b8-58d472567e3a")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        }
+
+        String valid32 = "org_" + "x".repeat(28);
+        String createdId = given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"organization\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"name\": \"" + valid32 + "\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/api/v1/organization/")
+                .then()
+                .assertThat().body("data.attributes.name", equalTo(valid32))
+                .statusCode(HttpStatus.CREATED.value())
+                .extract()
+                .path("data.id");
+
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"organization\",\n" +
+                        "    \"id\": \"" + createdId + "\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"disabled\": true\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .patch("/api/v1/organization/" + createdId)
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+    }
+
 }
