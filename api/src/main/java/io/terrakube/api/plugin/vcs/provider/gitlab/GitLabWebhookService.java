@@ -20,14 +20,14 @@ import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -54,6 +54,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
     private String uiUrl;
     private int pagesize = 25;
     private int timeout = 30;
+    private final RestClient restClient;
 
     public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.apiBaseUrl()}") String apiBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
         this.objectMapper = objectMapper;
@@ -62,6 +63,13 @@ public class GitLabWebhookService extends WebhookServiceBase {
         this.uiUrl = uiUrl;
         this.pagesize = pageSize;
         this.timeout = timeout;
+        // Hook create/update only (POST/PUT): HttpURLConnection does not follow redirects for
+        // those methods, as with the RestTemplate this replaces. A timeout of 0 or less would mean
+        // "wait forever" to HttpURLConnection, so it gets the standard read timeout instead.
+        Duration readTimeout = timeout > 0 ? Duration.ofSeconds(timeout) : RestClientFactory.DEFAULT_READ_TIMEOUT;
+        this.restClient = RestClientFactory.builder(
+                RestClientFactory.simple(RestClientFactory.DEFAULT_CONNECT_TIMEOUT, readTimeout))
+                .build();
     }
 
     public WebhookResult processWebhook(String jsonPayload, Map<String, String> headers, String token, Workspace workspace) {
@@ -439,7 +447,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
         String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         String token = workspace.getVcs().getAccessToken();
         String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId());
-        RestTemplate restTemplate = new RestTemplate();
 
         // Create the headers
         HttpHeaders headers = new HttpHeaders();
@@ -457,8 +464,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 + "\",\"push_events\":\"true\", \"merge_requests_events\": \"true\", \"releases_events\": true" + noteEvents + ", \"enable_ssl_verification\":\"false\",\"token\":\"" + secret + "\"}";
 
         log.info(body);
-        // Create the entity
-        HttpEntity<String> entity = new HttpEntity<>(body, headers);
         String projectId;
         try {
             log.info("Search gitlab project id using {}, {}", ownerAndRepo, workspace.getVcs().getApiUrl());
@@ -477,8 +482,12 @@ public class GitLabWebhookService extends WebhookServiceBase {
         if (remoteHookId == null) {
             URI gitlabUri = UriComponentsBuilder.fromUriString(workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks").build(true).toUri();
             // Make the request using the GitLab API only when the entity is saved
-            response = restTemplate.exchange(
-                    gitlabUri, HttpMethod.POST, entity, String.class);
+            response = restClient.post()
+                    .uri(gitlabUri)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .body(body)
+                    .retrieve()
+                    .toEntity(String.class);
 
             // Extract the id from the response
             if (response.getStatusCode().value() == 201) {
@@ -494,8 +503,12 @@ public class GitLabWebhookService extends WebhookServiceBase {
             }
         } else {
             URI gitlabUri = UriComponentsBuilder.fromUriString(workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhook.getRemoteHookId()).build(true).toUri();
-            response = restTemplate.exchange(
-                    gitlabUri, HttpMethod.PUT, entity, String.class);
+            response = restClient.put()
+                    .uri(gitlabUri)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .body(body)
+                    .retrieve()
+                    .toEntity(String.class);
             log.info("GitLab Hook updating Status {} for workspace {}/{} with id {}", response.getStatusCode(), workspace.getOrganization().getName(), workspace.getName(), remoteHookId);
         }
 

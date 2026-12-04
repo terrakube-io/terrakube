@@ -383,4 +383,61 @@ public class GitHubTokenServiceTest {
 
         assertTrue(e.isRetryable());
     }
+
+    private static void withProxyProperties(String host, String port, Runnable check) {
+        String previousHost = System.getProperty("http.proxyHost");
+        String previousPort = System.getProperty("http.proxyPort");
+        try {
+            setOrClear("http.proxyHost", host);
+            setOrClear("http.proxyPort", port);
+            check.run();
+        } finally {
+            setOrClear("http.proxyHost", previousHost);
+            setOrClear("http.proxyPort", previousPort);
+        }
+    }
+
+    private static void setOrClear(String key, String value) {
+        if (value == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, value);
+        }
+    }
+
+    @Test
+    void proxyHostAndPortAreUsed() {
+        withProxyProperties("proxy.example.internal", "3128", () -> {
+            InetSocketAddress proxy = GitHubTokenService.proxyAddressFromSystemProperties();
+            assertEquals("proxy.example.internal", proxy.getHostString());
+            assertEquals(3128, proxy.getPort());
+            assertNotNull(new GitHubTokenService().getRestClientWithProxy());
+        });
+    }
+
+    @Test
+    void proxyHostWithoutPortUsesPort80AndDoesNotFailConstruction() {
+        withProxyProperties("proxy.example.internal", null, () -> {
+            InetSocketAddress proxy = GitHubTokenService.proxyAddressFromSystemProperties();
+            assertEquals("proxy.example.internal", proxy.getHostString());
+            assertEquals(80, proxy.getPort());
+            assertNotNull(new GitHubTokenService().getRestClientWithProxy());
+        });
+    }
+
+    @Test
+    void anUnusableProxyPortUsesPort80AndDoesNotFailConstruction() {
+        for (String badPort : new String[] { "", "not-a-port", "0", "70000" }) {
+            withProxyProperties("proxy.example.internal", badPort, () -> {
+                assertEquals(80, GitHubTokenService.proxyAddressFromSystemProperties().getPort(), badPort);
+                assertNotNull(new GitHubTokenService().getRestClientWithProxy());
+            });
+        }
+    }
+
+    @Test
+    void noProxyHostMeansNoProxy() {
+        withProxyProperties(null, "3128", () -> assertNull(GitHubTokenService.proxyAddressFromSystemProperties()));
+        withProxyProperties(" ", "3128", () -> assertNull(GitHubTokenService.proxyAddressFromSystemProperties()));
+    }
 }

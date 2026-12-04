@@ -7,7 +7,7 @@ import com.yahoo.elide.core.security.RequestScope;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.globalvar.Globalvar;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -64,7 +64,7 @@ class GlobalvarManageHookTest {
                 hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, newVar, requestScope, Optional.empty())
         );
 
-        assertEquals(HttpStatus.SC_CONFLICT, ex.getStatus());
+        assertEquals(HttpStatus.CONFLICT.value(), ex.getStatus());
         assertEquals("A global variable with key 'DB_HOST' already exists in this organization.", ex.getMessage());
     }
 
@@ -124,7 +124,7 @@ class GlobalvarManageHookTest {
                 hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, updatingVar, requestScope, Optional.empty())
         );
 
-        assertEquals(HttpStatus.SC_CONFLICT, ex.getStatus());
+        assertEquals(HttpStatus.CONFLICT.value(), ex.getStatus());
         assertEquals("A global variable with key 'DB_HOST' already exists in this organization.", ex.getMessage());
     }
 

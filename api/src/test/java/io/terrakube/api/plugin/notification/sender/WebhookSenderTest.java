@@ -1,18 +1,21 @@
 package io.terrakube.api.plugin.notification.sender;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import io.terrakube.api.plugin.http.RawHttpTestServer;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.notification.payload.HmacSigner;
-import io.terrakube.api.plugin.proxy.RestTemplateFactory;
 import io.terrakube.api.rs.notification.NotificationChannelType;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.ResourceAccessException;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
@@ -23,7 +26,7 @@ class WebhookSenderTest {
 
     private WireMockServer wireMockServer;
     // block-private-destinations off: WireMock runs on localhost, which is a loopback address.
-    private final WebhookSender sender = new WebhookSender(RestTemplateFactory.build(), new DestinationUrlValidator(false));
+    private final WebhookSender sender = new WebhookSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), new DestinationUrlValidator(false));
 
     @BeforeEach
     void setUp() {
@@ -107,6 +110,75 @@ class WebhookSenderTest {
         assertThat(e.isRetryable()).isTrue();
         assertThat(e.getRetryAfter()).isNotNull();
         assertThat(e.getRetryAfter().toSeconds()).isBetween(60L, 90L);
+    }
+
+    @Test
+    void sendsTheExactPayloadBytesWithTheSignatureAndHeaders() {
+        String payload = "{\"text\":\"caf\u00e9 \u2713\"}";
+        wireMockServer.stubFor(post(urlPathEqualTo("/hook")).willReturn(aResponse().withStatus(200)));
+
+        sender.send(configuration("/hook", "my-secret"), payload);
+
+        wireMockServer.verify(postRequestedFor(urlPathEqualTo("/hook"))
+                .withHeader("Accept", equalTo(RestClientFactory.ACCEPT_FOR_STRING))
+                .withHeader("Content-Type", equalTo("application/json"))
+                .withHeader("X-Terrakube-Signature", equalTo(HmacSigner.sign("my-secret", payload)))
+                .withRequestBody(binaryEqualTo(payload.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    @Test
+    void doesNotFollowARedirectFromTheDestination() {
+        wireMockServer.stubFor(post(urlPathEqualTo("/hook"))
+                .willReturn(aResponse().withStatus(302).withHeader("Location", "/internal")));
+
+        NotificationDeliveryException e = catchDeliveryException();
+
+        assertThat(e.getMessage()).contains("302");
+        wireMockServer.verify(0, anyRequestedFor(urlPathEqualTo("/internal")));
+    }
+
+    @Test
+    void aReadTimeoutIsClassifiedAsRetryable() {
+        WebhookSender shortTimeoutSender = new WebhookSender(RestClientFactory.builder(
+                RestClientFactory.noRedirects(Duration.ofMillis(500), Duration.ofMillis(500))).build(),
+                new DestinationUrlValidator(false));
+        wireMockServer.stubFor(post(urlPathEqualTo("/hook")).willReturn(aResponse().withStatus(200).withFixedDelay(5_000)));
+
+        // HttpURLConnection reads the status of a POST lazily; the timeout must still be reported
+        // the way RestTemplate reported it, not as a response-extraction error.
+        assertThatThrownBy(() -> shortTimeoutSender.send(configuration("/hook", null), "{}"))
+                .isInstanceOfSatisfying(NotificationDeliveryException.class, e -> {
+                    assertThat(e.isRetryable()).isTrue();
+                    assertThat(e.getMessage()).startsWith("Failed to deliver Webhook notification: I/O error on POST request")
+                            .endsWith("Read timed out");
+                    assertThat(e.getCause()).isInstanceOf(ResourceAccessException.class);
+                });
+    }
+
+    @Test
+    void aMissingPayloadIsSentAsAnEmptyBodyWithContentLengthZero() throws Exception {
+        try (RawHttpTestServer destination = RawHttpTestServer.start(RawHttpTestServer.Response.OK_EMPTY)) {
+            NotificationConfiguration configuration = new NotificationConfiguration();
+            configuration.setChannelType(NotificationChannelType.WEBHOOK);
+            configuration.setDestinationUrl(destination.url("/hook"));
+
+            sender.send(configuration, null);
+
+            String request = destination.takeRequest();
+            assertThat(request).startsWith("POST /hook HTTP/1.1\r\n").endsWith("\r\n\r\n");
+            assertThat(request.toLowerCase(java.util.Locale.ROOT))
+                    .contains("\r\ncontent-length: 0\r\n")
+                    .doesNotContain("transfer-encoding");
+        }
+    }
+
+    @Test
+    void aConnectionFailureIsClassifiedAsRetryable() {
+        NotificationConfiguration unreachable = configuration("/hook", null);
+        wireMockServer.stop();
+
+        assertThatThrownBy(() -> sender.send(unreachable, "{}"))
+                .isInstanceOfSatisfying(NotificationDeliveryException.class, e -> assertThat(e.isRetryable()).isTrue());
     }
 
     private NotificationDeliveryException catchDeliveryException() {

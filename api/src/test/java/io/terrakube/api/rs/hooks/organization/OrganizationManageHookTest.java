@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.junit.jupiter.api.Test;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding.Operation;
@@ -54,7 +54,7 @@ class OrganizationManageHookTest {
         assertThatThrownBy(() -> hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, created, null,
                 Optional.empty()))
                 .isInstanceOfSatisfying(OrganizationManagementException.class,
-                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_CONFLICT));
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT.value()));
     }
 
     @Test
@@ -74,7 +74,7 @@ class OrganizationManageHookTest {
         assertThatThrownBy(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, renamed, null,
                 Optional.of(new ChangeSpec(null, "name", "other", "ACME"))))
                 .isInstanceOfSatisfying(OrganizationManagementException.class,
-                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_CONFLICT));
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT.value()));
     }
 
     @Test
@@ -138,7 +138,7 @@ class OrganizationManageHookTest {
         assertThatThrownBy(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, organization, null,
                 Optional.of(new ChangeSpec(null, "default_project_id", null, "not-a-uuid"))))
                 .isInstanceOfSatisfying(OrganizationManagementException.class,
-                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST));
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST.value()));
     }
 
     @Test
@@ -156,7 +156,7 @@ class OrganizationManageHookTest {
         assertThatThrownBy(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, organization, null,
                 Optional.of(new ChangeSpec(null, "default_project_id", null, projectId.toString()))))
                 .isInstanceOfSatisfying(OrganizationManagementException.class,
-                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST));
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST.value()));
     }
 
     @Test
