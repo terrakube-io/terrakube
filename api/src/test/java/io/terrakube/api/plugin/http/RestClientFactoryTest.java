@@ -26,21 +26,23 @@ import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.ResolvableType;
 import org.springframework.core.io.Resource;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.mock.http.client.MockClientHttpRequest;
-import org.springframework.mock.http.client.MockClientHttpResponse;
+import org.springframework.http.converter.GenericHttpMessageConverter;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.http.converter.SmartHttpMessageConverter;
+import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestTemplate;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 
@@ -317,9 +319,10 @@ class RestClientFactoryTest {
     }
 
     @Test
-    void acceptConstantsMatchWhatRestTemplateSends() {
-        // RestTemplate derives Accept from the message converters on the classpath; a dependency
-        // change that alters it must be mirrored in the constants.
+    void acceptConstantsMatchTheDefaultClientConverters() {
+        // The Accept that RestTemplate derived from the client message converters on the classpath
+        // (its AcceptHeaderRequestCallback, recomputed here because RestTemplate is deprecated for
+        // removal); a dependency change that alters it must be mirrored in the constants.
         Map<Class<?>, String> expected = new LinkedHashMap<>();
         expected.put(String.class, RestClientFactory.ACCEPT_FOR_STRING);
         expected.put(Resource.class, RestClientFactory.ACCEPT_FOR_RESOURCE);
@@ -329,20 +332,37 @@ class RestClientFactoryTest {
         expected.put(StateVersion.class, RestClientFactory.ACCEPT_FOR_JSON_OBJECT);
         expected.put(TagResponse.class, RestClientFactory.ACCEPT_FOR_JSON_OBJECT);
 
-        RestTemplate restTemplate = new RestTemplate();
-        List<MockClientHttpRequest> sent = new ArrayList<>();
-        restTemplate.setRequestFactory((uri, method) -> {
-            MockClientHttpRequest request = new MockClientHttpRequest(method, uri);
-            request.setResponse(new MockClientHttpResponse(new byte[0], HttpStatus.OK));
-            sent.add(request);
-            return request;
-        });
+        HttpMessageConverters converters = HttpMessageConverters.forClient().registerDefaults().build();
+        expected.forEach((responseType, accept) -> assertThat(acceptFor(converters, responseType))
+                .as(responseType.getSimpleName())
+                .isEqualTo(accept));
+    }
 
-        expected.forEach((responseType, accept) -> {
-            restTemplate.getForEntity("http://localhost/parity", responseType);
-            assertThat(sent.getLast().getHeaders().getFirst(HttpHeaders.ACCEPT))
-                    .as(responseType.getSimpleName())
-                    .isEqualTo(accept);
-        });
+    private static String acceptFor(HttpMessageConverters converters, Class<?> responseType) {
+        List<MediaType> mediaTypes = new ArrayList<>();
+        for (HttpMessageConverter<?> converter : converters) {
+            if (canRead(converter, responseType)) {
+                for (MediaType mediaType : converter.getSupportedMediaTypes(responseType)) {
+                    MediaType accepted = mediaType.getCharset() != null
+                            ? new MediaType(mediaType.getType(), mediaType.getSubtype())
+                            : mediaType;
+                    if (!mediaTypes.contains(accepted)) {
+                        mediaTypes.add(accepted);
+                    }
+                }
+            }
+        }
+        MimeTypeUtils.sortBySpecificity(mediaTypes);
+        return MediaType.toString(mediaTypes);
+    }
+
+    private static boolean canRead(HttpMessageConverter<?> converter, Class<?> responseType) {
+        if (converter instanceof GenericHttpMessageConverter<?> generic) {
+            return generic.canRead(responseType, null, null);
+        }
+        if (converter instanceof SmartHttpMessageConverter<?> smart) {
+            return smart.canRead(ResolvableType.forClass(responseType), null);
+        }
+        return converter.canRead(responseType, null);
     }
 }
