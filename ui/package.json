@@ -17,7 +17,7 @@
     "cron-to-quartz": "^1.4.16",
     "cronstrue": "^3.51.0",
     "dayjs": "^1.11.20",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.0",
     "github-markdown-css": "^5.9.0",
     "graphql": "^17.1.0",
     "graphql-ws": "^6.4.3",
