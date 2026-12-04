@@ -24,9 +24,11 @@ import io.terrakube.api.plugin.http.RestClientFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -56,6 +58,14 @@ public class GitLabWebhookService extends WebhookServiceBase {
     private int timeout = 30;
     private final RestClient restClient;
 
+    // RestTemplate's HttpURLConnection failed a same-protocol redirect of a POST/PUT ("cannot retry
+    // due to redirection") with a ResourceAccessException. A redirect stays an error, so a moved
+    // GitLab API never leaves a hook unsaved without a trace.
+    private static final RestClient.ResponseSpec.ErrorHandler REDIRECT_IS_AN_ERROR = (request, response) -> {
+        throw new ResourceAccessException("GitLab answered " + request.getMethod() + " with redirect status "
+                + response.getStatusCode().value() + "; the hook was not saved");
+    };
+
     public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.apiBaseUrl()}") String apiBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
         this.objectMapper = objectMapper;
         this.apiBaseUrl = apiBaseUrl;
@@ -63,12 +73,13 @@ public class GitLabWebhookService extends WebhookServiceBase {
         this.uiUrl = uiUrl;
         this.pagesize = pageSize;
         this.timeout = timeout;
-        // Hook create/update only (POST/PUT): HttpURLConnection does not follow redirects for
-        // those methods, as with the RestTemplate this replaces. A timeout of 0 or less would mean
-        // "wait forever" to HttpURLConnection, so it gets the standard read timeout instead.
+        // Hook create/update only (POST/PUT). noRedirects never follows a redirect, whatever the
+        // method; a 3xx comes back as a response and REDIRECT_IS_AN_ERROR fails the call. A timeout
+        // of 0 or less would mean "wait forever" to HttpURLConnection, so it gets the standard read
+        // timeout instead.
         Duration readTimeout = timeout > 0 ? Duration.ofSeconds(timeout) : RestClientFactory.DEFAULT_READ_TIMEOUT;
         this.restClient = RestClientFactory.builder(
-                RestClientFactory.simple(RestClientFactory.DEFAULT_CONNECT_TIMEOUT, readTimeout))
+                RestClientFactory.noRedirects(RestClientFactory.DEFAULT_CONNECT_TIMEOUT, readTimeout))
                 .build();
     }
 
@@ -487,6 +498,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     .headers(requestHeaders -> requestHeaders.putAll(headers))
                     .body(body)
                     .retrieve()
+                    .onStatus(HttpStatusCode::is3xxRedirection, REDIRECT_IS_AN_ERROR)
                     .toEntity(String.class);
 
             // Extract the id from the response
@@ -508,6 +520,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     .headers(requestHeaders -> requestHeaders.putAll(headers))
                     .body(body)
                     .retrieve()
+                    .onStatus(HttpStatusCode::is3xxRedirection, REDIRECT_IS_AN_ERROR)
                     .toEntity(String.class);
             log.info("GitLab Hook updating Status {} for workspace {}/{} with id {}", response.getStatusCode(), workspace.getOrganization().getName(), workspace.getName(), remoteHookId);
         }

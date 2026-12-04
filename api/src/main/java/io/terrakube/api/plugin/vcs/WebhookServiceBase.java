@@ -127,22 +127,23 @@ public class WebhookServiceBase {
     }
 
     protected ResponseEntity<String> makeApiRequest(HttpHeaders headers, String body, String apiUrl, HttpMethod method) {
-        return send(webhookRestClient.method(method).uri(apiUrl), headers, body);
+        return send(webhookRestClient.method(method).uri(apiUrl), method, headers, body);
     }
 
     // URI overload: the URI is sent as is, so '{...}' in it (Bitbucket UUIDs) is not read as a template variable.
     protected ResponseEntity<String> makeApiRequest(HttpHeaders headers, String body, URI apiUri, HttpMethod method) {
-        return send(webhookRestClient.method(method).uri(apiUri), headers, body);
+        return send(webhookRestClient.method(method).uri(apiUri), method, headers, body);
     }
 
-    private ResponseEntity<String> send(RestClient.RequestBodySpec request, HttpHeaders headers, String body) {
+    private ResponseEntity<String> send(RestClient.RequestBodySpec request, HttpMethod method, HttpHeaders headers,
+            String body) {
         if (body != null && !body.isEmpty() && headers.getContentType() == null) {
             headers.setContentType(MediaType.APPLICATION_JSON);
         }
         try {
             request.header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
                     .headers(requestHeaders -> requestHeaders.putAll(headers));
-            RestClientFactory.bodyOrEmpty(request, body);
+            RestClientFactory.bodyOrEmpty(request, method, body);
             return request.retrieve().toEntity(String.class);
         } catch (ResourceAccessException e) {
             // RestClient wraps every low-level I/O failure from the underlying HTTP client

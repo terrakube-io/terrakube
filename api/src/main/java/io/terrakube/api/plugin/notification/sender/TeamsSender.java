@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.notification.sender;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -44,7 +45,7 @@ public class TeamsSender implements NotificationSender {
                     .uri(configuration.getDestinationUrl())
                     .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
                     .headers(requestHeaders -> requestHeaders.putAll(headers));
-            RestClientFactory.bodyOrEmpty(request, payload);
+            RestClientFactory.bodyOrEmpty(request, HttpMethod.POST, payload);
             HttpStatusCode status = request.retrieve().toEntity(String.class).getStatusCode();
             if (!status.is2xxSuccessful()) {
                 throw new NotificationDeliveryException("Teams endpoint returned status " + status.value());

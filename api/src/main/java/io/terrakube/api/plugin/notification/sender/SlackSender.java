@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.notification.sender;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -45,7 +46,7 @@ public class SlackSender implements NotificationSender {
                     .uri(configuration.getDestinationUrl())
                     .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
                     .headers(requestHeaders -> requestHeaders.putAll(headers));
-            RestClientFactory.bodyOrEmpty(request, payload);
+            RestClientFactory.bodyOrEmpty(request, HttpMethod.POST, payload);
             ResponseEntity<String> response = request.retrieve().toEntity(String.class);
             HttpStatusCode status = response.getStatusCode();
             if (!status.is2xxSuccessful()) {

@@ -13,6 +13,9 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,16 +31,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.ClientHttpRequest;
 import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.converter.GenericHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConverters;
 import org.springframework.http.converter.SmartHttpMessageConverter;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
@@ -58,6 +67,9 @@ class RestClientFactoryTest {
 
     private WireMockServer server;
 
+    // Clients a test opened, closed after it so their pools and selector threads do not outlive it.
+    private final List<AutoCloseable> openClients = new ArrayList<>();
+
     @BeforeEach
     void setUp() {
         server = new WireMockServer(options().dynamicPort());
@@ -68,8 +80,17 @@ class RestClientFactoryTest {
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         server.stop();
+        for (AutoCloseable openClient : openClients) {
+            openClient.close();
+        }
+    }
+
+    private HttpComponentsClientHttpRequestFactory systemHttpClient(Duration connectTimeout, Duration readTimeout) {
+        HttpComponentsClientHttpRequestFactory requestFactory = RestClientFactory.systemHttpClient(connectTimeout, readTimeout);
+        openClients.add(requestFactory::destroy);
+        return requestFactory;
     }
 
     private String url(String path) {
@@ -110,7 +131,7 @@ class RestClientFactoryTest {
 
     @Test
     void systemHttpClientFollowsRedirects() {
-        RestClient restClient = client(RestClientFactory.systemHttpClient(SHORT, SHORT));
+        RestClient restClient = client(systemHttpClient(SHORT, SHORT));
 
         ResponseEntity<String> response = restClient.get().uri(url("/redirect")).retrieve().toEntity(String.class);
 
@@ -125,21 +146,22 @@ class RestClientFactoryTest {
         for (ClientHttpRequestFactory requestFactory : new ClientHttpRequestFactory[] {
                 RestClientFactory.noRedirects(SHORT, SHORT),
                 RestClientFactory.simple(SHORT, SHORT),
-                RestClientFactory.systemHttpClient(SHORT, SHORT) }) {
+                systemHttpClient(SHORT, SHORT) }) {
             RestClient.ResponseSpec slow = client(requestFactory).get().uri(url("/slow")).retrieve();
             assertThatThrownBy(() -> slow.toEntity(String.class))
                     .isInstanceOf(ResourceAccessException.class);
         }
     }
 
-    private static ClientHttpRequestFactory[] allRequestFactories(Duration timeout) {
-        JdkClientHttpRequestFactory jdk = new JdkClientHttpRequestFactory(java.net.http.HttpClient.newBuilder()
-                .connectTimeout(timeout).build());
+    private ClientHttpRequestFactory[] allRequestFactories(Duration timeout) {
+        java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder().connectTimeout(timeout).build();
+        openClients.add(httpClient);
+        JdkClientHttpRequestFactory jdk = new JdkClientHttpRequestFactory(httpClient);
         jdk.setReadTimeout(timeout);
         return new ClientHttpRequestFactory[] {
                 RestClientFactory.noRedirects(timeout, timeout),
                 RestClientFactory.simple(timeout, timeout),
-                RestClientFactory.systemHttpClient(timeout, timeout),
+                systemHttpClient(timeout, timeout),
                 jdk };
     }
 
@@ -245,7 +267,7 @@ class RestClientFactoryTest {
             for (ClientHttpRequestFactory requestFactory : allRequestFactories(Duration.ofSeconds(5))) {
                 RestClient restClient = client(requestFactory);
                 for (HttpMethod method : new HttpMethod[] { HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE }) {
-                    RestClientFactory.bodyOrEmpty(restClient.method(method).uri(target.url("/empty")), null)
+                    RestClientFactory.bodyOrEmpty(restClient.method(method).uri(target.url("/empty")), method, null)
                             .retrieve()
                             .toEntity(String.class);
 
@@ -263,11 +285,99 @@ class RestClientFactoryTest {
     }
 
     @Test
+    void aBodylessReadingRequestGetsNoContentLength() {
+        for (HttpMethod method : new HttpMethod[] { HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS }) {
+            RecordingRequestFactory requestFactory = new RecordingRequestFactory(new MockClientHttpResponse(new byte[0], 200));
+            RestClientFactory.bodyOrEmpty(client(requestFactory).method(method).uri("http://localhost/read"), method, null)
+                    .retrieve()
+                    .toBodilessEntity();
+
+            assertThat(requestFactory.request.getHeaders().getContentLength()).as(method.name()).isEqualTo(-1);
+        }
+    }
+
+    @Test
+    void aResponseWithoutABodyStreamIsReturnedAsIs() {
+        ResponseEntity<Void> entity = client(new RecordingRequestFactory(new StubResponse(null, null)))
+                .get().uri("http://localhost/none")
+                .retrieve()
+                .toBodilessEntity();
+
+        assertThat(entity.getStatusCode().value()).isEqualTo(200);
+    }
+
+    @Test
+    void aFailureClosingTheResponseKeepsTheReadFailure() {
+        IOException readFailure = new IOException("status line unreadable");
+        IllegalStateException closeFailure = new IllegalStateException("close failed");
+        RestClient.ResponseSpec spec = client(new RecordingRequestFactory(new StubResponse(readFailure, closeFailure)))
+                .get().uri("http://localhost/fail")
+                .retrieve();
+
+        assertThatThrownBy(spec::toBodilessEntity)
+                .isInstanceOf(ResourceAccessException.class)
+                .hasCause(readFailure);
+        assertThat(readFailure.getSuppressed()).containsExactly(closeFailure);
+    }
+
+    // A 200 response with no body stream, whose status read or close can be made to fail.
+    private record StubResponse(IOException statusFailure, RuntimeException closeFailure) implements ClientHttpResponse {
+
+        @Override
+        public HttpStatusCode getStatusCode() throws IOException {
+            if (statusFailure != null) {
+                throw statusFailure;
+            }
+            return HttpStatusCode.valueOf(200);
+        }
+
+        @Override
+        public String getStatusText() {
+            return "OK";
+        }
+
+        @Override
+        public HttpHeaders getHeaders() {
+            return new HttpHeaders();
+        }
+
+        @Override
+        public InputStream getBody() {
+            return null;
+        }
+
+        @Override
+        public void close() {
+            if (closeFailure != null) {
+                throw closeFailure;
+            }
+        }
+    }
+
+    // Hands RestClient a mock request that returns the given response and keeps it for inspection.
+    private static final class RecordingRequestFactory implements ClientHttpRequestFactory {
+
+        private final ClientHttpResponse response;
+        private MockClientHttpRequest request;
+
+        RecordingRequestFactory(ClientHttpResponse response) {
+            this.response = response;
+        }
+
+        @Override
+        public ClientHttpRequest createRequest(URI uri, HttpMethod httpMethod) {
+            request = new MockClientHttpRequest(httpMethod, uri);
+            request.setResponse(response);
+            return request;
+        }
+    }
+
+    @Test
     void bodyOrEmptyKeepsTheLengthOfARealBody() throws Exception {
         try (RawHttpTestServer target = RawHttpTestServer.start(RawHttpTestServer.Response.OK_EMPTY)) {
             RestClient restClient = client(RestClientFactory.noRedirects());
 
-            RestClientFactory.bodyOrEmpty(restClient.post().uri(target.url("/body")), "{\"a\":1}")
+            RestClientFactory.bodyOrEmpty(restClient.post().uri(target.url("/body")), HttpMethod.POST, "{\"a\":1}")
                     .retrieve()
                     .toEntity(String.class);
 

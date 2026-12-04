@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -50,6 +51,7 @@ class WebhookSecurityHardeningTest {
     private WireMockServer attackerServer;
     private ObjectMapper objectMapper;
     private RestClient hardenedRestClient;
+    private HttpComponentsClientHttpRequestFactory hardenedRequestFactory;
 
     @BeforeEach
     void setUp() {
@@ -60,13 +62,16 @@ class WebhookSecurityHardeningTest {
         attackerServer.stubFor(WireMock.any(urlPathMatching(".*"))
                 .willReturn(aResponse().withStatus(200).withBody("[]")));
         objectMapper = new ObjectMapper();
-        hardenedRestClient = new WebhookHttpClientConfig().webhookRestClient(5, 10, 2, 4);
+        WebhookHttpClientConfig webhookConfig = new WebhookHttpClientConfig();
+        hardenedRequestFactory = webhookConfig.webhookRequestFactory(5, 10, 2, 4);
+        hardenedRestClient = webhookConfig.webhookRestClient(hardenedRequestFactory);
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         vcsServer.stop();
         attackerServer.stop();
+        hardenedRequestFactory.destroy();
     }
 
     private String vcsBaseUrl() {

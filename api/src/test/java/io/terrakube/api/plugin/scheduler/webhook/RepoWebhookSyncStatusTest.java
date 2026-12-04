@@ -18,6 +18,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import io.terrakube.api.plugin.http.RawHttpTestServer;
@@ -126,12 +127,16 @@ class RepoWebhookSyncStatusTest {
 
     @Test
     void aStalledResponseFromTheWebhookClientIsReportedAsUnreachable() throws Exception {
-        RestClient webhookRestClient = new WebhookHttpClientConfig().webhookRestClient(1, 1, 1, 4);
+        WebhookHttpClientConfig webhookConfig = new WebhookHttpClientConfig();
+        HttpComponentsClientHttpRequestFactory requestFactory = webhookConfig.webhookRequestFactory(1, 1, 1, 4);
+        RestClient webhookRestClient = webhookConfig.webhookRestClient(requestFactory);
         try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.HEADERS_WITHOUT_BODY)) {
             Exception failure = assertThrows(Exception.class,
                     () -> webhookRestClient.get().uri(stalled.url("/hooks")).retrieve().toEntity(String.class));
 
             assertTrue(RepoWebhookSyncStatus.describe(failure).contains("could not be reached"));
+        } finally {
+            requestFactory.destroy();
         }
     }
 }

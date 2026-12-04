@@ -573,12 +573,27 @@ public class GitLabWebhookServiceTest {
         }
 
         @Test
-        void doesNotFollowARedirectOnCreate() {
+        void aRedirectOnCreateIsNotFollowedAndFailsTheCall() {
             wireMockServer.stubFor(post(urlEqualTo(HOOKS))
                     .willReturn(aResponse().withStatus(302).withHeader("Location", "/elsewhere")));
 
-            assertNull(subject.createOrUpdateWebhook(workspace, webhook));
+            ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                    () -> subject.createOrUpdateWebhook(workspace, webhook));
 
+            assertEquals("GitLab answered POST with redirect status 302; the hook was not saved", e.getMessage());
+            wireMockServer.verify(0, anyRequestedFor(urlEqualTo("/elsewhere")));
+        }
+
+        @Test
+        void aRedirectOnUpdateIsNotFollowedAndFailsTheCall() {
+            webhook.setRemoteHookId("111");
+            wireMockServer.stubFor(put(urlEqualTo(HOOKS + "/111"))
+                    .willReturn(aResponse().withStatus(301).withHeader("Location", "/elsewhere")));
+
+            ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                    () -> subject.createOrUpdateWebhook(workspace, webhook));
+
+            assertEquals("GitLab answered PUT with redirect status 301; the hook was not saved", e.getMessage());
             wireMockServer.verify(0, anyRequestedFor(urlEqualTo("/elsewhere")));
         }
     }

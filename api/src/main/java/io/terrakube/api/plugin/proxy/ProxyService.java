@@ -106,7 +106,7 @@ public class ProxyService {
                     .uri(targetUrl)
                     .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
                     .headers(requestHeaders -> requestHeaders.putAll(headers));
-            RestClientFactory.bodyOrEmpty(request, body);
+            RestClientFactory.bodyOrEmpty(request, method, body);
             ResponseEntity<String> response = request.retrieve().toEntity(String.class);
             return ResponseEntity.status(response.getStatusCode()).body(response.getBody());
         } catch (Exception e) {

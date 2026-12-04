@@ -3,6 +3,8 @@ package io.terrakube.api.plugin.vcs.provider.github;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -34,6 +36,7 @@ import io.terrakube.api.rs.vcs.Vcs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -110,6 +113,7 @@ public class GitHubTokenServiceTest {
     @AfterEach
     public void tearDown() {
         httpServer.stop(0);
+        subject.closeHttpClient();
     }
 
     private static void writeJson(com.sun.net.httpserver.HttpExchange exchange, int status, String body)
@@ -384,16 +388,23 @@ public class GitHubTokenServiceTest {
         assertTrue(e.isRetryable());
     }
 
-    private static void withProxyProperties(String host, String port, Runnable check) {
-        String previousHost = System.getProperty("http.proxyHost");
-        String previousPort = System.getProperty("http.proxyPort");
+    private static final String[] PROXY_PROPERTIES = {
+            "http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort", "http.nonProxyHosts" };
+
+    // Sets the proxy properties in PROXY_PROPERTIES order (null clears one), runs the check and
+    // restores what was there before.
+    private static void withProxyProperties(String[] values, Runnable check) {
+        String[] previous = new String[PROXY_PROPERTIES.length];
         try {
-            setOrClear("http.proxyHost", host);
-            setOrClear("http.proxyPort", port);
+            for (int i = 0; i < PROXY_PROPERTIES.length; i++) {
+                previous[i] = System.getProperty(PROXY_PROPERTIES[i]);
+                setOrClear(PROXY_PROPERTIES[i], i < values.length ? values[i] : null);
+            }
             check.run();
         } finally {
-            setOrClear("http.proxyHost", previousHost);
-            setOrClear("http.proxyPort", previousPort);
+            for (int i = 0; i < PROXY_PROPERTIES.length; i++) {
+                setOrClear(PROXY_PROPERTIES[i], previous[i]);
+            }
         }
     }
 
@@ -405,39 +416,93 @@ public class GitHubTokenServiceTest {
         }
     }
 
+    private static Proxy selectFor(String url) {
+        List<Proxy> proxies = new GitHubTokenService.GitHubProxySelector().select(URI.create(url));
+        assertEquals(1, proxies.size());
+        return proxies.get(0);
+    }
+
+    private static void assertProxy(String host, int port, Proxy proxy) {
+        assertEquals(Proxy.Type.HTTP, proxy.type());
+        InetSocketAddress address = (InetSocketAddress) proxy.address();
+        assertEquals(host, address.getHostString());
+        assertEquals(port, address.getPort());
+        // Resolved when each connection opens, so a proxy whose IP changes keeps working.
+        assertTrue(address.isUnresolved());
+    }
+
     @Test
-    void proxyHostAndPortAreUsed() {
-        withProxyProperties("proxy.example.internal", "3128", () -> {
-            InetSocketAddress proxy = GitHubTokenService.proxyAddressFromSystemProperties();
-            assertEquals("proxy.example.internal", proxy.getHostString());
-            assertEquals(3128, proxy.getPort());
-            assertNotNull(new GitHubTokenService().getRestClientWithProxy());
+    void httpProxyHostIsUsedForHttpsUrlsWhenNoHttpsProxyIsSet() {
+        withProxyProperties(new String[] { "proxy.example.internal", "3128" }, () -> {
+            assertProxy("proxy.example.internal", 3128, selectFor("https://api.github.com/app/installations"));
+            assertProxy("proxy.example.internal", 3128, selectFor("http://ghe.example.com/api/v3"));
         });
     }
 
     @Test
-    void proxyHostWithoutPortUsesPort80AndDoesNotFailConstruction() {
-        withProxyProperties("proxy.example.internal", null, () -> {
-            InetSocketAddress proxy = GitHubTokenService.proxyAddressFromSystemProperties();
-            assertEquals("proxy.example.internal", proxy.getHostString());
-            assertEquals(80, proxy.getPort());
-            assertNotNull(new GitHubTokenService().getRestClientWithProxy());
+    void anEmptyHttpsProxyHostCountsAsUnset() {
+        withProxyProperties(new String[] { "proxy.example.internal", "3128", "", "" },
+                () -> assertProxy("proxy.example.internal", 3128, selectFor("https://api.github.com/")));
+    }
+
+    @Test
+    void httpsProxyHostWinsForHttpsUrls() {
+        withProxyProperties(new String[] { "http-proxy.internal", "3128", "https-proxy.internal", "8443" }, () -> {
+            assertProxy("https-proxy.internal", 8443, selectFor("https://api.github.com/"));
+            assertProxy("http-proxy.internal", 3128, selectFor("http://ghe.example.com/"));
         });
     }
 
     @Test
-    void anUnusableProxyPortUsesPort80AndDoesNotFailConstruction() {
-        for (String badPort : new String[] { "", "not-a-port", "0", "70000" }) {
-            withProxyProperties("proxy.example.internal", badPort, () -> {
-                assertEquals(80, GitHubTokenService.proxyAddressFromSystemProperties().getPort(), badPort);
-                assertNotNull(new GitHubTokenService().getRestClientWithProxy());
+    void nonProxyHostsAreReachedDirectly() {
+        withProxyProperties(new String[] { "proxy.example.internal", "3128", null, null, "*.example.com" }, () -> {
+            assertEquals(Proxy.NO_PROXY, selectFor("https://ghe.example.com/api/v3"));
+            assertProxy("proxy.example.internal", 3128, selectFor("https://api.github.com/"));
+        });
+        withProxyProperties(new String[] { "proxy.example.internal", "3128", "https-proxy.internal", "8443",
+                "*.example.com" }, () -> assertEquals(Proxy.NO_PROXY, selectFor("https://ghe.example.com/")));
+    }
+
+    @Test
+    void anUnusableProxyPortUsesTheJdkDefaultPort() {
+        for (String port : new String[] { null, "", "not-a-port", "0", "70000", "-1" }) {
+            withProxyProperties(new String[] { "proxy.example.internal", port }, () -> {
+                assertProxy("proxy.example.internal", 80, selectFor("https://api.github.com/"));
+                assertProxy("proxy.example.internal", 80, selectFor("http://ghe.example.com/"));
             });
+            withProxyProperties(new String[] { null, null, "https-proxy.internal", port },
+                    () -> assertProxy("https-proxy.internal", 443, selectFor("https://api.github.com/")));
         }
     }
 
     @Test
+    void proxySettingsAreReadOnEveryRequest() {
+        withProxyProperties(new String[0], () -> {
+            GitHubTokenService.GitHubProxySelector selector = new GitHubTokenService.GitHubProxySelector();
+            assertEquals(List.of(Proxy.NO_PROXY), selector.select(URI.create("https://api.github.com/")));
+            System.setProperty("http.proxyHost", "proxy.example.internal");
+            System.setProperty("http.proxyPort", "3128");
+            assertProxy("proxy.example.internal", 3128, selector.select(URI.create("https://api.github.com/")).get(0));
+        });
+    }
+
+    @Test
     void noProxyHostMeansNoProxy() {
-        withProxyProperties(null, "3128", () -> assertNull(GitHubTokenService.proxyAddressFromSystemProperties()));
-        withProxyProperties(" ", "3128", () -> assertNull(GitHubTokenService.proxyAddressFromSystemProperties()));
+        withProxyProperties(new String[] { null, "3128" },
+                () -> assertEquals(Proxy.NO_PROXY, selectFor("https://api.github.com/")));
+    }
+
+    @Test
+    void theServiceReachesGitHubThroughTheProxySelector() {
+        assertInstanceOf(GitHubTokenService.GitHubProxySelector.class, subject.httpClient().proxy().orElseThrow());
+    }
+
+    @Test
+    void closingTheServiceShutsDownItsHttpClient() throws InterruptedException {
+        GitHubTokenService service = new GitHubTokenService();
+
+        service.closeHttpClient();
+
+        assertTrue(service.httpClient().awaitTermination(Duration.ofSeconds(5)));
     }
 }
