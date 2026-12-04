@@ -30,6 +30,34 @@ cn: Eugene
 mail: gcp@example.com
 userpassword: gcp
 
+dn: cn=platform,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+sn: Engineer
+cn: Platform
+mail: platform@example.com
+userpassword: platform
+
+dn: cn=finops,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+sn: Analyst
+cn: FinOps
+mail: finops@example.com
+userpassword: finops
+
+dn: cn=secops,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+sn: Approver
+cn: SecOps
+mail: secops@example.com
+userpassword: secops
+
+dn: cn=viewer,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+sn: Auditor
+cn: Viewer
+mail: viewer@example.com
+userpassword: viewer
+
 # Group definitions.
 
 dn: ou=Groups,dc=example,dc=org
@@ -60,3 +88,23 @@ dn: cn=GCP_DEVELOPERS,ou=Groups,dc=example,dc=org
 objectClass: groupOfNames
 cn: GCP_DEVELOPERS
 member: cn=eugene,ou=users,dc=example,dc=org
+
+dn: cn=PLATFORM_ENGINEERS,ou=Groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: PLATFORM_ENGINEERS
+member: cn=platform,ou=users,dc=example,dc=org
+
+dn: cn=FINOPS_TEAM,ou=Groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: FINOPS_TEAM
+member: cn=finops,ou=users,dc=example,dc=org
+
+dn: cn=SECOPS_APPROVERS,ou=Groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: SECOPS_APPROVERS
+member: cn=secops,ou=users,dc=example,dc=org
+
+dn: cn=AUDIT_VIEWERS,ou=Groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: AUDIT_VIEWERS
+member: cn=viewer,ou=users,dc=example,dc=org
