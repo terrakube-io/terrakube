@@ -138,6 +138,10 @@ public class RemoteTfeService {
     // Relative links are resolved by the CLI against the host it called: /api on a single-domain host.
     @Value("#{@publicUrls.apiPathPrefix()}")
     private String apiPathPrefix = "";
+
+    // Uploads are spooled to disk (#3852), so cap their size to keep a client from filling it.
+    @Value("${io.terrakube.configuration.max-size-bytes:1073741824}")
+    private long maxConfigurationBytes = 1073741824L;
     private StorageTypeService storageTypeService;
     private StepRepository stepRepository;
     @SuppressWarnings("rawtypes")
@@ -1856,6 +1860,13 @@ public class RemoteTfeService {
     }
 
     ConfigurationData uploadFile(String contentId, String ticket, InputStream inputStream) {
+        return uploadFile(contentId, ticket, inputStream, -1);
+    }
+
+    /**
+     * @param contentLength the request's Content-Length, or -1 when the client did not send one
+     */
+    ConfigurationData uploadFile(String contentId, String ticket, InputStream inputStream, long contentLength) {
         if (ticket == null || ticket.isBlank()) {
             log.warn("Missing upload ticket for content {}", contentId);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Configuration version upload ticket is required");
@@ -1894,7 +1905,14 @@ public class RemoteTfeService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Configuration version has already been uploaded or is not pending");
         }
 
-        storageTypeService.createContentFile(contentId, inputStream);
+        // Reject a declared oversize body before anything is spooled to disk; the stream limit
+        // still applies when Content-Length is missing or wrong.
+        if (contentLength > maxConfigurationBytes) {
+            log.warn("Configuration upload for content {} declares {} bytes, over the {} byte limit", contentId, contentLength, maxConfigurationBytes);
+            throw SizeLimitedInputStream.tooLarge(maxConfigurationBytes);
+        }
+
+        storageTypeService.createContentFile(contentId, new SizeLimitedInputStream(inputStream, maxConfigurationBytes));
         log.info("Content file created in storage for contentId {}", contentId);
 
         content.setStatus("uploaded");

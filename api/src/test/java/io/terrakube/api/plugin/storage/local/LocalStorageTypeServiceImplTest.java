@@ -11,9 +11,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.stream.Stream;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 import org.apache.commons.io.IOUtils;
@@ -168,14 +171,40 @@ class LocalStorageTypeServiceImplTest {
     }
 
     @Test
-    void testCreateContentFile() throws IOException {
+    void createContentFileStreamsTheExactBytesToTheContentPath() throws IOException {
         try (MockedStatic<FileUtils> mockedFileUtils = mockStatic(FileUtils.class)) {
             mockedFileUtils.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());
-            InputStream is = new ByteArrayInputStream("data".getBytes());
+            byte[] data = "data".getBytes(StandardCharsets.UTF_8);
 
-            localStorageTypeService.createContentFile("id1", is);
+            localStorageTypeService.createContentFile("id1", new ByteArrayInputStream(data));
 
-            mockedFileUtils.verify(() -> FileUtils.writeByteArrayToFile(any(File.class), any(byte[].class)));
+            Path contentDir = tempDir.resolve(".terraform-spring-boot/local/content/id1");
+            assertArrayEquals(data, Files.readAllBytes(contentDir.resolve("terraformContent.tar.gz")));
+            try (Stream<Path> files = Files.list(contentDir)) {
+                assertEquals(1, files.count(), "no temp file left behind");
+            }
+        }
+    }
+
+    @Test
+    void createContentFileLeavesNothingBehindWhenTheRequestBodyCannotBeRead() throws IOException {
+        try (MockedStatic<FileUtils> mockedFileUtils = mockStatic(FileUtils.class)) {
+            mockedFileUtils.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());
+            InputStream failing = new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    throw new IOException("connection reset");
+                }
+            };
+
+            StorageUnavailableException e = assertThrows(
+                    StorageUnavailableException.class,
+                    () -> localStorageTypeService.createContentFile("id1", failing));
+
+            assertEquals("Unable to read uploaded content for id1", e.getMessage());
+            try (Stream<Path> files = Files.list(tempDir.resolve(".terraform-spring-boot/local/content/id1"))) {
+                assertEquals(0, files.count());
+            }
         }
     }
 
