@@ -1,12 +1,16 @@
 package io.terrakube.api.rs.workspace;
 
 import com.yahoo.elide.annotation.*;
+import io.terrakube.api.plugin.execution.ExecutionSettings;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.collection.Reference;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManageHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceAgentAssignmentHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceExecutionModeHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceOrganizationChangeHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceProjectDefaultsHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceProjectTagHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceUnlockHook;
@@ -30,6 +34,7 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.SQLRestriction;
 
 import java.math.BigDecimal;
@@ -44,6 +49,8 @@ import java.util.UUID;
 @UpdatePermission(expression = "team manage workspace OR team project limited manage workspace OR team limited manage workspace")
 @DeletePermission(expression = "team manage workspace")
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceProjectDefaultsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceManageHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceAgentAssignmentHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)
 // Elide silently truncates un-paged collections to 500 rows, and clients cannot opt into page[...] because the
@@ -54,6 +61,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @Entity(name = "workspace")
+@DynamicUpdate
 @SQLRestriction(value = "deleted = false")
 public class Workspace extends GenericAuditFields {
 
@@ -139,9 +147,34 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "terraform_version")
     private String terraformVersion;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceExecutionModeHook.class)
     @Column(name = "execution_mode")
     @Enumerated(EnumType.STRING)
     private ExecutionMode executionMode;
+
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceExecutionModeHook.class)
+    @Column(name = "inherit_execution_mode", nullable = false)
+    private boolean inheritExecutionMode;
+
+    @Column(name = "inherit_agent", nullable = false)
+    private boolean inheritAgent;
+
+    @Transient
+    @ComputedAttribute
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    public ExecutionMode getEffectiveExecutionMode() {
+        return ExecutionSettings.mode(this);
+    }
+
+    @Transient
+    @ComputedAttribute
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    public String getEffectiveAgentId() {
+        Agent effectiveAgent = ExecutionSettings.agent(this);
+        return effectiveAgent == null || effectiveAgent.getId() == null ? null : effectiveAgent.getId().toString();
+    }
 
     // The drift columns are written only by WorkspaceRepository.updateDrift. An entity save never writes them, so a
     // workspace loaded before a check was recorded cannot write the old values back when it is saved later.
@@ -200,6 +233,9 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "cost_updated_at", insertable = false, updatable = false)
     private Date costUpdatedAt;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceOrganizationChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     private Organization organization;
 
@@ -226,6 +262,7 @@ public class Workspace extends GenericAuditFields {
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceExecutionModeHook.class)
     @UpdatePermission(expression = "team manage workspace OR team project limited reassign workspace")
     @ManyToOne
     private Project project;
@@ -238,6 +275,7 @@ public class Workspace extends GenericAuditFields {
     @OneToOne
     private Ssh ssh;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceAgentAssignmentHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @OneToOne
     private Agent agent;

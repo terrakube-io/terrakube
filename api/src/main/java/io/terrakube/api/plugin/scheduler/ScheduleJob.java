@@ -185,8 +185,8 @@ public class ScheduleJob implements org.quartz.Job {
             try {
                 // No transaction wraps this call - see the execution lock comment above and
                 // this class's top-of-file comment for why that's safe for the execution lock's
-                // invariant. Every jobRepository/stepRepository/workspaceRepository.save() call
-                // doRunExecution (or something it calls) makes now runs, and commits, on its own.
+                // invariant. Repository writes doRunExecution (or something it calls) makes now
+                // run and commit at their own transaction boundaries.
                 shouldDeschedule = doRunExecution(job);
             } catch (LazyInitializationException e) {
                 // Safety net: doRunExecution's own extensive test suite (ScheduleJobTest) mocks
@@ -481,8 +481,9 @@ public class ScheduleJob implements org.quartz.Job {
                     log.warn("Update workspace deleted to true");
                     Workspace workspace = job.getWorkspace();
                     workspace.setDeleted(true);
-                    workspace.setName("DELETED_" + UUID.randomUUID());
-                    workspaceRepository.save(workspace);
+                    String deletedName = "DELETED_" + UUID.randomUUID();
+                    workspace.setName(deletedName);
+                    workspaceRepository.markDeletedAndRename(workspace.getId(), deletedName);
                     break;
                 case scheduleTemplates:
                     log.info("Creating new schedules for this workspace");
@@ -925,7 +926,7 @@ public class ScheduleJob implements org.quartz.Job {
                 Workspace workspace = job.getWorkspace();
                 workspace.setLocked(false);
                 workspace.setLockDescription(null);
-                workspaceRepository.save(workspace);
+                workspaceRepository.updateLockState(workspace.getId(), false, null);
                 log.info("Unlocked workspace {} after PR #{} apply completed", workspace.getName(), job.getPrNumber());
             } else {
                 prCommentService.postPlanResult(job);

@@ -286,7 +286,8 @@ public class ExecutorService {
                     job.getId(), stepId));
         }
         try {
-            if (isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
+            if (io.terrakube.api.plugin.execution.ExecutionSettings.agent(job.getWorkspace()) == null
+                    && isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
                 ephemeralExecutorService.send(job, executorContext);
             } else {
                 persistentExecutorService.send(job, executorContext);
@@ -554,7 +555,7 @@ public class ExecutorService {
         log.info("Updating workspace {} source to last applied configuration for remote-content workspace",
                 workspace.getName());
         workspace.setSource(resolvedSource);
-        workspaceRepository.save(workspace);
+        workspaceRepository.updateSource(workspace.getId(), resolvedSource);
     }
 
     private HashMap<String, String> loadOtherEnvironmentVariables(Job job, Flow flow,

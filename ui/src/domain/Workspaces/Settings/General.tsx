@@ -1,5 +1,5 @@
 import { apiUrl } from "@/config/apiUrls";
-import { AutoComplete, Checkbox, Form, Input, Select, Space, Spin, message } from "antd";
+import { Alert, AutoComplete, Checkbox, Form, Input, Select, Space, Spin, message } from "antd";
 import { GlobalOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -50,6 +50,9 @@ type UpdateWorkspaceForm = {
 };
 
 export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace, onWorkspaceUpdate }: Props) => {
+  const [form] = Form.useForm<UpdateWorkspaceForm>();
+  const selectedProject = Form.useWatch("project", form) ?? workspaceData.relationships.project?.data?.id ?? "none";
+  const inheritedLabel = selectedProject === "none" ? "Organization default" : "Project default";
   const organizationId = workspaceData.relationships.organization.data.id;
   const id = workspaceData.id;
   const { Option } = Select;
@@ -172,7 +175,10 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
               name: values.name,
               description: values.description,
               folder: values.folder,
-              executionMode: values.executionMode,
+              executionMode:
+                values.executionMode === "inherit" ? workspaceData.attributes.executionMode : values.executionMode,
+              inheritExecutionMode: values.executionMode === "inherit",
+              inheritAgent: values.executorAgent === "inherit",
               terraformVersion: values.terraformVersion,
               iacType: values.iacType,
               branch: values.branch,
@@ -187,46 +193,25 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 ? { requireApproveToApply: Boolean(values.requireApproveToApply) }
                 : {}),
             },
+            relationships: {
+              agent: {
+                data:
+                  values.executorAgent === "inherit"
+                    ? (workspaceData.relationships.agent?.data ?? null)
+                    : values.executorAgent && values.executorAgent !== "default"
+                      ? { type: "agent", id: values.executorAgent }
+                      : null,
+              },
+              project: {
+                data: values.project && values.project !== "none" ? { type: "project", id: values.project } : null,
+              },
+            },
           },
         },
       ],
     };
 
     const requests: Promise<any>[] = [axiosInstance.post("/operations", body, atomicHeader)];
-
-    let bodyAgent;
-
-    if (values.executorAgent === "default") {
-      bodyAgent = {
-        data: null,
-      };
-    } else {
-      bodyAgent = {
-        data: {
-          type: "agent",
-          id: values.executorAgent,
-        },
-      };
-    }
-
-    requests.push(
-      axiosInstance.patch(
-        `/organization/${organizationId}/workspace/${id}/relationships/agent`,
-        bodyAgent,
-        genericHeader
-      )
-    );
-
-    const bodyProject =
-      values.project && values.project !== "none" ? { data: { type: "project", id: values.project } } : { data: null };
-
-    requests.push(
-      axiosInstance.patch(
-        `/organization/${organizationId}/workspace/${id}/relationships/project`,
-        bodyProject,
-        genericHeader
-      )
-    );
 
     if (values.vcs !== undefined && values.vcs !== initialVcsId) {
       const bodyVcs =
@@ -274,23 +259,25 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
       />
       <Spin spinning={waiting}>
         <SettingsForm
+          form={form}
           onFinish={onFinish}
           saveDisabled={!manageWorkspace}
           initialValues={{
             name: workspaceData.attributes?.name,
             description: workspaceData.attributes?.description,
             folder: workspaceData.attributes?.folder,
-            executionMode: workspaceData.attributes?.executionMode || "remote",
+            executionMode: workspaceData.attributes?.inheritExecutionMode
+              ? "inherit"
+              : workspaceData.attributes?.executionMode || "remote",
             terraformVersion: workspaceData.attributes?.terraformVersion,
             iacType: workspaceData.attributes?.iacType,
             branch: workspaceData.attributes?.branch,
             defaultTemplate: workspaceData.attributes?.defaultTemplate,
             restrictApplyToConfiguredBranch: workspaceData.attributes?.restrictApplyToConfiguredBranch ?? false,
             requireApproveToApply: workspaceData.attributes?.requireApproveToApply ?? false,
-            executorAgent:
-              workspaceData.relationships.agent?.data?.id == null
-                ? "default"
-                : workspaceData.relationships.agent.data?.id,
+            executorAgent: workspaceData.attributes?.inheritAgent
+              ? "inherit"
+              : (workspaceData.relationships.agent?.data?.id ?? "default"),
             project: workspaceData.relationships.project?.data?.id ?? "none",
             vcs: workspaceData.relationships?.vcs?.data?.id ?? "public",
             source: workspaceData.attributes?.source,
@@ -324,16 +311,21 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
 
           <SettingsSection
             title="Execution mode"
-            description="Informational only: it tells users where plans and applies are expected to run."
+            description="Choose where Terraform CLI plans and applies run and which agent executes remote jobs."
           >
             <Form.Item name="executionMode" label="Execution mode">
               <RadioChoices
                 disabled={!manageWorkspace}
                 options={[
-                  { value: "remote", label: "Remote", help: "Terrakube runs plans and applies." },
+                  {
+                    value: "inherit",
+                    label: inheritedLabel,
+                    help: `Currently ${workspaceData.attributes?.effectiveExecutionMode ?? "remote"}.`,
+                  },
+                  { value: "remote", label: "Agent (custom)", help: "Terrakube runs plans and applies." },
                   {
                     value: "local",
-                    label: "Local",
+                    label: "Local (custom)",
                     help: `Users run ${iacName} locally with the remote state or cloud block and upload the state to Terrakube.`,
                   },
                 ]}
@@ -341,16 +333,31 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             </Form.Item>
             <Form.Item
               name="executorAgent"
-              label="Executor agent"
-              extra="The agent that runs remote jobs for this workspace."
+              label="Agent pool"
+              extra={
+                workspaceData.attributes?.inheritAgent
+                  ? `Inherited pool: ${
+                      workspaceData.attributes.effectiveAgentId
+                        ? (agentList.find((agent) => agent.id === workspaceData.attributes.effectiveAgentId)?.attributes
+                            .name ?? workspaceData.attributes.effectiveAgentId)
+                        : "default executor"
+                    }. The pool can inherit independently of the execution mode.`
+                  : "The pool can inherit independently of the execution mode."
+              }
             >
               <Select placeholder="Select an executor agent" disabled={!manageWorkspace}>
+                <Option key="inherit">{inheritedLabel}</Option>
                 {agentList.map(function (agentKey) {
                   return <Option key={agentKey?.id}>{agentKey?.attributes?.name}</Option>;
                 })}
                 <Option key="default">default</Option>
               </Select>
             </Form.Item>
+            <Alert
+              type="warning"
+              showIcon
+              message="An execution mode change is blocked while this workspace has active runs."
+            />
           </SettingsSection>
 
           <SettingsSection

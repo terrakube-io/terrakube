@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.scheduler;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -11,12 +12,12 @@ import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.Test;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryProperties;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
-import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 
 /** ScheduleJobService.wakeQueueHead: the one place that wakes the front of the FIFO dispatch queue. */
@@ -36,14 +37,33 @@ class ScheduleJobServiceWakeQueueHeadTest {
     }
 
     private ScheduleJobService subject() {
-        return new ScheduleJobService(scheduler, mock(StepRepository.class), mock(WorkspaceRepository.class),
-                jobRepository, reconciliationProperties, dispatchRetryProperties);
+        return new ScheduleJobService(scheduler, mock(StepRepository.class), jobRepository,
+                reconciliationProperties, dispatchRetryProperties, null);
     }
 
     private Job job(int id) {
         Job job = new Job();
         job.setId(id);
         return job;
+    }
+
+    @Test
+    void schedulesImmediatelyWhenThereIsNoTransaction() throws Exception {
+        subject().createJobContextAfterCommit(job(42));
+
+        verify(scheduler).scheduleJob(any(org.quartz.JobDetail.class), any(org.quartz.Trigger.class));
+    }
+
+    @Test
+    void refusesToScheduleInsideAnUnsynchronizedTransaction() throws Exception {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> subject().createJobContextAfterCommit(job(42)))
+                    .isInstanceOf(IllegalStateException.class);
+            verify(scheduler, never()).scheduleJob(any(org.quartz.JobDetail.class), any(org.quartz.Trigger.class));
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
     }
 
     @Test

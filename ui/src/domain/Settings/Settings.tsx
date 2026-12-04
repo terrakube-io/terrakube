@@ -106,7 +106,12 @@ export const OrganizationSettings = ({
   const renderContent = () => {
     switch (activeKey) {
       case "1":
-        return <GeneralSettings managePermission={permissions.managePermission} />;
+        return (
+          <GeneralSettings
+            managePermission={permissions.managePermission}
+            manageExecutionPermission={permissions.accessLevel === "admin"}
+          />
+        );
       case "2":
         return (
           <TeamSettings
@@ -173,7 +178,12 @@ export const OrganizationSettings = ({
           />
         );
       default:
-        return <GeneralSettings managePermission={permissions.managePermission} />;
+        return (
+          <GeneralSettings
+            managePermission={permissions.managePermission}
+            manageExecutionPermission={permissions.accessLevel === "admin"}
+          />
+        );
     }
   };
 

@@ -1984,6 +1984,12 @@
           "required": false
         },
         {
+          "name": "defaultAgent",
+          "target": "agent",
+          "many": false,
+          "required": false
+        },
+        {
           "name": "globalvar",
           "target": "globalvar",
           "many": true,
@@ -2741,6 +2747,14 @@
           "optional": false
         },
         {
+          "name": "inheritAgent",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "landingTab",
           "type": {
             "kind": "string"
@@ -2783,6 +2797,12 @@
         }
       ],
       "relationships": [
+        {
+          "name": "defaultAgent",
+          "target": "agent",
+          "many": false,
+          "required": false
+        },
         {
           "name": "organization",
           "target": "organization",
@@ -4522,6 +4542,27 @@
           "optional": false
         },
         {
+          "name": "effectiveAgentId",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "effectiveExecutionMode",
+          "type": {
+            "kind": "enum",
+            "name": "ExecutionMode",
+            "values": [
+              "local",
+              "remote"
+            ]
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "executionMode",
           "type": {
             "kind": "enum",
@@ -4556,6 +4597,22 @@
             "kind": "string"
           },
           "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "inheritAgent",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "inheritExecutionMode",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
           "optional": false
         },
         {

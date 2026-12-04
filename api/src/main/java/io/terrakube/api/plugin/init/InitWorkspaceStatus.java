@@ -45,12 +45,13 @@ public class InitWorkspaceStatus {
                     if (workspace.getLastJobStatus() != shown.status() || !Objects.equals(workspace.getLastJobDate(), date)) {
                         workspace.setLastJobStatus(shown.status());
                         workspace.setLastJobDate(date);
-                        workspaceRepository.save(workspace);
+                        workspaceRepository.updateLastJobStatus(workspace.getId(), shown.status(), date);
                     }
                 } else {
                     if (workspace.getLastJobStatus() != JobStatus.NeverExecuted) {
                         workspace.setLastJobStatus(JobStatus.NeverExecuted);
-                        workspaceRepository.save(workspace);
+                        workspaceRepository.updateLastJobStatus(workspace.getId(), JobStatus.NeverExecuted,
+                                workspace.getLastJobDate());
                     }
                     log.warn("Workspace {} has no jobs to update status", workspace.getName());
                 }

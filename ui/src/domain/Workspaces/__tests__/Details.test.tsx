@@ -53,7 +53,10 @@ describe("WorkspaceDetails", () => {
     mockRunMounts.length = 0;
   });
 
-  it("renders correctly with Remote fallback when executionMode is null (e.g. CLI driven workflow)", async () => {
+  it.each([
+    [null, undefined, "Remote"],
+    ["remote", "local", "Local"],
+  ])("shows the effective execution mode (stored: %s, effective: %s)", async (stored, effective, expected) => {
     getMock.mockImplementation((url: string) => {
       if (url.includes("/workspace/ws-1")) {
         return Promise.resolve({
@@ -67,7 +70,8 @@ describe("WorkspaceDetails", () => {
                 source:
                   "https://terrakube-api.localhost/remote/tfe/v2/configuration-versions/1/terraformContent.tar.gz",
                 branch: "remote-content",
-                executionMode: null,
+                executionMode: stored,
+                effectiveExecutionMode: effective,
                 terraformVersion: "1.5.0",
                 folder: "/",
               },
@@ -103,12 +107,13 @@ describe("WorkspaceDetails", () => {
       expect(screen.getByText("CLI/API-driven workflow")).toBeInTheDocument();
     });
 
-    expect(screen.getByText("Remote")).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   const WORKSPACE_FIELDS =
     "fields[workspace]=allowRemoteApply,branch,costCurrency,costUpdatedAt,createdBy,createdDate,currentMonthlyCost," +
     "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
+    "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
     "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
     "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
     "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion,updatedBy,updatedDate,access,agent,history,job," +
