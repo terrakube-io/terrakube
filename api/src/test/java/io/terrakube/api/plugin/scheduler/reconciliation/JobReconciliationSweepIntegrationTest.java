@@ -124,11 +124,14 @@ class JobReconciliationSweepIntegrationTest {
         int jobId = job.getId();
         assertThat(scheduler.checkExists(key)).isFalse();
 
+        // Run the sweep now instead of waiting up to 30s for its cron trigger.
+        sweep.execute(null);
+
         // The sweep recreates the lost trigger, which fires ScheduleJob, which then processes the
         // job (it has no template, so it fails fast and deschedules itself within ~0.2s). Accept
         // either observation: the transient recreated trigger, or the durable proof that the job
         // was picked back up - it left 'pending'. Polling only for the trigger is a race.
-        long deadline = System.currentTimeMillis() + 75_000;
+        long deadline = System.currentTimeMillis() + 10_000;
         boolean pickedUp = false;
         while (System.currentTimeMillis() < deadline) {
             JobStatus status = jobRepository.findById(jobId).map(Job::getStatus).orElse(null);
@@ -170,7 +173,9 @@ class JobReconciliationSweepIntegrationTest {
         Integer head = jobRepository.findNextDispatchableExecutableJobId();
         assertThat(head == null || head != id).isTrue();
 
-        long deadline = System.currentTimeMillis() + 75_000;
+        sweep.execute(null);
+
+        long deadline = System.currentTimeMillis() + 10_000;
         boolean reconciled = false;
         while (System.currentTimeMillis() < deadline) {
             JobStatus status = jobRepository.findById(id).map(Job::getStatus).orElse(null);
