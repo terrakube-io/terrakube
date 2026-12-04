@@ -1,8 +1,12 @@
 package io.terrakube.api.plugin.logs;
 
 import io.terrakube.api.plugin.security.job.JobLogAccessService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
+import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.plugin.state.model.logs.Log;
 import io.terrakube.api.plugin.state.model.logs.LogsRequest;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -11,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,23 +24,45 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class LogsControllerTest {
 
     private final LogsService logsService = mock(LogsService.class);
     private final LogsProperties properties = new LogsProperties();
-    private final JobLogAccessService jobLogAccessService = new JobLogAccessService(null, null, null, null, null, "");
+    private final JobRepository jobRepository = mock(JobRepository.class);
+    private final JobLogAccessService jobLogAccessService = new JobLogAccessService(jobRepository, null, null, null,
+            null, new ExecutorServiceScope(jobRepository), "");
     private final LogsController controller = new LogsController(logsService, properties, jobLogAccessService);
 
+    @BeforeEach
+    void theJobsExist() {
+        when(jobRepository.findById(42)).thenReturn(Optional.of(job(42)));
+        when(jobRepository.findById(43)).thenReturn(Optional.of(job(43)));
+    }
+
+    private static Job job(int id) {
+        Job job = new Job();
+        job.setId(id);
+        return job;
+    }
+
+    // What the executor daemon sends: a token for the job the lines belong to.
     private static JwtAuthenticationToken executorServiceToken() {
-        Jwt jwt = Jwt.withTokenValue("mock-executor-token")
+        return executorServiceToken(42);
+    }
+
+    private static JwtAuthenticationToken executorServiceToken(Integer jobId) {
+        Jwt.Builder jwt = Jwt.withTokenValue("mock-executor-token")
                 .header("alg", "none")
                 .claim("iss", "TerrakubeInternal")
                 .claim("sub", "TerrakubeInternal (EXECUTOR)")
                 .issuedAt(Instant.now())
-                .expiresAt(Instant.now().plusSeconds(300))
-                .build();
-        return new JwtAuthenticationToken(jwt);
+                .expiresAt(Instant.now().plusSeconds(300));
+        if (jobId != null) {
+            jwt.claim("jobId", String.valueOf(jobId));
+        }
+        return new JwtAuthenticationToken(jwt.build());
     }
 
     private static JwtAuthenticationToken workspaceExecutorToken(int jobId) {
@@ -177,6 +204,63 @@ class LogsControllerTest {
     void setupConsumerGroupsWithExecutorTokenSucceeds() {
         assertEquals(HttpStatus.OK, controller.setupConsumerGroups("42", executorServiceToken()).getStatusCode());
         verify(logsService).setupConsumerGroups("42");
+    }
+
+    // --- GHSA-jh8m-j8wq-fx4j: the executor service token writes the logs of its own job only ----------
+
+    @Test
+    void appendLogsWithTheTokenOfAnotherJobIsForbidden() {
+        ResponseStatusException thrown = assertThrows(ResponseStatusException.class,
+                () -> controller.appendLogs(request("a line of job 42"), executorServiceToken(43)));
+
+        assertEquals(HttpStatus.FORBIDDEN, thrown.getStatusCode());
+        verify(logsService, never()).appendLogs(any());
+    }
+
+    @Test
+    void appendLogsThatMixesInALineOfAnotherJobIsForbiddenAsAWhole() {
+        LogsRequest mixed = request("mine", "theirs");
+        mixed.getData().get(1).setJobId(43);
+
+        ResponseStatusException thrown = assertThrows(ResponseStatusException.class,
+                () -> controller.appendLogs(mixed, executorServiceToken(42)));
+
+        assertEquals(HttpStatus.FORBIDDEN, thrown.getStatusCode());
+        verify(logsService, never()).appendLogs(any());
+    }
+
+    @Test
+    void appendLogsWithALineThatNamesNoJobIsForbidden() {
+        LogsRequest request = request("no job");
+        request.getData().get(0).setJobId(null);
+
+        ResponseStatusException thrown = assertThrows(ResponseStatusException.class,
+                () -> controller.appendLogs(request, executorServiceToken(42)));
+
+        assertEquals(HttpStatus.FORBIDDEN, thrown.getStatusCode());
+        verify(logsService, never()).appendLogs(any());
+    }
+
+    @Test
+    void anExecutorServiceTokenThatNamesNoJobWritesNoLogs() {
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> controller.appendLogs(request("a line"), executorServiceToken(null))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> controller.appendLogs(request(), executorServiceToken(null))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> controller.setupConsumerGroups("42", executorServiceToken(null))).getStatusCode());
+
+        verify(logsService, never()).appendLogs(any());
+        verify(logsService, never()).setupConsumerGroups(any());
+    }
+
+    @Test
+    void setupConsumerGroupsWithTheTokenOfAnotherJobIsForbidden() {
+        ResponseStatusException thrown = assertThrows(ResponseStatusException.class,
+                () -> controller.setupConsumerGroups("42", executorServiceToken(43)));
+
+        assertEquals(HttpStatus.FORBIDDEN, thrown.getStatusCode());
+        verify(logsService, never()).setupConsumerGroups("42");
     }
 
     @Test

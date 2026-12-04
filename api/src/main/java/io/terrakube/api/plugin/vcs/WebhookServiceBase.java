@@ -127,13 +127,20 @@ public class WebhookServiceBase {
     }
 
     protected ResponseEntity<String> makeApiRequest(HttpHeaders headers, String body, String apiUrl, HttpMethod method) {
+        return send(webhookRestClient.method(method).uri(apiUrl), headers, body);
+    }
+
+    // URI overload: the URI is sent as is, so '{...}' in it (Bitbucket UUIDs) is not read as a template variable.
+    protected ResponseEntity<String> makeApiRequest(HttpHeaders headers, String body, URI apiUri, HttpMethod method) {
+        return send(webhookRestClient.method(method).uri(apiUri), headers, body);
+    }
+
+    private ResponseEntity<String> send(RestClient.RequestBodySpec request, HttpHeaders headers, String body) {
         if (body != null && !body.isEmpty() && headers.getContentType() == null) {
             headers.setContentType(MediaType.APPLICATION_JSON);
         }
         try {
-            RestClient.RequestBodySpec request = webhookRestClient.method(method)
-                    .uri(apiUrl)
-                    .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
+            request.header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
                     .headers(requestHeaders -> requestHeaders.putAll(headers));
             RestClientFactory.bodyOrEmpty(request, body);
             return request.retrieve().toEntity(String.class);

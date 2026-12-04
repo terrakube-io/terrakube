@@ -31,7 +31,6 @@ class InfracostScriptEnvIsolationTest {
         workspaceSecurity = mock(WorkspaceSecurity.class);
         when(workspaceSecurity.generateAccessToken(anyInt(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("mock-token");
-        when(workspaceSecurity.generateAccessToken(anyInt(), anyString())).thenReturn("mock-token");
     }
 
     @Test

@@ -182,17 +182,18 @@ public class SetupWorkspaceTest {
 
     private static class NoopWorkspaceSecurity implements WorkspaceSecurity {
         @Override
-        public void addTerraformCredentials(String workspaceId) {
+        public void addTerraformCredentials(String organizationId, String organizationName, String workspaceId,
+                                            String jobId, String stepId) {
             // no-op: this test double doesn't exercise credential setup
         }
 
         @Override
-        public String generateAccessToken(String workspaceId) {
+        public String generateAccessToken(int minutes, String organizationId, String workspaceId, String jobId, String stepId) {
             return "test-token";
         }
 
         @Override
-        public String generateAccessToken(int minutes) {
+        public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
             return "test-token";
         }
     }
@@ -935,7 +936,7 @@ public class SetupWorkspaceTest {
         AtomicInteger scopedTokenCalls = new AtomicInteger(0);
         WorkspaceSecurity recordingSecurity = new NoopWorkspaceSecurity() {
             @Override
-            public String generateAccessToken(int minutes) {
+            public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
                 bareTokenCalls.incrementAndGet();
                 return "bare-executor-token";
             }
@@ -1030,8 +1031,8 @@ public class SetupWorkspaceTest {
         AtomicReference<String> capturedArgs = new AtomicReference<>();
         WorkspaceSecurity recordingSecurity = new NoopWorkspaceSecurity() {
             @Override
-            public String generateAccessToken(int minutes) {
-                throw new AssertionError("Bare EXECUTOR_SERVICE token must not be minted for remote-content download");
+            public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
+                throw new AssertionError("The EXECUTOR_SERVICE token must not be minted for remote-content download");
             }
 
             @Override

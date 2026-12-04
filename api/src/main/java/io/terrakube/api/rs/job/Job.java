@@ -64,14 +64,18 @@ import lombok.Setter;
 public class Job extends GenericAuditFields {
 
     // The class-level update expression, shared with the two fields below because a field-level expression
-    // replaces it instead of adding to it.
+    // replaces it instead of adding to it. Of the internal tokens only the executor daemon's writes a job, and
+    // only its own, while that job is executing ("executor service manage job"): not once it waits for approval
+    // or is finished, when a write could change what a person is reviewing or what was run. The runner token of
+    // a step does not write at all: it is in the hands of the code that step runs, which could otherwise report
+    // its own result, or change the commit, the branch or the plan of the steps that follow an approval.
     static final String UPDATE = "team manage job OR team limited manage job OR team project limited manage job"
-            + " OR user is a super service OR executor manage job OR user is an executor service";
+            + " OR user is a super service OR executor service manage job";
 
     // overrideBranch and commitId: the usual job managers may edit them only while the workspace does not restrict
-    // apply to its branch. Services and the executor always may.
+    // apply to its branch. Services and the executor daemon always may.
     private static final String BRANCH_FIELDS_UPDATE = "(" + UPDATE + ") AND (user is a super service"
-            + " OR user is an executor service OR executor manage job OR job branch fields editable)";
+            + " OR executor service manage job OR job branch fields editable)";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -111,7 +115,10 @@ public class Job extends GenericAuditFields {
     @Column(name = "comments")
     private String comments;
 
-    @UpdatePermission(expression = "team approve job OR team approve job rbac OR team limited approve job OR team project limited approve job OR user is a super service OR executor manage job OR user is an executor service")
+    // The executor daemon is let through to JobApprovalHook here whatever the status of its job, and the hook
+    // decides which moves it may report: it answers a cancelled job with a conflict, and refuses every move
+    // out of a status in which nothing is executing.
+    @UpdatePermission(expression = "team approve job OR team approve job rbac OR team limited approve job OR team project limited approve job OR user is a super service OR user is an executor service")
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = JobApprovalHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = JobApprovalHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = JobNotificationHook.class)
@@ -148,9 +155,18 @@ public class Job extends GenericAuditFields {
         }
     }
 
+    // The status this row had when the request read it, and it stays that: statusWhenLoaded follows every
+    // save, and a flush in the middle of a request counts as one. The executor daemon may write a job that was
+    // executing when it was read (ExecutorServiceScope.coversJobUpdate), and the request that completes a step
+    // changes the status first and the plan after it.
+    @Exclude
+    @Transient
+    private JobStatus statusWhenRead;
+
     @PostLoad
     void rememberStatus() {
         statusWhenLoaded = status;
+        statusWhenRead = status;
     }
 
     /**
@@ -182,7 +198,13 @@ public class Job extends GenericAuditFields {
     @Column(name = "deleted")
     private boolean deleted = false;
 
+    // Where the plan file of the run is stored. The apply step reads the location from here, so it is written
+    // by the executor daemon only, like the plan artifacts below: a user or the runner token (which the code of
+    // a plan holds) could otherwise point the apply at another plan than the one that was reviewed, or at a host
+    // of their own.
     @ReadPermission(expression = "team view job OR team project limited view job OR team limited view job OR executor read job OR user is an executor service")
+    @CreatePermission(expression = "user is a super service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job")
     @Column(name = "terraform_plan")
     private String terraformPlan;
 
@@ -190,17 +212,20 @@ public class Job extends GenericAuditFields {
     // sha256. Written by the executor only: the apply step reads the location from here, so a user
     // who could set it could point an apply at another job's bundle.
     @CreatePermission(expression = "user is a super service")
-    @UpdatePermission(expression = "user is a super service OR executor manage job OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job")
     @Column(name = "terraform_plan_artifacts")
     private String terraformPlanArtifacts;
 
     @CreatePermission(expression = "user is a super service")
-    @UpdatePermission(expression = "user is a super service OR executor manage job OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job")
     @Column(name = "terraform_plan_artifacts_checksum")
     private String terraformPlanArtifactsChecksum;
 
+    // Who may approve the run. The executor daemon records it when a plan breaks a soft-mandatory policy. A
+    // user does not, and neither does the runner token, which could otherwise name its own team, or no team
+    // at all, as the approvers of its apply.
     @CreatePermission(expression = "user is a super service")
-    @UpdatePermission(expression = "user is a super service OR executor manage job OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job")
     @Column(name = "approval_team")
     private String approvalTeam;
 
@@ -354,7 +379,7 @@ public class Job extends GenericAuditFields {
     @ManyToOne
     private Workspace workspace;
 
-    @UpdatePermission(expression = "user is a super service OR executor manage job OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job")
     @OneToMany(mappedBy = "job", cascade = CascadeType.REMOVE, orphanRemoval = true)
     private List<Step> step;
 

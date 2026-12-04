@@ -236,7 +236,7 @@ class SecurityAdapterTest {
 
     @Test
     void executorServiceToken_isRejectedWith401OnTerraformRsEndpoint() throws Exception {
-        String executorServiceToken = workspaceSecurity.generateAccessToken(1);
+        String executorServiceToken = workspaceSecurity.generateServiceToken(1, "org-1", "42", null);
 
         mockMvc.perform(post("/api/v1/terraform-rs")
                         .header("Authorization", "Bearer " + executorServiceToken)

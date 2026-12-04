@@ -109,9 +109,14 @@ class ModuleServiceImplCacheTest {
         }
 
         @Bean
+        RegistryVcsClient registryVcsClient() {
+            return mock(RegistryVcsClient.class);
+        }
+
+        @Bean
         ModuleServiceImpl moduleService(TerrakubeClient terrakubeClient, StorageService storageService,
-                CommonSearchService commonSearchService) {
-            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService);
+                CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
+            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient);
         }
     }
 
@@ -242,25 +247,22 @@ class ModuleServiceImplCacheTest {
         TerrakubeClient terrakubeClient = context.getBean(TerrakubeClient.class);
         CommonSearchService commonSearchService = context.getBean(CommonSearchService.class);
         StorageService storageService = context.getBean(StorageService.class);
+        RegistryVcsClient registryVcsClient = context.getBean(RegistryVcsClient.class);
         ModuleService moduleService = context.getBean(ModuleService.class);
 
         when(commonSearchService.getOrganizationId("org")).thenReturn("org-id");
 
         Vcs vcs = new Vcs();
         vcs.setId("vcs-id");
-        VcsAttributes vcsAttributes = new VcsAttributes();
-        vcsAttributes.setVcsType("GITHUB");
-        vcsAttributes.setConnectionType("OAUTH");
-        vcsAttributes.setAccessToken("token");
-        vcs.setAttributes(vcsAttributes);
-        Response<Vcs> vcsResponse = new Response<>();
-        vcsResponse.setData(vcs);
-        when(terrakubeClient.getVcsById("org-id", "vcs-id")).thenReturn(vcsResponse);
+        RegistryVcsClient.VcsAttributes vcsAttributes = new RegistryVcsClient.VcsAttributes(
+                "github", null, null, "token", "GITHUB", "OAUTH", "https://github.com", "https://api.github.com");
+        when(registryVcsClient.getVcsById("org-id", "vcs-id"))
+                .thenReturn(new RegistryVcsClient.VcsResponse(new RegistryVcsClient.VcsData("vcs-id", "vcs", vcsAttributes)));
 
         Module module = new Module();
         module.setId("module-id");
         ModuleAttributes attributes = new ModuleAttributes();
-        attributes.setSource("https://example.com/org/module.git");
+        attributes.setSource("https://github.com/org/module.git");
         module.setAttributes(attributes);
         Relationships relationships = new Relationships();
         VcsData vcsData = new VcsData();
@@ -280,7 +282,7 @@ class ModuleServiceImplCacheTest {
 
         moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
 
-        verify(terrakubeClient, times(1)).getVcsById("org-id", "vcs-id");
+        verify(registryVcsClient, times(1)).getVcsById("org-id", "vcs-id");
         assertEquals("token", captor.getValue().accessToken());
     }
 

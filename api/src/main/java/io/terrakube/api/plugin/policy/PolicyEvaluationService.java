@@ -68,8 +68,13 @@ public class PolicyEvaluationService {
                 String stepIdStr = evalNode.get("stepId").asText();
                 try {
                     Optional<Step> stepOpt = stepRepository.findById(UUID.fromString(stepIdStr));
-                    if (stepOpt.isPresent()) {
+                    // A step of this job only: the context of one job never records an evaluation on a
+                    // step of another job, whatever step its document names.
+                    if (stepOpt.isPresent() && stepOpt.get().getJob() != null
+                            && stepOpt.get().getJob().getId() == jobId) {
                         step = stepOpt.get();
+                    } else if (stepOpt.isPresent()) {
+                        log.warn("Policy evaluation of job {} names step {}, which is not a step of that job", jobId, stepIdStr);
                     }
                 } catch (Exception e) {
                     log.warn("Invalid stepId format: {}", stepIdStr);

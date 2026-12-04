@@ -5,6 +5,7 @@ import io.terrakube.registry.controller.model.provider.VersionsDTO;
 import io.terrakube.registry.controller.model.provider.VersionDTO;
 import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import io.terrakube.registry.service.provider.ProviderService;
+import io.terrakube.registry.service.search.RegistryPathValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
@@ -46,6 +47,9 @@ public class ProviderWebServiceImpl {
             log.warn("Unauthorized access to provider versions for {}/{}", organization, provider);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
+        if (!RegistryPathValidator.isValidIdentifiers(organization, provider)) {
+            return ResponseEntity.notFound().build();
+        }
         List<VersionDTO> versionDTOList = providerService.getAvailableVersions(organization, provider);
         VersionsDTO versionsDTO = new VersionsDTO();
         versionsDTO.setVersions(versionDTOList);
@@ -69,6 +73,10 @@ public class ProviderWebServiceImpl {
         if (moduleAuthorizationService == null || !moduleAuthorizationService.isAuthorized(authentication, organization)) {
             log.warn("Unauthorized access to provider download for {}/{}/{}", organization, provider, version);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (!RegistryPathValidator.isValidIdentifiers(organization, provider, os, arch)
+                || !RegistryPathValidator.isValidVersion(version)) {
+            return ResponseEntity.notFound().build();
         }
         FileDTO fileDTO = providerService.getFileInformation(organization, provider, version, os, arch);
         if (fileDTO.getFilename() == null) {

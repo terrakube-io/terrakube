@@ -33,7 +33,7 @@ class JobExecutionDurationApiTest extends ServerApplicationTests {
 
     @Test
     void executorTimingRoundTripsAndRunSummaryIsReadable() {
-        given().headers("Authorization", "Bearer " + generateExecutorToken(),
+        given().headers("Authorization", "Bearer " + generateExecutorToken(job.getId(), step.getId()),
                         "Content-Type", "application/vnd.api+json")
                 .body("{\"data\":{\"type\":\"step\",\"id\":\"" + step.getId()
                         + "\",\"attributes\":{\"executionPhase\":\"plan\",\"executionDurationMs\":30000}}}")
@@ -50,7 +50,7 @@ class JobExecutionDurationApiTest extends ServerApplicationTests {
 
     @Test
     void historicalRunHasNoInferredTiming() {
-        given().header("Authorization", "Bearer " + generateExecutorToken())
+        given().header("Authorization", "Bearer " + generateExecutorToken(job.getId()))
                 .get("/api/v1/organization/" + ORGANIZATION + "/job/" + job.getId())
                 .then().statusCode(200)
                 .body("data.attributes.planDurationMs", nullValue())

@@ -16,6 +16,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.webhook.Webhook;
@@ -296,6 +297,34 @@ public class GitLabWebhookServiceTest {
         }
     }
 
+    @Test
+    public void getGitlabProjectIdFailsWhenGitLabCannotBeReached() {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(anyUrl()).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            assertThrows(java.io.IOException.class,
+                    () -> newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void getGitlabProjectIdReturnsEmptyWhenTheProjectIsNotListed() throws Exception {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+
+            assertEquals("", newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
     @org.junit.jupiter.api.Nested
     class CreateOrUpdateRepoWebhook {
 
@@ -409,6 +438,53 @@ public class GitLabWebhookServiceTest {
                     wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst().getBodyAsString());
             assertFalse(body.path("tag_push_events").asBoolean());
             assertTrue(body.path("push_events").asBoolean());
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
+    class DeleteWebhookContract {
+
+        @Test
+        void returnsTrueOn2xxAnd404AndFalseWhenProjectLookupFails() throws Exception {
+            WireMockServer server = new WireMockServer(options().dynamicPort());
+            server.start();
+            try {
+                GitLabWebhookService localSubject = newService();
+                localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
+                Vcs vcs = new Vcs();
+                vcs.setApiUrl(server.baseUrl() + "/api/v4");
+                vcs.setAccessToken("gl-token");
+                io.terrakube.api.rs.workspace.Workspace workspace = new io.terrakube.api.rs.workspace.Workspace();
+                workspace.setSource(server.baseUrl() + "/owner/repo");
+                workspace.setVcs(vcs);
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/api/v4/projects"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("[{\"id\":42,\"path_with_namespace\":\"owner/repo\"}]")));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/7"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
+                assertTrue(localSubject.deleteWebhook(workspace, "7"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/404"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(404)));
+                assertTrue(localSubject.deleteWebhook(workspace, "404"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/api/v4/projects"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("[]")));
+                assertFalse(localSubject.deleteWebhook(workspace, "7"));
+            } finally {
+                server.stop();
+            }
         }
     }
 

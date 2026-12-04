@@ -109,8 +109,8 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
                 + "\"jobDiagnostics/" + stepId + "\":[],"
                 + "\"structuredOutputStatus\":{\"state\":\"PERSISTED\",\"stepId\":\"" + stepId
                 + "\",\"phase\":\"plan\",\"finalSnapshot\":true}}}";
-        String token = generateSystemToken(Map.of("organizationId", ORGANIZATION_ID, "workspaceId", WORKSPACE_ID,
-                "jobId", String.valueOf(run.job().getId()), "stepId", stepId));
+        // The executor daemon writes the plan with the token of its job; the runner token of the step cannot
+        String token = generateExecutorToken(run.job().getId());
         given()
                 .headers("Authorization", "Bearer " + token, "Content-Type", "application/json")
                 .body(body)

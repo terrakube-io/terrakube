@@ -14,7 +14,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * NEVER modify a JPA `@Entity` field, table name, column definition, or relationship constraint without adding a corresponding Liquibase migration file.
 * Migration files must be created in `api/src/main/resources/db/changelog/local/changelog-<version>-<feature>.xml`.
 * Every new migration file MUST be registered in `api/src/main/resources/db/changelog/changelog.xml` using `<include file="/db/changelog/local/changelog-....xml"/>`.
-* Whenever an Elide `@Entity` or Liquibase schema migration changes, regenerate `ui/src/domain/generated/resource-model.json` using `ResourceModelExportTest` (see [.agents/skills/terrakube-elide-api/SKILL.md](.agents/skills/terrakube-elide-api/SKILL.md)).
+* Whenever an Elide `@Entity` or Liquibase schema migration changes, regenerate `ui/src/domain/generated/resource-model.json` using `ResourceModelExportTest`, then `ui/src/domain/generated/apiResources.ts` with `yarn api-types:generate` in `ui`, and commit both (see [.agents/skills/terrakube-elide-api/SKILL.md](.agents/skills/terrakube-elide-api/SKILL.md)).
 
 ## 3. Ephemeral Executor (`io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral`)
 * The Ephemeral Executor builds Kubernetes `batch/v1` Jobs via Fabric8 Kubernetes client and Server-Side Apply.
@@ -83,8 +83,11 @@ For a structural overview of modules, packages, the end-to-end run execution pat
   - Fail closed by default on missing tickets, tokens, or security parameters (never allow missing input to bypass checks).
   - Classify all tokens via `InternalTokenClassifier` (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
   - Never grant blanket group membership (`isServiceMember` / `isMember`) or superuser status to any internal machine token.
-  - Contextually scope `WORKSPACE_EXECUTOR` tokens: must strictly match target workspace/job/step UUIDs (`ExecutorManageJob`, `ExecutorManageJobStep`, `ExecutorManageHistory`, etc.) and must NEVER access cross-workspace state, private SSH keys, or VCS tokens.
+  - Contextually scope `WORKSPACE_EXECUTOR` tokens: must strictly match target workspace/job/step UUIDs (`ExecutorReadJob`, `ExecutorReadJobStep`, `ExecutorReadHistory`, etc.) and must NEVER access cross-workspace state, private SSH keys, or VCS tokens. A runner token reads its job, its steps and its state history but never writes them: it is held by the code the step runs. (`History` writes are restricted to `EXECUTOR_SERVICE` and super services.)
   - Partition microservices with dedicated subjects (`EXECUTOR_SERVICE`, `REGISTRY_SERVICE`) and Elide checks (`IsExecutorService`, `IsRegistryService`).
+  - Bind every `EXECUTOR_SERVICE` token to one job: the executor mints it per request with a `jobId` claim (`WorkspaceSecurity.generateServiceToken`, `ApiRequestScope`), and the API accepts it only for that job, its steps, its workspace and its organization (`ExecutorServiceScope`). Never mint or accept an executor token that names no job, and never treat `EXECUTOR_SERVICE` as an instance-wide identity.
+  - Internal tokens report on a run and never decide on one: `JobApprovalHook` lets an internal token move a job only between the statuses of a run that is executing (from `pending`/`approved`/`queue`/`running` to `running`/`pending`/`completed`/`failed`/`waitingApproval`), never out of `waitingApproval` or `rejected` and never to `approved`. `Job` and `Step` are written by the executor daemon only, not by the runner token, and a `Job` only while it is executing (`executor service manage job`): not while it waits for approval or once it is finished.
+  - Context entries the executor records (`policyEvaluation`, `planStructuredOutput`, `planRenderedText`, `applyStructuredOutput`, `structuredOutputStatus`, `jobDiagnostics`, `terraformOutputs`) are written by the executor daemon only; a runner token writes its own entries (`ContextController.EXECUTOR_OWNED_KEYS`).
   - Unauthenticated endpoints (e.g., CLI redirects) must be completely stateless with zero DB queries and zero internal UUID exposure.
   - Spawning dynamic scripts (Groovy, Bash) must execute out-of-process via child JVM/process runners with host secrets (`InternalSecret`, Redis passwords, cloud credentials) stripped.
   - Temporary credential files (`~/.terraformrc`) must use short-lived tokens with `jti` (revoked live via DB `Step` status or `pat`/`team_token` checks) and be purged in post-execution `finally` blocks.
@@ -114,7 +117,8 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 ## 15. Internal Token Architecture & Microservice Access Controls (`io.terrakube.api.plugin.security.token`)
 * Tokens are classified into 5 discrete tiers (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
 * Internal machine tokens are barred from user group membership and platform superuser status.
-* Microservice permissions for Executor and Registry are partitioned using dedicated Elide checks (`IsExecutorService`, `IsRegistryService`), while `WORKSPACE_EXECUTOR` step tokens use UUID-scoped checks (`ExecutorManageJob`, `ExecutorManageJobStep`, `ExecutorManageHistory`).
+* Microservice permissions for Executor and Registry are partitioned using dedicated Elide checks (`IsExecutorService`, `IsRegistryService`), while `WORKSPACE_EXECUTOR` step tokens use UUID-scoped checks (`ExecutorReadJob`, `ExecutorReadJobStep`, `ExecutorReadHistory`).
+* `EXECUTOR_SERVICE` tokens are scoped to the job in their `jobId` claim (`ExecutorServiceScope`): `IsExecutorService` compares the entity with that job, step updates additionally need the `stepId` claim (`ExecutorServiceManageJobStep`), and an executor token without a job reaches nothing.
 * Groovy scripts execute out-of-process with scrubbed environments (`GroovyProcessRunner`), neutralizing reflection attacks.
 * Sensitive entity fields are excluded from external Elide manipulation (`@Exclude` on `Job.tcl` and `Schedule.tcl`).
 * Guidelines: [.agents/skills/terrakube-internal-tokens/SKILL.md](.agents/skills/terrakube-internal-tokens/SKILL.md)

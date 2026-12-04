@@ -88,7 +88,13 @@ const toAttributes = (trigger: Trigger, position: number) => ({
 });
 
 const EVENT_LABELS: Record<string, string> = { push: "Push", pull_request: "Pull request", release: "Release" };
-const SHARED_WEBHOOK_VCS = [VcsType.GITHUB, VcsType.GITLAB, VcsType.AZURE_SP_MI, VcsType.AZURE_DEVOPS];
+const SHARED_WEBHOOK_VCS = [
+  VcsType.GITHUB,
+  VcsType.GITLAB,
+  VcsType.AZURE_SP_MI,
+  VcsType.AZURE_DEVOPS,
+  VcsType.BITBUCKET,
+];
 // Explicitly drop Content-Type: Elide's Spring routing maps DELETE requests carrying
 // "application/vnd.api+json" to its relationship-delete handler, which then rejects them.
 const deleteHeaders = { headers: { "Content-Type": undefined } };
@@ -123,8 +129,6 @@ export const WorkspaceWebhook = ({
   const [migratedV2, setMigratedV2] = useState(false);
   // Why the last background sync of the shared repository webhook failed, if it did.
   const [syncError, setSyncError] = useState("");
-  // Only for a webhook that does not exist yet: create it as the shared repository webhook straight away.
-  const [createShared, setCreateShared] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   // Save model: every change waits for "Save webhook", then deleted, edited and new triggers go in one
   // atomic request, so a failed save changes nothing.
@@ -211,7 +215,9 @@ export const WorkspaceWebhook = ({
           data: {
             type: "webhook",
             id: newWebhookId,
-            ...(!webhookId && createShared && { attributes: { migratedV2: true } }),
+            ...(!webhookId &&
+              vcsProvider &&
+              SHARED_WEBHOOK_VCS.includes(vcsProvider) && { attributes: { migratedV2: true } }),
           },
           relationships: {
             events: { data: events.map((event) => ({ type: "webhook_event", id: event.id })) },
@@ -237,7 +243,6 @@ export const WorkspaceWebhook = ({
       );
       setDeletedIds([]);
       setExpanded([]);
-      setCreateShared(false);
       message.success("Webhook saved");
       onWorkspaceUpdate?.();
     } catch (error: any) {
@@ -251,27 +256,23 @@ export const WorkspaceWebhook = ({
     }
   };
 
-  // Both directions are one PATCH. Going back to a dedicated webhook creates it on the repository straight away,
-  // so the new repository webhook ID is read again.
-  const setShared = async (shared: boolean) => {
+  // One-way migration from a legacy v1 per-workspace webhook to the shared v2 repository webhook.
+  const migrateToShared = async () => {
     setSaving(true);
     try {
       const response = await axiosInstance.patch(
         `${baseUrl}/${webhookId}`,
-        { data: { type: "webhook", id: webhookId, attributes: { migratedV2: shared } } },
+        { data: { type: "webhook", id: webhookId, attributes: { migratedV2: true } } },
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
       if (response.status !== 200 && response.status !== 204) {
         throw new Error(`Unexpected response ${response.status}`);
       }
-      setMigratedV2(shared);
-      if (!shared) {
-        const webhookRes = await axiosInstance.get(`${baseUrl}/${webhookId}`);
-        setRemoteHookId(webhookRes.data.data.attributes.remoteHookId ?? "");
-      }
-      message.success(shared ? "Migrated to a shared webhook" : "Switched to a webhook for this workspace");
+      setMigratedV2(true);
+      setRemoteHookId("");
+      message.success("Migrated to a shared webhook");
     } catch (error) {
-      message.error(`Couldn't ${shared ? "migrate" : "switch"} the webhook: ${getErrorMessage(error)}`);
+      message.error(`Couldn't migrate the webhook: ${getErrorMessage(error)}`);
     } finally {
       setSaving(false);
     }
@@ -376,28 +377,24 @@ export const WorkspaceWebhook = ({
                 disabled={!manageWorkspace}
               />
             </Form.Item>
-            {webhookEnabled && !webhookId && vcsProvider && SHARED_WEBHOOK_VCS.includes(vcsProvider) && (
-              <Form.Item
-                label="Shared webhook"
-                extra="One webhook on the repository serves every workspace that uses it, instead of one webhook per workspace. You can switch back after saving."
-              >
-                <Checkbox
-                  checked={createShared}
-                  onChange={(e) => setCreateShared(e.target.checked)}
-                  disabled={!manageWorkspace}
-                >
-                  Share one webhook across this repository
-                </Checkbox>
-              </Form.Item>
-            )}
-            {webhookEnabled && webhookId && migratedV2 && syncError && (
-              <Alert
-                type="warning"
-                showIcon
-                title="The repository webhook is not working"
-                description={`${syncError} Save the webhook again to try again.`}
-              />
-            )}
+            {webhookEnabled &&
+              webhookId &&
+              syncError &&
+              (syncError.startsWith("Pending shared repository webhook sync") ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="Setting up the shared webhook…"
+                  description="The shared repository webhook is being registered in the background. Refresh this page in a moment."
+                />
+              ) : (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="The repository webhook is not working"
+                  description={`${syncError} Save the webhook again to try again.`}
+                />
+              ))}
             {webhookEnabled && webhookId && (
               <>
                 <IdField id="webhook-id" label="Webhook ID" value={webhookId} copiedMessage="Webhook ID copied" />
@@ -413,30 +410,20 @@ export const WorkspaceWebhook = ({
                     />
                   )
                 )}
-                {vcsProvider && SHARED_WEBHOOK_VCS.includes(vcsProvider) && (
+                {!migratedV2 && vcsProvider && SHARED_WEBHOOK_VCS.includes(vcsProvider) && (
                   <Form.Item
                     label="Shared webhook"
-                    extra={
-                      migratedV2
-                        ? "One webhook on the repository serves every workspace that uses it. Switch back to give this workspace its own."
-                        : "Replace this workspace's webhook with one webhook that serves every workspace that uses this repository."
-                    }
+                    extra="Replace this workspace's webhook with one webhook that serves every workspace that uses this repository."
                   >
                     <Popconfirm
-                      title={migratedV2 ? "Switch to a webhook for this workspace?" : "Migrate to a shared webhook?"}
-                      description={
-                        migratedV2
-                          ? "A webhook dedicated to this workspace is created on the repository now. Other workspaces keep the shared webhook."
-                          : "This workspace's webhook is replaced by one webhook for the whole repository. Your triggers stay as they are."
-                      }
-                      okText={migratedV2 ? "Switch" : "Migrate"}
+                      title="Migrate to a shared webhook?"
+                      description="This workspace's webhook is replaced by one webhook for the whole repository. Your triggers stay as they are."
+                      okText="Migrate"
                       cancelText="Cancel"
-                      onConfirm={() => setShared(!migratedV2)}
+                      onConfirm={migrateToShared}
                       disabled={!manageWorkspace}
                     >
-                      <Button disabled={!manageWorkspace}>
-                        {migratedV2 ? "Switch to a webhook for this workspace" : "Migrate to shared webhook"}
-                      </Button>
+                      <Button disabled={!manageWorkspace}>Migrate to shared webhook</Button>
                     </Popconfirm>
                   </Form.Item>
                 )}
