@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
-export function sanitizeLinkHref(href: string | undefined): string | undefined {
+function sanitizeLinkHref(href: string | undefined): string | undefined {
   if (!href) {
     return undefined;
   }
