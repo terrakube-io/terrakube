@@ -5,7 +5,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
+import reactor.netty.resources.ConnectionProvider;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -14,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ReactorNettyWebClientFactoryTest {
 
     private HttpServer server;
+    private ConnectionProvider connectionProvider;
 
     @BeforeEach
     void startServer() throws IOException {
@@ -28,6 +32,13 @@ class ReactorNettyWebClientFactoryTest {
         server.createContext("/target", exchange -> {
             byte[] body = "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.createContext("/client-port", exchange -> {
+            byte[] body = String.valueOf(exchange.getRemoteAddress().getPort()).getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);
@@ -50,12 +61,56 @@ class ReactorNettyWebClientFactoryTest {
 
     @AfterEach
     void stopServer() {
+        if (connectionProvider != null) {
+            connectionProvider.disposeLater().block(Duration.ofSeconds(5));
+        }
         server.stop(0);
+    }
+
+    private WebClient pooledClient(Duration maxIdleTime) {
+        connectionProvider = ReactorNettyWebClientFactory.connectionProvider(maxIdleTime);
+        return WebClient.builder()
+                .clientConnector(new ReactorClientHttpConnector(ReactorNettyWebClientFactory.httpClient(
+                        connectionProvider, Duration.ofSeconds(5), Duration.ofSeconds(5))))
+                .build();
+    }
+
+    private String clientPort(WebClient client) {
+        return client.get()
+                .uri("http://127.0.0.1:" + server.getAddress().getPort() + "/client-port")
+                .retrieve()
+                .bodyToMono(String.class)
+                .block(Duration.ofSeconds(5));
     }
 
     @Test
     void defaultMaxHeaderSizeIs32KiB() {
         assertEquals(32 * 1024, ReactorNettyWebClientFactory.MAX_RESPONSE_HEADER_SIZE);
+    }
+
+    @Test
+    void maxIdleTimeStaysBelowCommonKeepAliveTimeouts() {
+        assertTrue(ReactorNettyWebClientFactory.MAX_IDLE_TIME.compareTo(Duration.ofSeconds(60)) < 0);
+    }
+
+    @Test
+    void reusesAPooledConnectionThatIsStillFresh() throws InterruptedException {
+        WebClient client = pooledClient(Duration.ofSeconds(5));
+
+        String first = clientPort(client);
+        Thread.sleep(100);
+
+        assertEquals(first, clientPort(client));
+    }
+
+    @Test
+    void opensANewConnectionOnceThePooledOneSatIdleTooLong() throws InterruptedException {
+        WebClient client = pooledClient(Duration.ofMillis(200));
+
+        String first = clientPort(client);
+        Thread.sleep(1000);
+
+        assertNotEquals(first, clientPort(client));
     }
 
     @Test
