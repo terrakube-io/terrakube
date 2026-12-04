@@ -12,7 +12,7 @@ queue indefinitely.
 
 ## Diagnose
 
-Call the admin report (needs an instance-owner group token or an internal service token):
+Call the admin report (needs a token of the instance-owner group; internal service tokens are not accepted):
 
 ```http
 GET /admin/v1/scheduler/reconciliation

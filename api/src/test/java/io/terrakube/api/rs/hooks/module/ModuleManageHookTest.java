@@ -1,16 +1,24 @@
 package io.terrakube.api.rs.hooks.module;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
+import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.quartz.Scheduler;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding.Operation;
@@ -24,6 +32,7 @@ import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.vcs.VcsConnectionType;
 import io.terrakube.api.rs.vcs.VcsType;
 
 class ModuleManageHookTest {
@@ -32,13 +41,15 @@ class ModuleManageHookTest {
 
     private RepoWebhookSyncScheduler repoWebhookSyncScheduler;
     private ModuleRefreshProperties properties;
+    private GitHubTokenService gitHubTokenService;
     private ModuleManageHook hook;
 
     @BeforeEach
     void setUp() {
         repoWebhookSyncScheduler = mock(RepoWebhookSyncScheduler.class);
         properties = new ModuleRefreshProperties();
-        hook = new ModuleManageHook(mock(Scheduler.class), mock(GitHubTokenService.class), mock(ModuleRepository.class),
+        gitHubTokenService = mock(GitHubTokenService.class);
+        hook = new ModuleManageHook(mock(Scheduler.class), gitHubTokenService, mock(ModuleRepository.class),
                 repoWebhookSyncScheduler, properties);
     }
 
@@ -78,7 +89,7 @@ class ModuleManageHookTest {
     void modulesWithoutASupportedConnectionKeepPolling() {
         properties.getWebhook().setEnabled(true);
 
-        hook.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, module(VcsType.BITBUCKET), null, Optional.empty());
+        hook.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, module(VcsType.PUBLIC), null, Optional.empty());
         hook.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, module(null), null, Optional.empty());
 
         verify(repoWebhookSyncScheduler, never()).scheduleSync(anyString(), any());
@@ -113,5 +124,75 @@ class ModuleManageHookTest {
         hook.execute(Operation.DELETE, TransactionPhase.POSTCOMMIT, module(VcsType.GITLAB), null, Optional.empty());
 
         verify(repoWebhookSyncScheduler).scheduleSync(REPO, null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/../../etc", "modules/../..", "..", "\\modules\\vpc", "/modules/..\\..", "/modules/\0evil"})
+    void folderOutsideTheRepositoryIsRejectedOnCreateAndUpdate(String folder) {
+        Module module = module(VcsType.GITHUB);
+        module.setFolder(folder);
+
+        ModuleManagementException createEx = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertEquals(HttpStatus.SC_BAD_REQUEST, createEx.getStatus());
+
+        ModuleManagementException updateEx = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertEquals(HttpStatus.SC_BAD_REQUEST, updateEx.getStatus());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"/modules/vpc", "modules/vpc", "/"})
+    void validFolderIsAcceptedOnCreateAndUpdate(String folder) {
+        Module module = module(null);
+        module.setFolder(folder);
+
+        assertDoesNotThrow(() ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertDoesNotThrow(() ->
+                hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+    }
+
+    @Test
+    void createRejectsSourceOutsideTheVcsHost() {
+        Module module = module(VcsType.GITHUB);
+        module.getVcs().setConnectionType(VcsConnectionType.STANDALONE);
+        module.setSource("https://attacker.example.com/acme/network.git");
+
+        ModuleManagementException ex = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+
+        assertEquals(HttpStatus.SC_BAD_REQUEST, ex.getStatus());
+        verifyNoInteractions(gitHubTokenService);
+    }
+
+    @Test
+    void updateRejectsSourceOutsideTheVcsHost() {
+        Module module = module(VcsType.GITHUB);
+        module.setSource("https://attacker.example.com/acme/network.git");
+
+        ModuleManagementException ex = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+
+        assertEquals(HttpStatus.SC_BAD_REQUEST, ex.getStatus());
+    }
+
+    @Test
+    void createAcceptsSourceOnTheVcsHost() {
+        Module module = module(VcsType.GITHUB);
+        module.setFolder("/modules/vpc");
+
+        assertDoesNotThrow(() ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+    }
+
+    @Test
+    void publicModuleSourceIsNotHostChecked() {
+        Module module = module(null);
+        module.setSource("https://gitlab.example.com/acme/network.git");
+
+        assertDoesNotThrow(() ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
     }
 }

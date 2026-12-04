@@ -36,7 +36,6 @@ import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionExcepti
 import io.terrakube.api.repository.AddressRepository;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.JobRepository;
-import io.terrakube.api.repository.ReferenceRepository;
 import io.terrakube.api.repository.SshRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.VariableRepository;
@@ -109,7 +108,7 @@ public class ExecutorService {
     @Autowired
     private VariableRepository variableRepository;
     @Autowired
-    private ReferenceRepository referenceRepository;
+    private CollectionResolutionService collectionResolutionService;
     @Autowired
     private AddressRepository addressRepository;
     @Autowired
@@ -120,6 +119,7 @@ public class ExecutorService {
 
         ExecutorContext executorContext = ExecutorContext.builder().build();
         executorContext.setOrganizationId(job.getOrganization().getId().toString());
+        executorContext.setOrganizationName(job.getOrganization().getName());
         executorContext.setWorkspaceId(job.getWorkspace().getId().toString());
         executorContext.setJobId(String.valueOf(job.getId()));
         executorContext.setStepId(stepId);
@@ -292,10 +292,11 @@ public class ExecutorService {
                 persistentExecutorService.send(job, executorContext);
             }
         } catch (ExecutorUnavailableException e) {
-            // The executor could not be reached, so this is the one outcome that may be retried.
-            // Any other failure leaves the claim in place: the submission may have gone through,
-            // and the job is failed rather than sent again.
-            if (lease != null) {
+            // Release the claim immediately only for pre-acceptance failures (connection refused,
+            // DNS, HTTP 503). Ambiguous post-send failures (read timeout, 502/504) retain the 5m
+            // claim so non-idempotent steps (terraformApply) cannot be double-dispatched while an
+            // executor is still cloning the repo, while still recovering once the claim TTL expires.
+            if (lease != null && !e.mayHaveBeenAccepted()) {
                 lease.releaseDispatchClaim(stepId);
             }
             throw e;
@@ -709,32 +710,18 @@ public class ExecutorService {
         // This runs after ScheduleJob has deliberately released its transaction before making
         // external calls. The repository query fetches Collection.item, preventing a detached
         // collection proxy from trying to acquire a session here.
-        List<Reference> referenceList = referenceRepository.findByWorkspaceWithCollectionItems(job.getWorkspace());
+        List<Collection> sortedList = collectionResolutionService.resolve(job.getWorkspace(), job.getOrganization());
 
-        List<Collection> collectionList = new ArrayList();
-        for (Reference reference : referenceList) {
-            collectionList.add(reference.getCollection());
-        }
-
-        List<Collection> sortedList = collectionList.stream()
-                .sorted(Comparator.comparing(Collection::getPriority).reversed())
-                .toList();
-
-        sortedList.stream().forEach(collection -> {
+        sortedList.forEach(collection -> {
             log.info("Adding data from collection {} using priority {}", collection.getName(), collection.getPriority());
 
-            List<Item> itemList = new ArrayList();
-            itemList = collection.getItem();
-            for (Item item : itemList) {
+            for (Item item : collection.getItem()) {
                 if (item.getCategory().equals(category)) {
                     workspaceData.putIfAbsent(item.getKey(), item.getValue());
                 }
             }
-
         });
-
 
         return workspaceData;
     }
-
 }

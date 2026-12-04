@@ -10,14 +10,18 @@ import io.terrakube.client.model.graphql.queries.search.organization.SearchOrgan
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -53,6 +57,21 @@ class CommonSearchServiceTest {
         assertEquals("id-simple", commonSearchService.getOrganizationId("simple"));
         assertNull(commonSearchService.getOrganizationId("simple"));
         assertNull(commonSearchService.getOrganizationId("simple"));
+    }
+
+    @Test
+    void getOrganizationId_passesOrganizationFilterAsGraphQlVariable() {
+        ArgumentCaptor<GraphQLRequest> requestCaptor = ArgumentCaptor.forClass(GraphQLRequest.class);
+        when(terrakubeClient.searchOrganization(any(GraphQLRequest.class)))
+                .thenReturn(orgResponse(node("id-simple", "simple")));
+
+        assertEquals("id-simple", commonSearchService.getOrganizationId("simple"));
+
+        verify(terrakubeClient).searchOrganization(requestCaptor.capture());
+        GraphQLRequest sent = requestCaptor.getValue();
+        assertTrue(sent.getQuery().contains("$organizationFilter"));
+        assertFalse(sent.getQuery().contains("simple"));
+        assertEquals("name==simple", sent.getVariables().get("organizationFilter"));
     }
 
     private static OrganizationNode node(String id, String name) {

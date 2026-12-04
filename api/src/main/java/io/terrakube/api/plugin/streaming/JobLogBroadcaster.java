@@ -346,12 +346,14 @@ public class JobLogBroadcaster {
 
                 List<MapRecord> records = reader.readAfter(jobId, lastId.get(), properties.getSseJobIdleTimeout());
 
-                if (records.isEmpty()) {
-                    if (jobStatusCache.isTerminal(jobId)) {
+                if (records.isEmpty() && jobStatusCache.isTerminal(jobId)) {
+                    // Output written after the read above and before the job was seen finished is still in the
+                    // stream, so look once more, without waiting, before telling viewers it is complete.
+                    records = readLastPage();
+                    if (records.isEmpty()) {
                         endAll("complete");
                         return;
                     }
-                    continue;
                 }
                 dispatch(records);
             }
@@ -360,6 +362,16 @@ public class JobLogBroadcaster {
             endAll("rotate");
         } finally {
             fireOnEmpty();
+        }
+    }
+
+    /** One more read without waiting, under the same pod-wide permit as every other page read. */
+    private List<MapRecord> readLastPage() {
+        replayReadPermits.acquireUninterruptibly();
+        try {
+            return reader.readAfterPage(jobId, lastId.get(), properties.getSseReplayPageSize());
+        } finally {
+            replayReadPermits.release();
         }
     }
 
@@ -411,15 +423,16 @@ public class JobLogBroadcaster {
     }
 
     /**
-     * SSE clients strip one space after {@code data:} and end a line at {@code \r}, {@code \n} or {@code \r\n};
-     * Spring writes {@code data:} right before the text. Normalising line breaks to {@code \n} and starting
-     * every line with a space lets a client recover the exact text, leading spaces included.
+     * SSE clients strip one space after {@code data:} and end a line at {@code \r}, {@code \n} or {@code \r\n}.
+     * Since Spring Framework 7.1 {@code SseEmitter} writes {@code data: } (with the separating space) itself, so
+     * only line breaks are normalised to {@code \n} here; the client recovers the exact text, leading spaces
+     * included.
      */
     private static String sseData(String output) {
         if (output == null) {
             return null;
         }
-        return " " + output.replace("\r\n", "\n").replace('\r', '\n').replace("\n", "\n ");
+        return output.replace("\r\n", "\n").replace('\r', '\n');
     }
 
     private static long sizeOf(String output) {

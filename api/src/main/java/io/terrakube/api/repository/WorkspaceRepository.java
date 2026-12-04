@@ -2,24 +2,66 @@ package io.terrakube.api.repository;
 
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
+
+    /**
+     * Counts the workspaces a person can still see in a project. Native so it is explicit about {@code deleted}. The
+     * flag is compared as an integer because SQL Server has no boolean literals.
+     */
+    @Query(value = "select count(w.id) from workspace w where w.project_id = :projectId and cast(w.deleted as integer) = 0",
+            nativeQuery = true)
+    long countLiveByProject(@Param("projectId") String projectId);
+
+    /**
+     * Records a drift check on its own columns, so it cannot write back what a concurrent save of the entity changed,
+     * and only when no newer check is recorded: a late write of an older run must not replace a newer result.
+     *
+     * @return 1 when recorded, 0 when a newer check is already there
+     */
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.driftStatus = :status, w.driftFirstSeen = :firstSeen, "
+            + "w.driftLastChecked = :checked, w.driftJobId = :jobId where w.id = :id "
+            + "and (w.driftJobId is null or w.driftJobId <= :jobId)")
+    int updateDrift(@Param("id") UUID id, @Param("status") String status, @Param("firstSeen") Date firstSeen,
+                    @Param("checked") Date checked, @Param("jobId") Integer jobId);
+
+    /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
+    @Query("select w.id from workspace w where w.project = :project order by w.id")
+    Slice<UUID> findIdsByProject(@Param("project") Project project, Pageable pageable);
+
+
+    /**
+     * Lets go of the soft deleted workspaces of a project. They are invisible, so they cannot be moved or deleted
+     * by the person deleting the project, yet their {@code project_id} would still fail {@code fk_workspace_project}.
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "update workspace set project_id = null where project_id = :projectId and cast(deleted as integer) = 1",
+            nativeQuery = true)
+    int detachDeletedFromProject(@Param("projectId") String projectId);
+
 
     /**
      * Returns a page of workspaces for drift-scan use; generates a paginated SELECT
@@ -57,17 +99,23 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
     Workspace getByOrganizationNameAndName(String organizationName, String workspaceName);
 
-    // The "(organization_id, name)" unique constraint is DEFERRABLE INITIALLY DEFERRED, so
-    // Hibernate's auto-flush-before-query can momentarily land two rows with the same name
-    // in the table (the pre-existing one plus the pending insert being validated) before
-    // Postgres enforces uniqueness at commit. A single-result derived method would throw
-    // IncorrectResultSizeDataAccessException in that window, so callers doing a proactive
-    // uniqueness check must use this list form and filter out the entity being validated.
-    List<Workspace> findAllByOrganizationNameAndName(String organizationName, String workspaceName);
+    // Duplicate workspace name checks. The comparison ignores case so that names like "Payments" and
+    // "payments" count as the same workspace on every database, not only on case-insensitive collations.
+    // They filter on the organization_id column instead of joining the organization by name, and only
+    // answer yes or no, so no workspace (or its eager associations) is loaded. Soft-deleted workspaces are
+    // left out by the entity's @SQLRestriction. The "(organization_id, name)" unique constraint is
+    // DEFERRABLE INITIALLY DEFERRED, and Elide flushes a create or rename before its PRECOMMIT hooks run,
+    // so the workspace being validated can already be in the table: callers that have its id must use the
+    // IdNot form to leave it out. An exists query can't throw IncorrectResultSizeDataAccessException.
+    boolean existsByOrganizationIdAndNameIgnoreCase(UUID organizationId, String name);
+
+    boolean existsByOrganizationIdAndNameIgnoreCaseAndIdNot(UUID organizationId, String name, UUID id);
 
     Optional<List<Workspace>> findWorkspacesByOrganizationNameAndNameStartingWith(String organizationName, String workspaceNameStartingWidth);
 
     Optional<List<Workspace>> findWorkspacesByOrganization(Organization organization);
+
+    List<Workspace> findAllByProject_Id(UUID projectId);
 
     @Query("SELECT w FROM workspace w JOIN w.webhook wh WHERE wh.migratedV2 = true")
     List<Workspace> findAllWithMigratedWebhook();
@@ -90,4 +138,18 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
     @Query("SELECT w FROM workspace w WHERE w.id = :id")
     Optional<Workspace> lockForUpdate(@Param("id") UUID id);
+
+    /**
+     * Writes only the three cost-tracking columns via native SQL so callers cannot overwrite unrelated workspace fields,
+     * and standard JPA entity saves (with {@code insertable = false, updatable = false}) cannot overwrite cost columns.
+     */
+    @Modifying
+    @Query(value = "UPDATE workspace SET current_monthly_cost = :cost, cost_currency = :currency, cost_updated_at = :updatedAt WHERE id = :id",
+            nativeQuery = true)
+    int updateCost(@Param("id") String id,
+                   @Param("cost") BigDecimal cost,
+                   @Param("currency") String currency,
+                   @Param("updatedAt") Date updatedAt);
+
+    List<Workspace> findAllByOrganization(Organization organization);
 }

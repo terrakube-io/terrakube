@@ -233,33 +233,38 @@ describe("WorkspaceWebhook", () => {
       expect(screen.queryByLabelText("Repository webhook ID")).not.toBeInTheDocument();
     });
 
-    it("switches a shared webhook back to one for the workspace and shows its new ID", async () => {
+    it("does not allow switching a shared v2 webhook back to v1", async () => {
       mockWebhook({ migratedV2: true, remoteHookId: null });
-      patch().mockResolvedValue({ status: 200 });
       renderWebhook();
 
-      const revert = await screen.findByRole("button", { name: "Switch to a webhook for this workspace" });
-      mockWebhook({ migratedV2: false, remoteHookId: "9001" });
-      fireEvent.click(revert);
-      fireEvent.click(await screen.findByRole("button", { name: "Switch" }));
-
-      await waitFor(() => expect(patch()).toHaveBeenCalledTimes(1));
-      expect(patch().mock.calls[0][1].data.attributes).toEqual({ migratedV2: false });
-      expect(await screen.findByLabelText("Repository webhook ID")).toHaveValue("9001");
+      expect(await screen.findByText("Shared with every workspace on this repository.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Switch to a webhook for this workspace/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Migrate to shared webhook/i })).not.toBeInTheDocument();
     });
 
-    it("says why the shared repository webhook could not be synced", async () => {
-      mockWebhook({ migratedV2: true, remoteHookId: null, syncError: "The VCS connection does not have permission." });
+    it.each([
+      [{ migratedV2: true, remoteHookId: null, syncError: "The VCS connection does not have permission." }],
+      [{ migratedV2: false, remoteHookId: "1", syncError: "Migration failed" }],
+    ])("says why the repository webhook could not be synced (%p)", async (attributes) => {
+      mockWebhook(attributes);
       renderWebhook();
 
       expect(await screen.findByText("The repository webhook is not working")).toBeInTheDocument();
-      expect(screen.getByText(/The VCS connection does not have permission\./)).toBeInTheDocument();
+      expect(screen.getByText(new RegExp(String(attributes.syncError)))).toBeInTheDocument();
+    });
+
+    it("shows an info notice while the shared webhook is pending initial setup", async () => {
+      mockWebhook({ migratedV2: true, remoteHookId: null, syncError: "Pending shared repository webhook sync." });
+      renderWebhook();
+
+      expect(await screen.findByText("Setting up the shared webhook…")).toBeInTheDocument();
+      expect(screen.queryByText("The repository webhook is not working")).not.toBeInTheDocument();
     });
 
     it.each([
       [{ migratedV2: true, remoteHookId: null, syncError: null }],
-      [{ migratedV2: false, remoteHookId: "1", syncError: "old" }],
-    ])("shows no sync problem when the shared webhook works or the webhook is not shared (%p)", async (attributes) => {
+      [{ migratedV2: false, remoteHookId: "1", syncError: null }],
+    ])("shows no sync problem when syncError is absent (%p)", async (attributes) => {
       mockWebhook(attributes);
       renderWebhook();
 
@@ -267,10 +272,13 @@ describe("WorkspaceWebhook", () => {
       expect(screen.queryByText("The repository webhook is not working")).not.toBeInTheDocument();
     });
 
-    it("creates a new webhook as a shared one when asked", async () => {
+    it("always creates a new webhook as a shared v2 webhook", async () => {
       renderWebhook(workspace({ vcs: { data: { type: "vcs", id: "vcs-1" } } }));
       fireEvent.click(screen.getByRole("switch", { name: "Enable webhook" }));
-      fireEvent.click(screen.getByRole("checkbox", { name: "Share one webhook across this repository" }));
+
+      expect(
+        screen.queryByRole("checkbox", { name: "Share one webhook across this repository" })
+      ).not.toBeInTheDocument();
 
       fireEvent.click(await screen.findByLabelText("Any branch"));
       fireEvent.mouseDown(screen.getByLabelText("Event"));
@@ -284,7 +292,7 @@ describe("WorkspaceWebhook", () => {
       expect(ops[0]).toMatchObject({ op: "add", data: { type: "webhook", attributes: { migratedV2: true } } });
     });
 
-    it("offers no shared webhook for a provider that can't share one", async () => {
+    it("offers shared webhook for Bitbucket", async () => {
       render(
         <MemoryRouter>
           <WorkspaceWebhook
@@ -293,6 +301,17 @@ describe("WorkspaceWebhook", () => {
             orgTemplates={templates}
             manageWorkspace
           />
+        </MemoryRouter>
+      );
+      await screen.findByText("Triggers (1)");
+
+      expect(screen.getByRole("button", { name: /Migrate to shared webhook/i })).toBeInTheDocument();
+    });
+
+    it("offers no shared webhook for a provider that can't share one", async () => {
+      render(
+        <MemoryRouter>
+          <WorkspaceWebhook workspace={withVcs} vcsProvider={VcsType.PUBLIC} orgTemplates={templates} manageWorkspace />
         </MemoryRouter>
       );
       await screen.findByText("Triggers (1)");

@@ -80,6 +80,14 @@ public class DynamicCredentialsService {
     @Value("${io.terrakube.dynamic.credentials.run-phase.enabled:true}")
     boolean runPhaseEnabled = true;
 
+    // Opt-in flag (default false); see io.terrakube.dynamic.credentials.project-in-subject.enabled.
+    @Value("${io.terrakube.dynamic.credentials.project-in-subject.enabled:false}")
+    boolean projectInSubjectEnabled = false;
+
+    // Opt-in flag (default false); see io.terrakube.dynamic.credentials.project-only-subject.enabled.
+    @Value("${io.terrakube.dynamic.credentials.project-only-subject.enabled:false}")
+    boolean projectOnlySubjectEnabled = false;
+
     static final String RUN_PHASE_PLAN = "plan";
     static final String RUN_PHASE_APPLY = "apply";
     private static final Set<String> APPLY_FLOWS = Set.of(FlowType.terraformApply.name(),
@@ -120,9 +128,15 @@ public class DynamicCredentialsService {
         return runPhaseEnabled ? runPhase : null;
     }
 
-    private static String buildSubject(String organizationName, String workspaceName, String effectiveRunPhase,
-            boolean includeRunPhaseInSubject) {
-        String subject = String.format("organization:%s:workspace:%s", organizationName, workspaceName);
+    private static String buildSubject(String organizationName, String projectName, String workspaceName,
+            String effectiveRunPhase, boolean includeRunPhaseInSubject, boolean projectOnlySubject) {
+        boolean hasProject = projectName != null && !projectName.isBlank();
+        if (projectOnlySubject && hasProject) {
+            return String.format("organization:%s:project:%s", organizationName, projectName);
+        }
+        String subject = hasProject
+                ? String.format("organization:%s:project:%s:workspace:%s", organizationName, projectName, workspaceName)
+                : String.format("organization:%s:workspace:%s", organizationName, workspaceName);
         if (effectiveRunPhase != null && includeRunPhaseInSubject) {
             return subject + ":run_phase:" + effectiveRunPhase;
         }
@@ -305,9 +319,13 @@ public class DynamicCredentialsService {
             String organizationName = job.getOrganization().getName();
             String workspaceName = job.getWorkspace().getName();
             var project = job.getWorkspace().getProject();
+            String projectName = ((projectInSubjectEnabled || projectOnlySubjectEnabled) && project != null)
+                    ? project.getName()
+                    : null;
             Instant now = Instant.now();
             var builder = Jwts.builder()
-                    .subject(buildSubject(organizationName, workspaceName, effectiveRunPhase, includeRunPhaseInSubject))
+                    .subject(buildSubject(organizationName, projectName, workspaceName, effectiveRunPhase,
+                            includeRunPhaseInSubject, projectOnlySubjectEnabled))
                     .setAudience(tokenAudience)
                     .id(UUID.randomUUID().toString())
                     .header().add("kid", kid).and()

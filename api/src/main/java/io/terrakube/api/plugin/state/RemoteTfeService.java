@@ -59,9 +59,11 @@ import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.job.address.Address;
 import io.terrakube.api.rs.job.address.AddressType;
 import io.terrakube.api.rs.job.step.Step;
+import io.terrakube.api.rs.hooks.workspace.ProjectWorkspaceDefaults;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.tag.Tag;
 import io.terrakube.api.rs.template.Template;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
 import io.terrakube.api.rs.workspace.content.Content;
@@ -72,6 +74,7 @@ import io.terrakube.api.rs.workspace.parameters.Category;
 import io.terrakube.api.rs.workspace.parameters.Variable;
 import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
+import io.terrakube.api.plugin.project.ProjectDefaultTagService;
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.security.audit.JobApprovalService;
 import io.terrakube.api.plugin.state.model.policy.PolicyCheckData;
@@ -93,6 +96,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 import org.springframework.web.server.ResponseStatusException;
@@ -134,6 +138,10 @@ public class RemoteTfeService {
     // Relative links are resolved by the CLI against the host it called: /api on a single-domain host.
     @Value("#{@publicUrls.apiPathPrefix()}")
     private String apiPathPrefix = "";
+
+    // Uploads are spooled to disk (#3852), so cap their size to keep a client from filling it.
+    @Value("${io.terrakube.configuration.max-size-bytes:1073741824}")
+    private long maxConfigurationBytes = 1073741824L;
     private StorageTypeService storageTypeService;
     private StepRepository stepRepository;
     @SuppressWarnings("rawtypes")
@@ -168,6 +176,7 @@ public class RemoteTfeService {
 
     private static final Pattern EXACT_TERRAFORM_VERSION_PATTERN = Pattern.compile("^\\d+(\\.\\d+){0,2}(-[0-9A-Za-z.-]+)?$");
     private JobNotificationTrigger jobNotificationTrigger;
+    private final ProjectDefaultTagService projectDefaultTagService;
 
     @Autowired
     private JobStatusChangeService jobStatusChangeService;
@@ -192,6 +201,9 @@ public class RemoteTfeService {
 
     @Autowired
     private MembershipService membershipService;
+
+    @Autowired
+    private ExecutorServiceScope executorServiceScope;
 
     @Autowired
     private JobRunRights jobRunRights;
@@ -259,7 +271,7 @@ public class RemoteTfeService {
                             TeamTokenService teamTokenService,
                             ArchiveRepository archiveRepository,
                             AccessRepository accessRepository,
-                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger) {
+                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService) {
         this.jobRepository = jobRepository;
         this.contentRepository = contentRepository;
         this.organizationRepository = organizationRepository;
@@ -284,11 +296,20 @@ public class RemoteTfeService {
         this.globalVarRepository = globalVarRepository;
         this.rbacService = rbacService;
         this.jobNotificationTrigger = jobNotificationTrigger;
+        this.projectDefaultTagService = projectDefaultTagService;
     }
 
-    private boolean isExecutorService(JwtAuthenticationToken currentUser) {
-        if (currentUser == null) return false;
-        return InternalTokenClassifier.classify(currentUser.getTokenAttributes()) == InternalTokenType.EXECUTOR_SERVICE;
+    // The executor daemon is not an identity of its own here. Its token names one job and reaches the
+    // workspace and the organization of that job; it never queues, approves or manages anything through
+    // the Terraform CLI API.
+    private boolean isExecutorServiceFor(Workspace workspace, JwtAuthenticationToken currentUser) {
+        if (currentUser == null || workspace == null || executorServiceScope == null) return false;
+        return executorServiceScope.coversWorkspace(currentUser.getTokenAttributes(), workspace);
+    }
+
+    private boolean isExecutorServiceForOrg(Organization organization, JwtAuthenticationToken currentUser) {
+        if (currentUser == null || organization == null || executorServiceScope == null) return false;
+        return executorServiceScope.coversOrganization(currentUser.getTokenAttributes(), organization.getId());
     }
 
     private boolean isWorkspaceExecutorFor(Workspace workspace, JwtAuthenticationToken currentUser) {
@@ -313,7 +334,7 @@ public class RemoteTfeService {
         if (organization == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser) || isWorkspaceExecutorForOrg(organization, currentUser)) {
+        if (isExecutorServiceForOrg(organization, currentUser) || isWorkspaceExecutorForOrg(organization, currentUser)) {
             return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
@@ -350,9 +371,6 @@ public class RemoteTfeService {
         if (organization == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser)) {
-            return true;
-        }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
@@ -388,9 +406,6 @@ public class RemoteTfeService {
         if (workspace == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser)) {
-            return true;
-        }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
@@ -416,13 +431,15 @@ public class RemoteTfeService {
 
     /**
      * Validates that the current user has state management permission for the workspace.
+     *
+     * <p>No internal token has it. A run keeps its state through the storage backend of the executor or the
+     * HTTP backend (/tfstate/v1), where a plan step is refused the write, and it reads the state of a
+     * workspace through {@link #authorizeStateRead}. Here a runner token, which the code of a plan holds,
+     * could otherwise upload a state version for its workspace past that guard and past the approval.
      */
     private boolean validateUserManageState(Workspace workspace, JwtAuthenticationToken currentUser) {
         if (workspace == null || currentUser == null) {
             return false;
-        }
-        if (isExecutorService(currentUser) || isWorkspaceExecutorFor(workspace, currentUser)) {
-            return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
@@ -468,7 +485,7 @@ public class RemoteTfeService {
         if (workspace == null || currentUser == null) {
             return false;
         }
-        if (isExecutorService(currentUser) || isWorkspaceExecutorFor(workspace, currentUser)) {
+        if (isExecutorServiceFor(workspace, currentUser) || isWorkspaceExecutorFor(workspace, currentUser)) {
             return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
@@ -495,9 +512,6 @@ public class RemoteTfeService {
     private boolean validateUserPlanJob(Workspace workspace, JwtAuthenticationToken currentUser) {
         if (workspace == null || currentUser == null) {
             return false;
-        }
-        if (isExecutorService(currentUser)) {
-            return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
@@ -532,9 +546,6 @@ public class RemoteTfeService {
     private boolean validateUserApproveJob(Workspace workspace, JwtAuthenticationToken currentUser) {
         if (workspace == null || currentUser == null) {
             return false;
-        }
-        if (isExecutorService(currentUser)) {
-            return true;
         }
         if (InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
@@ -708,6 +719,7 @@ public class RemoteTfeService {
             attributes.put("execution-mode", workspace.getExecutionMode());
 
             attributes.put("global-remote-state", workspace.isGlobalRemoteState());
+            attributes.put("project-remote-state", workspace.isProjectRemoteState());
             // The CLI checks every configured tag key against this list, key/value tags included
             attributes.put("tag-names", workspaceTagNames(workspaceTags, tagNames));
 
@@ -828,6 +840,21 @@ public class RemoteTfeService {
                     }
                 });
             } else {
+                Set<UUID> addedConsumerIds = new HashSet<>();
+                if (workspaceData.isProjectRemoteState() && workspaceData.getProject() != null
+                        && workspaceData.getProject().getId() != null) {
+                    log.info("Generating workspace list from project state sharing");
+                    List<Workspace> projectWorkspaces =
+                            workspaceRepository.findAllByProject_Id(workspaceData.getProject().getId());
+                    for (Workspace projectWorkspace : projectWorkspaces) {
+                        if (!projectWorkspace.getId().toString().equals(workspaceId)
+                                && addedConsumerIds.add(projectWorkspace.getId())) {
+                            log.info("Adding project workspace {} as state consumer", projectWorkspace.getName());
+                            stateConsumerList.getData().add(getWorkspace(projectWorkspace.getOrganization().getName(),
+                                    projectWorkspace.getName(), new HashMap<>(), currentUser).getData());
+                        }
+                    }
+                }
                 log.info("Generating workspace list from sharedIds (globalRemoteState is false)");
                 if (workspaceData.getSharedIds() != null && !workspaceData.getSharedIds().isEmpty()) {
                     String[] sharedIds = workspaceData.getSharedIds().split(",");
@@ -835,9 +862,11 @@ public class RemoteTfeService {
                         if (!sharedId.trim().isEmpty()) {
                             try {
                                 Workspace sharedWorkspace = workspaceRepository.getReferenceById(UUID.fromString(sharedId.trim()));
-                                log.info("Adding shared workspace {} as state consumers", sharedWorkspace.getName());
-                                stateConsumerList.getData().add(getWorkspace(sharedWorkspace.getOrganization().getName(),
-                                        sharedWorkspace.getName(), new HashMap<>(), currentUser).getData());
+                                if (addedConsumerIds.add(sharedWorkspace.getId())) {
+                                    log.info("Adding shared workspace {} as state consumers", sharedWorkspace.getName());
+                                    stateConsumerList.getData().add(getWorkspace(sharedWorkspace.getOrganization().getName(),
+                                            sharedWorkspace.getName(), new HashMap<>(), currentUser).getData());
+                                }
                             } catch (Exception e) {
                                 log.error("Error adding shared workspace ID {}: {}", sharedId, e.getMessage());
                             }
@@ -992,10 +1021,10 @@ public class RemoteTfeService {
         if (workspace.isEmpty()) {
             return null;
         }
-        Organization organization = workspace.get().getOrganization();
-        // Answer 403, never 404: the CLI reads a 404 here as "server has no key/value tag support"
-        if (!validateUserIsMemberOrg(organization, currentUser)
-                && !validateUserLimitedWorkspaceAccess(organization, currentUser)) {
+        // The tags of a workspace are for those who may see that workspace. A member of the organization
+        // sees all of them; an internal token sees the workspace of its job and not the others of the
+        // organization. Answer 403, never 404: the CLI reads a 404 here as "server has no key/value tag support"
+        if (!validateUserViewWorkspace(workspace.get(), currentUser)) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "User does not have permission to read tags for this workspace");
         }
@@ -1232,10 +1261,19 @@ public class RemoteTfeService {
                     organizationName);
 
             Organization organization = organizationRepository.getOrganizationByName(organizationName);
+            String workspaceName = workspaceData.getData().getAttributes().get("name").toString();
+            // This path saves through the repository, so the Elide workspace hook never runs. Apply the same
+            // case-insensitive rule here: with "Payments" in the organization, asking for "payments" is a
+            // conflict instead of a second workspace.
+            if (workspaceRepository.existsByOrganizationIdAndNameIgnoreCase(organization.getId(), workspaceName)) {
+                throw new WorkspaceManagementException(HttpStatus.CONFLICT.value(),
+                        "A workspace named " + workspaceName + " already exists in this organization.");
+            }
             Workspace newWorkspace = new Workspace();
             //newWorkspace.setId(UUID.randomUUID());
-            newWorkspace.setName(workspaceData.getData().getAttributes().get("name").toString());
+            newWorkspace.setName(workspaceName);
             String terraformVersion = "";
+            boolean versionRequested = workspaceData.getData().getAttributes().get("terraform-version") != null;
             if (workspaceData.getData().getAttributes().get("terraform-version") != null) {
                 terraformVersion = workspaceData.getData().getAttributes().get("terraform-version").toString();
             } else {
@@ -1251,10 +1289,12 @@ public class RemoteTfeService {
                     ? organization.getExecutionMode()
                     : ExecutionMode.remote;
             ExecutionMode executionMode = fallbackMode;
+            boolean modeRequested = false;
             Object execModeAttr = workspaceData.getData().getAttributes().get("execution-mode");
             if (execModeAttr != null) {
                 try {
                     executionMode = ExecutionMode.valueOf(execModeAttr.toString().toLowerCase(Locale.ROOT));
+                    modeRequested = true;
                 } catch (IllegalArgumentException e) {
                     log.warn("Unknown execution-mode '{}' requested for workspace {}, falling back to organization default: {}",
                             execModeAttr, newWorkspace.getName(), fallbackMode);
@@ -1269,6 +1309,20 @@ public class RemoteTfeService {
                 log.info("Project Id: {}", projectId);
                 Project project = projectRepository.getReferenceById(UUID.fromString(projectId));
                 newWorkspace.setProject(project);
+                // Request, then project, then organization: the same rule the Elide create applies.
+                ExecutionMode projectMode = ProjectWorkspaceDefaults.executionMode(project);
+                if (!modeRequested && projectMode != null) {
+                    newWorkspace.setExecutionMode(projectMode);
+                }
+                String projectVersion = ProjectWorkspaceDefaults.terraformVersion(project);
+                if (!versionRequested && projectVersion != null) {
+                    newWorkspace.setTerraformVersion(projectVersion);
+                }
+                String projectTemplate = ProjectWorkspaceDefaults.template(project);
+                if (projectTemplate != null && (newWorkspace.getDefaultTemplate() == null
+                        || newWorkspace.getDefaultTemplate().isBlank())) {
+                    newWorkspace.setDefaultTemplate(projectTemplate);
+                }
             }
             // go-tfe sends list-style tags as "tags" and key/value tags as "tag-bindings"
             io.terrakube.api.plugin.state.model.workspace.Relationships relationships = workspaceData.getData().getRelationships();
@@ -1285,11 +1339,22 @@ public class RemoteTfeService {
                 addKeyOnlyTags(newWorkspace, relationships.getTags());
                 upsertTagBindings(newWorkspace, relationships.getTagBindings());
             }
+            // After the tags of the request, so a value the request chose for a tag wins over the project's.
+            copyProjectDefaultTags(newWorkspace);
         }
         Map<String, Object> otherAttributes = new HashMap<>();
         otherAttributes.put("locked", false);
         return getWorkspace(organizationName, workspaceData.getData().getAttributes().get("name").toString(),
                 otherAttributes, currentUser);
+    }
+
+    private void copyProjectDefaultTags(Workspace workspace) {
+        if (workspace.getProject() == null) {
+            return;
+        }
+        // Not caught: the copy joins the create's transaction, so a failure rolls the create back whatever is done
+        // here. Letting it propagate reports the real cause instead of an unexpected rollback at commit.
+        projectDefaultTagService.copyDefaults(workspace);
     }
 
     WorkspaceData updateWorkspaceLock(String workspaceId, boolean locked, JwtAuthenticationToken currentUser) {
@@ -1525,22 +1590,31 @@ public class RemoteTfeService {
         }
         Workspace workspace = workspaceOptional.get();
 
-        if (workspace.isGlobalRemoteState()) {
-            UUID consumerWsUuid;
+        Workspace consumerWorkspace = null;
+        if (workspace.isGlobalRemoteState() || workspace.isProjectRemoteState()) {
             try {
-                consumerWsUuid = UUID.fromString(workspaceIdToken);
+                UUID consumerWsUuid = UUID.fromString(workspaceIdToken);
+                consumerWorkspace = workspaceRepository.findById(consumerWsUuid).orElse(null);
             } catch (IllegalArgumentException e) {
-                return false;
+                log.debug("Workspace token has invalid workspace ID for remote state sharing: {}", workspaceIdToken);
             }
-            Optional<Workspace> consumerOptional = workspaceRepository.findById(consumerWsUuid);
-            if (consumerOptional.isPresent()) {
-                Workspace consumerWs = consumerOptional.get();
-                if (workspace.getOrganization() != null && consumerWs.getOrganization() != null
-                        && workspace.getOrganization().getId().equals(consumerWs.getOrganization().getId())) {
-                    return true;
-                }
-            }
-            return false;
+        }
+
+        if (workspace.isGlobalRemoteState()) {
+            return consumerWorkspace != null && workspace.getOrganization() != null
+                    && consumerWorkspace.getOrganization() != null
+                    && workspace.getOrganization().getId() != null
+                    && workspace.getOrganization().getId().equals(consumerWorkspace.getOrganization().getId());
+        }
+
+        if (workspace.isProjectRemoteState() && consumerWorkspace != null
+                && workspace.getProject() != null && workspace.getProject().getId() != null
+                && consumerWorkspace.getProject() != null && consumerWorkspace.getProject().getId() != null
+                && workspace.getOrganization() != null && workspace.getOrganization().getId() != null
+                && consumerWorkspace.getOrganization() != null && consumerWorkspace.getOrganization().getId() != null
+                && workspace.getOrganization().getId().equals(consumerWorkspace.getOrganization().getId())
+                && workspace.getProject().getId().equals(consumerWorkspace.getProject().getId())) {
+            return true;
         }
 
         String sharedIds = workspace.getSharedIds();
@@ -1588,7 +1662,13 @@ public class RemoteTfeService {
                 throw new org.springframework.security.access.AccessDeniedException(errorMessage);
             }
         } else if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            // Backend executor daemon is authorized
+            // The executor daemon reads the state of the workspace its job runs in, and of no other
+            if (!isExecutorServiceFor(workspace, currentUser)) {
+                log.warn("Executor service token for job {} cannot read the state of workspace {}",
+                        currentUser.getTokenAttributes().get("jobId"), workspace.getId());
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Executor service token not authorized to read the state of this workspace");
+            }
         } else if (tokenType != InternalTokenType.NOT_INTERNAL) {
             log.warn("Internal token cannot read state: {}", currentUser.getTokenAttributes().get("sub"));
             throw new org.springframework.security.access.AccessDeniedException("Internal token not authorized to read state");
@@ -1780,6 +1860,13 @@ public class RemoteTfeService {
     }
 
     ConfigurationData uploadFile(String contentId, String ticket, InputStream inputStream) {
+        return uploadFile(contentId, ticket, inputStream, -1);
+    }
+
+    /**
+     * @param contentLength the request's Content-Length, or -1 when the client did not send one
+     */
+    ConfigurationData uploadFile(String contentId, String ticket, InputStream inputStream, long contentLength) {
         if (ticket == null || ticket.isBlank()) {
             log.warn("Missing upload ticket for content {}", contentId);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Configuration version upload ticket is required");
@@ -1818,7 +1905,14 @@ public class RemoteTfeService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Configuration version has already been uploaded or is not pending");
         }
 
-        storageTypeService.createContentFile(contentId, inputStream);
+        // Reject a declared oversize body before anything is spooled to disk; the stream limit
+        // still applies when Content-Length is missing or wrong.
+        if (contentLength > maxConfigurationBytes) {
+            log.warn("Configuration upload for content {} declares {} bytes, over the {} byte limit", contentId, contentLength, maxConfigurationBytes);
+            throw SizeLimitedInputStream.tooLarge(maxConfigurationBytes);
+        }
+
+        storageTypeService.createContentFile(contentId, new SizeLimitedInputStream(inputStream, maxConfigurationBytes));
         log.info("Content file created in storage for contentId {}", contentId);
 
         content.setStatus("uploaded");
@@ -2804,6 +2898,13 @@ public class RemoteTfeService {
     public ProjectList searchOrganizationProjects(String organizationName, JwtAuthenticationToken currentUser){
         Organization organization = organizationRepository.getOrganizationByName(organizationName);
 
+        // An internal token counts as a member of the organization of its job so that it can read that
+        // organization and its own workspace. It does not list the projects of the organization.
+        if (currentUser == null
+                || InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
+            return null;
+        }
+
         if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
             log.info("Searching projects for organization {}", organizationName);
             ProjectList projectList = new ProjectList();
@@ -2830,6 +2931,13 @@ public class RemoteTfeService {
 
     public ProjectData createOrganizationProject(String organizationName, ProjectData projectData, JwtAuthenticationToken currentUser){
         Organization organization = organizationRepository.getOrganizationByName(organizationName);
+
+        // An internal token counts as a member of the organization of its job so that it can read it. It
+        // creates nothing there.
+        if (currentUser == null
+                || InternalTokenClassifier.classify(currentUser.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
+            return null;
+        }
 
         if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
             Project project = new Project();

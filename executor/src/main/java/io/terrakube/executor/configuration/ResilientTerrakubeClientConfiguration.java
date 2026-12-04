@@ -5,6 +5,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.retry.RetryException;
+import org.springframework.core.retry.RetryListener;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryState;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -22,8 +28,9 @@ import java.time.Duration;
  * competing bean definition makes Spring skip that whole class - including the original bean
  * this would depend on - causing a startup failure. Wrapping after the fact avoids that.
  *
- * A JDK dynamic proxy rather than Spring Retry's @Retryable, since that's AOP-proxy-based and
- * self-invocation silently skips it - the same class of bug already hit tonight with
+ * A JDK dynamic proxy driven by Spring's RetryTemplate rather than @Retryable: TerrakubeClient is
+ * an interface from an external jar, so it cannot be annotated, and @Retryable is AOP-proxy-based
+ * so self-invocation would silently skip it - the same class of bug already hit with
  * @Transactional.
  *
  * Retries every method uniformly, including createStep/createHistory. This only targets
@@ -62,40 +69,79 @@ public class ResilientTerrakubeClientConfiguration {
 
         private final TerrakubeClient delegate;
         private final int maxAttempts;
-        private final Duration initialBackoff;
+        // Package-private so tests can check the delays without sleeping through them.
+        final RetryTemplate retryTemplate;
 
         RetryingInvocationHandler(TerrakubeClient delegate, int maxAttempts, Duration initialBackoff) {
             this.delegate = delegate;
             this.maxAttempts = maxAttempts;
-            this.initialBackoff = initialBackoff;
+            this.retryTemplate = new RetryTemplate(RetryPolicy.builder()
+                    .maxRetries(maxAttempts - 1L)
+                    .delay(initialBackoff)
+                    .multiplier(2)
+                    // Whatever the TerrakubeClient call threw; reflection failures of the proxy
+                    // itself are not retried.
+                    .predicate(InvocationTargetException.class::isInstance)
+                    .build());
+            this.retryTemplate.setRetryListener(new RetryListener() {
+                @Override
+                public void onRetryableExecution(RetryPolicy retryPolicy, Retryable<?> retryable, RetryState retryState) {
+                    int attempt = retryState.getExceptions().size();
+                    if (!retryState.isSuccessful() && attempt < maxAttempts
+                            && retryPolicy.shouldRetry(retryState.getLastException())) {
+                        log.warn("Attempt {} of {} calling {} failed, retrying in {}: {}",
+                                attempt, maxAttempts, retryable.getName(),
+                                initialBackoff.multipliedBy(1L << (attempt - 1)),
+                                retryState.getLastException().getCause().getMessage());
+                    }
+                }
+
+                @Override
+                public void onRetryPolicyInterruption(RetryPolicy retryPolicy, Retryable<?> retryable, RetryException exception) {
+                    ((ClientCall) retryable).interrupted = true;
+                }
+            });
+        }
+
+        /** One proxied call; the listener marks it when the backoff was interrupted. */
+        private final class ClientCall implements Retryable<Object> {
+
+            private final Method method;
+            private final Object[] args;
+            private boolean interrupted;
+
+            ClientCall(Method method, Object[] args) {
+                this.method = method;
+                this.args = args;
+            }
+
+            @Override
+            public Object execute() throws Exception {
+                return method.invoke(delegate, args);
+            }
+
+            @Override
+            public String getName() {
+                return "TerrakubeClient." + method.getName();
+            }
         }
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-            Duration backoff = initialBackoff;
-            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-                try {
-                    return method.invoke(delegate, args);
-                } catch (InvocationTargetException e) {
-                    Throwable cause = e.getCause();
-                    if (attempt == maxAttempts) {
-                        throw cause;
-                    }
-                    log.warn("Attempt {} of {} calling TerrakubeClient.{} failed, retrying in {}: {}",
-                            attempt, maxAttempts, method.getName(), backoff, cause.getMessage());
-                    sleep(backoff);
-                    backoff = backoff.multipliedBy(2);
-                }
-            }
-            throw new IllegalStateException("Unreachable: loop above always returns or throws");
-        }
-
-        private void sleep(Duration duration) {
+            ClientCall call = new ClientCall(method, args);
             try {
-                Thread.sleep(duration.toMillis());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted while retrying a TerrakubeClient call", e);
+                return retryTemplate.execute(call);
+            } catch (RetryException e) {
+                if (!(e.getCause() instanceof InvocationTargetException failure)) {
+                    throw e.getCause();
+                }
+                if (call.interrupted) {
+                    // RetryTemplate restored the interrupt flag.
+                    InterruptedException interrupted = new InterruptedException(e.getMessage());
+                    interrupted.addSuppressed(failure.getCause());
+                    throw new IllegalStateException("Interrupted while retrying a TerrakubeClient call", interrupted);
+                }
+                throw failure.getCause();
             }
         }
     }

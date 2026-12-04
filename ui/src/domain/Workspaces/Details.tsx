@@ -1,6 +1,12 @@
 import { apiUrl } from "@/config/apiUrls";
 import { ApprovalAttribution } from "@/components/display/ApprovalAttribution";
 import {
+  projectOrigin,
+  rememberWorkspaceOrigin,
+  useWorkspaceOrigin,
+  workspaceOriginOf,
+} from "@/modules/workspaces/workspaceOrigin";
+import {
   ArrowRightOutlined,
   BranchesOutlined,
   ClockCircleOutlined,
@@ -12,9 +18,9 @@ import {
   UnlockOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Alert, Avatar, Button, Col, Empty, message, Row, Space, Table, Tabs, Typography, Modal } from "antd";
+import { Alert, Avatar, Button, Col, Empty, message, Row, Space, Table, Tabs, Tag, Typography, Modal } from "antd";
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useJobStatusSubscription, usePolling } from "../../hooks";
 import { BiTerminal } from "react-icons/bi";
 import { FiGitCommit } from "react-icons/fi";
@@ -24,6 +30,8 @@ const ActionLoader = lazy(() => import("../../ActionLoader"));
 import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { CreateJob } from "../Jobs/Create";
+import AccessChip from "@/components/display/AccessChip/AccessChip";
+import { WorkspacePermissionSet, workspaceCapabilities } from "@/modules/permissions/accessModel";
 import PolicyStatusTag from "@/components/display/PolicyStatusTag";
 import {
   Action,
@@ -53,9 +61,20 @@ import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import { LinkButton } from "@/components/navigation/LinkButton";
 import RunList from "@/modules/workspaces/components/RunList";
+import WorkspaceStates from "@/modules/workspaces/components/WorkspaceStates";
+import { PolicyResult, listRunPolicyResults } from "@/modules/workspaces/runPolicyService";
+import PlanSummaryText from "@/modules/workspaces/components/PlanSummaryText";
+import { shortAgo } from "@/modules/projects/projectHealth";
 import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 
-import { setupWorkspaceIncludes, isValidUrl, fixSshURL, StateOutputVariableWithName } from "./workspaceDataUtils";
+import {
+  setupWorkspaceIncludes,
+  isValidUrl,
+  fixSshURL,
+  StateOutputVariableWithName,
+  workspacePageRequest,
+  addsCollection,
+} from "./workspaceDataUtils";
 import VcsLogo from "@/components/display/VcsLogo";
 import { formatDateTime, formatDuration, relativeTime } from "@/modules/utils/dates";
 import { computeWorkspaceMetrics, FINISHED_JOB_STATUSES } from "./workspaceMetrics";
@@ -121,18 +140,25 @@ export const WorkspaceDetails = ({
   const [manageState, setManageState] = useState(false);
   const [planJob, setPlanJob] = useState(false);
   const [approveJob, setApproveJob] = useState(false);
+  // The same answer as the four flags above, with the role and the teams it comes through, for the access chip.
+  const [workspaceAccess, setWorkspaceAccess] = useState<{
+    permissions: WorkspacePermissionSet;
+    level?: string;
+    teams: string[];
+  }>();
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
-  const [variables, setVariables] = useState<FlatVariable[]>([]);
+  // Tab collections stay null until a load that carries them lands.
+  const [variables, setVariables] = useState<FlatVariable[] | null>(null);
   const [collectionVariables, setCollectionVariables] = useState<any[]>([]);
   const [collectionEnvVariables, setCollectionEnvVariables] = useState<any[]>([]);
   const [globalVariables, setGlobalVariables] = useState<FlatVariable[]>([]);
   const [globalEnvVariables, setGlobalEnvVariables] = useState<FlatVariable[]>([]);
   const [history, setHistory] = useState<FlatJobHistory[]>([]);
-  const [schedule, setSchedule] = useState<FlatSchedule[]>([]);
+  const [schedule, setSchedule] = useState<FlatSchedule[] | null>(null);
   const [open, setOpen] = useState(false);
   const [resource, setResource] = useState<Resource>();
-  const [envVariables, setEnvVariables] = useState<FlatVariable[]>([]);
-  const [jobs, setJobs] = useState<FlatJob[]>([]);
+  const [envVariables, setEnvVariables] = useState<FlatVariable[] | null>(null);
+  const [jobs, setJobs] = useState<FlatJob[] | null>(null);
   const [stateDetailsVisible, setStateDetailsVisible] = useState(false);
   const [jobId, setJobId] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -142,9 +168,7 @@ export const WorkspaceDetails = ({
   const [workspaceName, setWorkspaceName] = useState("...");
   const [activeKey, setActiveKey] = useState(selectedTab ?? "1");
   const [templates, setTemplates] = useState([]);
-  const [lastRun, setLastRun] = useState("");
   const [executionMode, setExecutionMode] = useState("...");
-  const [, setAgent] = useState("...");
   const [orgTemplates, setOrgTemplates] = useState([]);
   const [vcsProvider, setVCSProvider] = useState<VcsType>(VcsType.UNKNOWN);
   const [resources, setResources] = useState<Resource[]>([]);
@@ -276,6 +300,7 @@ export const WorkspaceDetails = ({
       .get(`organization/${organizationId}/template`)
       .then((response) => {
         setOrgTemplates(response.data.data);
+        setTemplates(response.data.data);
       })
       .catch((err) => {
         console.error("Failed to load org templates:", err);
@@ -319,7 +344,22 @@ export const WorkspaceDetails = ({
     }
   };
 
+  // The page stays mounted across tabs and runs, so only a collection the last request lacked needs a load;
+  // the poll and job events keep the rest current.
+  const tabRequest = workspacePageRequest(selectedTab ?? "1", Boolean(runid));
+  const loadedRequest = useRef(tabRequest);
+
   useEffect(() => {
+    // A load only replaces the collections its tab asks for, so another workspace's must not outlive the switch.
+    setJobs(null);
+    setVariables(null);
+    setEnvVariables(null);
+    setSchedule(null);
+    setCollectionVariables([]);
+    setCollectionEnvVariables([]);
+    setGlobalVariables([]);
+    setGlobalEnvVariables([]);
+    loadedRequest.current = tabRequest;
     setLoading(true);
     setLoadError(null);
     loadWorkspace(true, true, true);
@@ -336,6 +376,12 @@ export const WorkspaceDetails = ({
     setActiveKey(selectedTab ?? "1");
   }, [selectedTab]);
 
+  useEffect(() => {
+    const loaded = loadedRequest.current;
+    loadedRequest.current = tabRequest;
+    if (addsCollection(tabRequest, loaded)) loadWorkspace(false);
+  }, [tabRequest]);
+
   // Keep the Runs view in sync with the URL: viewing /runs/:runid shows that job's
   // details, but navigating back to the bare /runs list (e.g. via the sidebar) must
   // reset jobVisible, otherwise it stays stuck showing the last-viewed job forever.
@@ -346,6 +392,16 @@ export const WorkspaceDetails = ({
     } else {
       setJobVisible(false);
     }
+  }, [runid]);
+
+  // The page stays mounted across runs, so a run change refreshes what a page load fetches besides the workspace.
+  const previousRunid = useRef(runid);
+  useEffect(() => {
+    if (previousRunid.current === runid) return;
+    previousRunid.current = runid;
+    loadPermissionSet();
+    loadOrgTemplates();
+    fetchActions();
   }, [runid]);
 
   // Polling for workspace updates
@@ -392,6 +448,17 @@ export const WorkspaceDetails = ({
               setManageWorkspace(response.data.manageWorkspace);
               setPlanJob(response.data.planJob);
               setApproveJob(response.data.approveJob);
+              setWorkspaceAccess({
+                permissions: {
+                  manageWorkspace: response.data.manageWorkspace ?? false,
+                  manageState: response.data.manageState ?? false,
+                  manageJob: response.data.manageJob ?? false,
+                  planJob: response.data.planJob ?? false,
+                  approveJob: response.data.approveJob ?? false,
+                },
+                level: response.data.accessLevel ?? undefined,
+                teams: response.data.grantedThrough ?? [],
+              });
               setPermissionsLoaded(true);
             })
             .catch((err) => {
@@ -413,42 +480,37 @@ export const WorkspaceDetails = ({
           return template.data.data;
         })
       : Promise.resolve(templates);
+    const request = workspacePageRequest(selectedTab ?? "1", Boolean(runid));
     templatesRequest
       .then((templateList) => {
         axiosInstance
-          .get(
-            `organization/${organizationId}/workspace/${id}?include=job,variable,history,schedule,vcs,agent,organization,webhook,reference,project`
-          )
+          .get(`organization/${organizationId}/workspace/${id}?${request.query}`)
           .then(async (response) => {
             if (_loadPermissionSet) loadPermissionSet();
 
             setWorkspace(response.data.data);
 
-            if (response.data.included) {
-              await setupWorkspaceIncludes(
-                response.data,
-                setVariables,
-                setJobs,
-                setEnvVariables,
-                setHistory,
-                setSchedule,
-                templateList,
-                setLastRun,
-                setVCSProvider,
-                setCurrentStateId,
-                currentStateId,
-                axiosInstance,
-                setResources,
-                setOutputs,
-                setAgent,
-                _loadTemplates,
-                setContextState,
-                setCollectionVariables,
-                setCollectionEnvVariables,
-                setGlobalVariables,
-                setGlobalEnvVariables
-              );
-            }
+            await setupWorkspaceIncludes(
+              response.data,
+              request,
+              setVariables,
+              setJobs,
+              setEnvVariables,
+              setHistory,
+              setSchedule,
+              templateList,
+              setVCSProvider,
+              setCurrentStateId,
+              currentStateId,
+              axiosInstance,
+              setResources,
+              setOutputs,
+              setContextState,
+              setCollectionVariables,
+              setCollectionEnvVariables,
+              setGlobalVariables,
+              setGlobalEnvVariables
+            );
 
             const organization: Organization | undefined = response.data.included?.find(
               (item: IncludedItem<Organization>) => item.type === "organization"
@@ -463,6 +525,10 @@ export const WorkspaceDetails = ({
             if (proj) {
               setProjectName(proj.attributes?.name ?? null);
               setProjectId(proj.id ?? null);
+              // Opened by a direct link or after a refresh: the workspace belongs to this project, so go back there.
+              if (proj.id && !workspaceOriginOf(id)) {
+                rememberWorkspaceOrigin(id!, projectOrigin(organizationId!, proj.id));
+              }
             } else {
               setProjectName(null);
               setProjectId(null);
@@ -470,7 +536,6 @@ export const WorkspaceDetails = ({
             setOrganizationNameLocal(sessionStorage.getItem(ORGANIZATION_NAME)!);
             setWorkspaceName(response.data.data.attributes.name);
             setExecutionMode(response.data.data.attributes.executionMode ?? "remote");
-            if (runid && _loadVersions) changeJob(runid); // if runid is provided, show the job details
             if (_loadVersions) fetchActions();
             setLoadError(null);
           })
@@ -533,10 +598,26 @@ export const WorkspaceDetails = ({
       });
   };
 
-  const currentRun = selectCurrentRun(jobs);
+  // The policy result of every run, read when the Runs tab is opened and again whenever a run is added or changes
+  // status. A run is created before its policy is evaluated, and the result appears when it reaches waitingApproval,
+  // so a count of runs would never read it again for the newest run.
+  const [policyByRun, setPolicyByRun] = useState<Record<string, PolicyResult>>({});
+  const runStatuses = (jobs ?? []).map((job) => `${job.id}:${job.status}`).join(",");
+  useEffect(() => {
+    if (activeKey !== "2" || !id || !organizationId) return;
+    let alive = true;
+    listRunPolicyResults(organizationId, id)
+      .then((results) => alive && setPolicyByRun(results))
+      .catch(() => alive && setPolicyByRun({}));
+    return () => {
+      alive = false;
+    };
+  }, [activeKey, id, organizationId, runStatuses]);
+
+  const currentRun = selectCurrentRun(jobs ?? []);
   const latestJob = currentRun?.job;
   const runCardTitle = currentRun?.active ? "Current run" : "Latest run";
-  const metrics = computeWorkspaceMetrics(jobs);
+  const metrics = computeWorkspaceMetrics(jobs ?? []);
 
   const renderSection = (workspace: Workspace) => {
     switch (activeKey) {
@@ -544,6 +625,13 @@ export const WorkspaceDetails = ({
         return (
           <Row>
             <Col span={18} className="workspace-overview-main">
+              <WorkspaceStates
+                orgId={organizationId}
+                workspace={workspace}
+                run={latestJob ? { id: latestJob.id, status: latestJob.status, at: latestJob.updatedDate } : undefined}
+                runLink={runLink}
+                onRunClick={changeJob}
+              />
               {workspace.attributes.source === "empty" &&
               workspace.attributes.branch === "remote-content" &&
               (workspace.relationships?.history?.data?.length || 0) < 1 ? (
@@ -552,7 +640,7 @@ export const WorkspaceDetails = ({
                 <div>
                   <div className="latest-run-header">
                     <Typography.Title level={3}>{runCardTitle}</Typography.Title>
-                    {jobs.length > 0 && (
+                    {jobs && jobs.length > 0 && (
                       <Link to={`/organizations/${organizationId}/workspaces/${id}/runs`}>
                         View all runs <ArrowRightOutlined aria-hidden />
                       </Link>
@@ -594,6 +682,18 @@ export const WorkspaceDetails = ({
                               ?.name ?? "—"}
                           </dd>
                         </div>
+                        {latestJob.planAdd != null && (
+                          <div>
+                            <dt>Plan</dt>
+                            <dd>
+                              <PlanSummaryText
+                                add={latestJob.planAdd}
+                                change={latestJob.planChange}
+                                destroy={latestJob.planDestroy}
+                              />
+                            </dd>
+                          </div>
+                        )}
                         <div>
                           <dt>Policy checks</dt>
                           <dd>
@@ -648,6 +748,8 @@ export const WorkspaceDetails = ({
                         </LinkButton>
                       </div>
                     </article>
+                  ) : jobs === null ? (
+                    <LoadingFallback />
                   ) : (
                     <div className="latest-run latest-run--empty">
                       <Empty
@@ -787,12 +889,24 @@ export const WorkspaceDetails = ({
           </Row>
         );
       case "2":
-        return jobVisible ? (
-          <Suspense fallback={<LoadingFallback />}>
-            <DetailsJob jobId={jobId!} workspaceName={workspaceName} canApprove={approveJob} />
-          </Suspense>
+        if (jobVisible) {
+          return (
+            <Suspense fallback={<LoadingFallback />}>
+              <DetailsJob key={jobId} jobId={jobId!} workspaceName={workspaceName} canApprove={approveJob} />
+            </Suspense>
+          );
+        }
+        return jobs === null ? (
+          <LoadingFallback />
         ) : (
-          <RunList jobs={jobs} onRunClick={changeJob} runLink={runLink} />
+          <RunList
+            jobs={jobs}
+            onRunClick={changeJob}
+            runLink={runLink}
+            canApprove={approveJob}
+            policyByRun={policyByRun}
+            onApproved={() => loadWorkspace(false)}
+          />
         );
       case "3":
         return (
@@ -808,6 +922,7 @@ export const WorkspaceDetails = ({
           </Suspense>
         );
       case "4":
+        if (variables === null || envVariables === null) return <LoadingFallback />;
         return (
           <Variables
             vars={variables}
@@ -821,7 +936,7 @@ export const WorkspaceDetails = ({
           />
         );
       case "5":
-        return templates ? (
+        return templates && schedule ? (
           <Schedules schedules={schedule} manageWorkspace={manageWorkspace} reload={() => loadWorkspace(false)} />
         ) : (
           <p>Loading...</p>
@@ -854,9 +969,25 @@ export const WorkspaceDetails = ({
     }
   };
 
+  const origin = useWorkspaceOrigin(id);
+  // A remembered project can be an old one: the workspace may have been moved since. The project it is in now is the
+  // one to name and link, and the remembered entry is corrected so the sidebar's way back leads there too.
+  const originIsThisProject =
+    origin?.kind === "project" && Boolean(projectId) && origin.path.endsWith(`/projects/${projectId}`);
+  useEffect(() => {
+    if (!id || !organizationId || !projectId || origin?.kind !== "project" || originIsThisProject) return;
+    rememberWorkspaceOrigin(id, projectOrigin(organizationId, projectId));
+  }, [id, organizationId, projectId, origin, originIsThisProject]);
   const pageBreadcrumbs = [
     { label: organizationNameLocal ?? "", path: `/organizations/${organizationId}/workspaces` },
-    { label: "Workspaces", path: `/organizations/${organizationId}/workspaces` },
+    ...(origin?.kind === "project" && projectName && projectId
+      ? [
+          { label: "Projects", path: `/organizations/${organizationId}/projects` },
+          { label: projectName, path: `/organizations/${organizationId}/projects/${projectId}` },
+        ]
+      : origin?.kind === "inbox"
+        ? [{ label: "Inbox", path: origin.path }]
+        : [{ label: "Workspaces", path: `/organizations/${organizationId}/workspaces` }]),
     { label: workspaceName, path: `/organizations/${organizationId}/workspaces/${id}` },
     ...(activeKey === "6" && settingsSection
       ? [
@@ -921,6 +1052,14 @@ export const WorkspaceDetails = ({
                 />
               </Suspense>
             ))}
+        {workspaceAccess && (
+          <AccessChip
+            scope="workspace"
+            level={workspaceAccess.level}
+            teams={workspaceAccess.teams}
+            items={workspaceCapabilities(workspaceAccess.permissions)}
+          />
+        )}
         <Button
           type="default"
           htmlType="button"
@@ -953,7 +1092,7 @@ export const WorkspaceDetails = ({
           ? { title: loadError.includes("permission") ? "Access Denied" : "Error", message: loadError }
           : undefined
       }
-      loading={!loadError && (loading || !workspace || !variables || !jobs)}
+      loading={!loadError && (loading || !workspace)}
       loadingText="Loading Workspace..."
       actions={pageActions}
     >
@@ -986,6 +1125,19 @@ export const WorkspaceDetails = ({
                     </>
                   )}
                 </Typography.Text>
+                {workspace.attributes.driftStatus === "drifted" && (
+                  <Tag color="warning" className="workspace-status-drift">
+                    <Link
+                      to={
+                        workspace.attributes.driftJobId != null
+                          ? `/organizations/${organizationId}/workspaces/${id}/runs/${workspace.attributes.driftJobId}`
+                          : `/organizations/${organizationId}/workspaces/${id}`
+                      }
+                    >
+                      Drifted {shortAgo(workspace.attributes.driftFirstSeen)}
+                    </Link>
+                  </Tag>
+                )}
                 <PolicyStatusTag
                   status={workspace.attributes?.policyComplianceStatus}
                   organizationId={organizationId}
@@ -1006,7 +1158,9 @@ export const WorkspaceDetails = ({
                 </span>
                 <Typography.Text>
                   <ClockCircleOutlined /> Updated{" "}
-                  <span className="workspace-status-value">{relativeTime(lastRun) ?? "never executed"}</span>
+                  <span className="workspace-status-value">
+                    {relativeTime(workspace.attributes.lastJobDate) ?? "never executed"}
+                  </span>
                 </Typography.Text>
                 {workspace.attributes.locked && (
                   <Alert

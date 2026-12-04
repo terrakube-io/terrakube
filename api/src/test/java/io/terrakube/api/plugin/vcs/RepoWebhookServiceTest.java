@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -42,6 +43,7 @@ import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshProperties;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
@@ -71,6 +73,7 @@ class RepoWebhookServiceTest {
     GitHubWebhookService gitHubWebhookService;
     GitLabWebhookService gitLabWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
+    BitBucketWebhookService bitBucketWebhookService;
     JobRepository jobRepository;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
@@ -80,6 +83,7 @@ class RepoWebhookServiceTest {
     WebhookProperties webhookProperties;
     ModuleRefreshTransactions moduleRefreshTransactions;
     ModuleRefreshProperties moduleRefreshProperties;
+    PrApplyAuthorizationService prApplyAuthorizationService;
 
     RepoWebhookService subject;
 
@@ -91,6 +95,7 @@ class RepoWebhookServiceTest {
         gitHubWebhookService = mock(GitHubWebhookService.class);
         gitLabWebhookService = mock(GitLabWebhookService.class);
         azDevOpsWebhookService = mock(AzDevOpsWebhookService.class);
+        bitBucketWebhookService = mock(BitBucketWebhookService.class);
         jobRepository = mock(JobRepository.class);
         scheduleJobService = mock(ScheduleJobService.class);
         prCommentService = mock(PrCommentService.class);
@@ -100,6 +105,8 @@ class RepoWebhookServiceTest {
         webhookProperties = new WebhookProperties();
         moduleRefreshTransactions = mock(ModuleRefreshTransactions.class);
         moduleRefreshProperties = new ModuleRefreshProperties();
+        // A mock answers Optional.empty(): every comment author may apply unless a test says otherwise.
+        prApplyAuthorizationService = mock(PrApplyAuthorizationService.class);
 
         subject = new RepoWebhookService(
                 repoWebhookRepository,
@@ -108,6 +115,7 @@ class RepoWebhookServiceTest {
                 gitHubWebhookService,
                 gitLabWebhookService,
                 azDevOpsWebhookService,
+                bitBucketWebhookService,
                 jobRepository,
                 scheduleJobService,
                 prCommentService,
@@ -117,7 +125,8 @@ class RepoWebhookServiceTest {
                 workspaceBranchPolicy,
                 webhookProperties,
                 moduleRefreshTransactions,
-                moduleRefreshProperties);
+                moduleRefreshProperties,
+                prApplyAuthorizationService);
     }
 
     private Workspace workspaceWithSource(String source) {
@@ -977,6 +986,35 @@ class RepoWebhookServiceTest {
             assertThat(savedJob.getCommandCommentId()).isEqualTo("comment-apply-1");
             verify(gitHubWebhookService).sendCommitStatus(eq(savedJob), eq(JobStatus.pending), any());
             verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
+        }
+
+        @Test
+        void v2WebhookIssueCommentApplyIsRefusedBeforeTheLockWhenTheAuthorMayNotApply() throws Exception {
+            String repoUrl = "https://github.com/owner/repo";
+            String payload = "{\"action\":\"created\", \"comment\": {\"body\": \"terrakube apply\"}}";
+
+            RepoWebhook rw = repoWebhookWith(repoUrl, "issue-comment-apply-unauthorized-secret");
+
+            Workspace ws = prCommentWorkspace(repoUrl, "ws-apply-unauthorized", "apply", 14, true, true);
+            ws.setDefaultTemplate("default-template-id");
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+
+            WebhookResult commentResult = resolvedCommentResult("apply", 14, "comment-apply-3");
+            when(gitHubWebhookService.parseGitHubPayload(eq(payload), any())).thenReturn(commentResult);
+            // The v2 path hands each workspace a copy of the result, so match it by comment id.
+            when(prApplyAuthorizationService.refusalReason(eq(ws),
+                    argThat(result -> "comment-apply-3".equals(result.getCommentId()))))
+                    .thenReturn(Optional.of("`reader` cannot apply"));
+
+            Map<String, String> headers = Map.of("x-github-event", "issue_comment");
+
+            subject.processClaimedDelivery(rw, payload, headers);
+
+            assertThat(ws.isLocked()).isFalse();
+            verify(workspaceRepository, never()).save(any());
+            verify(jobRepository, never()).save(any(Job.class));
+            verify(prCommentService).postApplyNotAuthorizedNotice(ws, 14, "`reader` cannot apply");
+            verify(prCommentService).acknowledgeRefusal(ws, "comment-apply-3", 14);
         }
 
         @Test
@@ -2314,6 +2352,7 @@ class RepoWebhookServiceTest {
                         gitHubWebhookService,
                         gitLabWebhookService,
                         azDevOpsWebhookService,
+                        bitBucketWebhookService,
                         jobRepository,
                         scheduleJobService,
                         prCommentService,
@@ -2323,7 +2362,8 @@ class RepoWebhookServiceTest {
                         workspaceBranchPolicy,
                         webhookProperties,
                         moduleRefreshTransactions,
-                        moduleRefreshProperties);
+                        moduleRefreshProperties,
+                        prApplyAuthorizationService);
 
                 concurrentSubject.processClaimedDelivery(rw, payload, Map.of());
 
@@ -2628,6 +2668,228 @@ class RepoWebhookServiceTest {
             Job devJob = jobCaptor.getValue();
             assertThat(devJob.getWorkspace()).isEqualTo(wsDev);
             assertThat(devJob.getTemplateReference()).isEqualTo("dev-plan");
+        }
+    }
+
+    @Nested
+    class BitbucketV2 {
+
+        private RepoWebhook bitbucketRepoWebhook(String url, String secret) {
+            RepoWebhook rw = repoWebhookWith(url, secret);
+            rw.getVcs().setVcsType(VcsType.BITBUCKET);
+            return rw;
+        }
+
+        private Workspace bitbucketWorkspace(String url) {
+            Workspace ws = workspaceWithSource(url);
+            ws.getVcs().setVcsType(VcsType.BITBUCKET);
+            return ws;
+        }
+
+        @Test
+        void createOrUpdateSharedWebhookDelegatesToBitbucket() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            Workspace ws = bitbucketWorkspace(repoUrl);
+            Webhook wh = new Webhook();
+            WebhookEvent ev = new WebhookEvent();
+            ev.setEvent(WebhookEventType.PUSH);
+            ev.setPrWorkflowEnabled(true);
+            wh.setEvents(List.of(ev));
+            ws.setWebhook(wh);
+
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+            when(bitBucketWebhookService.createOrUpdateRepoWebhook(rw, Set.of(WebhookEventType.PUSH), true, false))
+                    .thenReturn("{bb-hook-id}");
+
+            subject.createOrUpdateSharedWebhook(rw);
+
+            assertThat(rw.getRemoteHookId()).isEqualTo("{bb-hook-id}");
+            verify(repoWebhookRepository).save(rw);
+            verify(gitHubWebhookService, never()).createOrUpdateRepoWebhook(any(), any(), anyBoolean(), anyBoolean());
+        }
+
+        @Test
+        void cleanupIfOrphanDeletesBitbucketRepoWebhook() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+            rw.setRemoteHookId("{bb-hook-id}");
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of());
+
+            subject.cleanupIfOrphan(rw);
+
+            verify(bitBucketWebhookService).deleteRepoWebhook(rw);
+            verify(repoWebhookRepository).delete(rw);
+            verify(gitHubWebhookService, never()).deleteRepoWebhook(any());
+        }
+
+        @Test
+        void acceptV2WebhookVerifiesBitbucketHmacSignatureHeader() throws Exception {
+            RepoWebhook rw = bitbucketRepoWebhook("https://bitbucket.org/owner/repo", "bb-secret");
+            String payload = "{\"push\":{\"changes\":[]}}";
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec("bb-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder("sha256=");
+            for (byte b : digest) {
+                hex.append(String.format("%02x", b));
+            }
+            UUID deliveryId = UUID.randomUUID();
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), anyString())).thenReturn(deliveryId);
+
+            UUID accepted = subject.acceptV2Webhook(
+                    rw.getId().toString(), payload, Map.of("X-Hub-Signature", hex.toString()));
+            assertThat(accepted).isEqualTo(deliveryId);
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(
+                    rw.getId().toString(), payload, Map.of("X-Hub-Signature", "sha256=wrong")))
+                    .isInstanceOf(SecurityException.class);
+        }
+
+        @Test
+        void processClaimedDeliveryFansOutBitbucketPushAndSkipsCommitStatus() throws Exception {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            String payload = "{\"push\":{}}";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            Workspace ws = bitbucketWorkspace(repoUrl);
+            Webhook wh = new Webhook();
+            wh.setMigratedV2(true);
+            WebhookEvent ev = new WebhookEvent();
+            ev.setEvent(WebhookEventType.PUSH);
+            ev.setBranch("main");
+            ev.setPath("infra/**");
+            ev.setPathType(WebhookEventPathType.PATTERN);
+            ev.setTemplateId("plan-template");
+            wh.setEvents(List.of(ev));
+            ws.setWebhook(wh);
+
+            WebhookResult result = new WebhookResult();
+            result.setValid(true);
+            result.setEvent("push");
+            result.setBranch("main");
+            result.setCommit("deadbeef");
+            result.setVia(JobVia.BITBUCKET.getValue());
+            result.setPrFilesUrl("https://api.bitbucket.org/2.0/repositories/owner/repo/diff/deadbeef");
+
+            when(bitBucketWebhookService.parseBitBucketPayloads(eq(payload), any())).thenReturn(List.of(result));
+            when(bitBucketWebhookService.fetchDiffFileChanges(rw.getVcs(), result.getPrFilesUrl()))
+                    .thenReturn(List.of("infra/main.tf"));
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+            when(webhookEventRepository.findByWebhookAndEventOrderByPriorityAsc(wh, WebhookEventType.PUSH))
+                    .thenReturn(List.of(ev));
+            when(jobRepository.save(any(Job.class))).thenAnswer(inv -> {
+                Job j = inv.getArgument(0);
+                j.setId(200);
+                return j;
+            });
+
+            subject.processClaimedDelivery(rw, payload, Map.of("x-event-key", "repo:push"));
+
+            verify(bitBucketWebhookService, times(1)).fetchDiffFileChanges(rw.getVcs(), result.getPrFilesUrl());
+            verify(jobRepository, times(1)).save(any(Job.class));
+            verify(scheduleJobService, times(1)).createJobContext(any(Job.class));
+            verify(gitHubWebhookService, never()).sendCommitStatus(any(), any(), any());
+            verify(gitLabWebhookService, never()).sendCommitStatus(any(), any(), any());
+            verify(azDevOpsWebhookService, never()).sendCommitStatus(any(), any(), any());
+        }
+
+        @Test
+        void fansOutBitBucketMultiChangePushAndMultipleTags() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            String payload = "{\"push\":{\"changes\":[]}}";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            Workspace ws = bitbucketWorkspace(repoUrl);
+            Webhook wh = new Webhook();
+            wh.setMigratedV2(true);
+            WebhookEvent ev = new WebhookEvent();
+            ev.setEvent(WebhookEventType.RELEASE);
+            ev.setBranch(".*");
+            ev.setPath(".*");
+            ev.setTemplateId("release-template");
+            wh.setEvents(List.of(ev));
+            ws.setWebhook(wh);
+
+            WebhookResult branchPush = new WebhookResult();
+            branchPush.setValid(true);
+            branchPush.setEvent("push");
+            branchPush.setBranch("main");
+            branchPush.setCommit("aaa111");
+            branchPush.setVia(JobVia.BITBUCKET.getValue());
+
+            WebhookResult tagOne = new WebhookResult();
+            tagOne.setValid(true);
+            tagOne.setEvent("release");
+            tagOne.setBranch("vpc-v1.0");
+            tagOne.setTag("vpc-v1.0");
+            tagOne.setRelease(true);
+            tagOne.setCommit("aaa111");
+            tagOne.setVia(JobVia.BITBUCKET.getValue());
+
+            WebhookResult tagTwo = new WebhookResult();
+            tagTwo.setValid(true);
+            tagTwo.setEvent("release");
+            tagTwo.setBranch("eks-v2.0");
+            tagTwo.setTag("eks-v2.0");
+            tagTwo.setRelease(true);
+            tagTwo.setCommit("bbb222");
+            tagTwo.setVia(JobVia.BITBUCKET.getValue());
+
+            when(bitBucketWebhookService.parseBitBucketPayloads(eq(payload), any()))
+                    .thenReturn(List.of(branchPush, tagOne, tagTwo));
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+            when(webhookEventRepository.findByWebhookAndEventOrderByPriorityAsc(wh, WebhookEventType.PUSH))
+                    .thenReturn(List.of());
+            when(webhookEventRepository.findByWebhookAndEventOrderByPriorityAsc(wh, WebhookEventType.RELEASE))
+                    .thenReturn(List.of(ev));
+            when(jobRepository.save(any(Job.class))).thenAnswer(inv -> {
+                Job j = inv.getArgument(0);
+                j.setId(201);
+                return j;
+            });
+
+            subject.processClaimedDelivery(rw, payload, Map.of("x-event-key", "repo:push"));
+
+            verify(moduleRefreshTransactions).markDueBySource(repoUrl, "vpc-v1.0");
+            verify(moduleRefreshTransactions).markDueBySource(repoUrl, "eks-v2.0");
+            verify(jobRepository, times(2)).save(any(Job.class));
+        }
+
+        @Test
+        void runsAllMarkDueBySourceBeforeAnyFanOutSoRetryNeverDuplicatesJobs() {
+            String repoUrl = "https://bitbucket.org/owner/repo";
+            String payload = "{\"push\":{\"changes\":[]}}";
+            RepoWebhook rw = bitbucketRepoWebhook(repoUrl, "bb-secret");
+
+            WebhookResult branchPush = new WebhookResult();
+            branchPush.setValid(true);
+            branchPush.setEvent("push");
+            branchPush.setBranch("main");
+            branchPush.setCommit("aaa111");
+            branchPush.setVia(JobVia.BITBUCKET.getValue());
+
+            WebhookResult tagRelease = new WebhookResult();
+            tagRelease.setValid(true);
+            tagRelease.setEvent("release");
+            tagRelease.setBranch("v1.0.0");
+            tagRelease.setTag("v1.0.0");
+            tagRelease.setRelease(true);
+            tagRelease.setCommit("aaa111");
+            tagRelease.setVia(JobVia.BITBUCKET.getValue());
+
+            when(bitBucketWebhookService.parseBitBucketPayloads(eq(payload), any()))
+                    .thenReturn(List.of(branchPush, tagRelease));
+            org.mockito.Mockito.doThrow(new RuntimeException("transient DB error"))
+                    .when(moduleRefreshTransactions).markDueBySource(repoUrl, "v1.0.0");
+
+            assertThatThrownBy(() -> subject.processClaimedDelivery(rw, payload, Map.of("x-event-key", "repo:push")))
+                    .isInstanceOf(RuntimeException.class);
+
+            verify(workspaceRepository, never()).findByNormalizedSourceWithMigratedWebhook(any());
+            verify(jobRepository, never()).save(any(Job.class));
         }
     }
 }

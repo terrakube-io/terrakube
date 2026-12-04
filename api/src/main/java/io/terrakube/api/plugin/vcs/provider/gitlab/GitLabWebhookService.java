@@ -145,7 +145,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
     }
 
     private WebhookResult handleMergeRequestEvent(WebhookResult result, String jsonPayload, Workspace workspace) throws IOException, InterruptedException {
-        String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         try {
             GitlabMergeRequestModel mrModel = objectMapper.readValue(jsonPayload, GitlabMergeRequestModel.class);
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
@@ -171,13 +170,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                         result.setCommit(mrModel.getObjectAttributes().getLastCommit().getId());
                     }
 
-                    result.setFileChanges(
-                            getFileChanges(
-                                mrModel.getObjectAttributes().getIid().toString(),
-                                getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl()),
-                                workspace.getVcs().getAccessToken(),
-                                workspace.getVcs().getApiUrl()
-                            ));
+                    result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                            mrModel.getObjectAttributes().getIid().toString()));
 
                     log.info("Processing merge request event: {} - {} ({})",
                             mrModel.getObjectAttributes().getAction(),
@@ -238,6 +232,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
             result.setCommentId(noteNode.path("id").asText());
             result.setEvent("note");
             result.setCreatedBy(rootNode.path("user").path("username").asText());
+            result.setCommentAuthorId(rootNode.path("user").path("id").asText(""));
 
             JsonNode mrNode = rootNode.path("merge_request");
             if (mrNode.isMissingNode() || !mrNode.has("iid")) {
@@ -252,14 +247,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 result.setCommit(mrNode.path("last_commit").path("id").asText());
             }
 
-            String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
-            result.setFileChanges(getFileChanges(
-                    String.valueOf(mrNode.path("iid").asInt()),
-                    projectId,
-                    workspace.getVcs().getAccessToken(),
-                    workspace.getVcs().getApiUrl()
-            ));
+            result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                    String.valueOf(mrNode.path("iid").asInt())));
 
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
@@ -470,13 +459,17 @@ public class GitLabWebhookService extends WebhookServiceBase {
         log.info(body);
         // Create the entity
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
-        String projectId = "";
+        String projectId;
         try {
             log.info("Search gitlab project id using {}, {}", ownerAndRepo, workspace.getVcs().getApiUrl());
             projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
-        } catch (InterruptedException | IOException e) {
+        } catch (IOException e) {
+            log.error(e.getMessage());
+            throw new IllegalStateException("Could not resolve the GitLab project of " + workspace.getSource(), e);
+        } catch (InterruptedException e) {
             log.error(e.getMessage());
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted resolving the GitLab project of " + workspace.getSource(), e);
         }
 
 
@@ -617,7 +610,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     throw e;
                 }
                 log.error("Failed to retrieve project ID. Error: {}", e.getMessage());
-                hasMorePages.set(false);
+                throw new IOException("Failed to retrieve the GitLab project id of " + ownerAndRepo, e);
             }
         }
         
@@ -630,23 +623,70 @@ public class GitLabWebhookService extends WebhookServiceBase {
         return projectId.get();
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
             String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
+            if (projectId == null || projectId.isBlank()) {
+                log.warn("Unable to resolve GitLab project ID for {}; keeping remote hook {}",
+                        ownerAndRepo, webhookRemoteId);
+                return false;
+            }
             String apiUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhookRemoteId;
 
-            ResponseEntity<String> response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
-            if (response.getStatusCode().value() == 204) {
-                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
-            } else {
-                log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId, ownerAndRepo, response.getBody());
+            ResponseEntity<String> response;
+            try {
+                response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+            } catch (HttpClientErrorException.NotFound _) {
+                log.info("Webhook {} on repository {} no longer exists on GitLab", webhookRemoteId, ownerAndRepo);
+                return true;
             }
+            if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
+                return true;
+            }
+            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}",
+                    webhookRemoteId, ownerAndRepo, response != null ? response.getBody() : "no response");
+            return false;
         } catch (IOException e) {
             log.error("Failed to delete webhook IOException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), e.getMessage());
+            return false;
         } catch (InterruptedException ex) {
             log.error("Failed to delete webhook InterruptedException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), ex.getMessage());
             Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * The user's access level on the workspace project, inherited memberships included (GitLab's
+     * members/all endpoint): 30 is Developer, 40 Maintainer, 50 Owner. Empty when GitLab could not be
+     * asked, or the user is not a member, so a caller that gates on it can refuse.
+     */
+    public Optional<Integer> getProjectAccessLevel(Workspace workspace, String userId) {
+        if (userId == null || !userId.matches("\\d+")) {
+            log.warn("Not a GitLab user id, access level not checked: {}", userId);
+            return Optional.empty();
+        }
+        try {
+            String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
+            String token = workspace.getVcs().getAccessToken();
+            String projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
+            String apiUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/members/all/" + userId;
+            ResponseEntity<String> response = callGitlabApi(token, null, apiUrl, HttpMethod.GET);
+            if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+                log.error("Could not read the access level of user {} on workspace {}", userId, workspace.getName());
+                return Optional.empty();
+            }
+            JsonNode accessLevel = objectMapper.readTree(response.getBody()).path("access_level");
+            return accessLevel.isInt() ? Optional.of(accessLevel.asInt()) : Optional.empty();
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Could not read the access level of user {} on workspace {}: {}", userId, workspace.getName(),
+                    e.getMessage());
+            return Optional.empty();
         }
     }
 
@@ -963,6 +1003,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
         result.setCommentCommand(command);
         result.setCommentId(noteNode.path("id").asText());
         result.setCreatedBy(rootNode.path("user").path("username").asText());
+        result.setCommentAuthorId(rootNode.path("user").path("id").asText(""));
 
         JsonNode mrNode = rootNode.path("merge_request");
         if (mrNode.isMissingNode() || !mrNode.has("iid")) {

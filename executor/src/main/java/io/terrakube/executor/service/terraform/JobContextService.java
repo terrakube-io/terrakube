@@ -7,9 +7,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.FeignException;
 import feign.RetryableException;
 import io.terrakube.client.TerrakubeClient;
+import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -17,11 +20,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Service
@@ -116,6 +122,13 @@ public class JobContextService {
     record Attempt(PatchResult result, boolean retryable) {
     }
 
+    /** Tells the {@link RetryTemplate} in {@link #patchContextFresh} that an attempt FAILED retryably. */
+    private static final class RetryableAttemptFailed extends RuntimeException {
+        RetryableAttemptFailed() {
+            super(null, null, false, false);
+        }
+    }
+
     private static boolean retryable(int statusCode) {
         return statusCode >= 500 || statusCode == 408 || statusCode == 429;
     }
@@ -171,7 +184,7 @@ public class JobContextService {
             try {
                 JsonNode response = objectMapper.readTree(responseBody);
                 applied = response == null ? null : response.get("applied");
-            } catch (JsonProcessingException e) {
+            } catch (JsonProcessingException _) {
                 applied = null;
             }
             if (applied == null || !applied.canConvertToLong()) {
@@ -256,20 +269,29 @@ public class JobContextService {
      */
     public PatchResult patchContextFresh(String organizationId, String jobId, Map<String, Object> set) {
         long revision = ContextRevision.next(jobId);
-        Attempt attempt = attemptPatch(organizationId, jobId, revision, set);
-        int attempts = 1;
-        while (attempt.result() == PatchResult.FAILED && attempt.retryable() && attempts < FRESH_PATCH_ATTEMPTS) {
-            try {
-                Thread.sleep(retryBackoffMs << (attempts - 1));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        RetryTemplate retryTemplate = new RetryTemplate(RetryPolicy.builder()
+                .maxRetries(FRESH_PATCH_ATTEMPTS - 1L)
+                .delay(Duration.ofMillis(retryBackoffMs))
+                .multiplier(2)
+                .predicate(RetryableAttemptFailed.class::isInstance)
+                .build());
+        AtomicInteger attempts = new AtomicInteger();
+        PatchResult result;
+        try {
+            result = retryTemplate.invoke(() -> {
+                attempts.incrementAndGet();
+                Attempt attempt = attemptPatch(organizationId, jobId, revision, set);
+                if (attempt.result() == PatchResult.FAILED && attempt.retryable()) {
+                    throw new RetryableAttemptFailed();
+                }
                 return attempt.result();
-            }
-            attempt = attemptPatch(organizationId, jobId, revision, set);
-            attempts++;
+            });
+        } catch (RetryableAttemptFailed _) {
+            // Attempts exhausted, or interrupted during a backoff (RetryTemplate restored the interrupt flag).
+            return PatchResult.FAILED;
         }
-        if (attempt.result() == PatchResult.SKIPPED) {
-            if (attempts == 1) {
+        if (result == PatchResult.SKIPPED) {
+            if (attempts.get() == 1) {
                 log.warn("Context patch for job {} entries {} was skipped: an equal or newer revision of this entry already landed",
                         jobId, set.keySet());
             } else {
@@ -277,7 +299,7 @@ public class JobContextService {
                         jobId, set.keySet());
             }
         }
-        return attempt.result();
+        return result;
     }
 
     HttpURLConnection buildConnection(String endpoint, String method) throws IOException {
@@ -285,7 +307,14 @@ public class JobContextService {
         connection.setRequestMethod(method);
         connection.setConnectTimeout(connectTimeoutMs);
         connection.setReadTimeout(readTimeoutMs);
-        connection.setRequestProperty("Authorization", "Bearer " + workspaceSecurity.generateAccessToken(1));
+        // The context endpoints name their job in the path, and the token is for that job only. A path that
+        // names none is refused, and not sent with the token of whichever job this thread is running.
+        ApiRequestScope.Scope scope = ApiRequestScope.fromPath(URI.create(endpoint).getPath());
+        if (scope == null) {
+            throw new IOException("Refusing to call the Terrakube API without a job: " + method + " " + endpoint);
+        }
+        connection.setRequestProperty("Authorization", "Bearer "
+                + workspaceSecurity.generateServiceToken(1, scope.organizationId(), scope.jobId(), scope.stepId()));
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setUseCaches(false);
         return connection;

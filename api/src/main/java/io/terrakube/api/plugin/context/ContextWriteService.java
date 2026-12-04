@@ -117,6 +117,16 @@ public class ContextWriteService {
 
     /** Replaces the whole document, except revisioned entries, which only change through a patch. */
     public ReplaceResult replace(int jobId, ObjectNode incoming) throws IOException {
+        return replace(jobId, incoming, Set.of());
+    }
+
+    /**
+     * As {@link #replace(int, ObjectNode)}, for a writer that may not change the {@code keptKeys}: each of them
+     * keeps the value that is stored, or stays absent, whatever the incoming document says. A script reads the
+     * whole document, changes its own entry and writes the whole document back, so such a key is expected in
+     * the request and is not an error.
+     */
+    public ReplaceResult replace(int jobId, ObjectNode incoming, Set<String> keptKeys) throws IOException {
         String token = contextWriteLock.acquire(jobId);
         try {
             checkWritable(jobId);
@@ -127,6 +137,13 @@ public class ContextWriteService {
                 stored = objectMapper.createObjectNode();
             }
             ContextPatchApplier.protectRevisions(stored, incoming);
+            for (String key : keptKeys) {
+                if (stored.has(key)) {
+                    incoming.set(key, stored.get(key));
+                } else {
+                    incoming.remove(key);
+                }
+            }
             boolean policyChanged = !Objects.equals(stored.get(POLICY_KEY), incoming.get(POLICY_KEY));
             return new ReplaceResult(save(jobId, incoming), policyChanged);
         } finally {

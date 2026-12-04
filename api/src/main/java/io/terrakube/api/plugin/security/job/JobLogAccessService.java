@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.security.job;
 
 import com.yahoo.elide.core.security.User;
 import io.terrakube.api.plugin.security.groups.GroupService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
@@ -43,6 +44,7 @@ public class JobLogAccessService {
     private final TeamRepository teamRepository;
     private final GroupService groupService;
     private final AuthenticatedUser authenticatedUser;
+    private final ExecutorServiceScope executorServiceScope;
     private final String instanceOwner;
 
     public JobLogAccessService(
@@ -51,12 +53,14 @@ public class JobLogAccessService {
             TeamRepository teamRepository,
             GroupService groupService,
             AuthenticatedUser authenticatedUser,
+            ExecutorServiceScope executorServiceScope,
             @Value("${io.terrakube.owner:}") String instanceOwner) {
         this.jobRepository = jobRepository;
         this.stepRepository = stepRepository;
         this.teamRepository = teamRepository;
         this.groupService = groupService;
         this.authenticatedUser = authenticatedUser;
+        this.executorServiceScope = executorServiceScope;
         this.instanceOwner = instanceOwner;
     }
 
@@ -177,13 +181,17 @@ public class JobLogAccessService {
     }
 
     // Internal tokens are told apart by what they are (InternalTokenClassifier), never by the issuer alone:
-    // * the executor service token reads and writes the context of any job (it is what the executor daemon
-    //   sends, with no job or workspace of its own);
+    // * the executor service token is what the executor daemon sends. It names the job the request is about
+    //   and reads and writes the context of that job only (ExecutorServiceScope);
     // * a runner token is for one job of one workspace and has to say which job;
     // * every other internal token (registry, unrecognised, legacy) has no access to a job's logs or context.
     private LogAccessResult authorizeInternal(InternalTokenType tokenType, Map<String, Object> claims, Job job) {
         if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            return LogAccessResult.ALLOWED;
+            if (executorServiceScope.coversJob(claims, job)) {
+                return LogAccessResult.ALLOWED;
+            }
+            log.warn("Executor service token for job {} denied access to job {}", claims.get("jobId"), job.getId());
+            return LogAccessResult.FORBIDDEN;
         }
         if (tokenType == InternalTokenType.WORKSPACE_EXECUTOR) {
             Object tokenJobId = claims.get("jobId");
@@ -202,14 +210,39 @@ public class JobLogAccessService {
         return LogAccessResult.FORBIDDEN;
     }
 
+    /** Live log lines are written by the executor daemon only, and only for the job its token names. */
     @Transactional(readOnly = true)
-    public boolean canWriteLogs(Authentication authentication) {
+    public boolean canWriteLogs(Authentication authentication, int jobId) {
         if (authentication == null || !(authentication instanceof JwtAuthenticationToken jwt)) {
             return false;
         }
-        Map<String, Object> claims = jwt.getTokenAttributes();
-        InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
-        return tokenType == InternalTokenType.EXECUTOR_SERVICE;
+        return executorServiceScope.coversJob(jwt.getTokenAttributes(), jobId);
+    }
+
+    /** As {@link #canWriteLogs(Authentication, int)}, for a job id that arrives as text or may be missing. */
+    @Transactional(readOnly = true)
+    public boolean canWriteLogs(Authentication authentication, String jobId) {
+        if (jobId == null) {
+            return false;
+        }
+        try {
+            return canWriteLogs(authentication, Integer.parseInt(jobId.trim()));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** The runner token of a step: what the code of a job presents, as opposed to the executor that runs it. */
+    public boolean isRunner(Authentication authentication) {
+        return authentication instanceof JwtAuthenticationToken jwt
+                && InternalTokenClassifier.classify(jwt.getTokenAttributes()) == InternalTokenType.WORKSPACE_EXECUTOR;
+    }
+
+    /** An executor daemon token that names a job that exists, whichever job that is. */
+    @Transactional(readOnly = true)
+    public boolean isExecutorDaemon(Authentication authentication) {
+        return authentication instanceof JwtAuthenticationToken jwt
+                && executorServiceScope.boundJob(jwt.getTokenAttributes()).isPresent();
     }
 
     @Transactional(readOnly = true)
@@ -221,11 +254,13 @@ public class JobLogAccessService {
         Map<String, Object> claims = jwt.getTokenAttributes();
         InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
         if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            return true;
+            return executorServiceScope.coversJob(claims, jobId);
         }
         if (tokenType == InternalTokenType.WORKSPACE_EXECUTOR) {
-            Object tokenJobId = claims.get("jobId");
-            return tokenJobId != null && String.valueOf(jobId).equals(String.valueOf(tokenJobId));
+            // As for reading: the token has to name the job, and the workspace it names has to be the job's
+            return jobRepository.findById(jobId)
+                    .map(job -> authorizeInternal(tokenType, claims, job) == LogAccessResult.ALLOWED)
+                    .orElse(false);
         }
         if (tokenType != InternalTokenType.NOT_INTERNAL) {
             return false;

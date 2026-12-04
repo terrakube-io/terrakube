@@ -16,6 +16,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
@@ -50,7 +51,7 @@ class RemoteTfeConfigurationVersionSecurityTest {
                 storageTypeService, null, null, 1,
                 null, null, null, null,
                 null, null, null, null,
-                null, null, null, null
+                null, null, null, null, null
         );
         remoteTfeService.setUploadTicketService(ticketService);
     }
@@ -164,5 +165,61 @@ class RemoteTfeConfigurationVersionSecurityTest {
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verify(storageTypeService, never()).createContentFile(any(), any());
+    }
+
+    @Test
+    void uploadOverTheSizeLimitIsRejectedWith413() {
+        UUID contentId = pendingContent().getId();
+        ReflectionTestUtils.setField(remoteTfeService, "maxConfigurationBytes", 10L);
+        doAnswer(invocation -> invocation.getArgument(1, InputStream.class).readAllBytes())
+                .when(storageTypeService).createContentFile(any(), any());
+
+        String ticket = ticketService.generateTicket(contentId.toString());
+        InputStream stream = new ByteArrayInputStream(new byte[11]);
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> remoteTfeService.uploadFile(contentId.toString(), ticket, stream));
+
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, error.getStatusCode());
+        verify(contentRepository, never()).save(any());
+    }
+
+    @Test
+    void uploadAtTheSizeLimitIsAccepted() {
+        Content content = pendingContent();
+        UUID contentId = content.getId();
+        when(contentRepository.getReferenceById(contentId)).thenReturn(content);
+        ReflectionTestUtils.setField(remoteTfeService, "maxConfigurationBytes", 10L);
+        doAnswer(invocation -> invocation.getArgument(1, InputStream.class).readAllBytes())
+                .when(storageTypeService).createContentFile(any(), any());
+
+        String ticket = ticketService.generateTicket(contentId.toString());
+        remoteTfeService.uploadFile(contentId.toString(), ticket, new ByteArrayInputStream(new byte[10]), 10);
+
+        verify(contentRepository).save(content);
+    }
+
+    @Test
+    void uploadDeclaringAContentLengthOverTheLimitIsRejectedBeforeReadingTheBody() throws IOException {
+        UUID contentId = pendingContent().getId();
+        ReflectionTestUtils.setField(remoteTfeService, "maxConfigurationBytes", 10L);
+
+        String ticket = ticketService.generateTicket(contentId.toString());
+        InputStream stream = new ByteArrayInputStream(new byte[11]);
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> remoteTfeService.uploadFile(contentId.toString(), ticket, stream, 11));
+
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, error.getStatusCode());
+        assertEquals(11, stream.available());
+        verify(storageTypeService, never()).createContentFile(any(), any());
+        verify(contentRepository, never()).save(any());
+    }
+
+    private Content pendingContent() {
+        UUID contentId = UUID.randomUUID();
+        Content content = new Content();
+        content.setId(contentId);
+        content.setStatus("pending");
+        when(contentRepository.findById(contentId)).thenReturn(Optional.of(content));
+        return content;
     }
 }

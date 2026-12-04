@@ -1,5 +1,8 @@
 package io.terrakube.api.rs.hooks.organization;
 
+import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
+import io.terrakube.api.repository.ProjectRepository;
+import io.terrakube.api.rs.project.Project;
 import org.apache.hc.core5.http.HttpStatus;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
@@ -13,8 +16,8 @@ import io.terrakube.api.plugin.softdelete.SoftDeleteService;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.rs.Organization;
 
-import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @AllArgsConstructor
 @Slf4j
@@ -26,6 +29,10 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
 
     OrganizationRepository organizationRepository;
 
+    ProjectRepository projectRepository;
+
+    ScheduleWorkspaceMigrationService scheduleWorkspaceMigrationService;
+
     @Override
     public void execute(LifeCycleHookBinding.Operation operation, LifeCycleHookBinding.TransactionPhase transactionPhase, Organization organization, RequestScope requestScope, Optional<ChangeSpec> optional) {
         log.info("OrganizationManageHook {}", organization.getId());
@@ -33,13 +40,7 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                 case CREATE:
                     switch (transactionPhase) {
                         case PRECOMMIT:
-                            List<Organization> matches = organizationRepository.findAllByName(organization.getName());
-                            boolean conflict = matches.stream()
-                                    .anyMatch(match -> !match.getId().equals(organization.getId()));
-                            if (conflict) {
-                                throw new OrganizationManagementException(HttpStatus.SC_CONFLICT,
-                                        "An organization named " + organization.getName() + " already exists.");
-                            }
+                            validateOrganizationNameConflict(organization);
                             break;
                         case POSTCOMMIT:
                             try {
@@ -54,8 +55,26 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                     }
                     break;
                 case UPDATE:
-                    if(organization.isDisabled()){
-                        softDeleteService.disableOrganization(organization);
+                    if (optional.isPresent()) {
+                        String fieldName = optional.get().getFieldName();
+                        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PRECOMMIT) {
+                            if ("name".equals(fieldName)) {
+                                validateOrganizationNameConflict(organization);
+                            } else if ("disabled".equals(fieldName) && organization.isDisabled()) {
+                                softDeleteService.disableOrganization(organization);
+                            } else if ("default_project_id".equals(fieldName)) {
+                                validateDefaultProject(organization);
+                            }
+                        } else if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
+                            if ("default_project_id".equals(fieldName)
+                                    && organization.getDefault_project_id() != null
+                                    && !organization.getDefault_project_id().isBlank()) {
+                                scheduleWorkspaceMigrationService.triggerWorkspaceMigration(
+                                        organization.getId().toString(),
+                                        organization.getDefault_project_id()
+                                );
+                            }
+                        }
                     }
                     break;
                 default:
@@ -63,5 +82,37 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                     break;
             }
 
+    }
+
+    private void validateDefaultProject(Organization organization) {
+        String defaultProjectId = organization.getDefault_project_id();
+        if (defaultProjectId == null || defaultProjectId.isBlank()) {
+            return;
+        }
+
+        UUID projectUuid;
+        try {
+            projectUuid = UUID.fromString(defaultProjectId);
+        } catch (IllegalArgumentException e) {
+            throw new OrganizationManagementException(HttpStatus.SC_BAD_REQUEST, "The provided default project id is not valid.");
+        }
+
+        Optional<Project> projectOpt = projectRepository.findById(projectUuid);
+        if (projectOpt.isEmpty() || projectOpt.get().getOrganization() == null || !projectOpt.get().getOrganization().getId().equals(organization.getId())) {
+            throw new OrganizationManagementException(HttpStatus.SC_BAD_REQUEST, "The provided default project id is not valid for this organization.");
+        }
+    }
+
+    private void validateOrganizationNameConflict(Organization organization) {
+        if (organization.getName() == null) {
+            return;
+        }
+        boolean conflict = organization.getId() == null
+                ? organizationRepository.existsByNameIgnoreCase(organization.getName())
+                : organizationRepository.existsByNameIgnoreCaseAndIdNot(organization.getName(), organization.getId());
+        if (conflict) {
+            throw new OrganizationManagementException(HttpStatus.SC_CONFLICT,
+                    "An organization named " + organization.getName() + " already exists.");
+        }
     }
 }

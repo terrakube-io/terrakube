@@ -12,10 +12,10 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [jammy, jammy-arm, alpaquita]
+        os: [noble, noble-arm, alpaquita]
     env:
       VERSION: ${{ github.event.release.tag_name }}
-    runs-on: ${{ matrix.os == 'jammy-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.os == 'noble-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -47,12 +47,12 @@ jobs:
       if: matrix.os == 'alpaquita'
       run: echo "VERSION=${{ env.VERSION }}-alpaquita" >> $GITHUB_ENV
 
-    - name: Set environment label for Jammy-ARM
-      if: matrix.os == 'jammy-arm'
+    - name: Set environment label for Noble-ARM
+      if: matrix.os == 'noble-arm'
       run: echo "VERSION=${{ env.VERSION }}-arm" >> $GITHUB_ENV
 
     - name: Build and Push UI Images
-      if: matrix.os == 'jammy' || matrix.os == 'jammy-arm'
+      if: matrix.os == 'noble' || matrix.os == 'noble-arm'
       working-directory: ./ui
       run: |
         docker build --build-arg REACT_APP_TERRAKUBE_VERSION=v${{ env.VERSION }} -t azbuilder/terrakube-ui:${{ env.VERSION }} --push .
@@ -60,14 +60,15 @@ jobs:
     - name: Update POM Version
       run: mvn versions:set-property -Dproperty=revision -DnewVersion=${{ env.VERSION }} -DgenerateBackupPoms=false
 
+    - name: Install Common Module
+      run: mvn -pl common install -B --file pom.xml -Dmaven.test.skip=true
+
     - name: Build Image with Maven
       run: |
         if [ "${{ matrix.os }}" == "alpaquita" ]; then
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
-        elif [ "${{ matrix.os }}" == "jammy-arm" ]; then
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=heroku/builder:24
+          mvn -pl "api,registry,executor" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
         else
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+          mvn -pl "api,registry,executor" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
         fi
       env:
         USER_NAME: ${{ secrets.USER_NAME }}
@@ -82,11 +83,7 @@ jobs:
             docker tag $IMAGE_ID executortemp
           else
             docker run --user="root" --entrypoint launcher $IMAGE_ID "apt-get update && apt-get install git jq curl -y"
-            if [ "${{ matrix.os }}" == "jammy-arm" ]; then
-              docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER heroku' $(docker ps -lq) executortemp
-            else
-              docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER cnb' $(docker ps -lq) executortemp
-            fi
+            docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER cnb' $(docker ps -lq) executortemp
           fi
       
           IMAGE_ID=$(docker images executortemp -q)

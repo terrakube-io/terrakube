@@ -89,6 +89,8 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "kid", "03446895-220d-47e1-9564-4eeaa3691b42");
         ReflectionTestUtils.setField(dynamicCredentialsService, "dynamicCredentialTtl", 60);
         ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", true);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", false);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", false);
         ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", true);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
     }
@@ -836,6 +838,153 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
         ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
         assertNull(dynamicCredentialsService.runPhase(applyJob, flow(FlowType.customScripts, 400)));
+    }
+
+    @Test
+    void testSubjectOmitsProjectByDefault() throws IOException {
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must omit project when projectInSubjectEnabled is false");
+        assertEquals("my-project", claims.get("terrakube_project_name").asText());
+    }
+
+    @Test
+    void testSubjectIncludesProjectWhenEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must include project when projectInSubjectEnabled is true and project is set");
+    }
+
+    @Test
+    void testSubjectOmitsProjectWhenEnabledButWorkspaceHasNoProject() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        job.getWorkspace().setProject(null);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must fall back to org:workspace when workspace has no project");
+    }
+
+    @Test
+    void testSubjectIncludesProjectAndRunPhaseWhenBothEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AWS", "sts.amazonaws.com");
+        env.put("WORKLOAD_IDENTITY_ROLE_AWS", "arn:aws:iam::123456789012:role/apply-role");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE", "true");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAws(job, env, "apply")
+                .get("TERRAKUBE_AWS_CREDENTIALS_FILE");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project:workspace:%s:run_phase:apply",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText());
+    }
+
+    @Test
+    void testProjectOnlySubjectUsesOrgAndProjectWhenEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project", job.getOrganization().getName()),
+                claims.get("sub").asText(),
+                "Subject must contain only organization and project when projectOnlySubjectEnabled is true");
+    }
+
+    @Test
+    void testProjectOnlySubjectOmitsWorkspaceAndRunPhaseEvenWhenBothEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AWS", "sts.amazonaws.com");
+        env.put("WORKLOAD_IDENTITY_ROLE_AWS", "arn:aws:iam::123456789012:role/apply-role");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE", "true");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAws(job, env, "apply")
+                .get("TERRAKUBE_AWS_CREDENTIALS_FILE");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project", job.getOrganization().getName()),
+                claims.get("sub").asText(),
+                "Subject must omit workspace and run_phase when projectOnlySubjectEnabled is true");
+    }
+
+    @Test
+    void testProjectOnlySubjectFallsBackToWorkspaceWhenNoProject() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        Job job = createMockJob();
+        job.getWorkspace().setProject(null);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must fall back to org:workspace when workspace has no project");
     }
 
     private static Flow flow(FlowType type, int step) {

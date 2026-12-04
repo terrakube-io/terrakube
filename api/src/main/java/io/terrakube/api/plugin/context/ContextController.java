@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.context;
 
 import com.fasterxml.jackson.core.JacksonException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yahoo.elide.core.security.User;
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Set;
 import java.io.IOException;
 import java.security.Principal;
 
@@ -47,6 +49,8 @@ public class ContextController {
 
     private final ObjectMapper objectMapper;
 
+    private final PlanSummaryRecorder planSummaryRecorder;
+
     @Autowired
     public ContextController(
             ContextSanitizer contextSanitizer,
@@ -57,7 +61,8 @@ public class ContextController {
             io.terrakube.api.plugin.policy.PolicyEvaluationService policyEvaluationService,
             JobLogAccessService jobLogAccessService,
             AuthenticatedUser authenticatedUser,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            PlanSummaryRecorder planSummaryRecorder) {
         this.contextSanitizer = contextSanitizer;
         this.streamingService = streamingService;
         this.contextReadService = contextReadService;
@@ -67,6 +72,7 @@ public class ContextController {
         this.jobLogAccessService = jobLogAccessService;
         this.authenticatedUser = authenticatedUser;
         this.objectMapper = objectMapper;
+        this.planSummaryRecorder = planSummaryRecorder;
     }
 
     public ResponseEntity<String> getContext(int jobId) {
@@ -142,7 +148,10 @@ public class ContextController {
 
         ContextWriteService.ReplaceResult result;
         try {
-            result = contextWriteService.replace(jobId, incoming);
+            // The runner token of a step is in the hands of the code the step runs. It shares the context
+            // with the executor, but what the executor records there stays the executor's.
+            result = contextWriteService.replace(jobId, incoming,
+                    isRunner(authentication) ? EXECUTOR_OWNED_KEYS : Set.of());
         } catch (ResponseStatusException e) {
             return new ResponseEntity<>("{}", e.getStatusCode());
         } catch (IOException | RuntimeException e) {
@@ -174,11 +183,17 @@ public class ContextController {
 
         // Validated before the write lock is taken.
         ContextPatchApplier.Patch parsed;
+        JsonNode body;
         try {
-            parsed = ContextPatchApplier.parse(objectMapper.readTree(patch), System.currentTimeMillis());
+            body = objectMapper.readTree(patch);
+            parsed = ContextPatchApplier.parse(body, System.currentTimeMillis());
         } catch (JacksonException | InvalidContextPatchException e) {
             log.warn("Invalid context patch for job {}", jobId);
             return new ResponseEntity<>("{}", HttpStatus.BAD_REQUEST);
+        }
+        if (isRunner(authentication) && parsed.set().properties().stream().anyMatch(entry -> isExecutorOwned(entry.getKey()))) {
+            log.warn("Runner token of job {} refused a context patch of an entry the executor owns", jobId);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
         ContextWriteService.PatchResult result;
@@ -193,7 +208,34 @@ public class ContextController {
         if (policyEvaluationService != null && result.applied().contains("policyEvaluation")) {
             policyEvaluationService.processPolicyEvaluationContext(jobId, result.context());
         }
+        // Only when the plan was stored by this patch, so a retried or reordered write does not count twice.
+        if (planSummaryRecorder != null && result.applied().stream().anyMatch(key -> key.startsWith(PlanSummaryRecorder.PLAN_KEY))) {
+            try {
+                planSummaryRecorder.recordFromPatch(jobId, body);
+            } catch (RuntimeException e) {
+                // A summary is a convenience for the run list and must never fail the executor's write.
+                log.warn("Could not record the plan summary of job {}: {}", jobId, e.getMessage());
+            }
+        }
         return new ResponseEntity<>("{\"applied\":" + result.applied().size() + ",\"skipped\":" + result.skipped() + "}", HttpStatus.OK);
+    }
+
+    // What the executor records about a run: the result of its policy checks, which decides whether the run
+    // can be approved, and the plan, apply and output values that the person who approves it reads. The code
+    // of a step cannot rewrite them with its runner token. "infracost" is not here: templates write it from a
+    // script (Context.saveFile), and it decides nothing.
+    static final Set<String> EXECUTOR_OWNED_KEYS = Set.of("policyEvaluation", "planStructuredOutput",
+            "planRenderedText", "applyStructuredOutput", "structuredOutputStatus", "jobDiagnostics",
+            "terraformOutputs");
+
+    // A patch names an entry as "key" or "key/child".
+    private static boolean isExecutorOwned(String path) {
+        int slash = path.indexOf('/');
+        return EXECUTOR_OWNED_KEYS.contains(slash < 0 ? path : path.substring(0, slash));
+    }
+
+    private boolean isRunner(Authentication authentication) {
+        return jobLogAccessService != null && jobLogAccessService.isRunner(authentication);
     }
 
     public SseEmitter streamContext(String jobId, String lastEventId) {

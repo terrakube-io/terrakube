@@ -72,7 +72,11 @@ export type OrganizationAttributes = {
   description?: string;
   name: string;
   executionMode?: string;
+  default_project_id?: string | null;
   icon?: string;
+  projectLandingTab?: string;
+  managedInCodeRepository?: string;
+  managedInCodeMode?: string;
   workspaceCount?: number;
   workspaceStatusCounts?: Record<string, number>;
 };
@@ -190,6 +194,12 @@ export type JobAttributes = {
   triggeredByJobId?: number;
   /** How many triggered runs deep this one is. Zero for a run nobody triggered. */
   cascadeDepth?: number;
+  /** What the plan adds, changes and destroys. Null for a plan that has no summary (older, or failed). */
+  planAdd?: number | null;
+  planChange?: number | null;
+  planDestroy?: number | null;
+  /** "drift" or "clean" for a run that was a drift check, empty for every other run. */
+  driftResult?: "drift" | "clean" | null;
 } & AuditFieldBase;
 
 /** Output-delivery outcome of a step, tracked apart from whether the step itself succeeded. */
@@ -230,6 +240,10 @@ export type FlatJob = {
   createdDate?: string;
   updatedDate?: string;
   templateReference?: string;
+  planAdd?: number | null;
+  planChange?: number | null;
+  planDestroy?: number | null;
+  driftResult?: "drift" | "clean" | null;
 };
 // VCS
 
@@ -568,6 +582,49 @@ export type ProjectModel = {
   id: string;
   name: string;
   description?: string;
+  // The tab this project opens on, and the organization default it falls back to.
+  landingTab?: string;
+  organizationLandingTab?: string;
+  // Defaults for new workspaces, and the organization default the execution mode falls back to.
+  defaultTerraformVersion?: string;
+  defaultExecutionMode?: string;
+  defaultTemplate?: string;
+  organizationExecutionMode?: string;
+  /** The team that owns the project, by name. */
+  ownerTeam?: string;
+};
+
+// Computed by the API (project_summary) from the project's non-deleted workspaces.
+export type ProjectSummaryModel = {
+  id: string;
+  name: string;
+  description?: string;
+  /** The team that owns the project, when it has one. */
+  ownerTeam?: string | null;
+  workspaceCount: number;
+  completedCount: number;
+  failedCount: number;
+  runningCount: number;
+  queuedCount: number;
+  waitingApprovalCount: number;
+  neverRunCount: number;
+  nonCompliantCount: number;
+  hardViolationCount: number;
+  softViolationCount: number;
+  compliantCount: number;
+  exemptedCount: number;
+  lockedCount: number;
+  attentionCount: number;
+  // Workspaces driven from the CLI or API (no repository), and the ones that run from a repository.
+  cliDrivenCount: number;
+  vcsDrivenCount: number;
+  // CLI workspaces on local execution that never ran in Terrakube (included in neverRunCount): they have no run status.
+  noRunStatusCount: number;
+  lastRunAt?: string;
+  // Jobs still waiting to run, and when the oldest of them entered the queue.
+  queuedJobCount: number;
+  queuedSince?: string;
+  teamCount: number;
 };
 
 // Workspaces
@@ -598,9 +655,21 @@ export type WorkspaceAttributes = {
   source: string;
   terraformVersion: string;
   globalRemoteState?: boolean;
+  projectRemoteState?: boolean;
   sharedIds?: string;
   policyComplianceStatus?: "COMPLIANT" | "NON_COMPLIANT" | "EXEMPTED" | "UNKNOWN";
+  currentMonthlyCost?: number | string | null;
+  costCurrency?: string | null;
+  costUpdatedAt?: string | null;
   lastJobStatus?: string;
+  /** "drifted" when the last drift check found changes, "clean" when it found none, empty when never checked. */
+  driftStatus?: "drifted" | "clean" | null;
+  /** When the current drift was first seen. Empty while clean. */
+  driftFirstSeen?: string | null;
+  driftLastChecked?: string | null;
+  /** The run of the last drift check, so its plan can be opened. */
+  driftJobId?: number | null;
+  lastJobDate?: string;
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;
   requireApproveToApply?: boolean;
@@ -789,4 +858,66 @@ export type PolicyEvaluationContext = {
   shadowHardViolations?: number;
   shadowSoftViolations?: number;
   results?: PolicyEvaluationResultItem[];
+};
+
+export type InfracostCostComponent = {
+  name: string;
+  unit?: string;
+  hourlyQuantity?: string | null;
+  monthlyQuantity?: string | null;
+  price?: string | null;
+  hourlyCost?: number | string | null;
+  monthlyCost?: number | string | null;
+};
+
+export type InfracostResource = {
+  name: string;
+  resourceType?: string;
+  metadata?: Record<string, unknown>;
+  hourlyCost?: number | string | null;
+  monthlyCost?: number | string | null;
+  costComponents?: InfracostCostComponent[];
+  subresources?: InfracostResource[];
+};
+
+export type InfracostProjectBreakdown = {
+  resources?: InfracostResource[];
+  totalHourlyCost?: number | string | null;
+  totalMonthlyCost?: number | string | null;
+};
+
+export type InfracostProject = {
+  name: string;
+  metadata?: Record<string, unknown>;
+  pastBreakdown?: InfracostProjectBreakdown | null;
+  breakdown?: InfracostProjectBreakdown | null;
+  diff?: InfracostProjectBreakdown | null;
+};
+
+export type InfracostSummaryCounts = {
+  totalDetectedResources?: number;
+  totalSupportedResources?: number;
+  totalUnsupportedResources?: number;
+  totalNoPriceResources?: number;
+  unsupportedResourceCounts?: Record<string, number>;
+  noPriceResourceCounts?: Record<string, number>;
+};
+
+export type InfracostContext = {
+  status: "SUCCESS" | "ERROR";
+  version?: string;
+  currency?: string;
+  totalMonthlyCost?: number | string | null;
+  totalHourlyCost?: number | string | null;
+  pastTotalMonthlyCost?: number | string | null;
+  pastTotalHourlyCost?: number | string | null;
+  diffTotalMonthlyCost?: number | string | null;
+  diffTotalHourlyCost?: number | string | null;
+  timeGenerated?: string;
+  shareUrl?: string;
+  errorMessage?: string;
+  truncated?: boolean;
+  omittedResourceCount?: number;
+  summary?: InfracostSummaryCounts;
+  projects?: InfracostProject[];
 };
