@@ -1043,8 +1043,8 @@ class NewSecurityChecksTest {
         }
 
         // Field-level hooks for UPDATE PRECOMMIT
-        org.junit.jupiter.api.Assertions.assertNotNull(
-                Workspace.class.getDeclaredField("name").getAnnotation(LifeCycleHookBinding.class));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                Workspace.class.getDeclaredField("name").getAnnotationsByType(LifeCycleHookBinding.class).length > 0);
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("agent").getAnnotation(LifeCycleHookBinding.class));
         org.junit.jupiter.api.Assertions.assertNotNull(
