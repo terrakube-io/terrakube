@@ -3,12 +3,9 @@ package io.terrakube.api.plugin.vcs.discovery.github;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -238,8 +235,11 @@ public class GitHubRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
 
     private java.util.Optional<JsonNode> execute(String url, HttpHeaders headers) {
         try {
-            RestTemplate restTemplate = gitHubTokenService.getRestTemplateWithProxy();
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            ResponseEntity<String> response = gitHubTokenService.getRestClientWithProxy().get()
+                    .uri(url)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .retrieve()
+                    .toEntity(String.class);
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 return java.util.Optional.of(objectMapper.readTree(response.getBody()));
             }
