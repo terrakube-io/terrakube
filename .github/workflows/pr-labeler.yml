@@ -4,6 +4,7 @@ name: Label Pull Requests
 # That is only safe because this workflow NEVER checks out or runs code from the PR:
 # it reads the base branch's config/scripts and PR metadata through the API only.
 on:
+  # jactionlint ignore=dangerous-triggers
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited]
 
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   label:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write

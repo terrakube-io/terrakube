@@ -12,9 +12,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   buildui:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
     defaults:
       run:
@@ -29,7 +34,9 @@ jobs:
           node-version-file: ui/.node-version
 
       # Node 25+ no longer bundles Corepack, and setup-node's yarn cache needs yarn on PATH.
+      # Corepack has to exist before yarn can read ui/yarn.lock, so it cannot come from that lock file.
       - name: Enable Corepack
+        # jactionlint ignore=adhoc-packages
         run: npm install -g corepack@0.36.0 && corepack enable
 
       - name: Cache yarn downloads
