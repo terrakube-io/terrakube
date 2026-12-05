@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs;
 
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -17,8 +18,8 @@ import java.util.Set;
  * who can comment on the pull request could apply it.
  *
  * <p>The author is checked against the repository, since a VCS login does not map to a Terrakube
- * user: GitHub needs write access or more, GitLab the Developer role or more. When the provider
- * cannot be asked, the apply is refused. Bitbucket and Azure DevOps are not checked yet; their
+ * user: GitHub and Bitbucket Cloud need write access or more, GitLab the Developer role or more.
+ * When the provider cannot be asked, the apply is refused. Azure DevOps is not checked yet; its
  * comments keep working as before and are logged.
  */
 @Slf4j
@@ -31,8 +32,12 @@ public class PrApplyAuthorizationService {
 
     static final int GITLAB_DEVELOPER_ACCESS_LEVEL = 30;
 
+    /** The effective repository permissions Bitbucket Cloud reports; "write" is needed to push. */
+    static final Set<String> BITBUCKET_APPLY_PERMISSIONS = Set.of("admin", "write");
+
     GitHubWebhookService gitHubWebhookService;
     GitLabWebhookService gitLabWebhookService;
+    BitBucketWebhookService bitBucketWebhookService;
 
     /**
      * @return why the comment author may not apply, or empty when the apply can go ahead
@@ -49,6 +54,7 @@ public class PrApplyAuthorizationService {
         return switch (vcs.getVcsType()) {
             case GITHUB -> checkGitHub(workspace, vcs, author);
             case GITLAB -> checkGitLab(workspace, author, webhookResult.getCommentAuthorId());
+            case BITBUCKET -> checkBitbucket(workspace, author, webhookResult.getCommentAuthorId());
             default -> {
                 log.warn("PR apply comment by {} on workspace {} is not checked: no permission check for {}",
                         author, workspace.getName(), vcs.getVcsType());
@@ -90,13 +96,46 @@ public class PrApplyAuthorizationService {
         return Optional.empty();
     }
 
+    private Optional<String> checkBitbucket(Workspace workspace, String author, String authorUuid) {
+        String who = singleLineName(author);
+        if (authorUuid == null || authorUuid.isBlank()) {
+            return Optional.of(cannotCheck(who));
+        }
+        Optional<String> permission = bitBucketWebhookService.getRepositoryPermission(workspace, authorUuid);
+        if (permission.isEmpty()) {
+            return Optional.of(cannotCheck(who));
+        }
+        if (!BITBUCKET_APPLY_PERMISSIONS.contains(permission.get())) {
+            log.info("Refusing PR apply comment by {} on workspace {}: repository permission is {}", who,
+                    workspace.getName(), permission.get());
+            return Optional.of(notAllowed(who, "write access to the repository"));
+        }
+        return Optional.empty();
+    }
+
     private static String notAllowed(String author, String requirement) {
-        return "`%s` cannot apply from a comment: it needs %s. Apply this plan from the Terrakube UI, or ask someone who has it."
-                .formatted(author, requirement);
+        return "%s cannot apply from a comment: it needs %s. Apply this plan from the Terrakube UI, or ask someone who has it."
+                .formatted(inlineCode(author), requirement);
     }
 
     private static String cannotCheck(String author) {
-        return "Could not check whether `%s` may apply from a comment, so the apply was not started. If this was a temporary error, comment again; otherwise apply this plan from the Terrakube UI."
-                .formatted(author);
+        return "Could not check whether %s may apply from a comment, so the apply was not started. If this was a temporary error, comment again; otherwise apply this plan from the Terrakube UI."
+                .formatted(inlineCode(author));
+    }
+
+    /** The author as inline code in the notice posted on the pull request. */
+    private static String inlineCode(String author) {
+        return "`%s`".formatted(singleLineName(author));
+    }
+
+    /**
+     * The author without backticks and line breaks, or "unknown user" when nothing is left. A Bitbucket display
+     * name is free text: cleaned, it cannot close the code span of the notice and add markdown, such as a link,
+     * to it, nor start a new line in the log.
+     */
+    private static String singleLineName(String author) {
+        String name = author == null ? ""
+                : author.replace("`", "").replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]+", " ").strip();
+        return name.isEmpty() ? "unknown user" : name;
     }
 }
