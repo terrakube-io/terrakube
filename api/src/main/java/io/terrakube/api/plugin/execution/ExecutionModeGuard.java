@@ -1,19 +1,25 @@
 package io.terrakube.api.plugin.execution;
 
+import com.yahoo.elide.core.security.RequestScope;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
+import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.apache.hc.core5.http.HttpStatus;
+import org.hibernate.engine.spi.SessionImplementor;
+import org.hibernate.engine.spi.Status;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -22,6 +28,7 @@ public class ExecutionModeGuard {
     private static final Pageable ONE_JOB = PageRequest.of(0, 1);
     private final OrganizationRepository organizations;
     private final JobRepository jobs;
+    private final EntityManager entityManager;
 
     public void lockOrganization(Organization organization) {
         if (organization == null || organization.getId() == null) {
@@ -73,9 +80,37 @@ public class ExecutionModeGuard {
     }
 
     public void ensureNoActiveWorkspaceRuns(Workspace workspace) {
+        ensureNoActiveWorkspaceRuns(workspace, null);
+    }
+
+    public void ensureNoActiveWorkspaceRuns(Workspace workspace, RequestScope scope) {
+        // The locking query does not flush, so include jobs still pending in this transaction.
+        if (scope instanceof com.yahoo.elide.core.RequestScope request
+                && request.getNewResources().stream()
+                .anyMatch(resource -> resource.getObject() instanceof Job job && isActiveFor(job, workspace))) {
+            refuse();
+        }
+        for (var entry : entityManager.unwrap(SessionImplementor.class)
+                .getPersistenceContextInternal().reentrantSafeEntityEntries()) {
+            if (entry.getKey() instanceof Job job && entry.getValue().getStatus() != Status.DELETED
+                    && entry.getValue().getStatus() != Status.GONE
+                    && (!entry.getValue().isExistsInDatabase()
+                        || (entry.getValue().getLoadedState() != null
+                        && !Objects.equals(job.getStatus(), entry.getValue().getLoadedValue("status"))))
+                    && isActiveFor(job, workspace)) {
+                refuse();
+            }
+        }
         if (!jobs.lockActiveForWorkspace(workspace.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
             refuse();
         }
+    }
+
+    private boolean isActiveFor(Job job, Workspace workspace) {
+        Workspace jobWorkspace = job.getWorkspace();
+        return jobWorkspace != null && (jobWorkspace == workspace
+                || workspace.getId() != null && workspace.getId().equals(jobWorkspace.getId()))
+                && (job.getStatus() == null || JobStatus.holdingTheQueue().contains(job.getStatus()));
     }
 
     private void refuse() {

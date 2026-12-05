@@ -1,8 +1,13 @@
 package io.terrakube.api;
 
+import com.yahoo.elide.annotation.LifeCycleHookBinding;
+import com.yahoo.elide.core.security.PersistentResource;
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.agent.Agent;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceExecutionModeHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -12,19 +17,38 @@ import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.AgentUrlVal
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.PersistentExecutorService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class OrganizationExecutionSettingsTests extends ServerApplicationTests {
     private static final UUID ORGANIZATION_ID = UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8");
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private EntityManager entityManager;
+    @Autowired
+    private PlatformTransactionManager transactions;
+    @Autowired
+    private WorkspaceExecutionModeHook workspaceExecutionModeHook;
+    @Autowired
+    private ExecutionModeGuard executionModeGuard;
     private Team team;
     private Agent agent;
     private Agent projectAgent;
@@ -253,6 +277,269 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         assertThat(status).isIn(200, 204);
         assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getEffectiveExecutionMode())
                 .isEqualTo(ExecutionMode.remote);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void atomicProjectModeChangeAndWorkspaceMoveRejectActiveRuns(boolean projectFirst) {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        project = new Project();
+        project.setName("atomic-source-project");
+        project.setOrganization(organization);
+        project = projectRepository.save(project);
+        secondProject = new Project();
+        secondProject.setName("atomic-target-project");
+        secondProject.setOrganization(organization);
+        secondProject = projectRepository.save(secondProject);
+        workspace = new Workspace();
+        workspace.setName("atomic-moving-workspace");
+        workspace.setOrganization(organization);
+        workspace.setProject(project);
+        workspace.setInheritExecutionMode(true);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+        job = new Job();
+        job.setOrganization(organization);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.pending);
+        job = jobRepository.save(job);
+
+        String workspaceUpdate = """
+                {"op":"update","href":"/organization/%s/workspace/%s",
+                 "data":{"type":"workspace","id":"%s","relationships":{"project":{"data":
+                 {"type":"project","id":"%s"}}}}}
+                """.formatted(ORGANIZATION_ID, workspace.getId(), workspace.getId(), secondProject.getId());
+        String projectUpdate = """
+                {"op":"update","href":"/organization/%s/project/%s",
+                 "data":{"type":"project","id":"%s","attributes":{"defaultExecutionMode":"local"}}}
+                """.formatted(ORGANIZATION_ID, secondProject.getId(), secondProject.getId());
+        String operations = projectFirst ? projectUpdate + "," + workspaceUpdate : workspaceUpdate + "," + projectUpdate;
+        String atomic = "application/vnd.api+json; ext=\"https://jsonapi.org/ext/atomic\"";
+        int status = given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", atomic, "Accept", atomic)
+                .body("{\"atomic:operations\":[" + operations + "]}")
+                .post("/api/v1/operations").then().extract().statusCode();
+        assertThat(status).isEqualTo(409);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getEffectiveExecutionMode())
+                .isEqualTo(ExecutionMode.remote);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void atomicOrganizationChangeAndWorkspaceInheritanceRejectActiveRuns(boolean organizationFirst) {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        workspace = new Workspace();
+        workspace.setName("atomic-organization-workspace");
+        workspace.setOrganization(organization);
+        workspace.setInheritExecutionMode(false);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+        job = new Job();
+        job.setOrganization(organization);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.pending);
+        job = jobRepository.save(job);
+
+        String workspaceUpdate = """
+                {"op":"update","href":"/organization/%s/workspace/%s",
+                 "data":{"type":"workspace","id":"%s","attributes":{"inheritExecutionMode":true}}}
+                """.formatted(ORGANIZATION_ID, workspace.getId(), workspace.getId());
+        String organizationUpdate = """
+                {"op":"update","href":"/organization/%s",
+                 "data":{"type":"organization","id":"%s","attributes":{"executionMode":"local"}}}
+                """.formatted(ORGANIZATION_ID, ORGANIZATION_ID);
+        String operations = organizationFirst ? organizationUpdate + "," + workspaceUpdate
+                : workspaceUpdate + "," + organizationUpdate;
+        String atomic = "application/vnd.api+json; ext=\"https://jsonapi.org/ext/atomic\"";
+        var response = given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", atomic, "Accept", atomic)
+                .body("{\"atomic:operations\":[" + operations + "]}")
+                .post("/api/v1/operations");
+        assertThat(response.statusCode()).as(response.asString()).isEqualTo(409);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "remote", "local" })
+    void unflushedProjectAssignmentChecksEffectiveMode(String targetMode) {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        workspace = new Workspace();
+        workspace.setName("unflushed-project-workspace");
+        workspace.setOrganization(organization);
+        workspace.setInheritExecutionMode(true);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+        job = new Job();
+        job.setOrganization(organization);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.pending);
+        job = jobRepository.save(job);
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace current = entityManager.find(Workspace.class, workspace.getId());
+            Project created = new Project();
+            created.setName("unflushed-project");
+            created.setOrganization(current.getOrganization());
+            created.setDefaultExecutionMode(targetMode);
+            entityManager.persist(created);
+            assertThat(jdbc.queryForObject("select count(*) from project where id = ?", Integer.class,
+                    created.getId().toString())).isZero();
+            current.setProject(created);
+            var invoke = (org.assertj.core.api.ThrowableAssert.ThrowingCallable) () ->
+                    workspaceExecutionModeHook.execute(LifeCycleHookBinding.Operation.UPDATE,
+                            LifeCycleHookBinding.TransactionPhase.PREFLUSH, current, null, Optional.empty());
+            if ("local".equals(targetMode)) {
+                assertThatThrownBy(invoke).isInstanceOf(WorkspaceManagementException.class);
+            } else {
+                assertThatCode(invoke).doesNotThrowAnyException();
+            }
+        });
+    }
+
+    @Test
+    void unflushedProjectModeChangeIsConsideredForWorkspaceAssignment() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        project = new Project();
+        project.setName("unflushed-mode-project");
+        project.setOrganization(organization);
+        project = projectRepository.save(project);
+        workspace = new Workspace();
+        workspace.setName("unflushed-mode-workspace");
+        workspace.setOrganization(organization);
+        workspace.setInheritExecutionMode(true);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+        job = new Job();
+        job.setOrganization(organization);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.pending);
+        job = jobRepository.save(job);
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace current = entityManager.find(Workspace.class, workspace.getId());
+            Project target = entityManager.find(Project.class, project.getId());
+            target.setDefaultExecutionMode("local");
+            current.setProject(target);
+            assertThatThrownBy(() -> workspaceExecutionModeHook.execute(LifeCycleHookBinding.Operation.UPDATE,
+                    LifeCycleHookBinding.TransactionPhase.PREFLUSH, current, null, Optional.empty()))
+                    .isInstanceOf(WorkspaceManagementException.class);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "remote", "local" })
+    void atomicNewProjectAssignmentChecksActiveRun(String targetMode) {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        workspace = new Workspace();
+        workspace.setName("atomic-new-project-workspace");
+        workspace.setOrganization(organization);
+        workspace.setInheritExecutionMode(true);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+        job = new Job();
+        job.setOrganization(organization);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.pending);
+        job = jobRepository.save(job);
+
+        String atomic = "application/vnd.api+json; ext=\"https://jsonapi.org/ext/atomic\"";
+        String body = """
+                {"atomic:operations":[
+                  {"op":"add","href":"/organization/%s/project","data":{"type":"project","lid":"new-project",
+                    "attributes":{"name":"atomic-new-project","defaultExecutionMode":"%s"}}},
+                  {"op":"update","href":"/organization/%s/workspace/%s",
+                    "data":{"type":"workspace","id":"%s","relationships":{"project":{"data":
+                    {"type":"project","lid":"new-project"}}}}}
+                ]}
+                """.formatted(ORGANIZATION_ID, targetMode, ORGANIZATION_ID, workspace.getId(), workspace.getId());
+        var response = given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", atomic, "Accept", atomic)
+                .body(body).post("/api/v1/operations");
+        if ("remote".equals(targetMode) && response.statusCode() == 200) {
+            UUID projectId = UUID.fromString(jdbc.queryForObject(
+                    "select id from project where name = ?", String.class, "atomic-new-project"));
+            project = projectRepository.findById(projectId).orElseThrow();
+        }
+        assertThat(response.statusCode()).as(response.asString()).isEqualTo("local".equals(targetMode) ? 409 : 200);
+    }
+
+    @Test
+    void lockedOrganizationModeReadDoesNotFlushPendingChanges() {
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Organization organization = entityManager.find(Organization.class, ORGANIZATION_ID);
+            organization.setExecutionMode(ExecutionMode.local);
+            assertThat(organizationRepository.lockExecutionMode(ORGANIZATION_ID)).contains(ExecutionMode.remote);
+            assertThat(jdbc.queryForObject("select execution_mode from organization where id = ?",
+                    String.class, ORGANIZATION_ID.toString())).isEqualTo("remote");
+        });
+    }
+
+    @Test
+    void modeGuardRejectsAnUnflushedJobActivation() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        workspace = new Workspace();
+        workspace.setName("unflushed-job-workspace");
+        workspace.setOrganization(organization);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+        job = new Job();
+        job.setOrganization(organization);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.completed);
+        job = jobRepository.save(job);
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace current = entityManager.find(Workspace.class, workspace.getId());
+            entityManager.find(Job.class, job.getId()).setStatus(JobStatus.pending);
+            assertThatThrownBy(() -> executionModeGuard.ensureNoActiveWorkspaceRuns(current))
+                    .isInstanceOf(WorkspaceManagementException.class);
+        });
+    }
+
+    @Test
+    void modeGuardRejectsANewJobInTheAtomicRequest() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        workspace = new Workspace();
+        workspace.setName("atomic-new-job-workspace");
+        workspace.setOrganization(organization);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.6.0");
+        workspace = workspaceRepository.save(workspace);
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace current = entityManager.find(Workspace.class, workspace.getId());
+            Job pending = new Job();
+            pending.setWorkspace(current);
+            com.yahoo.elide.core.RequestScope request = mock(com.yahoo.elide.core.RequestScope.class);
+            @SuppressWarnings("unchecked")
+            PersistentResource<Job> resource = mock(PersistentResource.class);
+            when(resource.getObject()).thenReturn(pending);
+            when(request.getNewResources()).thenReturn(Set.of(resource));
+            assertThatThrownBy(() -> executionModeGuard.ensureNoActiveWorkspaceRuns(current, request))
+                    .isInstanceOf(WorkspaceManagementException.class);
+        });
     }
 
     private int patchWorkspace(String token, String path, String fields) {
