@@ -1,16 +1,21 @@
 package io.terrakube.api.plugin.vcs;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
 import io.terrakube.api.rs.workspace.Workspace;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
 
@@ -31,6 +36,8 @@ class PrApplyAuthorizationServiceTest {
     GitLabWebhookService gitLab;
     BitBucketWebhookService bitbucket;
     PrApplyAuthorizationService subject;
+    ListAppender<ILoggingEvent> logs;
+    Logger serviceLogger;
 
     @BeforeEach
     void setup() {
@@ -38,6 +45,16 @@ class PrApplyAuthorizationServiceTest {
         gitLab = mock(GitLabWebhookService.class);
         bitbucket = mock(BitBucketWebhookService.class);
         subject = new PrApplyAuthorizationService(gitHub, gitLab, bitbucket);
+
+        logs = new ListAppender<>();
+        logs.start();
+        serviceLogger = (Logger) LoggerFactory.getLogger(PrApplyAuthorizationService.class);
+        serviceLogger.addAppender(logs);
+    }
+
+    @AfterEach
+    void tearDown() {
+        serviceLogger.detachAppender(logs);
     }
 
     private static Workspace workspace(VcsType type) {
@@ -196,6 +213,17 @@ class PrApplyAuthorizationServiceTest {
 
         assertThat(subject.refusalReason(workspace, comment(displayName, BITBUCKET_UUID)))
                 .hasValueSatisfying(reason -> assertThat(reason).contains("Could not check whether `Jane Doe`"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Jane\n\nDoe", "Jane\r\nDoe", "Jane\u2028Doe"})
+    void bitbucketDisplayNameLineBreaksStayOnTheLineOfTheLog(String displayName) {
+        Workspace workspace = workspace(VcsType.BITBUCKET);
+        when(bitbucket.getRepositoryPermission(workspace, BITBUCKET_UUID)).thenReturn(Optional.of("read"));
+
+        assertThat(subject.refusalReason(workspace, comment(displayName, BITBUCKET_UUID))).isPresent();
+        assertThat(logs.list).singleElement().satisfies(event -> assertThat(event.getFormattedMessage()).isEqualTo(
+                "Refusing PR apply comment by Jane Doe on workspace network: repository permission is read"));
     }
 
     @ParameterizedTest
