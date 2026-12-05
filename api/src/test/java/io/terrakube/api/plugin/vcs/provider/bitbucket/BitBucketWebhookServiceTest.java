@@ -38,7 +38,9 @@ import org.springframework.web.client.RestTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobVia;
@@ -252,6 +254,37 @@ class BitBucketWebhookServiceTest {
                 .willReturn(aResponse().withStatus(403)
                         .withHeader("Content-Type", "application/json")
                         .withBody("{\"type\": \"error\", \"error\": {\"message\": \"Access denied\"}}")));
+
+        assertTrue(subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID).isEmpty());
+    }
+
+    @Test
+    void repositoryPermissionCannotBeReadWhenTheEntryHasNoPermission() {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(permissionsPage("\"pagelen\": 100", permission(AUTHOR_UUID, "")))));
+
+        assertTrue(subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"pagelen\": 100}", "{\"values\": {}}", "not json", ""})
+    void repositoryPermissionCannotBeReadFromAnUnexpectedResponse(String body) {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
+
+        assertTrue(subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID).isEmpty());
+    }
+
+    @Test
+    void repositoryPermissionCannotBeReadWhenBitbucketCannotBeReached() {
+        ReflectionTestUtils.setField(subject, "webhookTimeoutCounter",
+                new SimpleMeterRegistry().counter("webhook.timeout"));
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
 
         assertTrue(subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID).isEmpty());
     }

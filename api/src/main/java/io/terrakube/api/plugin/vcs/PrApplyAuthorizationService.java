@@ -114,12 +114,22 @@ public class PrApplyAuthorizationService {
     }
 
     private static String notAllowed(String author, String requirement) {
-        return "`%s` cannot apply from a comment: it needs %s. Apply this plan from the Terrakube UI, or ask someone who has it."
-                .formatted(author, requirement);
+        return "%s cannot apply from a comment: it needs %s. Apply this plan from the Terrakube UI, or ask someone who has it."
+                .formatted(inlineCode(author), requirement);
     }
 
     private static String cannotCheck(String author) {
-        return "Could not check whether `%s` may apply from a comment, so the apply was not started. If this was a temporary error, comment again; otherwise apply this plan from the Terrakube UI."
-                .formatted(author);
+        return "Could not check whether %s may apply from a comment, so the apply was not started. If this was a temporary error, comment again; otherwise apply this plan from the Terrakube UI."
+                .formatted(inlineCode(author));
+    }
+
+    /**
+     * The author as inline code in the notice posted on the pull request. A Bitbucket display name is free text:
+     * without backticks and line breaks it cannot close the code span and add markdown, such as a link, to it.
+     */
+    private static String inlineCode(String author) {
+        String name = author == null ? ""
+                : author.replace("`", "").replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]+", " ").strip();
+        return "`%s`".formatted(name.isEmpty() ? "unknown user" : name);
     }
 }

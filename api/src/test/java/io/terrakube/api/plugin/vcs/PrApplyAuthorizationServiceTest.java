@@ -175,6 +175,39 @@ class PrApplyAuthorizationServiceTest {
         verify(bitbucket, never()).getRepositoryPermission(any(), any());
     }
 
+    @Test
+    void bitbucketDisplayNameCannotCloseTheCodeSpanOfTheNotice() {
+        Workspace workspace = workspace(VcsType.BITBUCKET);
+        when(bitbucket.getRepositoryPermission(workspace, BITBUCKET_UUID)).thenReturn(Optional.of("read"));
+        String displayName = "x` [Approve here](https://evil.example) `";
+
+        assertThat(subject.refusalReason(workspace, comment(displayName, BITBUCKET_UUID)))
+                .hasValueSatisfying(reason -> {
+                    assertThat(reason).startsWith("`x [Approve here](https://evil.example)` cannot apply");
+                    assertThat(reason.chars().filter(c -> c == '`')).hasSize(2);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Jane\n\nDoe", "Jane\r\nDoe", "Jane\u2028Doe"})
+    void bitbucketDisplayNameLineBreaksStayOnTheLineOfTheNotice(String displayName) {
+        Workspace workspace = workspace(VcsType.BITBUCKET);
+        when(bitbucket.getRepositoryPermission(any(), any())).thenReturn(Optional.empty());
+
+        assertThat(subject.refusalReason(workspace, comment(displayName, BITBUCKET_UUID)))
+                .hasValueSatisfying(reason -> assertThat(reason).contains("Could not check whether `Jane Doe`"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"`", "```", "` `"})
+    void bitbucketDisplayNameOfOnlyBackticksIsAnUnknownUser(String displayName) {
+        Workspace workspace = workspace(VcsType.BITBUCKET);
+        when(bitbucket.getRepositoryPermission(any(), any())).thenReturn(Optional.empty());
+
+        assertThat(subject.refusalReason(workspace, comment(displayName, BITBUCKET_UUID)))
+                .hasValueSatisfying(reason -> assertThat(reason).contains("Could not check whether `unknown user`"));
+    }
+
     @ParameterizedTest
     @EnumSource(value = VcsType.class, names = {"AZURE_DEVOPS", "AZURE_SP_MI"})
     void providersWithoutACheckKeepApplying(VcsType type) {
