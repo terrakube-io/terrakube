@@ -1,7 +1,8 @@
 // Computes the trust / size / type / hygiene / priority labels for a pull request.
 //
-// SECURITY: this runs under `pull_request_target` with a write token. It must only
-// read PR metadata through the API. Never check out or execute code from the PR.
+// SECURITY: this runs from `workflow_run` (default-branch code) with a write token. The PR
+// number comes from an artifact produced by an untrusted workflow, so it is validated as an
+// integer and everything else is re-read through the API. Never check out or execute PR code.
 'use strict';
 
 const OWNED_PREFIXES = ['author/', 'size/', 'type/'];
@@ -145,10 +146,15 @@ async function ensureLabels({ github, context }) {
 
 const WELCOME_MARKER = '<!-- pr-labeler:welcome -->';
 
-async function run({ github, context, core }) {
+async function run({ github, context, core, prNumber }) {
   const { owner, repo } = context.repo;
-  const p = context.payload.pull_request;
-  const number = p.number;
+  const number = Number(prNumber);
+  if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`Invalid PR number: ${prNumber}`);
+  const { data: p } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+  if (p.state !== 'open') {
+    core.info(`PR #${number} is ${p.state}, nothing to do`);
+    return;
+  }
   const pr = { title: p.title, body: p.body, login: p.user.login, association: p.author_association, draft: p.draft };
 
   const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
@@ -176,7 +182,7 @@ async function run({ github, context, core }) {
     }
   }
 
-  if (context.payload.action === 'opened' && authorLabel(pr.login, pr.association) === 'author/first-time') {
+  if (authorLabel(pr.login, pr.association) === 'author/first-time') {
     const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
     if (!comments.some((c) => (c.body || '').includes(WELCOME_MARKER))) {
       await github.rest.issues.createComment({
