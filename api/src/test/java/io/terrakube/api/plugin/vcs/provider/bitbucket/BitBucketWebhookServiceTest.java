@@ -3,12 +3,15 @@ package io.terrakube.api.plugin.vcs.provider.bitbucket;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.delete;
 import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.put;
 import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -17,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -44,6 +49,9 @@ import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.rs.workspace.Workspace;
 
 class BitBucketWebhookServiceTest {
+
+    private static final String AUTHOR_UUID = "{d301aafa-d676-4ee0-88be-962be7417567}";
+    private static final String PERMISSIONS_PATH = "/workspaces/owner/permissions/repositories/repo";
 
     private WireMockServer server;
     private BitBucketWebhookService subject;
@@ -165,6 +173,96 @@ class BitBucketWebhookServiceTest {
         assertEquals("plan", result.getCommentCommand());
         assertEquals("feature/branch", result.getBranch());
         assertEquals("develop", result.getBaseBranch());
+    }
+
+    @Test
+    void pullRequestCommentKeepsTheAuthorUuidForThePermissionCheck() {
+        String payload = """
+                {
+                  "comment": {
+                    "id": 99,
+                    "content": {"raw": "terrakube apply"},
+                    "user": {"display_name": "Jane Doe", "uuid": "%s", "account_id": "557058:jane"}
+                  },
+                  "pullrequest": {
+                    "id": 15,
+                    "source": {"branch": {"name": "feature/branch"}, "commit": {"hash": "abc1234"}},
+                    "destination": {"branch": {"name": "main"}}
+                  }
+                }
+                """.formatted(AUTHOR_UUID);
+        WebhookResult result = subject.handleEvent(payload,
+                new WebhookResult(), Map.of("x-event-key", "pullrequest:comment_created"));
+
+        assertEquals("apply", result.getCommentCommand());
+        assertEquals("Jane Doe", result.getCreatedBy());
+        assertEquals(AUTHOR_UUID, result.getCommentAuthorId());
+    }
+
+    @Test
+    void repositoryPermissionIsTheEffectivePermissionOfTheUser() {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .withQueryParam("q", equalTo("user.uuid=\"" + AUTHOR_UUID + "\""))
+                .withQueryParam("pagelen", equalTo("100"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(permissionsPage("\"next\": null", permission(AUTHOR_UUID, "write")))));
+
+        assertEquals(Optional.of("write"), subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID));
+        server.verify(getRequestedFor(urlPathEqualTo(PERMISSIONS_PATH))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer test-token")));
+    }
+
+    @Test
+    void repositoryPermissionIsNoneWhenBitbucketListsNoneForTheUser() {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(permissionsPage("\"pagelen\": 100"))));
+
+        assertEquals(Optional.of("none"), subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID));
+    }
+
+    @Test
+    void repositoryPermissionNeverTakesThePermissionOfAnotherUser() {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(permissionsPage("\"pagelen\": 100",
+                                permission("{00000000-0000-0000-0000-000000000001}", "admin")))));
+
+        assertEquals(Optional.of("none"), subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID));
+    }
+
+    @Test
+    void repositoryPermissionCannotBeReadWhenTheUserMayBeOnALaterPage() {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(permissionsPage(
+                                "\"next\": \"http://localhost:%d%s?page=2\"".formatted(server.port(), PERMISSIONS_PATH),
+                                permission("{00000000-0000-0000-0000-000000000001}", "admin")))));
+
+        assertTrue(subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID).isEmpty());
+    }
+
+    @Test
+    void repositoryPermissionCannotBeReadWhenBitbucketRefuses() {
+        server.stubFor(get(urlPathEqualTo(PERMISSIONS_PATH))
+                .willReturn(aResponse().withStatus(403)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"type\": \"error\", \"error\": {\"message\": \"Access denied\"}}")));
+
+        assertTrue(subject.getRepositoryPermission(job.getWorkspace(), AUTHOR_UUID).isEmpty());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"Jane Doe", "d301aafa-d676-4ee0-88be-962be7417567",
+            "{d301aafa-d676-4ee0-88be-962be7417567}\" OR permission=\"admin"})
+    void repositoryPermissionIsNotAskedForWhatIsNotAUserUuid(String userUuid) {
+        assertTrue(subject.getRepositoryPermission(job.getWorkspace(), userUuid).isEmpty());
+        assertTrue(server.getAllServeEvents().isEmpty());
     }
 
     @Test
@@ -571,5 +669,17 @@ class BitBucketWebhookServiceTest {
         assertEquals(markdown, new ObjectMapper().readTree(request.getBody()).path("content").path("raw").asText());
         assertTrue(MediaType.APPLICATION_JSON.isCompatibleWith(
                 MediaType.parseMediaType(request.getHeader(HttpHeaders.CONTENT_TYPE))));
+    }
+
+    private static String permissionsPage(String paging, String... permissions) {
+        return "{%s, \"values\": [%s]}".formatted(paging, String.join(",", permissions));
+    }
+
+    private static String permission(String userUuid, String permission) {
+        return """
+                {"type": "repository_permission", "permission": "%s",
+                 "user": {"type": "user", "uuid": "%s", "display_name": "Someone"},
+                 "repository": {"type": "repository", "full_name": "owner/repo"}}
+                """.formatted(permission, userUuid);
     }
 }

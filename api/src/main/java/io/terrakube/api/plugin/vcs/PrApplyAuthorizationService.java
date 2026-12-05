@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs;
 
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -17,8 +18,8 @@ import java.util.Set;
  * who can comment on the pull request could apply it.
  *
  * <p>The author is checked against the repository, since a VCS login does not map to a Terrakube
- * user: GitHub needs write access or more, GitLab the Developer role or more. When the provider
- * cannot be asked, the apply is refused. Bitbucket and Azure DevOps are not checked yet; their
+ * user: GitHub and Bitbucket Cloud need write access or more, GitLab the Developer role or more.
+ * When the provider cannot be asked, the apply is refused. Azure DevOps is not checked yet; its
  * comments keep working as before and are logged.
  */
 @Slf4j
@@ -31,8 +32,12 @@ public class PrApplyAuthorizationService {
 
     static final int GITLAB_DEVELOPER_ACCESS_LEVEL = 30;
 
+    /** The effective repository permissions Bitbucket Cloud reports; "write" is needed to push. */
+    static final Set<String> BITBUCKET_APPLY_PERMISSIONS = Set.of("admin", "write");
+
     GitHubWebhookService gitHubWebhookService;
     GitLabWebhookService gitLabWebhookService;
+    BitBucketWebhookService bitBucketWebhookService;
 
     /**
      * @return why the comment author may not apply, or empty when the apply can go ahead
@@ -49,6 +54,7 @@ public class PrApplyAuthorizationService {
         return switch (vcs.getVcsType()) {
             case GITHUB -> checkGitHub(workspace, vcs, author);
             case GITLAB -> checkGitLab(workspace, author, webhookResult.getCommentAuthorId());
+            case BITBUCKET -> checkBitbucket(workspace, author, webhookResult.getCommentAuthorId());
             default -> {
                 log.warn("PR apply comment by {} on workspace {} is not checked: no permission check for {}",
                         author, workspace.getName(), vcs.getVcsType());
@@ -86,6 +92,23 @@ public class PrApplyAuthorizationService {
             log.info("Refusing PR apply comment by {} on workspace {}: project access level is {}", who,
                     workspace.getName(), accessLevel.get());
             return Optional.of(notAllowed(who, "the Developer role or higher in the project"));
+        }
+        return Optional.empty();
+    }
+
+    private Optional<String> checkBitbucket(Workspace workspace, String author, String authorUuid) {
+        String who = author == null || author.isBlank() ? "unknown user" : author;
+        if (authorUuid == null || authorUuid.isBlank()) {
+            return Optional.of(cannotCheck(who));
+        }
+        Optional<String> permission = bitBucketWebhookService.getRepositoryPermission(workspace, authorUuid);
+        if (permission.isEmpty()) {
+            return Optional.of(cannotCheck(who));
+        }
+        if (!BITBUCKET_APPLY_PERMISSIONS.contains(permission.get())) {
+            log.info("Refusing PR apply comment by {} on workspace {}: repository permission is {}", who,
+                    workspace.getName(), permission.get());
+            return Optional.of(notAllowed(who, "write access to the repository"));
         }
         return Optional.empty();
     }
