@@ -97,7 +97,7 @@ public class PrApplyAuthorizationService {
     }
 
     private Optional<String> checkBitbucket(Workspace workspace, String author, String authorUuid) {
-        String who = author == null || author.isBlank() ? "unknown user" : author;
+        String who = singleLineName(author);
         if (authorUuid == null || authorUuid.isBlank()) {
             return Optional.of(cannotCheck(who));
         }
@@ -123,13 +123,19 @@ public class PrApplyAuthorizationService {
                 .formatted(inlineCode(author));
     }
 
-    /**
-     * The author as inline code in the notice posted on the pull request. A Bitbucket display name is free text:
-     * without backticks and line breaks it cannot close the code span and add markdown, such as a link, to it.
-     */
+    /** The author as inline code in the notice posted on the pull request. */
     private static String inlineCode(String author) {
+        return "`%s`".formatted(singleLineName(author));
+    }
+
+    /**
+     * The author without backticks and line breaks, or "unknown user" when nothing is left. A Bitbucket display
+     * name is free text: cleaned, it cannot close the code span of the notice and add markdown, such as a link,
+     * to it, nor start a new line in the log.
+     */
+    private static String singleLineName(String author) {
         String name = author == null ? ""
                 : author.replace("`", "").replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]+", " ").strip();
-        return "`%s`".formatted(name.isEmpty() ? "unknown user" : name);
+        return name.isEmpty() ? "unknown user" : name;
     }
 }
