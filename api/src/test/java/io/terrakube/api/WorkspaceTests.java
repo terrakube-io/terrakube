@@ -700,4 +700,168 @@ class WorkspaceTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.NO_CONTENT.value());
     }
 
+    @Test
+    void invalidWorkspaceNamesAreRejectedWithBadRequestOnElideAndTfeApi() {
+        for (String invalidName : new String[] {"bad:name", "bad#name", "bad name"}) {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"" + invalidName + "\",\n" +
+                            "      \"source\": \"empty\",\n" +
+                            "      \"branch\": \"remote-content\",\n" +
+                            "      \"terraformVersion\": \"1.0.11\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspaces\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"" + invalidName + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/remote/tfe/v2/organizations/simple/workspaces")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        }
+
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"workspaces\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"name\": \"" + "x".repeat(129) + "\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/remote/tfe/v2/organizations/simple/workspaces")
+                .then()
+                .body("errors[0].detail", org.hamcrest.Matchers.containsString("128 characters or fewer"))
+                .statusCode(HttpStatus.BAD_REQUEST.value());
+
+        String validId = given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"workspace\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"name\": \"valid-rename-target\",\n" +
+                        "      \"source\": \"empty\",\n" +
+                        "      \"branch\": \"remote-content\",\n" +
+                        "      \"terraformVersion\": \"1.0.11\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace")
+                .then()
+                .statusCode(HttpStatus.CREATED.value())
+                .extract()
+                .path("data.id");
+
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + validId + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"bad:rename\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + validId)
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        } finally {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                    .when()
+                    .delete("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + validId)
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+        }
+    }
+
+    @Test
+    void legacyWorkspaceNameRemainsEditableForOtherFieldsAndReturnedByTfeCreate() {
+        var organization = organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8"))
+                .orElseThrow();
+        io.terrakube.api.rs.workspace.Workspace legacy = new io.terrakube.api.rs.workspace.Workspace();
+        legacy.setName("legacy.name");
+        legacy.setSource("empty");
+        legacy.setBranch("remote-content");
+        legacy.setTerraformVersion("1.0.11");
+        legacy.setOrganization(organization);
+        legacy = workspaceRepository.save(legacy);
+
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + legacy.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"description\": \"Updated without changing legacy name\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + legacy.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"bad:x\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspaces\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"legacy.name\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/remote/tfe/v2/organizations/simple/workspaces")
+                    .then()
+                    .body("data.attributes.name", IsEqual.equalTo("legacy.name"))
+                    .statusCode(HttpStatus.CREATED.value());
+        } finally {
+            workspaceRepository.deleteById(legacy.getId());
+        }
+    }
+
 }
