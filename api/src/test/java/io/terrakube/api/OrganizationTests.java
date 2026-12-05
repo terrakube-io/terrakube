@@ -227,6 +227,9 @@ class OrganizationTests extends ServerApplicationTests {
             entityManager.createNativeQuery("DELETE FROM workspace WHERE organization_id = :id")
                     .setParameter("id", organizationId.toString())
                     .executeUpdate();
+            entityManager.createNativeQuery("DELETE FROM template WHERE organization_id = :id")
+                    .setParameter("id", organizationId.toString())
+                    .executeUpdate();
             entityManager.createNativeQuery("DELETE FROM organization WHERE id = :id")
                     .setParameter("id", organizationId.toString())
                     .executeUpdate();
@@ -316,21 +319,69 @@ class OrganizationTests extends ServerApplicationTests {
                 .extract()
                 .path("data.id");
 
-        given()
-                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
-                .body("{\n" +
-                        "  \"data\": {\n" +
-                        "    \"type\": \"organization\",\n" +
-                        "    \"id\": \"" + createdId + "\",\n" +
-                        "    \"attributes\": {\n" +
-                        "      \"disabled\": true\n" +
-                        "    }\n" +
-                        "  }\n" +
-                        "}")
-                .when()
-                .patch("/api/v1/organization/" + createdId)
-                .then()
-                .statusCode(HttpStatus.NO_CONTENT.value());
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"organization\",\n" +
+                            "    \"id\": \"" + createdId + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"disabled\": true\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/" + createdId)
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+        } finally {
+            deleteOrganizationWithWorkspaces(UUID.fromString(createdId));
+        }
+    }
+
+    @Test
+    void legacyOrganizationNameRemainsEditableForOtherFields() {
+        Organization legacy = new Organization();
+        legacy.setName("legacy.org");
+        legacy.setDescription("Seeded legacy name");
+        legacy = organizationRepository.save(legacy);
+
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"organization\",\n" +
+                            "    \"id\": \"" + legacy.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"description\": \"Updated without changing name\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"organization\",\n" +
+                            "    \"id\": \"" + legacy.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"bad:x\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        } finally {
+            deleteOrganizationWithWorkspaces(legacy.getId());
+        }
     }
 
 }

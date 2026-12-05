@@ -40,12 +40,18 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
             LifeCycleHookBinding.TransactionPhase transactionPhase, Workspace workspace, RequestScope requestScope,
             Optional<ChangeSpec> optional) {
         String organizationName = workspace.getOrganization() != null ? workspace.getOrganization().getName() : null;
-        log.info("Workspace mutation hook for workspace {}/{}", organizationName, workspace.getName());
+        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
+            log.debug("Workspace validation hook for workspace {}/{}", organizationName, workspace.getName());
+        } else {
+            log.info("Workspace mutation hook for workspace {}/{}", organizationName, workspace.getName());
+        }
         switch (operation) {
             case UPDATE:
                 switch (transactionPhase) {
                     case PREFLUSH:
-                        if (optional.isEmpty() || "name".equals(optional.get().getFieldName())) {
+                        // An empty ChangeSpec means the hook was invoked without field-level change details;
+                        // skip validation so unrelated updates on legacy workspace names are not rejected.
+                        if (optional.isPresent() && "name".equals(optional.get().getFieldName())) {
                             validateWorkspaceName(workspace);
                         }
                         break;

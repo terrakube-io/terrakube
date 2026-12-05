@@ -53,6 +53,7 @@ public class Organization {
     // ChangeSpec), and only a rename runs the name conflict check.
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationManageHook.class)
+    @Size(max = 32, message = "Organization name must be 32 characters or fewer")
     @Column(name = "name")
     private String name;
 

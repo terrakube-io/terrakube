@@ -23,9 +23,12 @@ public class ProjectNameValidationHook implements LifeCycleHook<Project> {
         if (transactionPhase != LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
             return;
         }
+        // An empty ChangeSpec on UPDATE means the hook was invoked without field-level change details;
+        // skip validation so unrelated updates on legacy project names are not rejected.
         if (operation == LifeCycleHookBinding.Operation.CREATE
                 || (operation == LifeCycleHookBinding.Operation.UPDATE
-                        && (changeSpec.isEmpty() || "name".equals(changeSpec.get().getFieldName())))) {
+                        && changeSpec.isPresent()
+                        && "name".equals(changeSpec.get().getFieldName()))) {
             ResourceNameValidator.validateProjectName(project.getName()).ifPresent(error -> {
                 throw new BadRequestException(error);
             });

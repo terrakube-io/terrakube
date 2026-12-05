@@ -1249,25 +1249,31 @@ public class RemoteTfeService {
                 currentUser);
     }
 
+    private static String extractNameAttribute(Map<String, Object> attributes) {
+        if (attributes == null || attributes.get("name") == null) {
+            return null;
+        }
+        return attributes.get("name").toString();
+    }
+
     WorkspaceData createWorkspace(String organizationName, WorkspaceData workspaceData,
                                   JwtAuthenticationToken currentUser) {
         Organization organization = organizationRepository.getOrganizationByName(organizationName);
         if (!validateUserManageWorkspace(organization, currentUser))
             return null;
 
-        String workspaceName = (workspaceData != null && workspaceData.getData() != null
-                && workspaceData.getData().getAttributes() != null
-                && workspaceData.getData().getAttributes().get("name") != null)
-                        ? workspaceData.getData().getAttributes().get("name").toString()
-                        : null;
-        ResourceNameValidator.validateWorkspaceName(workspaceName).ifPresent(error -> {
-            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(), error);
-        });
+        String workspaceName = (workspaceData != null && workspaceData.getData() != null)
+                ? extractNameAttribute(workspaceData.getData().getAttributes())
+                : null;
 
-        Optional<Workspace> workspace = Optional.ofNullable(workspaceRepository.getByOrganizationNameAndName(
-                organizationName, workspaceName));
+        Optional<Workspace> workspace = workspaceName != null
+                ? Optional.ofNullable(workspaceRepository.getByOrganizationNameAndName(organizationName, workspaceName))
+                : Optional.empty();
 
         if (workspace.isEmpty()) {
+            ResourceNameValidator.validateWorkspaceName(workspaceName).ifPresent(error -> {
+                throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(), error);
+            });
             log.info("Creating new workspace {} in {}", workspaceName, organizationName);
 
             // This path saves through the repository, so the Elide workspace hook never runs. Apply the same
@@ -2948,11 +2954,9 @@ public class RemoteTfeService {
         }
 
         if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
-            String projectName = (projectData != null && projectData.getData() != null
-                    && projectData.getData().getAttributes() != null
-                    && projectData.getData().getAttributes().get("name") != null)
-                            ? projectData.getData().getAttributes().get("name").toString()
-                            : null;
+            String projectName = (projectData != null && projectData.getData() != null)
+                    ? extractNameAttribute(projectData.getData().getAttributes())
+                    : null;
             ResourceNameValidator.validateProjectName(projectName).ifPresent(error -> {
                 throw new IllegalArgumentException(error);
             });
