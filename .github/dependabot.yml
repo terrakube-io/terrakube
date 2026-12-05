@@ -18,6 +18,24 @@ updates:
     commit-message:
       prefix: "deps"
 
+  # GitHub Actions: workflows pin actions to commit SHAs; Dependabot bumps the SHA and its version comment
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    commit-message:
+      prefix: "deps"
+
   # npm: Corepack pinned for the UI workflow
   - package-ecosystem: "npm"
     directory: "/.github/tools/corepack"
