@@ -414,7 +414,13 @@ public class BitBucketWebhookService extends WebhookServiceBase {
                 return Optional.empty();
             }
             JsonNode page = objectMapper.readTree(response.getBody());
-            for (JsonNode entry : page.path("values")) {
+            JsonNode values = page.path("values");
+            if (!values.isArray()) {
+                log.error("Could not read the permission of user {} on workspace {}: the response has no values list",
+                        userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            for (JsonNode entry : values) {
                 if (userUuid.equalsIgnoreCase(entry.path("user").path("uuid").asText(""))) {
                     String permission = entry.path("permission").asText("");
                     return permission.isEmpty() ? Optional.empty() : Optional.of(permission);
@@ -427,6 +433,10 @@ public class BitBucketWebhookService extends WebhookServiceBase {
                 return Optional.empty();
             }
             return Optional.of("none");
+        } catch (HttpClientErrorException.Forbidden e) {
+            log.error("Could not read the permission of user {} on workspace {}: Bitbucket answered 403, the VCS "
+                    + "connection needs admin permission on the repository", userUuid, workspace.getName());
+            return Optional.empty();
         } catch (Exception e) {
             log.error("Could not read the permission of user {} on workspace {}: {}", userUuid, workspace.getName(),
                     e.getMessage());
