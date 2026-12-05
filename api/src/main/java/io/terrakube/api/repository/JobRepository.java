@@ -76,7 +76,8 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
 
     @Lock(LockModeType.PESSIMISTIC_READ)
     @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
-            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000")})
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000"),
+            @QueryHint(name = "org.hibernate.flushMode", value = "COMMIT")})
     @Query("select j.id from job j where j.workspace.id = :workspaceId and j.status in :statuses")
     List<Integer> lockActiveForWorkspace(@Param("workspaceId") UUID workspaceId,
             @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);

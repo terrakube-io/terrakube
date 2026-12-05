@@ -12,6 +12,7 @@ import io.terrakube.api.rs.hooks.project.ProjectOrganizationChangeHook;
 import io.terrakube.api.rs.hooks.ExecutionAgentAssignment;
 import io.terrakube.api.rs.hooks.agent.AgentReferenceHook;
 import io.terrakube.api.rs.hooks.agent.AgentReferenceException;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceExecutionModeHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -60,6 +61,7 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
     @Autowired private EntityManager entityManager;
     @Autowired private ExecutionAgentAssignment agentAssignment;
     @Autowired private AgentReferenceHook agentReferenceHook;
+    @Autowired private WorkspaceExecutionModeHook workspaceExecutionModeHook;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
@@ -70,6 +72,73 @@ class ExecutionModePostgresConcurrencyTests extends ExecutionModeConcurrencyTest
         registry.add("io.terrakube.api.plugin.datasource.databaseUser", () -> System.getenv("EXECUTION_TEST_POSTGRES_USER"));
         registry.add("io.terrakube.api.plugin.datasource.databasePassword", () -> System.getenv("EXECUTION_TEST_POSTGRES_PASSWORD"));
         registry.add("io.terrakube.api.plugin.scheduler.instanceName", () -> "executionModePostgresIT");
+    }
+
+    @Test
+    void organizationModeReadHasBoundedLockWait() throws Exception {
+        UUID organizationId = createWorkspace().getOrganization().getId();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            var holder = workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                organizationRepository.lockForUpdate(organizationId).orElseThrow();
+                locked.countDown();
+                awaitLatch(release);
+            }));
+            try {
+                assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                long start = System.nanoTime();
+                assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(
+                        status -> organizationRepository.lockExecutionMode(organizationId)))
+                        .isInstanceOf(org.springframework.dao.DataAccessException.class);
+                assertThat(Duration.ofNanos(System.nanoTime() - start))
+                        .isBetween(Duration.ofSeconds(4), Duration.ofSeconds(12));
+            } finally {
+                release.countDown();
+            }
+            holder.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void workspaceModeGuardReadsProjectChangesCommittedAfterItWasLoaded() throws Exception {
+        Workspace workspace = createWorkspace();
+        UUID workspaceId = workspace.getId();
+        UUID projectId = new TransactionTemplate(transactions).execute(status -> {
+            Workspace current = entityManager.find(Workspace.class, workspaceId);
+            current.setInheritExecutionMode(true);
+            Project target = new Project();
+            target.setName("stale-project-" + UUID.randomUUID());
+            target.setOrganization(current.getOrganization());
+            entityManager.persist(target);
+            Job job = new Job();
+            job.setWorkspace(current);
+            job.setOrganization(current.getOrganization());
+            job.setStatus(JobStatus.pending);
+            jobRepository.save(job);
+            return target.getId();
+        });
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                Workspace current = entityManager.find(Workspace.class, workspaceId);
+                Project target = entityManager.find(Project.class, projectId);
+                assertThat(target.getDefaultExecutionMode()).isNull();
+                try {
+                    workers.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(update -> {
+                        Project latest = entityManager.find(Project.class, projectId);
+                        executionModeGuard.lockOrganization(latest.getOrganization());
+                        latest.setDefaultExecutionMode("local");
+                    })).get(10, TimeUnit.SECONDS);
+                } catch (Exception exception) {
+                    throw new IllegalStateException(exception);
+                }
+                current.setProject(target);
+                assertThatThrownBy(() -> workspaceExecutionModeHook.execute(LifeCycleHookBinding.Operation.UPDATE,
+                        LifeCycleHookBinding.TransactionPhase.PREFLUSH, current, null, Optional.empty()))
+                        .isInstanceOf(WorkspaceManagementException.class);
+            });
+        }
     }
 
     @Test

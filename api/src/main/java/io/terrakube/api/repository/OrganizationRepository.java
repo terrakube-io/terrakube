@@ -51,6 +51,11 @@ public interface OrganizationRepository extends JpaRepository<Organization, UUID
     Optional<UUID> lockForJobCreation(@Param("id") UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints({
+            @QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000"),
+            @QueryHint(name = "org.hibernate.flushMode", value = "COMMIT")
+    })
     @Query("select o.executionMode from organization o where o.id = :id")
     Optional<ExecutionMode> lockExecutionMode(@Param("id") UUID id);
 }

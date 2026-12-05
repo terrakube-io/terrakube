@@ -34,7 +34,7 @@ public class WorkspaceOrganizationChangeHook implements LifeCycleHook<Workspace>
             ExecutionMode before = guard.currentMode(source);
             ExecutionMode after = guard.currentMode(target);
             if (before != after) {
-                guard.ensureNoActiveWorkspaceRuns(workspace);
+                guard.ensureNoActiveWorkspaceRuns(workspace, scope);
             }
         }
     }
