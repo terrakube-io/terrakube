@@ -14,6 +14,7 @@ import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.validation.ResourceNameValidator;
 import io.terrakube.api.rs.workspace.Workspace;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
@@ -38,10 +39,22 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
     public void execute(LifeCycleHookBinding.Operation operation,
             LifeCycleHookBinding.TransactionPhase transactionPhase, Workspace workspace, RequestScope requestScope,
             Optional<ChangeSpec> optional) {
-        log.info("Workspace mutation hook for workspace {}/{}", workspace.getOrganization().getName(), workspace.getName());
+        String organizationName = workspace.getOrganization() != null ? workspace.getOrganization().getName() : null;
+        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
+            log.debug("Workspace validation hook for workspace {}/{}", organizationName, workspace.getName());
+        } else {
+            log.info("Workspace mutation hook for workspace {}/{}", organizationName, workspace.getName());
+        }
         switch (operation) {
             case UPDATE:
                 switch (transactionPhase) {
+                    case PREFLUSH:
+                        // An empty ChangeSpec means the hook was invoked without field-level change details;
+                        // skip validation so unrelated updates on legacy workspace names are not rejected.
+                        if (optional.isPresent() && "name".equals(optional.get().getFieldName())) {
+                            validateWorkspaceName(workspace);
+                        }
+                        break;
                     case PRECOMMIT:
                         if (optional.isPresent()) {
                             String fieldName = optional.get().getFieldName();
@@ -77,6 +90,9 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                 break;
             case CREATE:
                 switch (transactionPhase) {
+                    case PREFLUSH:
+                        validateWorkspaceName(workspace);
+                        break;
                     case PRECOMMIT:
                         validateWorkspaceNameConflict(workspace);
                         validateWorkspaceRelationships(workspace);
@@ -142,6 +158,12 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                 .map(id -> id.trim().toLowerCase(Locale.ROOT))
                 .filter(id -> !id.isEmpty())
                 .collect(Collectors.toSet());
+    }
+
+    private void validateWorkspaceName(Workspace workspace) {
+        ResourceNameValidator.validateWorkspaceName(workspace.getName()).ifPresent(error -> {
+            throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST, error);
+        });
     }
 
     private void validateWorkspaceNameConflict(Workspace workspace) {

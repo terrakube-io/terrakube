@@ -1042,9 +1042,19 @@ class NewSecurityChecksTest {
             org.junit.jupiter.api.Assertions.assertNotEquals(LifeCycleHookBinding.Operation.UPDATE, hookBinding.operation());
         }
 
-        // Field-level hooks for UPDATE PRECOMMIT
-        org.junit.jupiter.api.Assertions.assertNotNull(
-                Workspace.class.getDeclaredField("name").getAnnotation(LifeCycleHookBinding.class));
+        // Field-level hooks for UPDATE PREFLUSH and PRECOMMIT on name
+        LifeCycleHookBinding[] nameHooks = Workspace.class.getDeclaredField("name")
+                .getAnnotationsByType(LifeCycleHookBinding.class);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                java.util.Arrays.stream(nameHooks).anyMatch(h ->
+                        h.operation() == LifeCycleHookBinding.Operation.UPDATE
+                                && h.phase() == LifeCycleHookBinding.TransactionPhase.PREFLUSH
+                                && h.hook() == WorkspaceManageHook.class));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                java.util.Arrays.stream(nameHooks).anyMatch(h ->
+                        h.operation() == LifeCycleHookBinding.Operation.UPDATE
+                                && h.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT
+                                && h.hook() == WorkspaceManageHook.class));
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("agent").getAnnotation(LifeCycleHookBinding.class));
         org.junit.jupiter.api.Assertions.assertNotNull(

@@ -603,4 +603,21 @@ class WorkspaceServiceTest {
         variableData.setAttributes(attributes);
         return variableData;
     }
+
+    @Test
+    void shouldRejectInvalidWorkspaceNamesDuringImportWithoutSaving() {
+        for (String invalidName : new String[] {"bad:name", "bad.name", "x".repeat(129)}) {
+            WorkspaceImportRequest request = new WorkspaceImportRequest();
+            request.setId("ws-invalid");
+            request.setOrganizationId(UUID.randomUUID().toString());
+            request.setOrganization("source-org");
+            request.setName(invalidName);
+
+            String result = workspaceService.importWorkspace("token", "https://app.terraform.io/api/v2", request);
+
+            assertThat(result).contains("There was an error creating the workspace:");
+        }
+
+        verify(workspaceRepository, never()).save(any(Workspace.class));
+    }
 }

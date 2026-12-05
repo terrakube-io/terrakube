@@ -198,4 +198,32 @@ class OrganizationManageHookTest {
 
         verify(scheduleWorkspaceMigrationService, never()).triggerWorkspaceMigration(anyString(), anyString());
     }
+
+    @Test
+    void createPreflushRejectsInvalidCharactersAndOverlongNames() {
+        Organization invalidChars = organization("acme:prod");
+        assertThatThrownBy(() -> hook.execute(Operation.CREATE, TransactionPhase.PREFLUSH, invalidChars, null,
+                Optional.empty()))
+                .isInstanceOfSatisfying(OrganizationManagementException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST));
+
+        Organization tooLong = organization("a".repeat(33));
+        assertThatThrownBy(() -> hook.execute(Operation.CREATE, TransactionPhase.PREFLUSH, tooLong, null,
+                Optional.empty()))
+                .isInstanceOfSatisfying(OrganizationManagementException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST));
+    }
+
+    @Test
+    void updatePreflushValidatesNameOnlyWhenNameChanges() {
+        Organization invalidRename = organization("acme#prod");
+        assertThatThrownBy(() -> hook.execute(Operation.UPDATE, TransactionPhase.PREFLUSH, invalidRename, null,
+                Optional.of(new ChangeSpec(null, "name", "acme", "acme#prod"))))
+                .isInstanceOfSatisfying(OrganizationManagementException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST));
+
+        assertThatCode(() -> hook.execute(Operation.UPDATE, TransactionPhase.PREFLUSH, invalidRename, null,
+                Optional.of(new ChangeSpec(null, "description", "old", "new"))))
+                .doesNotThrowAnyException();
+    }
 }
