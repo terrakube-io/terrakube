@@ -1065,6 +1065,7 @@ class NewSecurityChecksTest {
         Project project = new Project();
         project.setId(UUID.randomUUID());
         Workspace workspace = new Workspace();
+        workspace.setName("workspace");
         workspace.setOrganization(organization);
         workspace.setProject(project);
         when(projects.findOrganizationId(project.getId())).thenReturn(Optional.of(organization.getId()));

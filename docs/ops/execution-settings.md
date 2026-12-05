@@ -7,6 +7,18 @@ A workspace can inherit each setting from its project or choose its own value. A
 project inherits from its organization when inheritance is selected. An explicit default-executor pool
 is different from inheriting a pool.
 
+In workspace settings, selecting the project or organization default execution mode hides the pool
+selector and resets the workspace pool to inherit when saved. Existing workspaces that already inherit
+the mode but override the pool retain that override; the UI warns about it until the mode is switched
+to a custom value and back to the default. API clients can still configure the two settings independently.
+
+In project settings, Agent (custom) offers the default executor and the organization's agent pools.
+Selecting Agent (custom) initially selects the default executor. Existing projects with an inherited pool
+or default executor retain that setting until changed. A pool override remains configured when another
+mode is selected, and the UI warns about it; select Agent (custom) to change it.
+Workspace settings offer the same executor and pool choices and initially select the default executor
+when switching to Agent (custom). Existing workspace settings are preserved until changed.
+
 Local mode tells the Terraform CLI to perform plans and applies on the user's machine. Remote mode
 uses Terrakube execution. A selected pool routes remote jobs to its persistent executor, even when
 ephemeral execution is enabled; without a selected pool, the existing executor configuration applies.
