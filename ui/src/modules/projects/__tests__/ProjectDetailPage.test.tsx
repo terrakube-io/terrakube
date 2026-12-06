@@ -493,9 +493,7 @@ describe("ProjectDetailPage", () => {
     });
 
     it("keeps an inherited agent pool when selecting custom agent execution", async () => {
-      service.getProject.mockResolvedValue(
-        project({ inheritAgent: true, organizationAgentName: "org-pool" }) as never
-      );
+      service.getProject.mockResolvedValue(project({ inheritAgent: true, organizationAgentName: "org-pool" }) as never);
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("payments-prod"));
