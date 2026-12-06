@@ -5,6 +5,7 @@ import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
 
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -21,6 +22,11 @@ public final class ReactorNettyWebClientFactory {
     // GitHub release/redirect responses may carry large Content-Security-Policy headers
     // exceeding Reactor Netty's default 8 KiB header size limit (#3773).
     public static final int MAX_RESPONSE_HEADER_SIZE = 32 * 1024;
+    // Close idle sockets before a load balancer or NAT with a ~60s keep-alive timeout drops them,
+    // so a request is never written to a connection the peer already reset (#4093).
+    public static final Duration MAX_IDLE_TIME = Duration.ofSeconds(20);
+
+    private static final ConnectionProvider CONNECTION_PROVIDER = connectionProvider(MAX_IDLE_TIME);
 
     private ReactorNettyWebClientFactory() {
     }
@@ -45,8 +51,20 @@ public final class ReactorNettyWebClientFactory {
         return new ReactorClientHttpConnector(httpClient(DEFAULT_CONNECT_TIMEOUT, responseTimeout).compress(true));
     }
 
+    static ConnectionProvider connectionProvider(Duration maxIdleTime) {
+        return ConnectionProvider.builder("terrakube-outbound")
+                .maxIdleTime(maxIdleTime)
+                .evictInBackground(maxIdleTime)
+                .lifo()
+                .build();
+    }
+
     private static HttpClient httpClient(Duration connectTimeout, Duration responseTimeout) {
-        return HttpClient.create()
+        return httpClient(CONNECTION_PROVIDER, connectTimeout, responseTimeout);
+    }
+
+    static HttpClient httpClient(ConnectionProvider connectionProvider, Duration connectTimeout, Duration responseTimeout) {
+        return HttpClient.create(connectionProvider)
                 .httpResponseDecoder(spec -> spec.maxHeaderSize(MAX_RESPONSE_HEADER_SIZE))
                 .proxyWithSystemProperties()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) connectTimeout.toMillis())
