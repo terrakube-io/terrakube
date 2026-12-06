@@ -655,6 +655,45 @@ public class GitLabWebhookServiceTest {
         }
 
         @Test
+        void anApproverWithoutAnApprovalNoteDoesNotCount() {
+            // Listed in approved_by, but its approval note is not among the newest notes, or missing.
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(8, AFTER_PUSH));
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("approved before the latest push", approval.get().decision());
+        }
+
+        @Test
+        void isEmptyWhenTheVersionsCannotBeRead() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(500)));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void theNewestVersionOfTheHeadCountsAfterAForcePushBackToIt() {
+            // abc123 was pushed at 08:00, force-pushed away, then pushed back at PUSHED (10:00). An approval at 09:00
+            // was given before the head came back, so it does not count.
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("[{\"head_commit_sha\":\"abc123\",\"created_at\":\"" + PUSHED + "\"},"
+                            + "{\"head_commit_sha\":\"other\",\"created_at\":\"2026-12-06T08:30:00.000Z\"},"
+                            + "{\"head_commit_sha\":\"abc123\",\"created_at\":\"2026-12-06T08:00:00.000Z\"}]")));
+            stubNotes(approvalNote(1, BEFORE_PUSH));
+
+            assertFalse(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
         void isEmptyWhenTheNotesCannotBeRead() {
             stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
             stubHead("abc123");
