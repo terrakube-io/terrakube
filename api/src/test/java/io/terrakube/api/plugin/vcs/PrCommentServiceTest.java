@@ -67,6 +67,7 @@ public class PrCommentServiceTest {
     StepOutputReader stepOutputReader;
     ObjectMapper objectMapper;
 
+    WebhookEventRepository webhookEventRepository;
     PrCommentService subject;
 
     @BeforeEach
@@ -84,6 +85,7 @@ public class PrCommentServiceTest {
         stepOutputReader = new StepOutputReader(storageTypeService, streamingService);
         objectMapper = new ObjectMapper();
 
+        webhookEventRepository = mock(WebhookEventRepository.class);
         subject = new PrCommentService(
                 gitHubWebhookService,
                 gitLabWebhookService,
@@ -92,7 +94,8 @@ public class PrCommentServiceTest {
                 stepRepository,
                 storageTypeService,
                 stepOutputReader,
-                objectMapper);
+                objectMapper,
+                webhookEventRepository);
     }
 
     /**
@@ -855,10 +858,8 @@ public class PrCommentServiceTest {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
         job.getWorkspace().setId(UUID.randomUUID());
         job.getWorkspace().getOrganization().setPrApplyMinRequirement(PrApplyRequirement.APPROVED);
-        WebhookEventRepository webhookEventRepository = mock(WebhookEventRepository.class);
         doThrow(new IllegalStateException("no session")).when(webhookEventRepository)
                 .findByWebhookWorkspaceIdAndEvent(any(), any());
-        subject.setWebhookEventRepository(webhookEventRepository);
         stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
         doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
 
@@ -877,10 +878,8 @@ public class PrCommentServiceTest {
         trigger.setPrWorkflowEnabled(true);
         trigger.setPrApplyEnabled(true);
         trigger.setPrApplyRequirement(PrApplyRequirement.APPROVED);
-        WebhookEventRepository webhookEventRepository = mock(WebhookEventRepository.class);
         doReturn(List.of(trigger)).when(webhookEventRepository)
                 .findByWebhookWorkspaceIdAndEvent(job.getWorkspace().getId(), WebhookEventType.PULL_REQUEST);
-        subject.setWebhookEventRepository(webhookEventRepository);
         stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
         doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
 

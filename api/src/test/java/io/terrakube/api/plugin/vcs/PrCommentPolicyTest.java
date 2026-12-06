@@ -74,7 +74,8 @@ class PrCommentPolicyTest {
                 storageTypeService,
                 stepOutputReader,
                 objectMapper,
-                policyEvaluationRepository
+                policyEvaluationRepository,
+                org.mockito.Mockito.mock(io.terrakube.api.repository.WebhookEventRepository.class)
         );
         ReflectionTestUtils.setField(prCommentService, "uiUrl", "https://terrakube.io");
     }

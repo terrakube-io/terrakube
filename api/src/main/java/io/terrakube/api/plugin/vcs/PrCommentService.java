@@ -38,6 +38,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -72,21 +73,16 @@ public class PrCommentService {
     @Value("${io.terrakube.ui.url:}")
     String uiUrl;
 
-    /** Set by Spring; null when a test builds the service by hand, and then no approval hint is added. */
     WebhookEventRepository webhookEventRepository;
-
-    @Autowired(required = false)
-    void setWebhookEventRepository(WebhookEventRepository webhookEventRepository) {
-        this.webhookEventRepository = webhookEventRepository;
-    }
 
     @Autowired
     public PrCommentService(GitHubWebhookService gitHubWebhookService, GitLabWebhookService gitLabWebhookService,
             BitBucketWebhookService bitBucketWebhookService, JobRepository jobRepository, StepRepository stepRepository,
             StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper,
             PolicyEvaluationRepository policyEvaluationRepository,
-            InfracostContextExtractor infracostContextExtractor) {
+            InfracostContextExtractor infracostContextExtractor, WebhookEventRepository webhookEventRepository) {
         this.gitHubWebhookService = gitHubWebhookService;
+        this.webhookEventRepository = Objects.requireNonNull(webhookEventRepository, "webhookEventRepository");
         this.gitLabWebhookService = gitLabWebhookService;
         this.bitBucketWebhookService = bitBucketWebhookService;
         this.jobRepository = jobRepository;
@@ -103,16 +99,18 @@ public class PrCommentService {
     public PrCommentService(GitHubWebhookService gitHubWebhookService, GitLabWebhookService gitLabWebhookService,
             BitBucketWebhookService bitBucketWebhookService, JobRepository jobRepository, StepRepository stepRepository,
             StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper,
-            PolicyEvaluationRepository policyEvaluationRepository) {
+            PolicyEvaluationRepository policyEvaluationRepository, WebhookEventRepository webhookEventRepository) {
         this(gitHubWebhookService, gitLabWebhookService, bitBucketWebhookService, jobRepository, stepRepository,
-                storageTypeService, stepOutputReader, objectMapper, policyEvaluationRepository, null);
+                storageTypeService, stepOutputReader, objectMapper, policyEvaluationRepository, null,
+                webhookEventRepository);
     }
 
     public PrCommentService(GitHubWebhookService gitHubWebhookService, GitLabWebhookService gitLabWebhookService,
             BitBucketWebhookService bitBucketWebhookService, JobRepository jobRepository, StepRepository stepRepository,
-            StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper) {
+            StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper,
+            WebhookEventRepository webhookEventRepository) {
         this(gitHubWebhookService, gitLabWebhookService, bitBucketWebhookService, jobRepository, stepRepository,
-                storageTypeService, stepOutputReader, objectMapper, null, null);
+                storageTypeService, stepOutputReader, objectMapper, null, null, webhookEventRepository);
     }
 
     public void postPlanResult(Job job) {
@@ -741,7 +739,7 @@ public class PrCommentService {
                 ? workspace.getOrganization().getPrApplyMinRequirement()
                 : null;
         PrApplyRequirement triggers = PrApplyRequirement.WRITE;
-        if (webhookEventRepository != null && workspace.getId() != null) {
+        if (workspace.getId() != null) {
             try {
                 triggers = WebhookEventMatcher.strictestPrApplyRequirement(webhookEventRepository
                         .findByWebhookWorkspaceIdAndEvent(workspace.getId(), WebhookEventType.PULL_REQUEST));
