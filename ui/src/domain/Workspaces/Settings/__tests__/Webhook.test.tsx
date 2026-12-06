@@ -479,7 +479,7 @@ describe("WorkspaceWebhook", () => {
       );
     });
 
-    it("drops the approved pull request requirement when apply by comment is turned off", async () => {
+    it("keeps the approved pull request requirement when apply by comment is turned off", async () => {
       loadEvents([
         {
           ...base,
@@ -498,11 +498,17 @@ describe("WorkspaceWebhook", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Edit trigger 1" }));
       fireEvent.click(screen.getByRole("checkbox", { name: /Allow apply from a pull request comment/ }));
-      expect(screen.getByRole("checkbox", { name: /Require an approved pull request/ })).not.toBeChecked();
+      // A security setting is not downgraded as a side effect: the API ignores it while apply is off.
+      await waitFor(() =>
+        expect(screen.getByRole("checkbox", { name: /Allow apply from a pull request comment/ })).not.toBeChecked()
+      );
+      const requireApproval = screen.getByRole("checkbox", { name: /Require an approved pull request/ });
+      expect(requireApproval).toBeChecked();
+      await waitFor(() => expect(requireApproval).toBeDisabled());
 
       fireEvent.click(screen.getByRole("button", { name: "Save webhook" }));
       await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
-      expect(savedOps()[1].data.attributes).toMatchObject({ prApplyEnabled: false, prApplyRequirement: "WRITE" });
+      expect(savedOps()[1].data.attributes).toMatchObject({ prApplyEnabled: false, prApplyRequirement: "APPROVED" });
     });
 
     it("says apply works from the UI only when the VCS provider's approvals cannot be checked", async () => {
