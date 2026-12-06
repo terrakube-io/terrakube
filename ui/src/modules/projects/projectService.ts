@@ -113,6 +113,8 @@ async function updateProject(
     landingTab?: string | null;
     defaultTerraformVersion?: string | null;
     defaultExecutionMode?: string | null;
+    inheritAgent?: boolean;
+    defaultAgentId?: string | null;
     defaultTemplate?: string | null;
     ownerTeam?: string | null;
   }
@@ -130,9 +132,17 @@ async function updateProject(
           ? { defaultTerraformVersion: data.defaultTerraformVersion }
           : {}),
         ...(data.defaultExecutionMode !== undefined ? { defaultExecutionMode: data.defaultExecutionMode } : {}),
+        ...(data.inheritAgent !== undefined ? { inheritAgent: data.inheritAgent } : {}),
         ...(data.defaultTemplate !== undefined ? { defaultTemplate: data.defaultTemplate } : {}),
         ...(data.ownerTeam !== undefined ? { ownerTeam: data.ownerTeam } : {}),
       },
+      ...(data.defaultAgentId !== undefined
+        ? {
+            relationships: {
+              defaultAgent: { data: data.defaultAgentId ? { type: "agent", id: data.defaultAgentId } : null },
+            },
+          }
+        : {}),
     },
   };
 
@@ -149,6 +159,7 @@ async function getProject(organizationId: string, projectId: string): Promise<Ap
           node {
             projectLandingTab
             executionMode
+            defaultAgent { edges { node { id name } } }
             project(ids: ["${projectId}"]) {
               edges {
                 node {
@@ -158,6 +169,8 @@ async function getProject(organizationId: string, projectId: string): Promise<Ap
                   landingTab
                   defaultTerraformVersion
                   defaultExecutionMode
+                  inheritAgent
+                  defaultAgent { edges { node { id name } } }
                   defaultTemplate
                   ownerTeam
                 }
@@ -197,6 +210,10 @@ async function getProject(organizationId: string, projectId: string): Promise<Ap
       organizationLandingTab: organization?.projectLandingTab ?? undefined,
       defaultTerraformVersion: node?.defaultTerraformVersion ?? undefined,
       defaultExecutionMode: node?.defaultExecutionMode ?? undefined,
+      inheritAgent: node?.inheritAgent ?? true,
+      defaultAgentId: node?.defaultAgent?.edges?.[0]?.node?.id ?? undefined,
+      organizationAgentId: organization?.defaultAgent?.edges?.[0]?.node?.id ?? undefined,
+      organizationAgentName: organization?.defaultAgent?.edges?.[0]?.node?.name ?? undefined,
       defaultTemplate: node?.defaultTemplate ?? undefined,
       ownerTeam: node?.ownerTeam ?? undefined,
       organizationExecutionMode: organization?.executionMode ?? undefined,

@@ -8,6 +8,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @Slf4j
 @RestController
 @RequestMapping("/migrate/v1/")
@@ -26,5 +28,15 @@ public class MigrateController {
         } else {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("{\"status\":\"error\",\"message\":\"Migration failed. Workspace may be locked, deleted, or target organization invalid.\"}");
         }
+    }
+
+    @ExceptionHandler(MigrationValidationException.class)
+    public ResponseEntity<Map<String, String>> handleMigrationValidation(MigrationValidationException exception) {
+        log.warn("Workspace migration rejected: {}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(Map.of(
+                        "status", "error",
+                        "message", "Migration failed: " + exception.getMessage() + ". Resolve the issue and retry."
+                ));
     }
 }

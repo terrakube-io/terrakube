@@ -1,5 +1,5 @@
 import { apiUrl } from "@/config/apiUrls";
-import { AutoComplete, Checkbox, Form, Input, Select, Space, Spin, message } from "antd";
+import { Alert, AutoComplete, Checkbox, Form, Input, Select, Space, Spin, message } from "antd";
 import { GlobalOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -50,6 +50,13 @@ type UpdateWorkspaceForm = {
 };
 
 export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace, onWorkspaceUpdate }: Props) => {
+  const [form] = Form.useForm<UpdateWorkspaceForm>();
+  const selectedProject = Form.useWatch("project", form) ?? workspaceData.relationships.project?.data?.id ?? "none";
+  const selectedExecutionMode =
+    Form.useWatch("executionMode", form) ??
+    (workspaceData.attributes?.inheritExecutionMode ? "inherit" : workspaceData.attributes?.executionMode || "remote");
+  const selectedAgent = Form.useWatch("executorAgent", form);
+  const inheritedLabel = selectedProject === "none" ? "Organization default" : "Project default";
   const organizationId = workspaceData.relationships.organization.data.id;
   const id = workspaceData.id;
   const { Option } = Select;
@@ -63,6 +70,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
   const [projectList, setProjectList] = useState<ProjectModel[]>([]);
   const [vcsList, setVcsList] = useState<VcsModel[]>([]);
   const [waiting, setWaiting] = useState(false);
+  const [resetAgentOverride, setResetAgentOverride] = useState(false);
   // Values held back until the user confirms that the webhook on the old repository gets deleted.
   const [pendingValues, setPendingValues] = useState<UpdateWorkspaceForm | null>(null);
   const webhookId = workspaceData.relationships?.webhook?.data?.id;
@@ -172,7 +180,10 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
               name: values.name,
               description: values.description,
               folder: values.folder,
-              executionMode: values.executionMode,
+              executionMode:
+                values.executionMode === "inherit" ? workspaceData.attributes.executionMode : values.executionMode,
+              inheritExecutionMode: values.executionMode === "inherit",
+              inheritAgent: values.executorAgent === "inherit",
               terraformVersion: values.terraformVersion,
               iacType: values.iacType,
               branch: values.branch,
@@ -187,46 +198,27 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 ? { requireApproveToApply: Boolean(values.requireApproveToApply) }
                 : {}),
             },
+            relationships: {
+              agent: {
+                data:
+                  values.executorAgent === "inherit"
+                    ? resetAgentOverride
+                      ? null
+                      : (workspaceData.relationships.agent?.data ?? null)
+                    : values.executorAgent && values.executorAgent !== "default"
+                      ? { type: "agent", id: values.executorAgent }
+                      : null,
+              },
+              project: {
+                data: values.project && values.project !== "none" ? { type: "project", id: values.project } : null,
+              },
+            },
           },
         },
       ],
     };
 
     const requests: Promise<any>[] = [axiosInstance.post("/operations", body, atomicHeader)];
-
-    let bodyAgent;
-
-    if (values.executorAgent === "default") {
-      bodyAgent = {
-        data: null,
-      };
-    } else {
-      bodyAgent = {
-        data: {
-          type: "agent",
-          id: values.executorAgent,
-        },
-      };
-    }
-
-    requests.push(
-      axiosInstance.patch(
-        `/organization/${organizationId}/workspace/${id}/relationships/agent`,
-        bodyAgent,
-        genericHeader
-      )
-    );
-
-    const bodyProject =
-      values.project && values.project !== "none" ? { data: { type: "project", id: values.project } } : { data: null };
-
-    requests.push(
-      axiosInstance.patch(
-        `/organization/${organizationId}/workspace/${id}/relationships/project`,
-        bodyProject,
-        genericHeader
-      )
-    );
 
     if (values.vcs !== undefined && values.vcs !== initialVcsId) {
       const bodyVcs =
@@ -274,23 +266,25 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
       />
       <Spin spinning={waiting}>
         <SettingsForm
+          form={form}
           onFinish={onFinish}
           saveDisabled={!manageWorkspace}
           initialValues={{
             name: workspaceData.attributes?.name,
             description: workspaceData.attributes?.description,
             folder: workspaceData.attributes?.folder,
-            executionMode: workspaceData.attributes?.executionMode || "remote",
+            executionMode: workspaceData.attributes?.inheritExecutionMode
+              ? "inherit"
+              : workspaceData.attributes?.executionMode || "remote",
             terraformVersion: workspaceData.attributes?.terraformVersion,
             iacType: workspaceData.attributes?.iacType,
             branch: workspaceData.attributes?.branch,
             defaultTemplate: workspaceData.attributes?.defaultTemplate,
             restrictApplyToConfiguredBranch: workspaceData.attributes?.restrictApplyToConfiguredBranch ?? false,
             requireApproveToApply: workspaceData.attributes?.requireApproveToApply ?? false,
-            executorAgent:
-              workspaceData.relationships.agent?.data?.id == null
-                ? "default"
-                : workspaceData.relationships.agent.data?.id,
+            executorAgent: workspaceData.attributes?.inheritAgent
+              ? "inherit"
+              : (workspaceData.relationships.agent?.data?.id ?? "default"),
             project: workspaceData.relationships.project?.data?.id ?? "none",
             vcs: workspaceData.relationships?.vcs?.data?.id ?? "public",
             source: workspaceData.attributes?.source,
@@ -324,16 +318,29 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
 
           <SettingsSection
             title="Execution mode"
-            description="Informational only: it tells users where plans and applies are expected to run."
+            description="Choose where Terraform CLI plans and applies run and which agent executes remote jobs."
           >
             <Form.Item name="executionMode" label="Execution mode">
               <RadioChoices
                 disabled={!manageWorkspace}
+                onChange={(event) => {
+                  if (event.target.value === "inherit") {
+                    form.setFieldValue("executorAgent", "inherit");
+                    setResetAgentOverride(true);
+                  } else if (event.target.value === "remote") {
+                    form.setFieldValue("executorAgent", "default");
+                  }
+                }}
                 options={[
-                  { value: "remote", label: "Remote", help: "Terrakube runs plans and applies." },
+                  {
+                    value: "inherit",
+                    label: inheritedLabel,
+                    help: `Currently ${workspaceData.attributes?.effectiveExecutionMode ?? "remote"}.`,
+                  },
+                  { value: "remote", label: "Agent (custom)", help: "Terrakube runs plans and applies." },
                   {
                     value: "local",
-                    label: "Local",
+                    label: "Local (custom)",
                     help: `Users run ${iacName} locally with the remote state or cloud block and upload the state to Terrakube.`,
                   },
                 ]}
@@ -341,16 +348,42 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             </Form.Item>
             <Form.Item
               name="executorAgent"
-              label="Executor agent"
-              extra="The agent that runs remote jobs for this workspace."
+              label="Agent pool"
+              hidden={selectedExecutionMode !== "remote"}
+              getValueProps={(value) => ({ value: value === "inherit" ? undefined : value })}
+              extra={
+                selectedAgent === "inherit"
+                  ? `Currently inheriting ${
+                      workspaceData.attributes.effectiveAgentId
+                        ? (agentList.find((agent) => agent.id === workspaceData.attributes.effectiveAgentId)?.attributes
+                            .name ?? workspaceData.attributes.effectiveAgentId)
+                        : "default executor"
+                    }. Selecting a pool overrides inheritance.`
+                  : selectedAgent === "default"
+                    ? "Uses the default executor without a pool."
+                    : undefined
+              }
             >
-              <Select placeholder="Select an executor agent" disabled={!manageWorkspace}>
+              <Select placeholder="Select an agent pool" disabled={!manageWorkspace}>
+                <Option key="default">Default executor</Option>
                 {agentList.map(function (agentKey) {
                   return <Option key={agentKey?.id}>{agentKey?.attributes?.name}</Option>;
                 })}
-                <Option key="default">default</Option>
               </Select>
             </Form.Item>
+            {selectedExecutionMode !== "remote" && selectedAgent && selectedAgent !== "inherit" && (
+              <Alert
+                type="warning"
+                showIcon
+                message="This workspace has an existing custom agent pool override."
+                description={`It remains configured. To inherit the ${inheritedLabel.toLowerCase()} pool, select Agent (custom), then select ${inheritedLabel} and save.`}
+              />
+            )}
+            <Alert
+              type="warning"
+              showIcon
+              message="An execution mode change is blocked while this workspace has active runs."
+            />
           </SettingsSection>
 
           <SettingsSection

@@ -5,6 +5,8 @@ import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.globalvar.Globalvar;
 import io.terrakube.api.rs.hooks.organization.OrganizationManageHook;
+import io.terrakube.api.rs.hooks.organization.OrganizationExecutionSettingsHook;
+import io.terrakube.api.rs.hooks.organization.OrganizationExecutionModeHook;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
@@ -37,6 +39,8 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = OrganizationManageHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationExecutionSettingsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationExecutionSettingsHook.class)
 @Include
 @Getter
 @Setter
@@ -119,9 +123,17 @@ public class Organization {
     @OneToMany(mappedBy = "organization")
     private List<Tag> tag;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationExecutionModeHook.class)
+    @UpdatePermission(expression = "user is a superuser OR team manage organization execution settings")
     @Column(name = "execution_mode")
     @Enumerated(EnumType.STRING)
     private ExecutionMode executionMode = ExecutionMode.remote;
+
+    @UpdatePermission(expression = "user is a superuser OR team manage organization execution settings")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationExecutionSettingsHook.class)
+    @ManyToOne
+    @JoinColumn(name = "default_agent_id")
+    private Agent defaultAgent;
 
     @Column(name = "icon")
     private String icon;

@@ -17,6 +17,7 @@ import { VCSSettings } from "./VCS";
 import { VariableCollectionsSettings } from "./VariableCollections";
 import { CreateEditCollection } from "./CreateEditCollection";
 import { useOrgPermissions } from "../../modules/permissions/useOrgPermissions";
+import { canManageOrganizationExecutionSettings } from "../../modules/permissions/accessModel";
 import { OrgAnnouncementsSettings } from "@/modules/announcements/components/OrgAnnouncementsSettings";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 
@@ -106,7 +107,12 @@ export const OrganizationSettings = ({
   const renderContent = () => {
     switch (activeKey) {
       case "1":
-        return <GeneralSettings managePermission={permissions.managePermission} />;
+        return (
+          <GeneralSettings
+            managePermission={permissions.managePermission}
+            manageExecutionPermission={canManageOrganizationExecutionSettings(permissions)}
+          />
+        );
       case "2":
         return (
           <TeamSettings
@@ -173,7 +179,12 @@ export const OrganizationSettings = ({
           />
         );
       default:
-        return <GeneralSettings managePermission={permissions.managePermission} />;
+        return (
+          <GeneralSettings
+            managePermission={permissions.managePermission}
+            manageExecutionPermission={canManageOrganizationExecutionSettings(permissions)}
+          />
+        );
     }
   };
 

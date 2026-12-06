@@ -3,7 +3,7 @@ import { ManagedInCodeBanner } from "@/components/settings/ManagedInCodeBanner";
 import { useManagedInCode } from "@/modules/organizations/managedInCode";
 import { Alert, Button, Flex, Form, Input, Select, Space, Spin, Typography, message } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import projectService, { OrganizationTemplate } from "./projectService";
 import { useProjectPermissions } from "@/modules/permissions/useProjectPermissions";
@@ -21,12 +21,14 @@ import ProjectVariablesTab from "./ProjectVariablesTab";
 import { PROJECT_TAB_LABELS, ProjectTab, resolveLandingTab } from "./projectLandingTab";
 import { SECTION_LABELS, projectPath, sectionForTab, sectionFromParam } from "./projectNav";
 import useApiRequest from "@/modules/api/useApiRequest";
-import { ProjectModel, ProjectSummaryModel } from "@/domain/types";
+import { Agent, ProjectModel, ProjectSummaryModel } from "@/domain/types";
+import axiosInstance, { getErrorMessage } from "@/config/axiosConfig";
 import { ORGANIZATION_NAME } from "../../config/actionTypes";
 import { PROJECT_NAME_PATTERN } from "../../config/validation";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import { PermissionErrorMessage } from "@/components/feedback/PermissionErrorMessage";
 import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
+import { RadioChoices } from "@/components/settings/RadioChoices";
 import "./Projects.css";
 
 // The banner explains what the person may do here, so it belongs where they act on access: not on every list.
@@ -43,6 +45,8 @@ type ProjectForm = {
   landingTab?: string;
   defaultTerraformVersion?: string;
   defaultExecutionMode?: string;
+  agentPoolMode?: "inherit" | "default" | "pool";
+  agentSelection?: string;
   defaultTemplate?: string;
   ownerTeam?: string;
 };
@@ -75,9 +79,13 @@ function ProjectGeneralSettings({
   const canEdit = canUpdateProject && !managed?.readOnly;
   const [waiting, setWaiting] = useState(false);
   const [form] = Form.useForm<ProjectForm>();
+  const [selectedExecutionMode, setSelectedExecutionMode] = useState<string>();
+  const [agentPoolMode, setAgentPoolMode] = useState<ProjectForm["agentPoolMode"]>();
   const navigate = useNavigate();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [templates, setTemplates] = useState<OrganizationTemplate[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(true);
 
   useEffect(() => {
     projectService
@@ -87,20 +95,40 @@ function ProjectGeneralSettings({
   }, [orgid]);
 
   useEffect(() => {
+    setAgentsLoading(true);
+    axiosInstance
+      .get(`organization/${orgid}/agent`)
+      .then((response) => setAgents(response.data.data))
+      .catch((error) => message.error(`Could not load agent pools: ${getErrorMessage(error)}`))
+      .finally(() => setAgentsLoading(false));
+  }, [orgid]);
+
+  useEffect(() => {
     if (project) {
+      const executionMode = project.defaultExecutionMode ?? "default";
+      const poolMode: ProjectForm["agentPoolMode"] =
+        project.inheritAgent !== false ? "inherit" : project.defaultAgentId ? "pool" : "default";
       form.setFieldsValue({
         name: project.name,
         description: project.description,
         landingTab: project.landingTab ?? "default",
         defaultTerraformVersion: project.defaultTerraformVersion,
-        defaultExecutionMode: project.defaultExecutionMode ?? "default",
+        defaultExecutionMode: executionMode,
+        agentPoolMode: poolMode,
+        agentSelection: project.inheritAgent !== false ? undefined : (project.defaultAgentId ?? "default"),
         defaultTemplate: project.defaultTemplate ?? "default",
         ownerTeam: project.ownerTeam,
       });
+      setSelectedExecutionMode(executionMode);
+      setAgentPoolMode(poolMode);
     }
   }, [project, form]);
 
   const onFinish = async (values: ProjectForm) => {
+    if (values.agentPoolMode === "pool" && !values.agentSelection) {
+      message.error("Select an agent pool under Agent (custom) before saving.");
+      return;
+    }
     setWaiting(true);
     try {
       await projectService.updateProject(orgid, projectId, {
@@ -111,6 +139,8 @@ function ProjectGeneralSettings({
           !values.defaultExecutionMode || values.defaultExecutionMode === "default"
             ? null
             : values.defaultExecutionMode,
+        inheritAgent: values.agentPoolMode === "inherit",
+        defaultAgentId: values.agentPoolMode === "pool" ? values.agentSelection : null,
         defaultTemplate:
           !values.defaultTemplate || values.defaultTemplate === "default" ? null : values.defaultTemplate,
         ownerTeam: values.ownerTeam?.trim() || null,
@@ -181,7 +211,8 @@ function ProjectGeneralSettings({
           </Form.Item>
           <Typography.Title level={5}>Defaults for new workspaces</Typography.Title>
           <Typography.Paragraph type="secondary">
-            Copied onto a workspace when it is created in this project. Existing workspaces are not changed.
+            Terraform version and template are copied to new workspaces. Execution settings are inherited by workspaces
+            that select the project default.
           </Typography.Paragraph>
           <Form.Item
             name="defaultTerraformVersion"
@@ -194,24 +225,83 @@ function ProjectGeneralSettings({
           >
             <Input disabled={!canEdit} placeholder="For example 1.9.8" maxLength={32} />
           </Form.Item>
+          <Form.Item name="defaultExecutionMode" label="Execution mode">
+            <RadioChoices
+              disabled={!canEdit}
+              onChange={(event) => setSelectedExecutionMode(event.target.value)}
+              options={[
+                {
+                  value: "default",
+                  label: "Organization default",
+                  help: (
+                    <>
+                      Organization: {project?.organizationExecutionMode === "local" ? "local" : "agent"}, pool:{" "}
+                      {project?.organizationAgentName ?? "default executor"}.{" "}
+                      <Link to={`/organizations/${orgid}/settings/general`}>Manage organization default</Link>
+                    </>
+                  ),
+                },
+                {
+                  value: "local",
+                  label: "Local (custom)",
+                  help: "Users run plans and applies on their own machines.",
+                },
+                {
+                  value: "remote",
+                  label: "Agent (custom)",
+                  help: "Terrakube runs plans and applies using an executor.",
+                },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="agentPoolMode" hidden>
+            <Input />
+          </Form.Item>
           <Form.Item
-            name="defaultExecutionMode"
-            label="Execution mode"
+            name="agentSelection"
+            label="Agent pool"
+            hidden={selectedExecutionMode !== "remote"}
             extra={
-              project?.defaultExecutionMode
-                ? "Defaulted from project"
-                : `Defaulted from organisation${project?.organizationExecutionMode ? ` (${project.organizationExecutionMode})` : ""}`
+              agentPoolMode === "inherit"
+                ? `Currently inheriting ${project?.organizationAgentName ?? "the default executor"} from the organization. Selecting a pool overrides inheritance.`
+                : agentPoolMode === "default"
+                  ? "Uses the default executor without a pool."
+                  : undefined
+            }
+            rules={
+              selectedExecutionMode === "remote" && agentPoolMode === "pool"
+                ? [{ required: true, message: "Select an agent pool" }]
+                : []
             }
           >
             <Select
               disabled={!canEdit}
+              placeholder="Select an agent pool"
+              loading={agentsLoading}
               options={[
-                { value: "default", label: "Organization default" },
-                { value: "remote", label: "Remote" },
-                { value: "local", label: "Local" },
+                { value: "default", label: "Default executor" },
+                ...agents.map((agent) => ({ value: agent.id, label: agent.attributes.name })),
               ]}
+              onChange={(value) => {
+                const mode = value === "default" ? "default" : "pool";
+                form.setFieldValue("agentPoolMode", mode);
+                setAgentPoolMode(mode);
+              }}
             />
           </Form.Item>
+          {selectedExecutionMode !== "remote" && agentPoolMode === "pool" && (
+            <Alert
+              type="warning"
+              showIcon
+              message="This project has an existing custom agent pool override."
+              description="The override remains configured and applies to agent execution. Select Agent (custom) to change it."
+            />
+          )}
+          <Alert
+            type="warning"
+            showIcon
+            message="An execution mode change is blocked while affected workspaces have active runs."
+          />
           <Form.Item
             name="defaultTemplate"
             label="Template"

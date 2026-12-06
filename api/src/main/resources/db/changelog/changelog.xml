@@ -166,4 +166,5 @@
     <include file="/db/changelog/local/changelog-2.35.0-organization-default-project.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-project-remote-state.xml" />
     <include file="/db/changelog/local/changelog-2.35.0-announcements.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-execution-inheritance.xml"/>
 </databaseChangeLog>

@@ -305,7 +305,7 @@ public class ScheduleJobTest {
         org.mockito.Mockito.lenient().doReturn(Optional.of(Collections.emptyList())).when(variableRepository).findByWorkspace(any());
         org.mockito.Mockito.lenient().doReturn(false).when(tclService).isTemplatePlanOnly(any());
         org.mockito.Mockito.lenient().doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
-        org.mockito.Mockito.lenient().doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        org.mockito.Mockito.lenient().doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         subject().runExecution(job);
 
@@ -326,7 +326,7 @@ public class ScheduleJobTest {
         org.mockito.Mockito.lenient().doReturn(Optional.of(Collections.emptyList())).when(variableRepository).findByWorkspace(any());
         org.mockito.Mockito.lenient().doReturn(false).when(tclService).isTemplatePlanOnly(any());
         org.mockito.Mockito.lenient().doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
-        org.mockito.Mockito.lenient().doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        org.mockito.Mockito.lenient().doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         subject().runExecution(job);
 
@@ -369,7 +369,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -420,7 +420,7 @@ public class ScheduleJobTest {
         }).when(jobRepository).findById(anyInt());
         lenient().doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         lenient().doReturn(null).when(stepRepository).save(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         Assertions.assertTrue(subject().runExecution(job));
 
@@ -449,7 +449,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -480,7 +480,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
@@ -491,7 +491,7 @@ public class ScheduleJobTest {
         Assert.assertTrue(subject().runExecution(job));
 
         verify(jobRepository, times(1)).failDispatched(eq(job.getId()), eq(stepId), any());
-        verify(workspaceRepository, times(1)).save(job.getWorkspace());
+        verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.unknown, null);
         Assertions.assertEquals(JobStatus.failed, job.getStatus());
         Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
@@ -512,7 +512,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
@@ -543,7 +543,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
@@ -574,7 +574,7 @@ public class ScheduleJobTest {
                 .when(workspaceVariableValidationService).validateWorkspaceVariables(any());
         doReturn("Run blocked because this workspace has variables with no category (must be TERRAFORM or ENV).\n- LEGACY_VAR")
                 .when(workspaceVariableValidationService).buildInvalidCategoryMessage(any(Workspace.class));
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(job.getStep().get(0)).when(stepRepository).getReferenceById(any());
@@ -609,7 +609,7 @@ public class ScheduleJobTest {
                 .when(workspaceVariableValidationService).validateWorkspaceVariables(any());
         doReturn("Run blocked because this workspace still has incomplete sensitive variables.\n- TF_API_TOKEN")
                 .when(workspaceVariableValidationService).buildIncompleteVariableMessage(any(Workspace.class));
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(job.getStep().get(0)).when(stepRepository).getReferenceById(any());
@@ -643,7 +643,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doThrow(new ExecutorUnavailableException("no ready executor")).when(executorService).execute(any(), any(), any());
 
         // No free executor should leave the job in place for the next Quartz retry
@@ -672,7 +672,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         // The lock expired while credentials were prepared, or another worker already claimed the step.
         doThrow(new io.terrakube.api.plugin.scheduler.job.tcl.executor.DispatchNotClaimedException("lock lost"))
                 .when(executorService).execute(any(), any(), any());
@@ -699,7 +699,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doThrow(new DispatchRetryableException("GitHub rate-limited this request (429). Will retry.", null, null))
                 .when(executorService).execute(any(), any(), any());
@@ -736,7 +736,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
@@ -769,7 +769,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         // Still in backoff: must not even check dispatch order or call the executor.
         Assert.assertFalse(subject().runExecution(job));
@@ -795,7 +795,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
@@ -830,7 +830,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -857,7 +857,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doThrow(new ExecutorUnavailableException("no ready executor")).when(executorService).execute(any(), any(), any());
 
         Assert.assertFalse(subject().runExecution(job));
@@ -887,7 +887,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
 
         // An older job elsewhere is still waiting for the pool - this job must not even attempt
@@ -922,7 +922,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -987,7 +987,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -1016,7 +1016,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doNothing().when(executorService).execute(any(), any(), any());
 
@@ -1046,7 +1046,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(Optional.of("Job 1 cannot be approved: policy")).when(policyApprovalGuard).blockingReason(any());
 
@@ -1075,7 +1075,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -1101,13 +1101,15 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(1).when(workspaceRepository).markDeletedAndRename(any(), anyString());
         doReturn(job).when(jobRepository).save(any());
         doNothing().when(softDeleteService).disableWorkspaceSchedules(any());
 
         Assert.assertTrue(subject().runExecution(job));
 
         verify(softDeleteService, times(1)).disableWorkspaceSchedules(job.getWorkspace());
+        verify(workspaceRepository).markDeletedAndRename(eq(job.getWorkspace().getId()), anyString());
         Assertions.assertEquals(JobStatus.completed, job.getStatus());
         Assertions.assertEquals(true, job.getWorkspace().isDeleted());
     }
@@ -1141,7 +1143,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(job.getStep().get(0)).when(stepRepository).getReferenceById(any());
         doReturn(null).when(stepRepository).save(any());
@@ -1182,13 +1184,13 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(null).when(templateRepository).getByOrganizationNameAndName(any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
 
-        verify(workspaceRepository, times(1)).save(job.getWorkspace());
+        verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         Assertions.assertEquals(JobStatus.failed, job.getStatus());
     }
 
@@ -1209,7 +1211,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
@@ -1238,7 +1240,7 @@ public class ScheduleJobTest {
                         anyInt());
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(null).when(tclService).getNextFlow(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationResult(
                 job.getId(), JobStatus.pending,
                 io.terrakube.api.plugin.scheduler.reconciliation.DerivedOutcome.COMPLETED,
@@ -1269,7 +1271,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doNothing().when(workspaceVariableValidationService).validateWorkspaceVariables(any());
         doReturn(null).when(tclService).getNextFlow(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationResult(
                 job.getId(), JobStatus.approved,
                 io.terrakube.api.plugin.scheduler.reconciliation.DerivedOutcome.ANOMALY, null,
@@ -1299,7 +1301,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId());
 
         Assert.assertFalse(subject().runExecution(job));
@@ -1325,7 +1327,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doNothing().when(executorService).execute(any(), any(), any());
 
@@ -1354,7 +1356,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
@@ -1365,7 +1367,7 @@ public class ScheduleJobTest {
         // TODO Could be true with no extra scheduling, because we know we are done
         Assert.assertTrue(subject().runExecution(job));
 
-        verify(workspaceRepository, times(1)).save(job.getWorkspace());
+        verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.unknown, null);
         Assertions.assertEquals(JobStatus.failed, job.getStatus());
         Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
@@ -1388,7 +1390,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doThrow(new ExecutorUnavailableException("no ready executor")).when(executorService).execute(any(), any(), any());
 
@@ -1430,7 +1432,7 @@ public class ScheduleJobTest {
                          any(Workspace.class),
                          anyList(),
                          anyInt());
-         doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
          doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
          doNothing().when(jobRepository).delete(any());
           // Passed directly to other mock, so list does not matter
@@ -1475,7 +1477,7 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
         doNothing().when(jobRepository).delete(any());
         // Passed directly to other mock, so list does not matter
@@ -1525,7 +1527,7 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
         doReturn(Collections.emptyList()).when(stepRepository).findByJobId(anyInt());
@@ -1594,14 +1596,14 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
 
-        verify(workspaceRepository, times(1)).save(job.getWorkspace());
+        verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.completed, null);
         Assertions.assertEquals(JobStatus.notExecuted, job.getStep().get(0).getStatus());
     }
@@ -1627,7 +1629,7 @@ public class ScheduleJobTest {
         doReturn(Optional.of(Collections.emptyList()))
                 .when(jobRepository)
                 .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
@@ -1652,7 +1654,7 @@ public class ScheduleJobTest {
 
         inOrder.verify(valueOperations).setIfAbsent(any(), any(), any(Duration.class)); // lock acquired
         inOrder.verify(jobRepository).findById(job.getId());                            // job loaded
-        inOrder.verify(workspaceRepository).save(job.getWorkspace());                   // a write happens
+        inOrder.verify(workspaceRepository).updateLastJobStatus(any(), any(), any()); // status update committed before the lock is released
         inOrder.verify(redisTemplate).execute(any(RedisScript.class), eq(List.of(ExecutionLease.lockKey(job.getId()))), any(Object[].class)); // lock released last
     }
 
@@ -1672,7 +1674,7 @@ public class ScheduleJobTest {
                         anyInt());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
 
@@ -1693,12 +1695,12 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         // Seems odd that we do not remove the job from the scheduler?
         Assert.assertFalse(subject().runExecution(job));
 
-        verify(workspaceRepository, times(1)).save(job.getWorkspace());
+        verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         Assertions.assertEquals(JobStatus.queue, job.getStatus());
     }
 
@@ -1724,7 +1726,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -1803,7 +1805,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -1865,7 +1867,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
@@ -1897,7 +1899,7 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
@@ -1931,7 +1933,7 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
@@ -1954,7 +1956,7 @@ public class ScheduleJobTest {
                         anyInt());
         doReturn(Collections.emptyList()).when(globalVarRepository).findByOrganization(any());
         doReturn(Optional.of(Collections.emptyList())).when(variableRepository).findByWorkspace(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
@@ -2072,7 +2074,7 @@ public class ScheduleJobTest {
         doAnswer(inv -> inv.getArgument(0)).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).doReturn(null).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(staleJob.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         // Simulate atomic CAS rejecting failDispatched (0 rows) because stepId already completed in DB.
         doReturn(0).when(jobRepository).failDispatched(eq(staleJob.getId()), eq(stepId), any());
         doThrow(new ExecutionException("Read timed out", null)).when(executorService).execute(any(), any(), any());
@@ -2094,7 +2096,7 @@ public class ScheduleJobTest {
         Assertions.assertEquals("Custom Scripts", liveCompletedStep.getName());
         verify(jobRepository, never()).save(any());
         verify(stepRepository, never()).save(any());
-        verify(workspaceRepository, times(1)).save(any());
+        verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(liveJob, JobStatus.completed, null);
     }
 
@@ -2119,7 +2121,7 @@ public class ScheduleJobTest {
         doReturn(staleJob).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(staleJob.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doThrow(new ExecutorUnavailableException("read timeout", null, true))
                 .when(executorService).execute(any(), any(), any());
         doReturn(Optional.of(liveRunningStep)).when(stepRepository).findById(stepId);
@@ -2147,7 +2149,7 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(job.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.empty()).when(stepRepository).findById(stepId);
         doReturn(Collections.emptyList()).when(stepRepository).findByJobId(anyInt());
         doThrow(new ExecutionException("Boom!", null)).when(executorService).execute(any(), any(), any());
@@ -2182,7 +2184,7 @@ public class ScheduleJobTest {
         doReturn(staleJob).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
-        doReturn(staleJob.getWorkspace()).when(workspaceRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doNothing().when(executorService).execute(any(), any(), any());
         // CAS rejects markDispatched (0 rows) while liveJob is still pending and liveStep is missing or pending.
         doReturn(0).when(jobRepository).markDispatched(eq(staleJob.getId()), eq(stepId), any());

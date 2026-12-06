@@ -1,9 +1,9 @@
-import { Form, Input, message, Space, Typography, ColorPicker, Select } from "antd";
+import { Alert, Form, Input, message, Space, Typography, ColorPicker, Select } from "antd";
 import { Loading } from "@/components/feedback/Loading";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import axiosInstance, { getErrorMessage, isPermissionError } from "../../config/axiosConfig";
-import { Organization, sparseFields, SparseOf } from "../types";
+import { Agent, Organization, sparseFields, SparseOf } from "../types";
 import { IconSelector } from "../Organizations/IconSelector";
 import { organizationNameRules } from "../../config/validation";
 import "./Settings.css";
@@ -31,7 +31,9 @@ const ORGANIZATION_FIELDS = sparseFields<Organization>("organization")(
   "managedInCodeRepository",
   "managedInCodeMode"
 );
-type SparseOrganization = SparseOf<typeof ORGANIZATION_FIELDS>;
+type SparseOrganization = SparseOf<typeof ORGANIZATION_FIELDS> & {
+  relationships?: { defaultAgent?: { data?: { id: string } | null } };
+};
 
 type ProjectOption = {
   id: string;
@@ -43,7 +45,6 @@ type ProjectOption = {
 type GeneralSettingsForm = {
   name: string;
   description: string;
-  executionMode: "remote" | "local";
   default_project_id?: string | null;
   projectLandingTab?: string;
   managedInCodeRepository?: string;
@@ -51,19 +52,28 @@ type GeneralSettingsForm = {
   icon?: string;
 };
 
-type Props = {
-  managePermission?: boolean;
+type ExecutionSettingsForm = {
+  executionMode: "remote" | "local";
+  defaultAgent?: string;
 };
 
-export const GeneralSettings = ({ managePermission = true }: Props) => {
+type Props = {
+  managePermission?: boolean;
+  manageExecutionPermission?: boolean;
+};
+
+export const GeneralSettings = ({ managePermission = true, manageExecutionPermission = false }: Props) => {
   const { orgid } = useParams();
   const { removeOrganization, updateOrganization } = useOrganizationSummaries();
   const [organization, setOrganization] = useState<SparseOrganization>();
   const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentLoadError, setAgentLoadError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string>();
   const [form] = Form.useForm();
+  const [executionForm] = Form.useForm();
   const [icon, setIcon] = useState<string>(DEFAULT_ICON);
   const [color, setColor] = useState<string>(DEFAULT_COLOR);
 
@@ -76,7 +86,6 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
     const attributes: Record<string, unknown> = {
       name: values.name,
       description: values.description,
-      executionMode: values.executionMode,
       projectLandingTab:
         values.projectLandingTab && values.projectLandingTab !== "overview" ? values.projectLandingTab : null,
       managedInCodeRepository: values.managedInCodeRepository?.trim() || null,
@@ -135,6 +144,33 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
       });
   };
 
+  const onExecutionFinish = (values: ExecutionSettingsForm) => {
+    setWaiting(true);
+    axiosInstance
+      .patch(
+        `organization/${orgid}`,
+        {
+          data: {
+            type: "organization",
+            id: orgid,
+            attributes: { executionMode: values.executionMode },
+            relationships: {
+              defaultAgent: {
+                data:
+                  values.defaultAgent && values.defaultAgent !== "default"
+                    ? { type: "agent", id: values.defaultAgent }
+                    : null,
+              },
+            },
+          },
+        },
+        { headers: { "Content-Type": "application/vnd.api+json" } }
+      )
+      .then(() => message.success("Execution settings updated"))
+      .catch((error) => message.error(getErrorMessage(error)))
+      .finally(() => setWaiting(false));
+  };
+
   const onDelete = () => {
     const body = {
       data: {
@@ -169,15 +205,21 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
 
   useEffect(() => {
     setLoading(true);
+    setAgentLoadError(false);
     Promise.all([
-      axiosInstance.get(`organization/${orgid}?${ORGANIZATION_FIELDS}`),
+      axiosInstance.get(`organization/${orgid}?${ORGANIZATION_FIELDS},defaultAgent`),
       axiosInstance.get(`organization/${orgid}/project`).catch(() => ({ data: { data: [] } })),
+      axiosInstance.get(`organization/${orgid}/agent`).catch(() => {
+        setAgentLoadError(true);
+        return { data: { data: [] } };
+      }),
     ])
-      .then(([response, projectsResponse]) => {
+      .then(([response, projectsResponse, agentsResponse]) => {
         const orgData = response.data.data;
         setOrganization(orgData);
         const projectList = projectsResponse?.data?.data;
         setProjects(Array.isArray(projectList) ? projectList : []);
+        setAgents(agentsResponse.data.data);
         const iconField = orgData.attributes.icon;
         if (iconField) {
           const [iconName, iconColor] = iconField.split(":");
@@ -190,11 +232,14 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
         form.setFieldsValue({
           name: orgData.attributes.name,
           description: orgData.attributes.description,
-          executionMode: orgData.attributes.executionMode,
           default_project_id: orgData.attributes.default_project_id || undefined,
           projectLandingTab: orgData.attributes.projectLandingTab ?? "overview",
           managedInCodeRepository: orgData.attributes.managedInCodeRepository,
           managedInCodeMode: orgData.attributes.managedInCodeMode ?? "warn",
+        });
+        executionForm.setFieldsValue({
+          executionMode: orgData.attributes.executionMode ?? "remote",
+          defaultAgent: orgData.relationships?.defaultAgent?.data?.id ?? "default",
         });
         setLoading(false);
       })
@@ -206,7 +251,7 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
         }
         setLoading(false);
       });
-  }, [orgid, form]);
+  }, [orgid, form, executionForm]);
 
   return (
     <div className="setting">
@@ -228,7 +273,6 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
               initialValues={{
                 name: organization?.attributes.name,
                 description: organization?.attributes.description,
-                executionMode: organization?.attributes.executionMode,
                 default_project_id: organization?.attributes.default_project_id || undefined,
                 projectLandingTab: organization?.attributes.projectLandingTab ?? "overview",
                 managedInCodeRepository: organization?.attributes.managedInCodeRepository,
@@ -282,29 +326,6 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
               </Form.Item>
 
               <Typography.Title level={4} className="general-settings-subtitle">
-                Organizational default execution mode
-              </Typography.Title>
-              <Typography.Paragraph type="secondary">
-                Suggested to new workspaces created in this organization. Existing workspaces keep their mode.
-              </Typography.Paragraph>
-              <Form.Item name="executionMode" label="Workspaces">
-                <RadioChoices
-                  options={[
-                    {
-                      value: "remote",
-                      label: "Remote",
-                      help: "Terrakube hosts your plans and applies, allowing you and your team to collaborate and review jobs in the app.",
-                    },
-                    {
-                      value: "local",
-                      label: "Local",
-                      help: "Your planning and applying jobs are performed on your own machines. Terrakube is used just for storing and syncing the state.",
-                    },
-                  ]}
-                />
-              </Form.Item>
-
-              <Typography.Title level={4} className="general-settings-subtitle">
                 Project landing tab
               </Typography.Title>
               <Typography.Paragraph type="secondary">
@@ -353,6 +374,50 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
                   ]}
                 />
               </Form.Item>
+            </SettingsForm>
+
+            <SettingsForm
+              form={executionForm}
+              name="form-execution-settings"
+              onFinish={onExecutionFinish}
+              saveLabel="Save execution settings"
+              saveDisabled={!manageExecutionPermission || agentLoadError}
+              disabled={!manageExecutionPermission || agentLoadError}
+            >
+              <Typography.Title level={4} className="general-settings-subtitle">
+                Organizational default execution mode
+              </Typography.Title>
+              <Typography.Paragraph type="secondary">
+                Projects and workspaces can inherit these settings or choose their own.
+              </Typography.Paragraph>
+              {agentLoadError && (
+                <Alert
+                  type="error"
+                  showIcon
+                  message="Agent pools could not be loaded. Reload this page before changing execution settings."
+                />
+              )}
+              <Form.Item name="executionMode" label="Workspaces">
+                <RadioChoices
+                  options={[
+                    { value: "remote", label: "Agent", help: "Terrakube runs remote plans and applies." },
+                    { value: "local", label: "Local", help: "Plans and applies run on your machine." },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="defaultAgent" label="Default agent pool">
+                <Select
+                  options={[
+                    { value: "default", label: "Default executor" },
+                    ...agents.map((agent) => ({ value: agent.id, label: agent.attributes.name })),
+                  ]}
+                />
+              </Form.Item>
+              <Alert
+                type="warning"
+                showIcon
+                message="An execution mode change is blocked while affected workspaces have active runs."
+              />
             </SettingsForm>
 
             <DangerZone

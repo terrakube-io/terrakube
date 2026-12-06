@@ -493,6 +493,7 @@ export interface ApiAttributes {
     defaultTemplate: string | null;
     defaultTerraformVersion: string | null;
     description: string | null;
+    inheritAgent: boolean;
     landingTab: string | null;
     name: string;
     ownerTeam: string | null;
@@ -698,10 +699,14 @@ export interface ApiAttributes {
     driftJobId: number | null;
     driftLastChecked: string | null;
     driftStatus: string | null;
+    effectiveAgentId: string | null;
+    effectiveExecutionMode: ExecutionMode | null;
     executionMode: ExecutionMode | null;
     folder: string | null;
     globalRemoteState: boolean;
     iacType: string | null;
+    inheritAgent: boolean;
+    inheritExecutionMode: boolean;
     lastJobDate: string | null;
     lastJobStatus: JobStatus | null;
     lockDescription: string | null;
@@ -1021,6 +1026,7 @@ export const API_SCHEMA = {
       agent: { type: "agent", many: true, required: false },
       announcement: { type: "announcement", many: true, required: false },
       collection: { type: "collection", many: true, required: false },
+      defaultAgent: { type: "agent", many: false, required: false },
       globalvar: { type: "globalvar", many: true, required: false },
       job: { type: "job", many: true, required: false },
       module: { type: "module", many: true, required: false },
@@ -1147,6 +1153,7 @@ export const API_SCHEMA = {
       "defaultTemplate",
       "defaultTerraformVersion",
       "description",
+      "inheritAgent",
       "landingTab",
       "name",
       "ownerTeam",
@@ -1154,6 +1161,7 @@ export const API_SCHEMA = {
       "updatedDate",
     ],
     relationships: {
+      defaultAgent: { type: "agent", many: false, required: false },
       organization: { type: "organization", many: false, required: true },
       projectAccess: { type: "project_access", many: true, required: false },
       projectTag: { type: "project_tag", many: true, required: false },
@@ -1406,10 +1414,14 @@ export const API_SCHEMA = {
       "driftJobId",
       "driftLastChecked",
       "driftStatus",
+      "effectiveAgentId",
+      "effectiveExecutionMode",
       "executionMode",
       "folder",
       "globalRemoteState",
       "iacType",
+      "inheritAgent",
+      "inheritExecutionMode",
       "lastJobDate",
       "lastJobStatus",
       "lockDescription",
