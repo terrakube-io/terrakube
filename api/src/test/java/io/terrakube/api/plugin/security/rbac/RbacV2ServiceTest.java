@@ -72,29 +72,16 @@ class RbacV2ServiceTest {
     }
 
     @Test
-    void canManageExecutionSettingsRequiresAdminOrCustomWorkspaceManagement() {
+    void canManageExecutionSettingsRequiresAdmin() {
         Team admin = teamWithRole("admin");
+        admin.setManageWorkspace(false);
         assertTrue(rbacService.canManageExecutionSettings(admin));
 
-        Team customGranted = teamWithRole("custom");
-        customGranted.setManageWorkspace(true);
-        assertTrue(rbacService.canManageExecutionSettings(customGranted));
-
-        Team customDenied = teamWithRole("custom");
-        customDenied.setManageWorkspace(false);
-        assertFalse(rbacService.canManageExecutionSettings(customDenied));
-
-        for (String role : new String[] {"write", "plan", "read"}) {
+        for (String role : new String[] {"custom", "write", "plan", "read", null, "", "unknown"}) {
             Team team = teamWithRole(role);
             team.setManageWorkspace(true);
             assertFalse(rbacService.canManageExecutionSettings(team),
                     "Role " + role + " must not manage organization execution settings");
-        }
-
-        for (String role : new String[] {null, ""}) {
-            Team legacyCustom = teamWithRole(role);
-            legacyCustom.setManageWorkspace(true);
-            assertTrue(rbacService.canManageExecutionSettings(legacyCustom));
         }
     }
 

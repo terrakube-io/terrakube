@@ -8,6 +8,7 @@ import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hc.core5.http.HttpStatus;
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
@@ -32,7 +33,9 @@ public class MigrateWorkspaceProjectJob implements Job {
 
     public static final String ORGANIZATION_ID = "organizationId";
     public static final String PROJECT_ID = "projectId";
-    private static final long RETRY_DELAY_SECONDS = 30;
+    static final String RETRY_DELAY_SECONDS = "retryDelaySeconds";
+    private static final long INITIAL_RETRY_SECONDS = 30;
+    private static final long MAX_RETRY_SECONDS = 900;
 
     @Autowired
     private WorkspaceRepository workspaceRepository;
@@ -80,6 +83,9 @@ public class MigrateWorkspaceProjectJob implements Job {
                         assignedCount++;
                         log.info("Workspace {} updated to project {}", workspace.getId(), project.getId());
                     } catch (WorkspaceManagementException e) {
+                        if (e.getStatus() != HttpStatus.SC_CONFLICT) {
+                            throw e;
+                        }
                         deferredCount++;
                         log.warn("Deferring workspace {} project assignment to {} until its active runs finish",
                                 workspace.getId(), project.getId());
@@ -87,15 +93,22 @@ public class MigrateWorkspaceProjectJob implements Job {
                 }
             }
             if (deferredCount > 0) {
+                String previousDelay = context.getMergedJobDataMap().getString(RETRY_DELAY_SECONDS);
+                long delay = previousDelay == null ? INITIAL_RETRY_SECONDS
+                        : Math.min(Math.min(Long.parseLong(previousDelay), MAX_RETRY_SECONDS) * 2, MAX_RETRY_SECONDS);
+                if (delay <= 0) {
+                    throw new IllegalStateException("Workspace migration retry delay must be positive");
+                }
                 Trigger retry = TriggerBuilder.newTrigger()
                         .forJob(context.getJobDetail())
                         .withIdentity("WorkspaceMigrationRetry_" + UUID.randomUUID(),
                                 context.getJobDetail().getKey().getGroup())
-                        .startAt(Date.from(Instant.now().plus(RETRY_DELAY_SECONDS, ChronoUnit.SECONDS)))
+                        .usingJobData(RETRY_DELAY_SECONDS, Long.toString(delay))
+                        .startAt(Date.from(Instant.now().plus(delay, ChronoUnit.SECONDS)))
                         .build();
                 context.getScheduler().scheduleJob(retry);
                 log.info("Assigned {} workspaces and deferred {} for organization {}; retry scheduled in {} seconds",
-                        assignedCount, deferredCount, organizationIdStr, RETRY_DELAY_SECONDS);
+                        assignedCount, deferredCount, organizationIdStr, delay);
             } else {
                 log.info("Successfully migrated {} workspaces for organization {}", assignedCount, organizationIdStr);
             }

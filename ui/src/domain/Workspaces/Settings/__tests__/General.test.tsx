@@ -155,6 +155,81 @@ describe("WorkspaceGeneral execution settings", () => {
     expect(operation.data.relationships.agent.data).toBeNull();
   });
 
+  it("preserves the existing pool when project default is only an intermediate choice", async () => {
+    const ws = workspace(REPO, {
+      project: { data: { type: "project", id: "proj-1" } },
+      agent: { data: { type: "agent", id: "agent-1" } },
+    });
+    ws.attributes.executionMode = "remote";
+    ws.attributes.inheritAgent = false;
+    renderGeneral(ws);
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Project default/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+    expect(await screen.findByText("This workspace has an existing custom agent pool override.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    const operation = (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0];
+    expect(operation.data.attributes).toEqual(
+      expect.objectContaining({ executionMode: "local", inheritExecutionMode: false, inheritAgent: false })
+    );
+    expect(operation.data.relationships.agent.data).toEqual({ type: "agent", id: "agent-1" });
+  });
+
+  it("preserves an existing pool when switching from local to custom agent execution", async () => {
+    const ws = workspace(REPO, { agent: { data: { type: "agent", id: "agent-1" } } });
+    ws.attributes.executionMode = "local";
+    ws.attributes.inheritAgent = false;
+    renderGeneral(ws);
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Agent \(custom\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    const operation = (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0];
+    expect(operation.data.attributes.inheritAgent).toBe(false);
+    expect(operation.data.relationships.agent.data).toEqual({ type: "agent", id: "agent-1" });
+  });
+
+  it("preserves a newly selected pool when switching between execution modes", async () => {
+    (axiosInstance.get as jest.Mock).mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith("index.json")
+          ? { versions: { "1.9.0": {} } }
+          : { data: url.endsWith("/agent") ? [{ id: "agent-1", attributes: { name: "Pool one" } }] : [] },
+      })
+    );
+    const ws = workspace(REPO);
+    ws.attributes.inheritExecutionMode = true;
+    ws.attributes.inheritAgent = true;
+    renderGeneral(ws);
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Agent \(custom\)/ }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Agent pool" }));
+    fireEvent.click(await screen.findByText("Pool one"));
+    fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+    expect(await screen.findByRole("combobox", { name: "Agent pool" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    const operation = (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0];
+    expect(operation.data.attributes.inheritAgent).toBe(false);
+    expect(operation.data.relationships.agent.data).toEqual({ type: "agent", id: "agent-1" });
+  });
+
+  it("does not warn about a named pool override for the default executor", async () => {
+    const ws = workspace(REPO);
+    ws.attributes.executionMode = "local";
+    ws.attributes.inheritAgent = false;
+    renderGeneral(ws);
+
+    expect(await screen.findByRole("radio", { name: /Local \(custom\)/ })).toBeChecked();
+    expect(screen.queryByText("This workspace has an existing custom agent pool override.")).not.toBeInTheDocument();
+  });
+
   it("preserves and identifies an existing override when the inherited mode is already selected", async () => {
     const ws = workspace(REPO, { agent: { data: { type: "agent", id: "agent-1" } } });
     ws.attributes.executionMode = "remote";
@@ -254,7 +329,7 @@ describe("WorkspaceGeneral execution settings", () => {
 
     try {
       expect(
-        await screen.findByText(/execution mode change is blocked while this workspace has active runs/i)
+        await screen.findByText(/execution mode or agent pool change is blocked while this workspace has active runs/i)
       ).toBeInTheDocument();
       fireEvent.click(await screen.findByRole("radio", { name: /Local \(custom\)/ }));
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));

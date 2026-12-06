@@ -7,17 +7,21 @@ A workspace can inherit each setting from its project or choose its own value. A
 project inherits from its organization when inheritance is selected. An explicit default-executor pool
 is different from inheriting a pool.
 
+Only organization admin teams and platform superusers can change the organization default mode or pool.
+Workspace-management permissions alone do not grant access to organization-wide execution settings.
+
 In workspace settings, selecting the project or organization default execution mode hides the pool
 selector and resets the workspace pool to inherit when saved. Existing workspaces that already inherit
 the mode but override the pool retain that override; the UI warns about it until the mode is switched
-to a custom value and back to the default. API clients can still configure the two settings independently.
+to a custom value and back to the default. If another mode is selected before saving, the previous pool
+selection is restored. API clients can still configure the two settings independently.
 
 In project settings, Agent (custom) offers the default executor and the organization's agent pools.
 Selecting Agent (custom) initially selects the default executor. Existing projects with an inherited pool
 or default executor retain that setting until changed. A pool override remains configured when another
 mode is selected, and the UI warns about it; select Agent (custom) to change it.
-Workspace settings offer the same executor and pool choices and initially select the default executor
-when switching to Agent (custom). Existing workspace settings are preserved until changed.
+Workspace settings offer the same executor and pool choices. Switching to Agent (custom) selects the
+default executor when the pool was inherited; an existing custom pool remains selected.
 
 Local mode tells the Terraform CLI to perform plans and applies on the user's machine. Remote mode
 uses Terrakube execution. A selected pool routes remote jobs to its persistent executor, even when
@@ -41,8 +45,11 @@ at the workspace, project, or organization level, and keep `TERRAKUBE_ENABLE_EPH
 enabled. If a selected pool is desired, the persistent executor for that pool takes precedence.
 
 Changing an effective mode or agent pool is rejected while an affected workspace has an active run.
-Wait for those runs to finish before changing either setting. Changing a pool does not itself change
-execution mode.
+This includes moving a workspace between projects, or out of a project, when it would change its
+inherited pool. Wait for those runs to finish before changing either setting. Changing a pool does not
+itself change execution mode.
+Default-project migrations defer affected workspaces and retry with exponential backoff from 30 seconds
+to a maximum of 15 minutes until their active runs finish.
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
 To migrate a workspace to another organization, first remove any project or agent pool belonging
@@ -50,3 +57,5 @@ to the source organization. Use the workspace migration endpoint, which requires
 on the source workspace and target organization. Direct organization relationship changes through
 the Elide API are rejected; the migration endpoint atomically moves the workspace's jobs and history
 as well. A project with attached workspaces cannot be moved between organizations.
+The migration endpoint returns HTTP 409 when an active run blocks an effective execution-mode change;
+wait for the run to finish and retry.

@@ -4,6 +4,7 @@ import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.AccessRepository;
 import io.terrakube.api.repository.ProjectAccessRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -178,6 +179,43 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
             verify(storage, never())
                     .migrateToOrganization(SOURCE_ID.toString(), workspace.getId().toString(), TARGET_ID.toString());
         } finally {
+            teamRepository.delete(targetManager);
+        }
+    }
+
+    @Test
+    void migrationBlockedByActiveRunReturnsConflictWithRetryGuidance() {
+        Organization source = organizationRepository.findById(SOURCE_ID).orElseThrow();
+        Organization target = organizationRepository.findById(TARGET_ID).orElseThrow();
+        ExecutionMode originalMode = target.getExecutionMode();
+        target.setExecutionMode(source.getExecutionMode() == ExecutionMode.local
+                ? ExecutionMode.remote : ExecutionMode.local);
+        organizationRepository.saveAndFlush(target);
+        workspace.setInheritExecutionMode(true);
+        workspace = workspaceRepository.saveAndFlush(workspace);
+        Job active = new Job();
+        active.setWorkspace(workspace);
+        active.setOrganization(source);
+        active.setStatus(JobStatus.waitingApproval);
+        active = jobRepository.saveAndFlush(active);
+        Team targetManager = team(target, "admin");
+        try {
+            token = generatePAT(sourceManager.getName(), targetManager.getName());
+            String path = "/migrate/v1/workspace/" + workspace.getId() + "/moveTo/" + TARGET_ID;
+            var response = given().header("Authorization", "Bearer " + token).post(path);
+
+            assertThat(response.statusCode()).isEqualTo(409);
+            assertThat(response.jsonPath().getString("status")).isEqualTo("error");
+            assertThat(response.jsonPath().getString("message"))
+                    .contains("active runs").contains("Wait for active runs to finish and retry");
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(SOURCE_ID);
+            verify(storage, never())
+                    .migrateToOrganization(SOURCE_ID.toString(), workspace.getId().toString(), TARGET_ID.toString());
+        } finally {
+            jobRepository.deleteById(active.getId());
+            target.setExecutionMode(originalMode);
+            organizationRepository.save(target);
             teamRepository.delete(targetManager);
         }
     }

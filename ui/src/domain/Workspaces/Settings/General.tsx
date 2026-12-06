@@ -1,7 +1,7 @@
 import { apiUrl } from "@/config/apiUrls";
 import { Alert, AutoComplete, Checkbox, Form, Input, Select, Space, Spin, message } from "antd";
 import { GlobalOutlined } from "@ant-design/icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import axiosInstance, { getErrorMessage } from "../../../config/axiosConfig";
 import { Agent, ProjectModel, Template, TofuRelease, VcsModel, Workspace } from "../../types";
@@ -71,6 +71,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
   const [vcsList, setVcsList] = useState<VcsModel[]>([]);
   const [waiting, setWaiting] = useState(false);
   const [resetAgentOverride, setResetAgentOverride] = useState(false);
+  const agentBeforeInheritance = useRef<string | undefined>(undefined);
   // Values held back until the user confirms that the webhook on the old repository gets deleted.
   const [pendingValues, setPendingValues] = useState<UpdateWorkspaceForm | null>(null);
   const webhookId = workspaceData.relationships?.webhook?.data?.id;
@@ -325,10 +326,18 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 disabled={!manageWorkspace}
                 onChange={(event) => {
                   if (event.target.value === "inherit") {
+                    agentBeforeInheritance.current = form.getFieldValue("executorAgent");
                     form.setFieldValue("executorAgent", "inherit");
                     setResetAgentOverride(true);
-                  } else if (event.target.value === "remote") {
-                    form.setFieldValue("executorAgent", "default");
+                  } else {
+                    const agent = resetAgentOverride
+                      ? agentBeforeInheritance.current
+                      : form.getFieldValue("executorAgent");
+                    form.setFieldValue(
+                      "executorAgent",
+                      event.target.value === "remote" && agent === "inherit" ? "default" : agent
+                    );
+                    setResetAgentOverride(false);
                   }
                 }}
                 options={[
@@ -371,18 +380,21 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 })}
               </Select>
             </Form.Item>
-            {selectedExecutionMode !== "remote" && selectedAgent && selectedAgent !== "inherit" && (
-              <Alert
-                type="warning"
-                showIcon
-                message="This workspace has an existing custom agent pool override."
-                description={`It remains configured. To inherit the ${inheritedLabel.toLowerCase()} pool, select Agent (custom), then select ${inheritedLabel} and save.`}
-              />
-            )}
+            {selectedExecutionMode !== "remote" &&
+              selectedAgent &&
+              selectedAgent !== "inherit" &&
+              selectedAgent !== "default" && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="This workspace has an existing custom agent pool override."
+                  description={`It remains configured. To inherit the ${inheritedLabel.toLowerCase()} pool, select Agent (custom), then select ${inheritedLabel} as the execution mode and save.`}
+                />
+              )}
             <Alert
               type="warning"
               showIcon
-              message="An execution mode change is blocked while this workspace has active runs."
+              message="An execution mode or agent pool change is blocked while this workspace has active runs."
             />
           </SettingsSection>
 

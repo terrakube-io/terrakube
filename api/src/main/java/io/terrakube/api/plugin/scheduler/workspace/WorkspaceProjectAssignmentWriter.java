@@ -5,6 +5,7 @@ import io.terrakube.api.plugin.execution.ExecutionSettings;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.ExecutionMode;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.EntityManager;
@@ -12,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -41,6 +43,9 @@ public class WorkspaceProjectAssignmentWriter {
         guard.lockOrganization(workspace.getOrganization());
         entityManager.refresh(workspace);
         entityManager.refresh(workspace.getOrganization());
+        if (workspace.getProject() != null) {
+            entityManager.refresh(workspace.getProject());
+        }
         project = projects.findById(project.getId()).orElseThrow();
         entityManager.refresh(project);
         if (project.getOrganization() == null
@@ -57,6 +62,14 @@ public class WorkspaceProjectAssignmentWriter {
             }
             if (before != after) {
                 guard.workspaceModeChange(workspace);
+            }
+        }
+        if (workspace.isInheritAgent()) {
+            Agent before = ExecutionSettings.agent(workspace);
+            Agent after = project.isInheritAgent() ? workspace.getOrganization().getDefaultAgent()
+                    : project.getDefaultAgent();
+            if (!Objects.equals(before == null ? null : before.getId(), after == null ? null : after.getId())) {
+                guard.workspaceAgentChange(workspace, null);
             }
         }
         workspace.setProject(project);

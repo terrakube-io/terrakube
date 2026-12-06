@@ -37,7 +37,7 @@ const projectsResponse = (items: Array<{ id: string; name: string }> = []) => ({
   },
 });
 
-const renderPage = (agentLoadFails = false) => {
+const renderPage = (agentLoadFails = false, manageExecutionPermission = true) => {
   const getOtherResources = get.getMockImplementation();
   get.mockImplementation((url: string) =>
     url.endsWith("/agent")
@@ -51,7 +51,7 @@ const renderPage = (agentLoadFails = false) => {
       <Routes>
         <Route
           path="/organizations/:orgid/settings/general"
-          element={<GeneralSettings managePermission manageExecutionPermission />}
+          element={<GeneralSettings managePermission manageExecutionPermission={manageExecutionPermission} />}
         />
       </Routes>
     </MemoryRouter>
@@ -103,6 +103,16 @@ describe("organization General settings, managed in code", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalled());
     expect(patch.mock.calls[0][1].data.relationships.defaultAgent).toEqual({ data: null });
+  });
+
+  it("keeps execution settings read-only without the dedicated permission", async () => {
+    get.mockResolvedValue(organization());
+    renderPage(false, false);
+
+    expect(await screen.findByRole("button", { name: "Save execution settings" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Default agent pool" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Agent/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Update organization" })).toBeEnabled();
   });
 
   it("keeps general settings available but prevents pool changes when agent loading fails", async () => {

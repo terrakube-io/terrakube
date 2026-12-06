@@ -33,10 +33,12 @@ public class MigrateController {
     @ExceptionHandler(MigrationValidationException.class)
     public ResponseEntity<Map<String, String>> handleMigrationValidation(MigrationValidationException exception) {
         log.warn("Workspace migration rejected: {}", exception.getMessage());
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+        String guidance = exception.getStatus() == HttpStatus.CONFLICT
+                ? "Wait for active runs to finish and retry." : "Resolve the issue and retry.";
+        return ResponseEntity.status(exception.getStatus())
                 .body(Map.of(
                         "status", "error",
-                        "message", "Migration failed: " + exception.getMessage() + ". Resolve the issue and retry."
+                        "message", "Migration failed: " + exception.getMessage() + ". " + guidance
                 ));
     }
 }

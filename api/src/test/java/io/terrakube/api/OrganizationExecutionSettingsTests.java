@@ -3,6 +3,7 @@ package io.terrakube.api;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.security.PersistentResource;
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.agent.Agent;
@@ -49,6 +50,8 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
     private WorkspaceExecutionModeHook workspaceExecutionModeHook;
     @Autowired
     private ExecutionModeGuard executionModeGuard;
+    @Autowired
+    private WorkspaceProjectAssignmentWriter assignmentWriter;
     private Team team;
     private Agent agent;
     private Agent projectAgent;
@@ -297,6 +300,157 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         assertThat(patchWorkspace(token, path, "\"attributes\":{\"inheritExecutionMode\":false}")).isEqualTo(409);
         assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getEffectiveExecutionMode())
                 .isEqualTo(ExecutionMode.remote);
+    }
+
+    @Test
+    void inheritedPoolChangesAreBlockedOnProjectMovesDuringAnActiveRun() {
+        setupProjectPoolMove();
+        String token = generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS");
+        String path = "/api/v1/organization/" + ORGANIZATION_ID + "/workspace/" + workspace.getId();
+        String target = "\"relationships\":{\"project\":{\"data\":{\"type\":\"project\",\"id\":\""
+                + secondProject.getId() + "\"}}}";
+
+        assertThat(patchWorkspace(token, path, target)).isEqualTo(409);
+        assertThat(patchWorkspace(token, path, "\"relationships\":{\"project\":{\"data\":null}}")).isEqualTo(409);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                .isEqualTo(project.getId());
+
+        job.setStatus(JobStatus.completed);
+        jobRepository.saveAndFlush(job);
+        assertThat(patchWorkspace(token, path, target)).isEqualTo(204);
+    }
+
+    @Test
+    void projectMovesWithUnchangedOrExplicitPoolAreAllowedDuringAnActiveRun() {
+        setupProjectPoolMove();
+        String token = generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS");
+        String path = "/api/v1/organization/" + ORGANIZATION_ID + "/workspace/" + workspace.getId();
+        String target = "\"relationships\":{\"project\":{\"data\":{\"type\":\"project\",\"id\":\""
+                + secondProject.getId() + "\"}}}";
+
+        secondProject.setInheritAgent(false);
+        secondProject.setDefaultAgent(projectAgent);
+        secondProject = projectRepository.saveAndFlush(secondProject);
+        assertThat(patchWorkspace(token, path, target)).isEqualTo(204);
+
+        secondProject.setInheritAgent(true);
+        secondProject = projectRepository.saveAndFlush(secondProject);
+        workspace = workspaceRepository.findById(workspace.getId()).orElseThrow();
+        workspace.setInheritAgent(false);
+        workspace.setAgent(projectAgent);
+        workspaceRepository.saveAndFlush(workspace);
+        assertThat(patchWorkspace(token, path, "\"relationships\":{\"project\":{\"data\":null}}")).isEqualTo(204);
+    }
+
+    @Test
+    void scheduledProjectAssignmentGuardsTheEffectivePool() {
+        setupProjectPoolMove();
+        assertThatThrownBy(() -> assignmentWriter.assign(workspace.getId(), secondProject))
+                .isInstanceOf(WorkspaceManagementException.class)
+                .hasMessageContaining("Agent pool");
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                .isEqualTo(project.getId());
+        job.setStatus(JobStatus.completed);
+        jobRepository.saveAndFlush(job);
+        assignmentWriter.assign(workspace.getId(), secondProject);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                .isEqualTo(secondProject.getId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void scheduledProjectAssignmentAllowsUnchangedOrExplicitPools(boolean explicitPool) {
+        setupProjectPoolMove();
+        if (explicitPool) {
+            workspace.setInheritAgent(false);
+            workspace.setAgent(projectAgent);
+            workspace = workspaceRepository.saveAndFlush(workspace);
+        } else {
+            secondProject.setInheritAgent(false);
+            secondProject.setDefaultAgent(projectAgent);
+            secondProject = projectRepository.saveAndFlush(secondProject);
+        }
+        assignmentWriter.assign(workspace.getId(), secondProject);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                .isEqualTo(secondProject.getId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void atomicProjectPoolChangeAndWorkspaceMoveRejectActiveRuns(boolean projectFirst) {
+        setupProjectPoolMove();
+        secondProject.setInheritAgent(false);
+        secondProject.setDefaultAgent(projectAgent);
+        secondProject = projectRepository.saveAndFlush(secondProject);
+        String workspaceUpdate = """
+                {"op":"update","href":"/organization/%s/workspace/%s",
+                 "data":{"type":"workspace","id":"%s","relationships":{"project":{"data":
+                 {"type":"project","id":"%s"}}}}}
+                """.formatted(ORGANIZATION_ID, workspace.getId(), workspace.getId(), secondProject.getId());
+        String projectUpdate = """
+                {"op":"update","href":"/organization/%s/project/%s",
+                 "data":{"type":"project","id":"%s","relationships":{"defaultAgent":{"data":
+                 {"type":"agent","id":"%s"}}}}}
+                """.formatted(ORGANIZATION_ID, secondProject.getId(), secondProject.getId(), agent.getId());
+        String operations = projectFirst ? projectUpdate + "," + workspaceUpdate : workspaceUpdate + "," + projectUpdate;
+        String atomic = "application/vnd.api+json; ext=\"https://jsonapi.org/ext/atomic\"";
+        var response = given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", atomic, "Accept", atomic)
+                .body("{\"atomic:operations\":[" + operations + "]}")
+                .post("/api/v1/operations");
+        assertThat(response.statusCode()).as(response.asString()).isEqualTo(409);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                .isEqualTo(project.getId());
+    }
+
+    @Test
+    void unflushedNewProjectPoolIsConsideredForWorkspaceAssignment() {
+        setupProjectPoolMove();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace current = entityManager.find(Workspace.class, workspace.getId());
+            Project target = new Project();
+            target.setName("unflushed-pool-project");
+            target.setOrganization(current.getOrganization());
+            target.setInheritAgent(false);
+            target.setDefaultAgent(entityManager.find(Agent.class, agent.getId()));
+            entityManager.persist(target);
+            current.setProject(target);
+            assertThatThrownBy(() -> workspaceExecutionModeHook.execute(LifeCycleHookBinding.Operation.UPDATE,
+                    LifeCycleHookBinding.TransactionPhase.PREFLUSH, current, null, Optional.empty()))
+                    .isInstanceOf(WorkspaceManagementException.class)
+                    .hasMessageContaining("Agent pool");
+        });
+    }
+
+    private void setupProjectPoolMove() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        agent = new Agent();
+        agent.setName("move-org-agent");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(organization);
+        agent = agentRepository.save(agent);
+        organization.setDefaultAgent(agent);
+        organization = organizationRepository.save(organization);
+        projectAgent = new Agent();
+        projectAgent.setName("move-project-agent");
+        projectAgent.setUrl("http://example.test");
+        projectAgent.setOrganization(organization);
+        projectAgent = agentRepository.save(projectAgent);
+        project = new Project();
+        project.setName("pool-move-source");
+        project.setOrganization(organization);
+        project.setInheritAgent(false);
+        project.setDefaultAgent(projectAgent);
+        project = projectRepository.save(project);
+        secondProject = new Project();
+        secondProject.setName("pool-move-target");
+        secondProject.setOrganization(organization);
+        secondProject = projectRepository.save(secondProject);
+        workspace = createActiveWorkspace(organization, project, true);
+        job = createActiveJob(organization, workspace);
+        job.setStatus(JobStatus.waitingApproval);
+        job = jobRepository.save(job);
     }
 
     @Test
@@ -710,7 +864,7 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
     }
 
     @Test
-    void organizationAdminAndCustomWorkspaceManagerCanChangeExecutionMode() {
+    void organizationAdminAndSuperuserCanChangeExecutionSettings() {
         Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
         team = new Team();
         team.setName("EXECUTION_ORG_ADMIN");
@@ -731,11 +885,14 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         team = teamRepository.save(team);
         String token = generatePAT("EXECUTION_ORG_ADMIN");
 
+        assertThat(executionSettingsPermission(token)).isTrue();
         assertThat(patch(token, "{\"executionMode\":\"local\"}")).isEqualTo(204);
         assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getExecutionMode())
                 .isEqualTo(ExecutionMode.local);
         assertThat(patch(token, "{\"description\":\"not permitted\"}")).isEqualTo(403);
-        assertThat(patch(generatePAT("AZURE_DEVELOPERS"), "{\"executionMode\":\"remote\"}")).isEqualTo(204);
+        String superuserToken = generatePAT("TERRAKUBE_ADMIN");
+        assertThat(executionSettingsPermission(superuserToken)).isTrue();
+        assertThat(patch(superuserToken, "{\"executionMode\":\"remote\"}")).isEqualTo(204);
         agent = new Agent();
         agent.setName("org-admin-agent");
         agent.setUrl("http://example.test");
@@ -744,19 +901,28 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         assertThat(patchAgent(token, agent)).isEqualTo(204);
         assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getDefaultAgent().getId())
                 .isEqualTo(agent.getId());
+        projectAgent = new Agent();
+        projectAgent.setName("superuser-execution-agent");
+        projectAgent.setUrl("http://example.test");
+        projectAgent.setOrganization(organization);
+        projectAgent = agentRepository.save(projectAgent);
+        assertThat(patchAgent(superuserToken, projectAgent)).isEqualTo(204);
+        assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getDefaultAgent().getId())
+                .isEqualTo(projectAgent.getId());
     }
 
-    @Test
-    void customWorkspaceManagerCanChangeOrganizationExecutionSettings() {
+    @ParameterizedTest
+    @ValueSource(strings = { "custom", "write" })
+    void workspaceManagersCannotChangeOrganizationExecutionSettings(String role) {
         Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
         team = new Team();
         team.setName("CUSTOM_EXECUTION_MANAGER");
         team.setOrganization(organization);
-        team.setRole("custom");
+        team.setRole(role);
         team.setManageState(false);
         team.setManageCollection(false);
         team.setManageJob(false);
-        team.setManageWorkspace(false);
+        team.setManageWorkspace(true);
         team.setManageModule(false);
         team.setManageProvider(false);
         team.setManageVcs(false);
@@ -768,18 +934,23 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         team = teamRepository.save(team);
         String token = generatePAT("CUSTOM_EXECUTION_MANAGER");
 
+        agent = new Agent();
+        agent.setName("unauthorized-execution-agent");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(organization);
+        agent = agentRepository.save(agent);
+        assertThat(executionSettingsPermission(token)).isFalse();
         assertThat(patch(token, "{\"executionMode\":\"local\"}")).isEqualTo(403);
-        assertThat(given().header("Authorization", "Bearer " + token)
-                .get("/access-token/v1/teams/permissions/organization/" + ORGANIZATION_ID)
-                .then().extract().jsonPath().getBoolean("manageExecutionSettings")).isFalse();
-        team.setManageWorkspace(true);
-        team = teamRepository.save(team);
-        assertThat(patch(token, "{\"executionMode\":\"local\"}")).isEqualTo(204);
-        assertThat(given().header("Authorization", "Bearer " + token)
-                .get("/access-token/v1/teams/permissions/organization/" + ORGANIZATION_ID)
-                .then().extract().jsonPath().getBoolean("manageExecutionSettings")).isTrue();
+        assertThat(patchAgent(token, agent)).isEqualTo(403);
         assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getExecutionMode())
-                .isEqualTo(ExecutionMode.local);
+                .isEqualTo(ExecutionMode.remote);
+        assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getDefaultAgent()).isNull();
+    }
+
+    private boolean executionSettingsPermission(String token) {
+        return given().header("Authorization", "Bearer " + token)
+                .get("/access-token/v1/teams/permissions/organization/" + ORGANIZATION_ID)
+                .then().extract().jsonPath().getBoolean("manageExecutionSettings");
     }
 
     private int patch(String token, String attributes) {

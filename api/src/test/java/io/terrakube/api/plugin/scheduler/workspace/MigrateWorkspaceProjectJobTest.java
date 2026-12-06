@@ -9,6 +9,8 @@ import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.quartz.JobBuilder;
@@ -22,8 +24,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -50,8 +54,9 @@ class MigrateWorkspaceProjectJobTest {
         ReflectionTestUtils.setField(job, "workspaceProjectAssignmentWriter", assignmentWriter);
     }
 
-    @Test
-    void continuesAssignmentsAndSchedulesRetryWhenWorkspaceHasActiveRuns() throws Exception {
+    @ParameterizedTest
+    @CsvSource({ "0, 30", "30, 60", "60, 120", "480, 900", "900, 900" })
+    void continuesAssignmentsAndSchedulesRetryWithCappedBackoff(long previousDelay, long expectedDelay) throws Exception {
         UUID organizationId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         Organization organization = new Organization();
@@ -62,6 +67,9 @@ class MigrateWorkspaceProjectJobTest {
         JobDataMap data = new JobDataMap();
         data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, organizationId.toString());
         data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
+        if (previousDelay > 0) {
+            data.put(MigrateWorkspaceProjectJob.RETRY_DELAY_SECONDS, Long.toString(previousDelay));
+        }
         JobDetail detail = JobBuilder.newJob(MigrateWorkspaceProjectJob.class)
                 .withIdentity("workspace-migration-test", "test")
                 .usingJobData(data)
@@ -78,14 +86,45 @@ class MigrateWorkspaceProjectJobTest {
         Mockito.doThrow(new WorkspaceManagementException(409, "Workspace has active runs"))
                 .when(assignmentWriter).assign(blockedWorkspace.getId(), project);
 
+        Instant before = Instant.ofEpochMilli(System.currentTimeMillis());
         job.execute(context);
+        Instant after = Instant.now();
 
         verify(assignmentWriter).assign(blockedWorkspace.getId(), project);
         verify(assignmentWriter).assign(laterWorkspace.getId(), project);
         ArgumentCaptor<Trigger> retryCaptor = ArgumentCaptor.forClass(Trigger.class);
         verify(scheduler).scheduleJob(retryCaptor.capture());
         assertThat(retryCaptor.getValue().getJobKey()).isEqualTo(detail.getKey());
-        assertThat(retryCaptor.getValue().getStartTime()).isAfter(java.util.Date.from(java.time.Instant.now()));
+        assertThat(retryCaptor.getValue().getJobDataMap().getString(MigrateWorkspaceProjectJob.RETRY_DELAY_SECONDS))
+                .isEqualTo(Long.toString(expectedDelay));
+        assertThat(retryCaptor.getValue().getStartTime().toInstant())
+                .isBetween(before.plusSeconds(expectedDelay), after.plusSeconds(expectedDelay));
+    }
+
+    @Test
+    void doesNotRetryOtherWorkspaceManagementErrors() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        Organization organization = new Organization();
+        Project project = new Project();
+        project.setId(projectId);
+        Workspace workspace = workspace();
+        JobDataMap data = new JobDataMap();
+        data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, organizationId.toString());
+        data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
+        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
+        Scheduler scheduler = Mockito.mock(Scheduler.class);
+        when(context.getMergedJobDataMap()).thenReturn(data);
+        when(context.getScheduler()).thenReturn(scheduler);
+        when(organizationRepository.findById(organizationId)).thenReturn(Optional.of(organization));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        when(workspaceRepository.findAllByOrganization(organization)).thenReturn(List.of(workspace));
+        Mockito.doThrow(new WorkspaceManagementException(403, "Assignment forbidden"))
+                .when(assignmentWriter).assign(workspace.getId(), project);
+
+        assertThatThrownBy(() -> job.execute(context)).isInstanceOf(org.quartz.JobExecutionException.class)
+                .hasCauseInstanceOf(WorkspaceManagementException.class);
+        verify(scheduler, never()).scheduleJob(any(Trigger.class));
     }
 
     @Test
