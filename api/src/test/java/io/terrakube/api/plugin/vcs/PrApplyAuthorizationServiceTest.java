@@ -444,6 +444,19 @@ class PrApplyAuthorizationServiceTest {
         }
 
         @Test
+        void gitLabApprovalOfAnEarlierPushAsksToApproveAgain() {
+            Workspace workspace = gitLabDeveloper();
+            when(gitLab.getMergeRequestApproval(workspace, 12)).thenReturn(Optional.of(new PullRequestApproval(false,
+                    PullRequestApproval.APPROVED_BEFORE_LATEST_PUSH, HEAD, "opened")));
+
+            assertThat(subject.refusalReason(workspace, approvedComment("dev", "42"), PrApplyRequirement.APPROVED))
+                    .hasValueSatisfying(reason -> assertThat(reason)
+                            .contains("approved after its latest push")
+                            .contains("revoke their approval and approve again")
+                            .doesNotContain("Comment again once it is approved"));
+        }
+
+        @Test
         void gitLabMergeRequestWithApprovalsLeftIsRefused() {
             Workspace workspace = gitLabDeveloper();
             when(gitLab.getMergeRequestApproval(workspace, 12))

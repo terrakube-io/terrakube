@@ -165,6 +165,10 @@ public class PrApplyAuthorizationService {
                 // Commenting again after an approval would not help: the repository must require a review first.
                 return Optional.of(noReviewRequired(who));
             }
+            if (approval.get().approvedBeforeLatestPush()) {
+                // Clicking Approve again does nothing on GitLab: the approval has to be revoked and given again.
+                return Optional.of(approvedBeforeLatestPush(who, approval.get().decision()));
+            }
             return Optional.of(notApproved(who, approval.get().decision()));
         }
         return Optional.empty();
@@ -257,6 +261,11 @@ public class PrApplyAuthorizationService {
 
     private static String notApproved(String author, String decision) {
         return "%s cannot apply from a comment: this workspace requires the pull request to be approved first (current state: %s). Comment again once it is approved, or apply this plan from the Terrakube UI."
+                .formatted(mention(author), decision);
+    }
+
+    private static String approvedBeforeLatestPush(String author, String decision) {
+        return "%s cannot apply from a comment: this workspace requires the pull request to be approved after its latest push (current state: %s). On GitLab, ask the approver to revoke their approval and approve again, then comment again, or apply this plan from the Terrakube UI."
                 .formatted(mention(author), decision);
     }
 
