@@ -1956,6 +1956,19 @@
           "optional": false
         },
         {
+          "name": "prApplyMinRequirement",
+          "type": {
+            "kind": "enum",
+            "name": "PrApplyRequirement",
+            "values": [
+              "WRITE",
+              "APPROVED"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "projectLandingTab",
           "type": {
             "kind": "string"
@@ -4346,6 +4359,19 @@
           "name": "prApplyEnabled",
           "type": {
             "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "prApplyRequirement",
+          "type": {
+            "kind": "enum",
+            "name": "PrApplyRequirement",
+            "values": [
+              "WRITE",
+              "APPROVED"
+            ]
           },
           "nullable": false,
           "optional": false
