@@ -74,6 +74,27 @@ public class ExecutionModeGuard {
         }
     }
 
+    public void organizationAgentChange(Organization organization) {
+        lockOrganization(organization);
+        if (!jobs.lockActiveInheritingOrganizationAgent(
+                organization.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
+            refuseAgent();
+        }
+    }
+
+    public void projectAgentChange(Project project) {
+        lockOrganization(project.getOrganization());
+        if (!jobs.lockActiveInheritingProjectAgent(
+                project.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
+            refuseAgent();
+        }
+    }
+
+    public void workspaceAgentChange(Workspace workspace, RequestScope scope) {
+        lockOrganization(workspace.getOrganization());
+        ensureNoActiveWorkspaceRuns(workspace, scope, "Agent pool");
+    }
+
     public void workspaceModeChange(Workspace workspace) {
         lockOrganization(workspace.getOrganization());
         ensureNoActiveWorkspaceRuns(workspace);
@@ -84,11 +105,15 @@ public class ExecutionModeGuard {
     }
 
     public void ensureNoActiveWorkspaceRuns(Workspace workspace, RequestScope scope) {
+        ensureNoActiveWorkspaceRuns(workspace, scope, "Execution mode");
+    }
+
+    private void ensureNoActiveWorkspaceRuns(Workspace workspace, RequestScope scope, String setting) {
         // The locking query does not flush, so include jobs still pending in this transaction.
         if (scope instanceof com.yahoo.elide.core.RequestScope request
                 && request.getNewResources().stream()
                 .anyMatch(resource -> resource.getObject() instanceof Job job && isActiveFor(job, workspace))) {
-            refuse();
+            refuse(setting);
         }
         for (var entry : entityManager.unwrap(SessionImplementor.class)
                 .getPersistenceContextInternal().reentrantSafeEntityEntries()) {
@@ -98,11 +123,11 @@ public class ExecutionModeGuard {
                         || (entry.getValue().getLoadedState() != null
                         && !Objects.equals(job.getStatus(), entry.getValue().getLoadedValue("status"))))
                     && isActiveFor(job, workspace)) {
-                refuse();
+                refuse(setting);
             }
         }
         if (!jobs.lockActiveForWorkspace(workspace.getId(), JobStatus.holdingTheQueue(), ONE_JOB).isEmpty()) {
-            refuse();
+            refuse(setting);
         }
     }
 
@@ -114,7 +139,15 @@ public class ExecutionModeGuard {
     }
 
     private void refuse() {
+        refuse("Execution mode");
+    }
+
+    private void refuseAgent() {
+        refuse("Agent pool");
+    }
+
+    private void refuse(String setting) {
         throw new WorkspaceManagementException(HttpStatus.SC_CONFLICT,
-                "Execution mode cannot be changed while an affected workspace has active runs");
+                setting + " cannot be changed while an affected workspace has active runs");
     }
 }

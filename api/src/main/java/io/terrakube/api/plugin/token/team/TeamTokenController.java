@@ -205,6 +205,8 @@ public class TeamTokenController {
             permissions.setManageJob(permissions.manageJob || rbacService.canManageJob(group));
             permissions.setPlanJob(permissions.planJob || rbacService.canPlanJob(group));
             permissions.setApproveJob(permissions.approveJob || rbacService.canApproveJob(group));
+            permissions.setManageExecutionSettings(
+                    permissions.manageExecutionSettings || rbacService.canManageExecutionSettings(group));
             permissions.setManagePermission(permissions.managePermission || rbacService.canManageWorkspace(group));
             permissions.setManagePolicies(permissions.managePolicies || rbacService.canManagePolicies(group));
             permissions.setManageAnnouncements(permissions.manageAnnouncements || rbacService.canManageAnnouncements(group));
@@ -213,6 +215,7 @@ public class TeamTokenController {
         if (isSuperUser(principalJwt)) {
             permissions.addGrant(instanceOwner, "admin");
             permissions.setSuperUser(true);
+            permissions.setManageExecutionSettings(true);
             permissions.setManagePermission(true);
             permissions.setManagePolicies(true);
             permissions.setManageAnnouncements(true);
@@ -291,6 +294,7 @@ public class TeamTokenController {
         private boolean planJob;
         private boolean approveJob;
         private boolean managePermission;
+        private boolean manageExecutionSettings;
         private boolean managePolicies;
         private boolean manageAnnouncements;
         private boolean superUser;

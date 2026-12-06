@@ -16,6 +16,8 @@ public interface RbacService {
 
     boolean canManageWorkspace(Team team);
 
+    boolean canManageExecutionSettings(Team team);
+
     boolean canManageModule(Team team);
 
     boolean canManageProvider(Team team);

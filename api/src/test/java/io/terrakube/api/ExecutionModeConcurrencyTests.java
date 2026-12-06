@@ -235,6 +235,40 @@ class ExecutionModeConcurrencyTests extends ServerApplicationTests {
     }
 
     @Test
+    void projectWithOnlySoftDeletedWorkspacesCanMoveOrganizations() {
+        Workspace workspace = createWorkspace();
+        UUID projectId = transaction().execute(status -> {
+            Workspace current = workspaceRepository.findById(workspace.getId()).orElseThrow();
+            Project project = new Project();
+            project.setName("project");
+            project.setOrganization(current.getOrganization());
+            project = projectRepository.save(project);
+            current.setProject(project);
+            workspaceRepository.save(current);
+            workspaceRepository.markDeleted(current.getId());
+            return project.getId();
+        });
+        UUID targetId = transaction().execute(status -> {
+            Organization target = new Organization();
+            target.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
+            return organizationRepository.save(target).getId();
+        });
+
+        transaction().executeWithoutResult(status -> {
+            Project project = projectRepository.findById(projectId).orElseThrow();
+            Organization original = project.getOrganization();
+            project.setOrganization(organizationRepository.findById(targetId).orElseThrow());
+            projectMoveHook.execute(LifeCycleHookBinding.Operation.UPDATE,
+                    LifeCycleHookBinding.TransactionPhase.PREFLUSH, project, null,
+                    Optional.of(new ChangeSpec(null, "organization", original, project.getOrganization())));
+            projectRepository.save(project);
+        });
+
+        assertThat(workspaceRepository.countLiveByProject(projectId.toString())).isZero();
+        assertThat(projectRepository.findById(projectId).orElseThrow().getOrganization().getId()).isEqualTo(targetId);
+    }
+
+    @Test
     void staleProjectAssignmentIsRejectedAfterProjectMoves() throws Exception {
         Workspace workspace = createWorkspace();
         UUID sourceId = workspace.getOrganization().getId();

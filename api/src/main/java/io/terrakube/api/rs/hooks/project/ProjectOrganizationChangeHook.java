@@ -30,7 +30,7 @@ public class ProjectOrganizationChangeHook implements LifeCycleHook<Project> {
             throw new IllegalArgumentException("The original and destination organizations are required");
         }
         guard.lockOrganizations(source, project.getOrganization());
-        if (workspaces.countAllByProject(project.getId().toString()) != 0) {
+        if (workspaces.countLiveByProject(project.getId().toString()) != 0) {
             throw new WorkspaceManagementException(HttpStatus.SC_CONFLICT,
                     "A project with workspaces cannot be moved to another organization");
         }

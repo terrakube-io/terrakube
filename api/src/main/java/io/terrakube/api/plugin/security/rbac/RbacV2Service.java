@@ -49,6 +49,12 @@ public class RbacV2Service implements RbacService {
     }
 
     @Override
+    public boolean canManageExecutionSettings(Team team) {
+        String role = normalizeRole(team.getRole());
+        return ROLE_ADMIN.equals(role) || (ROLE_CUSTOM.equals(role) && team.isManageWorkspace());
+    }
+
+    @Override
     public boolean canManageModule(Team team) {
         String role = normalizeRole(team.getRole());
         return switch (role) {
