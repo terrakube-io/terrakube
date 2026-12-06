@@ -461,6 +461,7 @@ public class GitLabWebhookServiceTest {
             workspace.setName("network");
             workspace.setSource("https://gitlab.com/group/repo");
             workspace.setVcs(vcs);
+            stubNotes(approvalNote(1, AFTER_PUSH), approvalNote(7, AFTER_PUSH), approvalNote(8, AFTER_PUSH));
         }
 
         @org.junit.jupiter.api.AfterEach
@@ -473,9 +474,28 @@ public class GitLabWebhookServiceTest {
                     .withHeader("Content-Type", "application/json").withBody(body)));
         }
 
+        static final String PUSHED = "2026-12-06T10:00:00.000Z";
+        static final String BEFORE_PUSH = "2026-12-06T09:00:00.000Z";
+        static final String AFTER_PUSH = "2026-12-06T11:00:00.000Z";
+
+        /** The head, and the merge request version GitLab created for it when it was pushed. */
         private void stubHead(String sha) {
             wireMockServer.stubFor(get(urlEqualTo(MR)).willReturn(aResponse().withStatus(200)
                     .withHeader("Content-Type", "application/json").withBody("{\"iid\":12,\"sha\":\"" + sha + "\",\"state\":\"opened\",\"author\":{\"id\":7}}")));
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("[{\"head_commit_sha\":\"" + sha + "\",\"created_at\":\"" + PUSHED + "\"},"
+                            + "{\"head_commit_sha\":\"older\",\"created_at\":\"2026-12-05T10:00:00.000Z\"}]")));
+        }
+
+        private static String approvalNote(int userId, String at) {
+            return "{\"system\":true,\"body\":\"approved this merge request\",\"author\":{\"id\":" + userId
+                    + "},\"created_at\":\"" + at + "\"}";
+        }
+
+        private void stubNotes(String... notes) {
+            wireMockServer.stubFor(get(urlPathEqualTo(MR + "/notes")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[" + String.join(",", notes) + "]")));
         }
 
         @Test
@@ -563,6 +583,58 @@ public class GitLabWebhookServiceTest {
 
             assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
             wireMockServer.verify(0, getRequestedFor(urlPathMatching(".*")));
+        }
+
+        @Test
+        void anApprovalOfAnEarlierPushDoesNotCount() {
+            // Without "Reset approvals on push" (GitLab Premium) the approval is still listed after the push.
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(1, BEFORE_PUSH));
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("approved before the latest push", approval.get().decision());
+        }
+
+        @Test
+        void anApprovalGivenAgainAfterThePushCounts() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(1, AFTER_PUSH), approvalNote(1, BEFORE_PUSH));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void aUserNoteThatQuotesTheApprovalTextDoesNotCount() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes("{\"system\":false,\"body\":\"approved this merge request\",\"author\":{\"id\":1},"
+                    + "\"created_at\":\"" + AFTER_PUSH + "\"}");
+
+            assertFalse(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void isEmptyWhenTheHeadIsNotAMergeRequestVersion() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void isEmptyWhenTheNotesCannotBeRead() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlPathEqualTo(MR + "/notes")).willReturn(aResponse().withStatus(500)));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
         }
 
         @Test

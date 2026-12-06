@@ -104,8 +104,9 @@ const ApprovalHelp = ({ notes }: { notes: string[] }) => (
         a new approval.
       </li>
       <li>
-        <strong>GitLab</strong>: someone other than the author must approve. Reset approvals on push so a new commit
-        needs a new approval.
+        <strong>GitLab</strong>: someone other than the author must approve after the latest push. Terrakube checks the
+        time of the approval itself, so this also holds without &quot;Reset approvals on push&quot;, which needs GitLab
+        Premium.
       </li>
       <li>
         <strong>Bitbucket and Azure DevOps</strong>: cannot be checked yet, so their comments are refused.

@@ -6,6 +6,7 @@ import java.io.StringReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.net.URLEncoder;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -705,9 +706,10 @@ public class GitLabWebhookService extends WebhookServiceBase {
      * merge requests unless a rule prevents it. Empty when GitLab could not be asked, so a caller that
      * gates on it can refuse.
      *
-     * <p>The approvals API does not say which commit each approval was given on. With "Reset approvals
-     * on push", GitLab removes them in a background job after the push, so for a short while a new head
-     * can still read as approved.
+     * <p>The approvals API does not say which commit each approval was given on, and without "Reset
+     * approvals on push" (GitLab Premium) an approval survives a push. So an approval only counts when its
+     * "approved this merge request" system note is newer than the merge request version of the current head,
+     * whose time GitLab sets when the push is processed (unlike a commit date, which the author chooses).
      */
     public Optional<PullRequestApproval> getMergeRequestApproval(Workspace workspace, int mergeRequestIid) {
         if (mergeRequestIid <= 0) {
@@ -720,14 +722,18 @@ public class GitLabWebhookService extends WebhookServiceBase {
             String mergeRequestUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/merge_requests/"
                     + mergeRequestIid;
             // The token goes with these requests: they must stay on the connection's API origin and path.
+            String approvalsUrl = mergeRequestUrl + "/approvals";
+            String notesUrl = mergeRequestUrl + "/notes?sort=desc&order_by=created_at&per_page=100";
+            String versionsUrl = mergeRequestUrl + "/versions";
             if (!VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), mergeRequestUrl)
-                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), mergeRequestUrl + "/approvals")) {
+                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), approvalsUrl)
+                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), notesUrl)
+                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), versionsUrl)) {
                 log.warn("Blocked GitLab merge request approvals request outside the configured VCS API URL");
                 return Optional.empty();
             }
 
-            ResponseEntity<String> approvalsResponse = callGitlabApi(token, null, mergeRequestUrl + "/approvals",
-                    HttpMethod.GET);
+            ResponseEntity<String> approvalsResponse = callGitlabApi(token, null, approvalsUrl, HttpMethod.GET);
             if (approvalsResponse == null || !approvalsResponse.getStatusCode().is2xxSuccessful()) {
                 log.error("Could not read the approvals of merge request !{} on workspace {}", mergeRequestIid,
                         workspace.getName());
@@ -736,6 +742,12 @@ public class GitLabWebhookService extends WebhookServiceBase {
             JsonNode approvals = objectMapper.readTree(approvalsResponse.getBody());
             if (!approvals.path("approved").isBoolean()) {
                 log.error("Merge request !{} on workspace {} returned no approval state", mergeRequestIid,
+                        workspace.getName());
+                return Optional.empty();
+            }
+            Optional<Map<Long, Instant>> approvedAt = latestApprovalTimes(token, notesUrl);
+            if (approvedAt.isEmpty()) {
+                log.error("Could not read the approval notes of merge request !{} on workspace {}", mergeRequestIid,
                         workspace.getName());
                 return Optional.empty();
             }
@@ -753,19 +765,33 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 return Optional.empty();
             }
 
+            Optional<Instant> headPushedAt = headPushedAt(token, versionsUrl, headSha);
+            if (headPushedAt.isEmpty()) {
+                log.error("Could not tell when the head of merge request !{} on workspace {} was pushed",
+                        mergeRequestIid, workspace.getName());
+                return Optional.empty();
+            }
+
             boolean approvedByRules = approvals.path("approved").asBoolean()
                     && approvals.path("approvals_left").asInt(0) == 0;
             // The author's own approval does not count: without approval rules GitLab lets authors approve.
             // An approver without a user id (a deleted user, for example) cannot be told apart from the
             // author, so it does not count either.
             long otherApprovers = 0;
+            long currentApprovals = 0;
             for (JsonNode approver : approvals.path("approved_by")) {
                 JsonNode approverId = approver.path("user").path("id");
                 if (approverId.canConvertToLong() && approverId.asLong() != authorId.asLong()) {
                     otherApprovers++;
+                    // Only an approval given after the current head was pushed: without "Reset approvals on push"
+                    // an approval of an earlier commit is still listed.
+                    Instant at = approvedAt.get().get(approverId.asLong());
+                    if (at != null && at.isAfter(headPushedAt.get())) {
+                        currentApprovals++;
+                    }
                 }
             }
-            boolean approved = approvedByRules && otherApprovers > 0;
+            boolean approved = approvedByRules && currentApprovals > 0;
             String decision;
             if (approved) {
                 decision = "approved";
@@ -774,8 +800,10 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 decision = approvalsLeft > 0 ? approvalsLeft + " approval(s) left" : "not approved";
             } else if (approvals.path("approved_by").isEmpty()) {
                 decision = "no approvals";
-            } else {
+            } else if (otherApprovers == 0) {
                 decision = "only approved by its author";
+            } else {
+                decision = "approved before the latest push";
             }
             return Optional.of(new PullRequestApproval(approved, decision, headSha,
                     mergeRequest.path("state").asText(null)));
@@ -786,6 +814,74 @@ public class GitLabWebhookService extends WebhookServiceBase {
             log.error("Could not read the approvals of merge request !{} on workspace {}: {}", mergeRequestIid,
                     workspace.getName(), e.getMessage());
             return Optional.empty();
+        }
+    }
+
+    /**
+     * When each user last approved the merge request, from its "approved this merge request" system notes
+     * (newest first, one page of 100). An approval older than that page is not found, so it does not count.
+     */
+    private Optional<Map<Long, Instant>> latestApprovalTimes(String token, String notesUrl) throws Exception {
+        ResponseEntity<String> response = callGitlabApi(token, null, notesUrl, HttpMethod.GET);
+        if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+            return Optional.empty();
+        }
+        JsonNode notes = objectMapper.readTree(response.getBody());
+        if (!notes.isArray()) {
+            return Optional.empty();
+        }
+        Map<Long, Instant> approvedAt = new HashMap<>();
+        for (JsonNode note : notes) {
+            JsonNode userId = note.path("author").path("id");
+            if (note.path("system").asBoolean(false)
+                    && APPROVAL_NOTE.equals(note.path("body").asText())
+                    && userId.canConvertToLong()) {
+                Instant at = parseInstant(note.path("created_at").asText(null));
+                if (at != null) {
+                    approvedAt.merge(userId.asLong(), at, (a, b) -> a.isAfter(b) ? a : b);
+                }
+            }
+        }
+        return Optional.of(approvedAt);
+    }
+
+    /** The system note GitLab adds when someone approves a merge request. */
+    static final String APPROVAL_NOTE = "approved this merge request";
+
+    /**
+     * When GitLab created the merge request version of {@code headSha}: the time the push was processed.
+     * Empty when it cannot be read or no version has that head.
+     */
+    private Optional<Instant> headPushedAt(String token, String versionsUrl, String headSha) throws Exception {
+        if (headSha == null || headSha.isBlank()) {
+            return Optional.empty();
+        }
+        ResponseEntity<String> response = callGitlabApi(token, null, versionsUrl, HttpMethod.GET);
+        if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+            return Optional.empty();
+        }
+        JsonNode versions = objectMapper.readTree(response.getBody());
+        Instant pushedAt = null;
+        for (JsonNode version : versions) {
+            if (headSha.equals(version.path("head_commit_sha").asText())) {
+                Instant at = parseInstant(version.path("created_at").asText(null));
+                // The same head can come back after a force push: the latest version is the one that counts.
+                if (at != null && (pushedAt == null || at.isAfter(pushedAt))) {
+                    pushedAt = at;
+                }
+            }
+        }
+        return Optional.ofNullable(pushedAt);
+    }
+
+    private static Instant parseInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.OffsetDateTime.parse(value).toInstant();
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
         }
     }
 
