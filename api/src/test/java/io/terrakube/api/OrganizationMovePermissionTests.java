@@ -4,6 +4,9 @@ import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.AccessRepository;
 import io.terrakube.api.repository.ProjectAccessRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.agent.Agent;
+import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.team.Team;
@@ -19,6 +22,7 @@ import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 class OrganizationMovePermissionTests extends ServerApplicationTests {
@@ -34,6 +38,7 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     private Team targetReader;
     private Project project;
     private Workspace workspace;
+    private Agent staleAgent;
     private String token;
 
     @BeforeEach
@@ -60,6 +65,9 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     void removeFixtures() {
         workspaceRepository.deleteById(workspace.getId());
         projectRepository.deleteById(project.getId());
+        if (staleAgent != null) {
+            agentRepository.deleteById(staleAgent.getId());
+        }
         teamRepository.delete(sourceManager);
         teamRepository.delete(targetReader);
     }
@@ -150,6 +158,59 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     }
 
     @Test
+    void migrationValidationFailureReturnsBadRequestWithGuidance() {
+        workspace.setProject(project);
+        workspace = workspaceRepository.save(workspace);
+        Team targetManager = team(organizationRepository.findById(TARGET_ID).orElseThrow(), "admin");
+        try {
+            token = generatePAT(sourceManager.getName(), targetManager.getName());
+            String path = "/migrate/v1/workspace/" + workspace.getId() + "/moveTo/" + TARGET_ID;
+
+            var response = given().header("Authorization", "Bearer " + token).post(path);
+
+            assertThat(response.statusCode()).isEqualTo(400);
+            assertThat(response.jsonPath().getString("status")).isEqualTo("error");
+            assertThat(response.jsonPath().getString("message"))
+                    .contains("Move the workspace out of its project before migrating it")
+                    .contains("Resolve the issue and retry");
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(SOURCE_ID);
+            verify(storage, never())
+                    .migrateToOrganization(SOURCE_ID.toString(), workspace.getId().toString(), TARGET_ID.toString());
+        } finally {
+            teamRepository.delete(targetManager);
+        }
+    }
+
+    @Test
+    void inheritedWorkspaceCanMoveWithStaleWorkspaceAgent() {
+        Organization source = organizationRepository.findById(SOURCE_ID).orElseThrow();
+        staleAgent = new Agent();
+        staleAgent.setName("stale-agent-" + UUID.randomUUID());
+        staleAgent.setUrl("http://example.test");
+        staleAgent.setOrganization(source);
+        staleAgent = agentRepository.save(staleAgent);
+
+        workspace.setAgent(staleAgent);
+        workspace.setInheritAgent(true);
+        workspace = workspaceRepository.save(workspace);
+
+        Team targetManager = team(organizationRepository.findById(TARGET_ID).orElseThrow(), "admin");
+        try {
+            token = generatePAT(sourceManager.getName(), targetManager.getName());
+            String path = "/migrate/v1/workspace/" + workspace.getId() + "/moveTo/" + TARGET_ID;
+            assertThat(given().header("Authorization", "Bearer " + token).post(path).statusCode()).isEqualTo(200);
+
+            Workspace moved = workspaceRepository.findById(workspace.getId()).orElseThrow();
+            assertThat(moved.getOrganization().getId()).isEqualTo(TARGET_ID);
+            assertThat(moved.isInheritAgent()).isTrue();
+            assertThat(moved.getAgent().getId()).isEqualTo(staleAgent.getId());
+        } finally {
+            teamRepository.delete(targetManager);
+        }
+    }
+
+    @Test
     void sourceManagerCanStillCreateProjectsAndWorkspaces() {
         String projectId = given().headers("Authorization", "Bearer " + token, "Content-Type", JSON_API)
                 .body("{\"data\":{\"type\":\"project\",\"attributes\":{\"name\":\"create-project-"
@@ -171,14 +232,34 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     }
 
     @Test
-    void superuserCanStillMoveUnattachedResources() {
+    void superuserMustUseMigrationEndpointToMoveWorkspaces() {
         token = generatePAT("TERRAKUBE_ADMIN", targetReader.getName());
         assertThat(move("project", project.getId(), false)).isEqualTo(204);
-        assertThat(move("workspace", workspace.getId(), false)).isEqualTo(204);
+        assertThat(move("workspace", workspace.getId(), false)).isEqualTo(400);
         assertThat(projectRepository.findById(project.getId()).orElseThrow().getOrganization().getId())
                 .isEqualTo(TARGET_ID);
         assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
-                .isEqualTo(TARGET_ID);
+                .isEqualTo(SOURCE_ID);
+    }
+
+    @Test
+    void directOrganizationChangeCannotLeaveWorkspaceJobsInSourceOrganization() {
+        Job job = new Job();
+        job.setWorkspace(workspace);
+        job.setOrganization(workspace.getOrganization());
+        job.setStatus(JobStatus.pending);
+        job = jobRepository.save(job);
+        int jobId = job.getId();
+        token = generatePAT("TERRAKUBE_ADMIN", targetReader.getName());
+
+        try {
+            assertThat(move("workspace", workspace.getId(), false)).isEqualTo(400);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(SOURCE_ID);
+            assertThat(jobRepository.findById(jobId).orElseThrow().getOrganization().getId()).isEqualTo(SOURCE_ID);
+        } finally {
+            jobRepository.deleteById(jobId);
+        }
     }
 
     private int addToTargetCollection(String type, UUID id) {

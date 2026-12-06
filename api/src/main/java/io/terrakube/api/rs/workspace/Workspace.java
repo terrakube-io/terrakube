@@ -9,6 +9,7 @@ import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.collection.Reference;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManageHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceAgentAssignmentHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceAgentInheritanceHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceExecutionModeHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceOrganizationChangeHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceProjectDefaultsHook;
@@ -157,6 +158,7 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "inherit_execution_mode", nullable = false)
     private boolean inheritExecutionMode;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceAgentInheritanceHook.class)
     @Column(name = "inherit_agent", nullable = false)
     private boolean inheritAgent;
 

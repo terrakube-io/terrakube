@@ -46,7 +46,9 @@ public class WorkspaceMigrationWriter {
         if (workspace.isLocked() || workspace.isDeleted()) {
             throw new IllegalStateException("A locked or deleted workspace cannot be migrated");
         }
-        ExecutionAgentValidation.validate(target, workspace.getAgent());
+        if (!workspace.isInheritAgent()) {
+            ExecutionAgentValidation.validate(target, workspace.getAgent());
+        }
         Project project = workspace.getProject();
         if (project != null && !targetId.equals(project.getOrganization().getId())) {
             throw new IllegalArgumentException("Move the workspace out of its project before migrating it");

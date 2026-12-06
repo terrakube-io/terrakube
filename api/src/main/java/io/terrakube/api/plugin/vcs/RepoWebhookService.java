@@ -565,15 +565,18 @@ public class RepoWebhookService {
         log.info("PR comment apply for workspace {}, using default template {}", workspace.getName(), templateId);
         // Before the lock below, so a refused command does not leave the workspace locked.
         enforceBranchPolicy(workspace, webhookResult, templateId);
-        workspace.setLocked(true);
-        workspace.setLockDescription(WebhookService.buildPrApplyLockDescription(prNumber != null ? prNumber.intValue() : null));
-        workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
-
         Job job = buildJob(workspace, webhookResult, templateId);
         job.setPrNumber(prNumber != null ? prNumber.intValue() : null);
         job.setAutoApply(true);
         job.setCommandCommentId(webhookResult.getCommentId());
-        saveAndScheduleJob(workspace, webhookResult, job);
+        Job savedJob = saveJob(webhookResult, job);
+
+        // Persist the job before locking so a rejected job creation cannot strand the workspace.
+        workspace.setLocked(true);
+        workspace.setLockDescription(
+                WebhookService.buildPrApplyLockDescription(prNumber != null ? prNumber.intValue() : null));
+        workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
+        sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
     }
 
     /** A workspace that restricts apply to its configured branch does not run a mutating template from this event. */
@@ -614,10 +617,19 @@ public class RepoWebhookService {
 
     private void saveAndScheduleJob(Workspace workspace, WebhookResult webhookResult, Job job)
             throws ParseException, SchedulerException {
+        Job savedJob = saveJob(webhookResult, job);
+        sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
+    }
+
+    private Job saveJob(WebhookResult webhookResult, Job job) {
         // Auditing runs on this worker, which has no request authentication. Supplying the
         // verified actor here prevents @CreatedBy from replacing it with Internal.
-        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+        return AuditActorContext.withActor(webhookResult.getCreatedBy(),
                 () -> jobCreationWriter.create(job));
+    }
+
+    private void sendCommitStatusAndScheduleJob(Workspace workspace, WebhookResult webhookResult, Job savedJob)
+            throws ParseException, SchedulerException {
         if (!webhookResult.isRelease() && workspace.getVcs() != null) {
             if (isAzureDevOps(workspace)) {
                 azDevOpsWebhookService.sendCommitStatus(savedJob, JobStatus.pending, null);

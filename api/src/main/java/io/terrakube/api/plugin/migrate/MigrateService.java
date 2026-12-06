@@ -8,6 +8,7 @@ import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -53,7 +54,11 @@ public class MigrateService {
             return false;
         }
 
-        migrationWriter.move(workspace.getId(), workspace.getOrganization().getId(), organizationOptional.get().getId());
+        try {
+            migrationWriter.move(workspace.getId(), workspace.getOrganization().getId(), organizationOptional.get().getId());
+        } catch (IllegalArgumentException | IllegalStateException | WorkspaceManagementException e) {
+            throw new MigrationValidationException(e.getMessage(), e);
+        }
         log.info("Workspace {} successfully migrated to organization {}", workspaceId, organizationId);
         storageService.migrateToOrganization(originalOrg, workspaceId, organizationId);
         return true;

@@ -79,8 +79,8 @@ function ProjectGeneralSettings({
   const canEdit = canUpdateProject && !managed?.readOnly;
   const [waiting, setWaiting] = useState(false);
   const [form] = Form.useForm<ProjectForm>();
-  const selectedExecutionMode = Form.useWatch("defaultExecutionMode", form);
-  const agentPoolMode = Form.useWatch("agentPoolMode", form);
+  const [selectedExecutionMode, setSelectedExecutionMode] = useState<string>();
+  const [agentPoolMode, setAgentPoolMode] = useState<ProjectForm["agentPoolMode"]>();
   const navigate = useNavigate();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [templates, setTemplates] = useState<OrganizationTemplate[]>([]);
@@ -105,17 +105,22 @@ function ProjectGeneralSettings({
 
   useEffect(() => {
     if (project) {
+      const executionMode = project.defaultExecutionMode ?? "default";
+      const poolMode: ProjectForm["agentPoolMode"] =
+        project.inheritAgent !== false ? "inherit" : project.defaultAgentId ? "pool" : "default";
       form.setFieldsValue({
         name: project.name,
         description: project.description,
         landingTab: project.landingTab ?? "default",
         defaultTerraformVersion: project.defaultTerraformVersion,
-        defaultExecutionMode: project.defaultExecutionMode ?? "default",
-        agentPoolMode: project.inheritAgent !== false ? "inherit" : project.defaultAgentId ? "pool" : "default",
+        defaultExecutionMode: executionMode,
+        agentPoolMode: poolMode,
         agentSelection: project.inheritAgent !== false ? undefined : (project.defaultAgentId ?? "default"),
         defaultTemplate: project.defaultTemplate ?? "default",
         ownerTeam: project.ownerTeam,
       });
+      setSelectedExecutionMode(executionMode);
+      setAgentPoolMode(poolMode);
     }
   }, [project, form]);
 
@@ -223,11 +228,7 @@ function ProjectGeneralSettings({
           <Form.Item name="defaultExecutionMode" label="Execution mode">
             <RadioChoices
               disabled={!canEdit}
-              onChange={(event) => {
-                if (event.target.value === "remote") {
-                  form.setFieldsValue({ agentPoolMode: "default", agentSelection: "default" });
-                }
-              }}
+              onChange={(event) => setSelectedExecutionMode(event.target.value)}
               options={[
                 {
                   value: "default",
@@ -268,8 +269,7 @@ function ProjectGeneralSettings({
                   : undefined
             }
             rules={
-              selectedExecutionMode === "remote" &&
-              (agentPoolMode === "pool" || project?.defaultExecutionMode !== "remote")
+              selectedExecutionMode === "remote" && agentPoolMode === "pool"
                 ? [{ required: true, message: "Select an agent pool" }]
                 : []
             }
@@ -282,10 +282,14 @@ function ProjectGeneralSettings({
                 { value: "default", label: "Default executor" },
                 ...agents.map((agent) => ({ value: agent.id, label: agent.attributes.name })),
               ]}
-              onChange={(value) => form.setFieldValue("agentPoolMode", value === "default" ? "default" : "pool")}
+              onChange={(value) => {
+                const mode = value === "default" ? "default" : "pool";
+                form.setFieldValue("agentPoolMode", mode);
+                setAgentPoolMode(mode);
+              }}
             />
           </Form.Item>
-          {selectedExecutionMode !== "remote" && agentPoolMode && agentPoolMode !== "inherit" && (
+          {selectedExecutionMode !== "remote" && agentPoolMode === "pool" && (
             <Alert
               type="warning"
               showIcon

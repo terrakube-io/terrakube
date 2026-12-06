@@ -6,6 +6,7 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.project.ProjectDefaultTemplateHook;
 import io.terrakube.api.rs.hooks.project.ProjectDeleteGuardHook;
+import io.terrakube.api.rs.hooks.project.ProjectAgentInheritanceHook;
 import io.terrakube.api.rs.hooks.project.ProjectNameValidationHook;
 import io.terrakube.api.rs.hooks.project.ProjectExecutionSettingsHook;
 import io.terrakube.api.rs.hooks.project.ProjectExecutionModeHook;
@@ -88,6 +89,7 @@ public class Project extends GenericAuditFields {
     @Column(name = "default_execution_mode")
     private String defaultExecutionMode;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectAgentInheritanceHook.class)
     @Column(name = "inherit_agent", nullable = false)
     private boolean inheritAgent = true;
 

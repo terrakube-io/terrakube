@@ -5,6 +5,7 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding.TransactionPhase;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.rs.hooks.ExecutionAgentAssignment;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class WorkspaceAgentAssignmentHook implements LifeCycleHook<Workspace> {
     private final ExecutionAgentAssignment assignment;
+    private final ExecutionModeGuard guard;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Workspace workspace, RequestScope scope,
@@ -29,5 +31,8 @@ public class WorkspaceAgentAssignmentHook implements LifeCycleHook<Workspace> {
                     "Agent does not belong to the workspace organization");
         }
         assignment.validate(workspace.getOrganization(), workspace.getAgent());
+        if (operation == Operation.UPDATE && !workspace.isInheritAgent()) {
+            guard.workspaceAgentChange(workspace, scope);
+        }
     }
 }

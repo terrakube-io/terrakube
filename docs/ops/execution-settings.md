@@ -28,12 +28,25 @@ do not set `inheritExecutionMode` or `inheritAgent` continue to create workspace
 settings. New workspaces created in the UI inherit the pool; the UI preserves the local default of
 CLI-driven workspaces unless the selected project supplies a mode.
 
-Changing an effective mode is rejected while an affected workspace has an active run. Wait for those
-runs to finish before changing the setting. Changing a pool does not itself change execution mode.
+## Upgrade note: existing workspace agent assignments
+
+After upgrading, an existing workspace with an explicitly assigned agent pool routes remote jobs to
+that pool's persistent executor, even if `TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR` is enabled. Before
+this change, the ephemeral-executor flag took precedence over the workspace's stored agent
+assignment. This can change the executor URL, network access, and credentials used by runs from
+those workspaces.
+
+To keep using ephemeral execution for a workspace, ensure it has no effective agent pool assigned
+at the workspace, project, or organization level, and keep `TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR`
+enabled. If a selected pool is desired, the persistent executor for that pool takes precedence.
+
+Changing an effective mode or agent pool is rejected while an affected workspace has an active run.
+Wait for those runs to finish before changing either setting. Changing a pool does not itself change
+execution mode.
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
 To migrate a workspace to another organization, first remove any project or agent pool belonging
 to the source organization. Use the workspace migration endpoint, which requires management rights
 on the source workspace and target organization. Direct organization relationship changes through
-the Elide API are restricted to platform superusers. A project with attached workspaces cannot be
-moved between organizations.
+the Elide API are rejected; the migration endpoint atomically moves the workspace's jobs and history
+as well. A project with attached workspaces cannot be moved between organizations.

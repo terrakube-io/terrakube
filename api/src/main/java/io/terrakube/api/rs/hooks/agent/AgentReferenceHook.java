@@ -26,7 +26,9 @@ public class AgentReferenceHook implements LifeCycleHook<Agent> {
     @Override
     public void execute(Operation operation, TransactionPhase phase, Agent agent, RequestScope scope,
             Optional<ChangeSpec> changes) {
-        guard.lockOrganization(agent.getOrganization());
+        if (agent.getOrganization() != null) {
+            guard.lockOrganization(agent.getOrganization());
+        }
         if (organizations.existsByDefaultAgent(agent) || projects.existsByDefaultAgent(agent)
                 || workspaces.countAllByAgentId(agent.getId().toString()) > 0) {
             throw new AgentReferenceException(

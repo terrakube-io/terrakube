@@ -119,6 +119,90 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
     }
 
     @Test
+    void organizationAgentCannotChangeWhileAnInheritedWorkspaceRunIsActive() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        agent = new Agent();
+        agent.setName("active-org-agent");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(organization);
+        agent = agentRepository.save(agent);
+
+        workspace = createActiveWorkspace(organization, null, true);
+        job = createActiveJob(organization, workspace);
+        job.setStatus(JobStatus.waitingApproval);
+        job = jobRepository.save(job);
+        team = createExecutionAdmin(organization);
+
+        assertThat(patchAgent(generatePAT(team.getName()), agent)).isEqualTo(409);
+        assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getDefaultAgent()).isNull();
+    }
+
+    @Test
+    void projectAgentCannotChangeWhileAnInheritedWorkspaceRunIsActive() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        projectAgent = new Agent();
+        projectAgent.setName("active-project-agent");
+        projectAgent.setUrl("http://example.test");
+        projectAgent.setOrganization(organization);
+        projectAgent = agentRepository.save(projectAgent);
+
+        project = new Project();
+        project.setName("active-project-agent-guard");
+        project.setOrganization(organization);
+        project.setInheritAgent(false);
+        project = projectRepository.save(project);
+        workspace = createActiveWorkspace(organization, project, true);
+        job = createActiveJob(organization, workspace);
+        team = createExecutionAdmin(organization);
+
+        assertThat(patchProjectAgent(generatePAT(team.getName()), projectAgent)).isEqualTo(409);
+        assertThat(projectRepository.findById(project.getId()).orElseThrow().getDefaultAgent()).isNull();
+    }
+
+    @Test
+    void projectAgentInheritanceCannotChangeWhileAnInheritedWorkspaceRunIsActive() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        project = new Project();
+        project.setName("active-project-agent-inheritance-guard");
+        project.setOrganization(organization);
+        project = projectRepository.save(project);
+        workspace = createActiveWorkspace(organization, project, true);
+        job = createActiveJob(organization, workspace);
+        team = createExecutionAdmin(organization);
+
+        assertThat(patchProjectInheritance(generatePAT(team.getName()), false)).isEqualTo(409);
+        assertThat(projectRepository.findById(project.getId()).orElseThrow().isInheritAgent()).isTrue();
+    }
+
+    @Test
+    void workspaceAgentCannotChangeWhileAWorkspaceRunIsActive() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        agent = new Agent();
+        agent.setName("active-workspace-agent");
+        agent.setUrl("http://example.test");
+        agent.setOrganization(organization);
+        agent = agentRepository.save(agent);
+
+        workspace = createActiveWorkspace(organization, null, false);
+        job = createActiveJob(organization, workspace);
+        team = createExecutionAdmin(organization);
+
+        assertThat(patchWorkspaceAgent(generatePAT(team.getName()), workspace, agent)).isEqualTo(409);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getAgent()).isNull();
+    }
+
+    @Test
+    void workspaceAgentInheritanceCannotChangeWhileARunIsActive() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        workspace = createActiveWorkspace(organization, null, true);
+        job = createActiveJob(organization, workspace);
+        team = createExecutionAdmin(organization);
+
+        assertThat(patchWorkspaceInheritance(generatePAT(team.getName()), workspace, false)).isEqualTo(409);
+        assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().isInheritAgent()).isTrue();
+    }
+
+    @Test
     void projectDefaultAgentCannotBeDeletedUntilItIsUnassigned() {
         Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
         agent = new Agent();
@@ -626,7 +710,7 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
     }
 
     @Test
-    void organizationAdminCanChangeExecutionModeButNotOtherSettings() {
+    void organizationAdminAndCustomWorkspaceManagerCanChangeExecutionMode() {
         Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
         team = new Team();
         team.setName("EXECUTION_ORG_ADMIN");
@@ -651,7 +735,7 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getExecutionMode())
                 .isEqualTo(ExecutionMode.local);
         assertThat(patch(token, "{\"description\":\"not permitted\"}")).isEqualTo(403);
-        assertThat(patch(generatePAT("AZURE_DEVELOPERS"), "{\"executionMode\":\"remote\"}")).isEqualTo(403);
+        assertThat(patch(generatePAT("AZURE_DEVELOPERS"), "{\"executionMode\":\"remote\"}")).isEqualTo(204);
         agent = new Agent();
         agent.setName("org-admin-agent");
         agent.setUrl("http://example.test");
@@ -660,6 +744,42 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
         assertThat(patchAgent(token, agent)).isEqualTo(204);
         assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getDefaultAgent().getId())
                 .isEqualTo(agent.getId());
+    }
+
+    @Test
+    void customWorkspaceManagerCanChangeOrganizationExecutionSettings() {
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        team = new Team();
+        team.setName("CUSTOM_EXECUTION_MANAGER");
+        team.setOrganization(organization);
+        team.setRole("custom");
+        team.setManageState(false);
+        team.setManageCollection(false);
+        team.setManageJob(false);
+        team.setManageWorkspace(false);
+        team.setManageModule(false);
+        team.setManageProvider(false);
+        team.setManageVcs(false);
+        team.setManageTemplate(false);
+        team.setManagePolicies(false);
+        team.setPlanJob(false);
+        team.setApproveJob(false);
+        team.setDestroyJob(false);
+        team = teamRepository.save(team);
+        String token = generatePAT("CUSTOM_EXECUTION_MANAGER");
+
+        assertThat(patch(token, "{\"executionMode\":\"local\"}")).isEqualTo(403);
+        assertThat(given().header("Authorization", "Bearer " + token)
+                .get("/access-token/v1/teams/permissions/organization/" + ORGANIZATION_ID)
+                .then().extract().jsonPath().getBoolean("manageExecutionSettings")).isFalse();
+        team.setManageWorkspace(true);
+        team = teamRepository.save(team);
+        assertThat(patch(token, "{\"executionMode\":\"local\"}")).isEqualTo(204);
+        assertThat(given().header("Authorization", "Bearer " + token)
+                .get("/access-token/v1/teams/permissions/organization/" + ORGANIZATION_ID)
+                .then().extract().jsonPath().getBoolean("manageExecutionSettings")).isTrue();
+        assertThat(organizationRepository.findById(ORGANIZATION_ID).orElseThrow().getExecutionMode())
+                .isEqualTo(ExecutionMode.local);
     }
 
     private int patch(String token, String attributes) {
@@ -675,5 +795,79 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
                         + "\",\"relationships\":{\"defaultAgent\":{\"data\":{\"type\":\"agent\",\"id\":\""
                         + selectedAgent.getId() + "\"}}}}}")
                 .patch("/api/v1/organization/" + ORGANIZATION_ID).then().extract().statusCode();
+    }
+
+    private int patchProjectAgent(String token, Agent selectedAgent) {
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":{\"type\":\"project\",\"id\":\"" + project.getId()
+                        + "\",\"relationships\":{\"defaultAgent\":{\"data\":{\"type\":\"agent\",\"id\":\""
+                        + selectedAgent.getId() + "\"}}}}}")
+                .patch("/api/v1/organization/" + ORGANIZATION_ID + "/project/" + project.getId())
+                .then().extract().statusCode();
+    }
+
+    private int patchProjectInheritance(String token, boolean inheritAgent) {
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":{\"type\":\"project\",\"id\":\"" + project.getId()
+                        + "\",\"attributes\":{\"inheritAgent\":" + inheritAgent + "}}}")
+                .patch("/api/v1/organization/" + ORGANIZATION_ID + "/project/" + project.getId())
+                .then().extract().statusCode();
+    }
+
+    private int patchWorkspaceAgent(String token, Workspace selectedWorkspace, Agent selectedAgent) {
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":{\"type\":\"workspace\",\"id\":\"" + selectedWorkspace.getId()
+                        + "\",\"relationships\":{\"agent\":{\"data\":{\"type\":\"agent\",\"id\":\""
+                        + selectedAgent.getId() + "\"}}}}}")
+                .patch("/api/v1/organization/" + ORGANIZATION_ID + "/workspace/" + selectedWorkspace.getId())
+                .then().extract().statusCode();
+    }
+
+    private int patchWorkspaceInheritance(String token, Workspace selectedWorkspace, boolean inheritAgent) {
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":{\"type\":\"workspace\",\"id\":\"" + selectedWorkspace.getId()
+                        + "\",\"attributes\":{\"inheritAgent\":" + inheritAgent + "}}}")
+                .patch("/api/v1/organization/" + ORGANIZATION_ID + "/workspace/" + selectedWorkspace.getId())
+                .then().extract().statusCode();
+    }
+
+    private Workspace createActiveWorkspace(Organization organization, Project selectedProject, boolean inheritAgent) {
+        Workspace created = new Workspace();
+        created.setName("active-agent-guard-" + UUID.randomUUID());
+        created.setOrganization(organization);
+        created.setProject(selectedProject);
+        created.setInheritAgent(inheritAgent);
+        created.setSource("empty");
+        created.setBranch("remote-content");
+        created.setTerraformVersion("1.6.0");
+        return workspaceRepository.save(created);
+    }
+
+    private Job createActiveJob(Organization organization, Workspace selectedWorkspace) {
+        Job created = new Job();
+        created.setOrganization(organization);
+        created.setWorkspace(selectedWorkspace);
+        created.setStatus(JobStatus.pending);
+        return jobRepository.save(created);
+    }
+
+    private Team createExecutionAdmin(Organization organization) {
+        Team admin = new Team();
+        admin.setName("ACTIVE_AGENT_ADMIN_" + UUID.randomUUID().toString().replace("-", ""));
+        admin.setOrganization(organization);
+        admin.setRole("admin");
+        admin.setManageState(true);
+        admin.setManageCollection(true);
+        admin.setManageJob(true);
+        admin.setManageWorkspace(true);
+        admin.setManageModule(true);
+        admin.setManageProvider(true);
+        admin.setManageVcs(true);
+        admin.setManageTemplate(true);
+        admin.setManagePolicies(true);
+        admin.setPlanJob(true);
+        admin.setApproveJob(true);
+        admin.setDestroyJob(true);
+        return teamRepository.save(admin);
     }
 }
