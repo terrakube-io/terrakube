@@ -14,11 +14,6 @@ package io.terrakube.api.plugin.vcs;
  */
 public record PullRequestApproval(boolean approved, String decision, String headSha, String state) {
 
-    /** An open pull request, for callers that read the state separately (tests). */
-    public PullRequestApproval(boolean approved, String decision, String headSha) {
-        this(approved, decision, headSha, "OPEN");
-    }
-
     /** Only an open pull request may be applied: a closed or merged one was not accepted as it is. */
     public boolean open() {
         return "OPEN".equals(state) || "opened".equals(state);

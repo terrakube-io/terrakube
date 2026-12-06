@@ -293,7 +293,7 @@ class PrApplyAuthorizationServiceTest {
         void gitHubApprovedPullRequestOnTheCommentsCommitMayApply() {
             Workspace workspace = gitHubWriter();
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(true, "APPROVED", HEAD)));
+                    .thenReturn(Optional.of(new PullRequestApproval(true, "APPROVED", HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.APPROVED)).isEmpty();
@@ -303,7 +303,7 @@ class PrApplyAuthorizationServiceTest {
         void gitHubWithoutARequiredReviewSaysBranchProtectionIsNeeded() {
             Workspace workspace = gitHubWriter();
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12)).thenReturn(Optional.of(
-                    new PullRequestApproval(false, PullRequestApproval.NO_REVIEW_REQUIRED, HEAD)));
+                    new PullRequestApproval(false, PullRequestApproval.NO_REVIEW_REQUIRED, HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.APPROVED))
@@ -317,7 +317,7 @@ class PrApplyAuthorizationServiceTest {
         void gitHubPullRequestThatIsNotApprovedIsRefused(String decision) {
             Workspace workspace = gitHubWriter();
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(false, decision, HEAD)));
+                    .thenReturn(Optional.of(new PullRequestApproval(false, decision, HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.APPROVED))
@@ -331,7 +331,7 @@ class PrApplyAuthorizationServiceTest {
         void approvalOfAnotherHeadDoesNotAllowTheApply() {
             Workspace workspace = gitHubWriter();
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(true, "APPROVED", "newer-head")));
+                    .thenReturn(Optional.of(new PullRequestApproval(true, "APPROVED", "newer-head", "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.APPROVED))
@@ -370,7 +370,7 @@ class PrApplyAuthorizationServiceTest {
         void aDecisionWithoutAHeadCommitCannotBeChecked() {
             Workspace workspace = gitHubWriter();
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(true, "APPROVED", null)));
+                    .thenReturn(Optional.of(new PullRequestApproval(true, "APPROVED", null, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.APPROVED))
@@ -414,7 +414,7 @@ class PrApplyAuthorizationServiceTest {
             organization.setPrApplyMinRequirement(PrApplyRequirement.APPROVED);
             workspace.setOrganization(organization);
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(false, "REVIEW_REQUIRED", HEAD)));
+                    .thenReturn(Optional.of(new PullRequestApproval(false, "REVIEW_REQUIRED", HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.WRITE)).isPresent();
@@ -427,7 +427,7 @@ class PrApplyAuthorizationServiceTest {
             organization.setPrApplyMinRequirement(PrApplyRequirement.WRITE);
             workspace.setOrganization(organization);
             when(gitHub.getPullRequestApproval(workspace.getVcs(), SOURCE, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(false, "REVIEW_REQUIRED", HEAD)));
+                    .thenReturn(Optional.of(new PullRequestApproval(false, "REVIEW_REQUIRED", HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("maintainer", null),
                     PrApplyRequirement.APPROVED)).isPresent();
@@ -437,7 +437,7 @@ class PrApplyAuthorizationServiceTest {
         void gitLabApprovedMergeRequestMayApply() {
             Workspace workspace = gitLabDeveloper();
             when(gitLab.getMergeRequestApproval(workspace, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(true, "approved", HEAD)));
+                    .thenReturn(Optional.of(new PullRequestApproval(true, "approved", HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("dev", "42"), PrApplyRequirement.APPROVED))
                     .isEmpty();
@@ -447,7 +447,7 @@ class PrApplyAuthorizationServiceTest {
         void gitLabMergeRequestWithApprovalsLeftIsRefused() {
             Workspace workspace = gitLabDeveloper();
             when(gitLab.getMergeRequestApproval(workspace, 12))
-                    .thenReturn(Optional.of(new PullRequestApproval(false, "1 approval(s) left", HEAD)));
+                    .thenReturn(Optional.of(new PullRequestApproval(false, "1 approval(s) left", HEAD, "OPEN")));
 
             assertThat(subject.refusalReason(workspace, approvedComment("dev", "42"), PrApplyRequirement.APPROVED))
                     .hasValueSatisfying(reason -> assertThat(reason).contains("1 approval(s) left"));
