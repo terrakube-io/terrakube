@@ -30,8 +30,10 @@ import java.util.regex.Pattern;
  * minimum), the pull request must also be approved under the VCS's own rules. The decision is read
  * for the commit the apply will run on: the job checks out the head commit read when the comment
  * arrived, so if the head has moved since, the apply is refused and has to be asked for again.
- * Whether an approval given on an earlier commit still counts is the VCS's rule (dismiss stale
- * approvals on GitHub, reset approvals on push on GitLab). Approvals are read from GitHub and GitLab
+ * On GitHub, whether an approval given on an earlier commit still counts is the repository's rule
+ * (dismiss stale approvals). On GitLab, where "Reset approvals on push" needs Premium, Terrakube checks
+ * it itself: only approvals given after the latest push count, as many as the merge request requires
+ * ({@code GitLabWebhookService#getMergeRequestApproval}). Approvals are read from GitHub and GitLab
  * only: on Bitbucket and Azure DevOps a comment that needs one is refused, since nothing can confirm it.
  */
 @Slf4j

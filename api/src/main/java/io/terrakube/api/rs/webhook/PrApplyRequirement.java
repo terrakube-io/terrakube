@@ -9,7 +9,8 @@ public enum PrApplyRequirement {
     WRITE(1),
     /**
      * {@link #WRITE}, and the pull request is approved under the VCS's own rules, read for the head commit the
-     * apply runs on. Whether an approval of an earlier commit still counts is up to those rules.
+     * apply runs on. On GitHub, whether an approval of an earlier commit still counts is up to those rules; on
+     * GitLab, only approvals given after the latest push count.
      */
     APPROVED(2);
 
