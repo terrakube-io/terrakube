@@ -7,7 +7,6 @@ import io.terrakube.api.rs.token.login.CliAuthSessionStatus;
 import io.terrakube.api.rs.token.pat.Pat;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.Base64;
@@ -24,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
-class CliLoginServiceTests extends ServerApplicationTests {
+class CliLoginServiceTests extends LoginBrokerEnabledTestBase {
 
     @Autowired
     CliLoginService service;
@@ -32,8 +31,6 @@ class CliLoginServiceTests extends ServerApplicationTests {
     CliAuthSessionRepository repository;
     @Autowired
     PatRepository patRepository;
-    @MockitoBean
-    DexExchangeClient dexExchangeClient;
 
     private CliLoginService.AuthorizeRequest validAuthorize(String challenge, String state) {
         return new CliLoginService.AuthorizeRequest(
