@@ -597,6 +597,32 @@ public class GitLabWebhookServiceTest {
             assertTrue(approval.isPresent());
             assertFalse(approval.get().approved());
             assertEquals("approved before the latest push", approval.get().decision());
+            assertTrue(approval.get().approvedBeforeLatestPush());
+        }
+
+        @Test
+        void freshApprovalsMustMeetTheRequiredCount() {
+            // C (1) and D (8) approved commit 1; after the push only D approved again. GitLab still counts C.
+            stubApprovals("{\"approved\":true,\"approvals_required\":2,\"approvals_left\":0,"
+                    + "\"approved_by\":[{\"user\":{\"id\":1}},{\"user\":{\"id\":8}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(8, AFTER_PUSH), approvalNote(1, BEFORE_PUSH), approvalNote(8, BEFORE_PUSH));
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("only 1 of 2 approvals given after the latest push", approval.get().decision());
+            assertTrue(approval.get().approvedBeforeLatestPush());
+        }
+
+        @Test
+        void freshApprovalsThatMeetTheRequiredCountAreApproved() {
+            stubApprovals("{\"approved\":true,\"approvals_required\":2,\"approvals_left\":0,"
+                    + "\"approved_by\":[{\"user\":{\"id\":1}},{\"user\":{\"id\":8}}]}");
+            stubHead("abc123");
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).get().approved());
         }
 
         @Test

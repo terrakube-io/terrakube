@@ -24,4 +24,20 @@ public record PullRequestApproval(boolean approved, String decision, String head
      * pull request can never read as approved, however many reviews approve it.
      */
     public static final String NO_REVIEW_REQUIRED = "no review required";
+
+    /** GitLab's decision when every approval was given before the current head was pushed. */
+    public static final String APPROVED_BEFORE_LATEST_PUSH = "approved before the latest push";
+
+    private static final String FRESH_APPROVALS_SUFFIX = " approvals given after the latest push";
+
+    /** GitLab's decision when fewer approvals than required were given after the current head was pushed. */
+    public static String freshApprovals(long fresh, int required) {
+        return "only %d of %d%s".formatted(fresh, required, FRESH_APPROVALS_SUFFIX);
+    }
+
+    /** Whether the pull request was approved, but not after its latest push: an approver has to approve again. */
+    public boolean approvedBeforeLatestPush() {
+        return APPROVED_BEFORE_LATEST_PUSH.equals(decision)
+                || (decision != null && decision.endsWith(FRESH_APPROVALS_SUFFIX));
+    }
 }

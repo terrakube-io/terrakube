@@ -791,7 +791,10 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     }
                 }
             }
-            boolean approved = approvedByRules && currentApprovals > 0;
+            // As many approvals given after the push as the merge request requires, so a stale approval cannot
+            // make up the count. Stricter than GitLab when its rules let authors approve, never looser.
+            int required = Math.max(1, approvals.path("approvals_required").asInt(0));
+            boolean approved = approvedByRules && currentApprovals >= required;
             String decision;
             if (approved) {
                 decision = "approved";
@@ -802,8 +805,10 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 decision = "no approvals";
             } else if (otherApprovers == 0) {
                 decision = "only approved by its author";
+            } else if (currentApprovals == 0) {
+                decision = PullRequestApproval.APPROVED_BEFORE_LATEST_PUSH;
             } else {
-                decision = "approved before the latest push";
+                decision = PullRequestApproval.freshApprovals(currentApprovals, required);
             }
             return Optional.of(new PullRequestApproval(approved, decision, headSha,
                     mergeRequest.path("state").asText(null)));
