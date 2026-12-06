@@ -32,16 +32,19 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 
+import java.math.BigDecimal;
 import java.sql.Types;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
-@ReadPermission(expression = "user is a superuser OR workspace read filter OR user is an executor service OR user is a registry service")
+// The executor daemon reads the workspace of its job through "workspace read filter" (WorkspaceReadFilter).
+@ReadPermission(expression = "user is a superuser OR workspace read filter OR user is a registry service")
 @CreatePermission(expression = "team manage workspace OR team project limited create workspace")
 @UpdatePermission(expression = "team manage workspace OR team project limited manage workspace OR team limited manage workspace")
 @DeletePermission(expression = "team manage workspace")
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceProjectDefaultsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)
 // Elide silently truncates un-paged collections to 500 rows, and clients cannot opt into page[...] because the
@@ -60,6 +63,7 @@ public class Workspace extends GenericAuditFields {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @Size(max = 128, message = "Workspace name must be 128 characters or fewer")
     @Column(name = "name")
@@ -96,9 +100,15 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "allow_remote_apply")
     private boolean allowRemoteApply = false;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @Column(name = "global_remote_state")
     private boolean globalRemoteState = true;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
+    @Column(name = "project_remote_state", nullable = false)
+    private boolean projectRemoteState;
+
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @Column(name = "shared_ids")
     private String sharedIds;
 
@@ -177,13 +187,28 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "policy_soft_violations")
     private Integer policySoftViolations;
 
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "current_monthly_cost", precision = 19, scale = 4, insertable = false, updatable = false)
+    private BigDecimal currentMonthlyCost;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "cost_currency", length = 10, insertable = false, updatable = false)
+    private String costCurrency = "USD";
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "cost_updated_at", insertable = false, updatable = false)
+    private Date costUpdatedAt;
+
     @ManyToOne
     private Organization organization;
 
     @OneToMany(mappedBy = "workspace")
     private List<Variable> variable;
 
-    @UpdatePermission(expression = "user is a super service OR executor manage workspace history OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR user is an executor service")
     @OneToMany(mappedBy = "workspace")
     private List<History> history;
 
@@ -204,7 +229,7 @@ public class Workspace extends GenericAuditFields {
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)
     @UpdatePermission(expression = "team manage workspace OR team project limited reassign workspace")
-    @OneToOne
+    @ManyToOne
     private Project project;
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)

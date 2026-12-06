@@ -1,6 +1,7 @@
 package io.terrakube.api.repository;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -17,4 +18,26 @@ public interface WebhookRepository extends JpaRepository<Webhook, UUID> {
     // annotated with @SQLRestriction("deleted = false"), so deleted workspaces are excluded.
     @Query("SELECT wh FROM webhook wh JOIN FETCH wh.workspace w JOIN FETCH w.vcs v WHERE v.vcsType IN :types")
     List<Webhook> findByWorkspaceVcsTypeIn(@Param("types") List<VcsType> types);
+
+    /**
+     * Returns all non-migrated v1 webhooks for workspaces backed by one of the given VCS types.
+     * Soft-deleted workspaces are excluded automatically by {@link Webhook}'s {@code @SQLRestriction}.
+     */
+    @Query("SELECT wh FROM webhook wh JOIN FETCH wh.workspace w JOIN FETCH w.vcs v "
+            + "WHERE wh.migratedV2 = false AND v.vcsType IN :types ORDER BY wh.id")
+    List<Webhook> findUnmigratedV1Webhooks(@Param("types") Set<VcsType> types);
+
+    @Query("SELECT COUNT(wh) FROM webhook wh JOIN wh.workspace w JOIN w.vcs v "
+            + "WHERE wh.migratedV2 = false AND v.vcsType IN :types")
+    long countUnmigratedV1Webhooks(@Param("types") Set<VcsType> types);
+
+    /**
+     * Returns already-migrated v2 webhooks that still need startup follow-up: either their shared
+     * repository webhook sync failed ({@code syncError != null}) or their legacy v1 remote hook was
+     * not confirmed deleted yet ({@code remoteHookId != null}).
+     */
+    @Query("SELECT wh FROM webhook wh JOIN FETCH wh.workspace w JOIN FETCH w.vcs v "
+            + "WHERE wh.migratedV2 = true AND (wh.syncError IS NOT NULL OR (wh.remoteHookId IS NOT NULL AND wh.remoteHookId <> '')) "
+            + "AND v.vcsType IN :types ORDER BY wh.id")
+    List<Webhook> findMigratedWebhooksNeedingRetry(@Param("types") Set<VcsType> types);
 }

@@ -22,7 +22,9 @@ import java.util.UUID;
 
 @ReadPermission(expression = "team view job step OR team project limited view job step OR team limited view job step OR executor read job step OR user is an executor service OR user is a registry service")
 @CreatePermission(expression = "user is a super service")
-@UpdatePermission(expression = "user is a super service OR executor manage job step OR user is an executor service")
+// A step is changed by the executor daemon that runs it, with a token that names it. The runner token of the
+// step reads it but does not report on it: the code the step runs would be reporting its own result.
+@UpdatePermission(expression = "user is a super service OR executor service manage job step")
 @DeletePermission(expression = "user is a super service")
 @Include(rootLevel = false)
 @Getter
@@ -55,12 +57,12 @@ public class Step {
     private String output;
 
     @CreatePermission(expression = "user is a super service")
-    @UpdatePermission(expression = "user is a super service OR executor manage job step OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job step")
     @Column(name = "execution_duration_ms")
     private Long executionDurationMs;
 
     @CreatePermission(expression = "user is a super service")
-    @UpdatePermission(expression = "user is a super service OR executor manage job step OR user is an executor service")
+    @UpdatePermission(expression = "user is a super service OR executor service manage job step")
     @Column(name = "execution_phase")
     private String executionPhase;
 

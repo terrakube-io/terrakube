@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs;
 
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -21,17 +22,17 @@ import java.util.regex.Pattern;
  * who can comment on the pull request could apply it.
  *
  * <p>The author is checked against the repository, since a VCS login does not map to a Terrakube
- * user: GitHub needs write access or more, GitLab the Developer role or more. When the provider
- * cannot be asked, the apply is refused. Bitbucket and Azure DevOps are not checked yet; with the
- * default {@link PrApplyRequirement#WRITE} their comments keep working as before and are logged, and
- * when an approval is required they are refused, since nothing can confirm it.
+ * user: GitHub and Bitbucket Cloud need write access or more, GitLab the Developer role or more.
+ * When the provider cannot be asked, the apply is refused. Azure DevOps is not checked yet; with the
+ * default {@link PrApplyRequirement#WRITE} its comments keep working as before and are logged.
  *
  * <p>With {@link PrApplyRequirement#APPROVED} (on the pull request trigger, or as the organization
  * minimum), the pull request must also be approved under the VCS's own rules. The decision is read
  * for the commit the apply will run on: the job checks out the head commit read when the comment
  * arrived, so if the head has moved since, the apply is refused and has to be asked for again.
  * Whether an approval given on an earlier commit still counts is the VCS's rule (dismiss stale
- * approvals on GitHub, reset approvals on push on GitLab).
+ * approvals on GitHub, reset approvals on push on GitLab). Approvals are read from GitHub and GitLab
+ * only: on Bitbucket and Azure DevOps a comment that needs one is refused, since nothing can confirm it.
  */
 @Slf4j
 @Service
@@ -43,6 +44,9 @@ public class PrApplyAuthorizationService {
 
     static final int GITLAB_DEVELOPER_ACCESS_LEVEL = 30;
 
+    /** The effective repository permissions Bitbucket Cloud reports; "write" is needed to push. */
+    static final Set<String> BITBUCKET_APPLY_PERMISSIONS = Set.of("admin", "write");
+
     /**
      * A GitHub or GitLab username that can be @-mentioned in the notice. Anything else, such as the
      * "unknown user" placeholder or a bot login, is quoted as code instead.
@@ -51,6 +55,7 @@ public class PrApplyAuthorizationService {
 
     GitHubWebhookService gitHubWebhookService;
     GitLabWebhookService gitLabWebhookService;
+    BitBucketWebhookService bitBucketWebhookService;
 
     /**
      * @return why the comment author may not apply, or empty when the apply can go ahead
@@ -66,7 +71,7 @@ public class PrApplyAuthorizationService {
                 // Fail closed: an approval was asked for and nothing can confirm it.
                 log.warn("Refusing PR apply comment by {} on workspace {}: approval required but no VCS connection",
                         author, workspace.getName());
-                return Optional.of(cannotCheckQuoted(quote(whoOf(author))));
+                return Optional.of(cannotCheckQuoted(quote(author)));
             }
             log.warn("PR apply comment on workspace {} has no VCS connection to check the author against",
                     workspace.getName());
@@ -81,19 +86,26 @@ public class PrApplyAuthorizationService {
             case GITLAB -> checkGitLab(workspace, author, webhookResult.getCommentAuthorId())
                     .or(() -> checkApproval(requirement, workspace, webhookResult, author,
                             () -> gitLabWebhookService.getMergeRequestApproval(workspace, prNumber(webhookResult))));
-            default -> {
-                if (requirement == PrApplyRequirement.APPROVED) {
-                    // Fail closed: approvals cannot be read from this provider yet.
-                    log.warn("Refusing PR apply comment by {} on workspace {}: approval required, not checked for {}",
-                            author, workspace.getName(), vcs.getVcsType());
-                    // Bitbucket and Azure DevOps send a display name, not a login: quote it, never mention.
-                    yield Optional.of(approvalNotSupported(quote(whoOf(author))));
-                }
+            case BITBUCKET -> checkBitbucket(workspace, author, webhookResult.getCommentAuthorId())
+                    .or(() -> approvalNotCheckable(requirement, workspace, vcs, author));
+            default -> approvalNotCheckable(requirement, workspace, vcs, author).or(() -> {
                 log.warn("PR apply comment by {} on workspace {} is not checked: no permission check for {}",
-                        author, workspace.getName(), vcs.getVcsType());
-                yield Optional.empty();
-            }
+                        singleLineName(author), workspace.getName(), vcs.getVcsType());
+                return Optional.empty();
+            });
         };
+    }
+
+    /** Fail closed: approvals cannot be read from this provider yet, so a comment that needs one is refused. */
+    private static Optional<String> approvalNotCheckable(PrApplyRequirement requirement, Workspace workspace, Vcs vcs,
+            String author) {
+        if (requirement != PrApplyRequirement.APPROVED) {
+            return Optional.empty();
+        }
+        log.warn("Refusing PR apply comment by {} on workspace {}: approval required, not checked for {}",
+                singleLineName(author), workspace.getName(), vcs.getVcsType());
+        // Bitbucket and Azure DevOps send a display name, not a login: quote it, never mention.
+        return Optional.of(approvalNotSupported(quote(author)));
     }
 
     private static String whoOf(String author) {
@@ -169,7 +181,7 @@ public class PrApplyAuthorizationService {
         if (!GITHUB_APPLY_PERMISSIONS.contains(permission.get())) {
             log.info("Refusing PR apply comment by {} on workspace {}: repository permission is {}", author,
                     workspace.getName(), permission.get());
-            return Optional.of(notAllowed(author, "write access to the repository"));
+            return Optional.of(notAllowed(mention(author), "write access to the repository"));
         }
         return Optional.empty();
     }
@@ -186,7 +198,25 @@ public class PrApplyAuthorizationService {
         if (accessLevel.get() < GITLAB_DEVELOPER_ACCESS_LEVEL) {
             log.info("Refusing PR apply comment by {} on workspace {}: project access level is {}", who,
                     workspace.getName(), accessLevel.get());
-            return Optional.of(notAllowed(who, "the Developer role or higher in the project"));
+            return Optional.of(notAllowed(mention(who), "the Developer role or higher in the project"));
+        }
+        return Optional.empty();
+    }
+
+    /** Bitbucket Cloud sends a display name, which is quoted in the notice and never mentioned. */
+    private Optional<String> checkBitbucket(Workspace workspace, String author, String authorUuid) {
+        String who = singleLineName(author);
+        if (authorUuid == null || authorUuid.isBlank()) {
+            return Optional.of(cannotCheckQuoted(quote(author)));
+        }
+        Optional<String> permission = bitBucketWebhookService.getRepositoryPermission(workspace, authorUuid);
+        if (permission.isEmpty()) {
+            return Optional.of(cannotCheckQuoted(quote(author)));
+        }
+        if (!BITBUCKET_APPLY_PERMISSIONS.contains(permission.get())) {
+            log.info("Refusing PR apply comment by {} on workspace {}: repository permission is {}", who,
+                    workspace.getName(), permission.get());
+            return Optional.of(notAllowed(quote(author), "write access to the repository"));
         }
         return Optional.empty();
     }
@@ -203,17 +233,26 @@ public class PrApplyAuthorizationService {
         return quote(author);
     }
 
-    /**
-     * Quotes a name as code. Backticks and line breaks are dropped, so it cannot end the code span and
-     * add its own markdown to the comment.
-     */
+    /** Quotes a name as code, cleaned by {@link #singleLineName}. */
     static String quote(String author) {
-        return "`" + String.valueOf(author).replaceAll("[`\\r\\n]", "") + "`";
+        return "`" + singleLineName(author) + "`";
     }
 
-    private static String notAllowed(String author, String requirement) {
+    /**
+     * The author without backticks and line breaks, or "unknown user" when nothing is left. A Bitbucket display
+     * name is free text: cleaned, it cannot close the code span of the notice and add markdown, such as a link,
+     * to it, nor start a new line in the log.
+     */
+    static String singleLineName(String author) {
+        String name = author == null ? ""
+                : author.replace("`", "").replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]+", " ").strip();
+        return name.isEmpty() ? "unknown user" : name;
+    }
+
+    /** @param formattedAuthor the author, already mentioned or quoted */
+    private static String notAllowed(String formattedAuthor, String requirement) {
         return "%s cannot apply from a comment: it needs %s. Apply this plan from the Terrakube UI, or ask someone who has it."
-                .formatted(mention(author), requirement);
+                .formatted(formattedAuthor, requirement);
     }
 
     private static String notApproved(String author, String decision) {

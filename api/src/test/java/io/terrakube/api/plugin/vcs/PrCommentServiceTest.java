@@ -671,6 +671,29 @@ public class PrCommentServiceTest {
     }
 
     @Test
+    public void postPlanResultEscapesPipesInResourceAddresses() throws Exception {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+
+        Map<String, Object> change = Map.of(
+                "address", "snowflake_grant.grants[\"WH_BI_PROD_RAPID|ANALYST\"]", "action", "create");
+        String contextJson = objectMapper.writeValueAsString(Map.of(
+                "planStructuredOutput", Map.of("step-1", List.of(change))));
+        doReturn(contextJson).when(storageTypeService).getContext(job.getId());
+
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService, times(1)).postPrComment(eq(job), markdownCaptor.capture());
+
+        // An unescaped "|" ends the table cell, pushing the rest of the key into the Action column.
+        assertTrue(markdownCaptor.getValue().contains(
+                "| `snowflake_grant.grants[\"WH_BI_PROD_RAPID\\|ANALYST\"]` | create |"));
+    }
+
+    @Test
     public void postApplyResultRendersStructuredChangesTable() throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
         stubStepOutput("Apply complete! Resources: 1 added, 0 changed, 0 destroyed.");

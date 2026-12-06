@@ -942,6 +942,99 @@ class NewSecurityChecksTest {
     }
 
     @Test
+    void testWorkspaceStateSharingScopesAreMutuallyExclusive() throws NoSuchFieldException {
+        org.junit.jupiter.api.Assertions.assertNotNull(
+                Workspace.class.getDeclaredField("globalRemoteState").getAnnotation(LifeCycleHookBinding.class));
+        org.junit.jupiter.api.Assertions.assertNotNull(
+                Workspace.class.getDeclaredField("projectRemoteState").getAnnotation(LifeCycleHookBinding.class));
+
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, mock(WorkspaceRepository.class));
+        Organization organization = new Organization();
+        organization.setName("org");
+        Workspace workspace = new Workspace();
+        workspace.setOrganization(organization);
+        workspace.setGlobalRemoteState(true);
+        workspace.setProjectRemoteState(true);
+
+        for (String field : List.of("globalRemoteState", "projectRemoteState")) {
+            ChangeSpec change = new ChangeSpec(null, field, false, true);
+            org.junit.jupiter.api.Assertions.assertThrows(WorkspaceManagementException.class, () ->
+                    hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                            workspace, requestScope, Optional.of(change)));
+        }
+        workspace.setGlobalRemoteState(false);
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+        workspace.setProject(project);
+        ChangeSpec projectChange = new ChangeSpec(null, "projectRemoteState", false, true);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        workspace, requestScope, Optional.of(projectChange)));
+    }
+
+    @Test
+    void testProjectSharingRequiresProjectOnCreate() {
+        WorkspaceRepository repo = mock(WorkspaceRepository.class);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo);
+        Organization organization = new Organization();
+        organization.setName("org");
+        Workspace workspace = new Workspace();
+        workspace.setOrganization(organization);
+        workspace.setGlobalRemoteState(false);
+        workspace.setProjectRemoteState(true);
+
+        org.junit.jupiter.api.Assertions.assertThrows(WorkspaceManagementException.class, () ->
+                hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        workspace, requestScope, Optional.empty()));
+    }
+
+    @Test
+    void testCannotAddProjectCoveredWorkspaceToIndividualStateGrants() throws NoSuchFieldException {
+        org.junit.jupiter.api.Assertions.assertNotNull(
+                Workspace.class.getDeclaredField("sharedIds").getAnnotation(LifeCycleHookBinding.class));
+        WorkspaceRepository repo = mock(WorkspaceRepository.class);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo);
+        Organization organization = new Organization();
+        organization.setId(UUID.randomUUID());
+        organization.setName("org");
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+        project.setOrganization(organization);
+        Workspace source = new Workspace();
+        source.setOrganization(organization);
+        source.setProject(project);
+        source.setGlobalRemoteState(false);
+        source.setProjectRemoteState(true);
+        Workspace consumer = new Workspace();
+        consumer.setId(UUID.randomUUID());
+        consumer.setOrganization(organization);
+        when(repo.findAllByProject_Id(project.getId())).thenReturn(List.of(consumer));
+        String consumerId = consumer.getId().toString();
+        source.setSharedIds(consumerId);
+        ChangeSpec added = new ChangeSpec(null, "sharedIds", "", consumerId);
+
+        org.junit.jupiter.api.Assertions.assertThrows(WorkspaceManagementException.class, () ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        source, requestScope, Optional.of(added)));
+        org.junit.jupiter.api.Assertions.assertThrows(WorkspaceManagementException.class, () ->
+                hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        source, requestScope, Optional.empty()));
+
+        String otherId = UUID.randomUUID().toString();
+        source.setSharedIds(consumerId + "," + otherId);
+        ChangeSpec existingGrant = new ChangeSpec(null, "sharedIds", consumerId.toUpperCase(), source.getSharedIds());
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        source, requestScope, Optional.of(existingGrant)));
+
+        source.setProjectRemoteState(false);
+        source.setSharedIds(consumerId);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        source, requestScope, Optional.of(added)));
+    }
+
+    @Test
     void testWorkspaceManageHookUpdateConflictAndCoTenancy() throws NoSuchFieldException {
         // Class-level hook has CREATE only (UPDATE moved to field level)
         LifeCycleHookBinding[] classHooks = Workspace.class.getAnnotationsByType(LifeCycleHookBinding.class);
@@ -949,9 +1042,19 @@ class NewSecurityChecksTest {
             org.junit.jupiter.api.Assertions.assertNotEquals(LifeCycleHookBinding.Operation.UPDATE, hookBinding.operation());
         }
 
-        // Field-level hooks for UPDATE PRECOMMIT
-        org.junit.jupiter.api.Assertions.assertNotNull(
-                Workspace.class.getDeclaredField("name").getAnnotation(LifeCycleHookBinding.class));
+        // Field-level hooks for UPDATE PREFLUSH and PRECOMMIT on name
+        LifeCycleHookBinding[] nameHooks = Workspace.class.getDeclaredField("name")
+                .getAnnotationsByType(LifeCycleHookBinding.class);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                java.util.Arrays.stream(nameHooks).anyMatch(h ->
+                        h.operation() == LifeCycleHookBinding.Operation.UPDATE
+                                && h.phase() == LifeCycleHookBinding.TransactionPhase.PREFLUSH
+                                && h.hook() == WorkspaceManageHook.class));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                java.util.Arrays.stream(nameHooks).anyMatch(h ->
+                        h.operation() == LifeCycleHookBinding.Operation.UPDATE
+                                && h.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT
+                                && h.hook() == WorkspaceManageHook.class));
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("agent").getAnnotation(LifeCycleHookBinding.class));
         org.junit.jupiter.api.Assertions.assertNotNull(
@@ -983,14 +1086,14 @@ class NewSecurityChecksTest {
 
         // 1. Name change without conflict -> succeeds
         ChangeSpec nameChangeNoConflict = new ChangeSpec(null, "name", "old", "ws1");
-        when(wsRepo.findAllByOrganizationNameAndName("OrgA", "ws1")).thenReturn(List.of(ws1));
+        when(wsRepo.existsByOrganizationIdAndNameIgnoreCaseAndIdNot(orgA.getId(), "ws1", ws1.getId())).thenReturn(false);
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
                 hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT, ws1, requestScope, Optional.of(nameChangeNoConflict)));
 
         // 2. Name change with duplicate conflict -> throws SC_CONFLICT (409)
         ChangeSpec nameChangeConflict = new ChangeSpec(null, "name", "old", "ws2");
         ws1.setName("ws2");
-        when(wsRepo.findAllByOrganizationNameAndName("OrgA", "ws2")).thenReturn(List.of(ws2));
+        when(wsRepo.existsByOrganizationIdAndNameIgnoreCaseAndIdNot(orgA.getId(), "ws2", ws1.getId())).thenReturn(true);
         org.junit.jupiter.api.Assertions.assertThrows(WorkspaceManagementException.class, () ->
                 hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT, ws1, requestScope, Optional.of(nameChangeConflict)));
 

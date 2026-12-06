@@ -154,6 +154,26 @@ When introducing a new domain model or REST API capability to Terrakube:
 3. [ ] **Security Checks**: Define custom `OperationCheck<T>` classes in `io.terrakube.api.rs.checks.<domain>` annotated with `@SecurityCheck(RULE)`.
 4. [ ] **Entity Permission Binding**: Annotate the entity class and/or sensitive fields with `@ReadPermission`, `@CreatePermission`, `@UpdatePermission`, `@DeletePermission`.
 5. [ ] **Lifecycle Hooks**: If business side-effects (creating resources, notifying webhooks, validating data) are needed, create a `LifeCycleHook<T>` implementation in `io.terrakube.api.rs.hooks.<domain>` and bind it via `@LifeCycleHookBinding`.
+6. [ ] **Resource Model Export**: Regenerate `ui/src/domain/generated/resource-model.json` and then `ui/src/domain/generated/apiResources.ts` whenever entities, `@ReadPermission` on attributes, relationships, enums, or Liquibase `NOT NULL` constraints change (or after syncing with `main` if any of those changed).
+
+### Regenerating `ui/src/domain/generated/resource-model.json`
+`ResourceModelExportTest` boots the API on Postgres 16 (Testcontainers, requires Docker/Podman) and fails CI if the committed JSON drifts from the live schema. Run from the repository root (running inside `api/` fails on `${revision}` parent POM resolution):
+```bash
+sdk use java 25.0.4-librca
+mvn test -pl api -am -Dtest=ResourceModelExportTest -Dsurefire.failIfNoSpecifiedTests=false -Dapi.model.update=true
+
+# Verify without update flag:
+mvn test -pl api -am -Dtest=ResourceModelExportTest,ResourceModelExporterTest,ElideDateFormatsTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+Never hand-edit or run Prettier on `ui/src/domain/generated/resource-model.json` (excluded in `ui/.prettierignore` and marked `linguist-generated=true eol=lf` in `.gitattributes`).
+
+Then render the UI's TypeScript types from the new JSON and commit both files. The UI workflow's `yarn api-types:test` fails if `apiResources.ts` is not an exact render of the committed `resource-model.json`:
+```bash
+cd ui
+yarn api-types:generate   # writes src/domain/generated/apiResources.ts
+yarn api-types:test
+```
+Never hand-edit `apiResources.ts`; the generator already formats it with the UI's Prettier config.
 
 ---
 
@@ -196,7 +216,7 @@ Terrakube platform modules (`executor`, `api`, `registry`) require **JDK 25** (`
 sdk use java 25.0.1-librca
 
 # Or execute Maven with an explicit JDK 25 JAVA_HOME:
-mvn compile -pl executor
+mvn compile -pl executor -am
 ```
 
 ---

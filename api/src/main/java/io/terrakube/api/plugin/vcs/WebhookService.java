@@ -442,7 +442,8 @@ public class WebhookService {
         return vcsType == io.terrakube.api.rs.vcs.VcsType.GITHUB
                 || vcsType == io.terrakube.api.rs.vcs.VcsType.GITLAB
                 || vcsType == io.terrakube.api.rs.vcs.VcsType.AZURE_SP_MI
-                || vcsType == io.terrakube.api.rs.vcs.VcsType.AZURE_DEVOPS;
+                || vcsType == io.terrakube.api.rs.vcs.VcsType.AZURE_DEVOPS
+                || vcsType == io.terrakube.api.rs.vcs.VcsType.BITBUCKET;
     }
 
     private void sendCommitStatus(Job job) {

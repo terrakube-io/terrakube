@@ -35,6 +35,7 @@ import io.terrakube.api.plugin.vcs.RepoWebhookService;
 import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.RepoWebhookRepository;
@@ -146,8 +147,9 @@ class RepoWebhookJobAuditIntegrationTest extends ServerApplicationTests {
         try (var worker = Executors.newSingleThreadExecutor()) {
             RepoWebhookService service = new RepoWebhookService(mock(RepoWebhookRepository.class), workspaceLookup,
                     events, gitHub, mock(GitLabWebhookService.class), mock(AzDevOpsWebhookService.class),
-                    jobRepository, scheduling, mock(PrCommentService.class), mock(RepoWebhookDeliveryTransactions.class),
-                    new ObjectMapper(), worker, mock(WorkspaceBranchPolicy.class), new WebhookProperties(),
+                    mock(BitBucketWebhookService.class), jobRepository, scheduling, mock(PrCommentService.class),
+                    mock(RepoWebhookDeliveryTransactions.class), new ObjectMapper(), worker,
+                    mock(WorkspaceBranchPolicy.class), new WebhookProperties(),
                     mock(ModuleRefreshTransactions.class), new ModuleRefreshProperties(),
                     mock(PrApplyAuthorizationService.class));
             service.processClaimedDelivery(repoWebhook, "payload", Map.of());

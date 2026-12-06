@@ -160,14 +160,30 @@ class WorkspaceGraphQlPaginationTest extends ServerApplicationTests {
         assertThat(response.jsonPath().getInt("data.organization.edges[0].node.all.pageInfo.totalRecords")).isEqualTo(1);
     }
 
+    // GHSA-jh8m-j8wq-fx4j: the executor service token used to list every workspace of every organization.
+    // It lists the workspace of the job it names now, and a token that names no job lists none.
     @Test
-    void internalServiceTokenWithoutGroupsListsWorkspaces() {
-        // TerrakubeInternal tokens carry no groups claim; they pass as superuser before the filter applies.
+    void theExecutorServiceTokenListsOnlyTheWorkspaceOfItsJob() {
+        Workspace bravo = created.get(1);
+        int jobId = newRunningJob(bravo.getOrganization().getId().toString(), bravo.getId().toString()).getId();
+        try {
+            Response response = execute(nativePageVariables("name,id"), generateExecutorToken(jobId));
+            assertThat(response.jsonPath().getList("errors")).as(response.asPrettyString()).isNull();
+            assertThat(response.jsonPath().getList("data.organization.edges[0].node.workspace.edges.node.name", String.class))
+                    .as(response.asPrettyString())
+                    .containsExactly("native-page-bravo");
+        } finally {
+            // The workspaces of this test are deleted for real afterwards, so their job has to go first
+            jobRepository.deleteById(jobId);
+            jobRepository.flush();
+        }
+    }
+
+    @Test
+    void anExecutorServiceTokenThatNamesNoJobListsNoWorkspace() {
         Response response = execute(nativePageVariables("name,id"), generateSystemToken());
-        assertThat(response.jsonPath().getList("errors")).as(response.asPrettyString()).isNull();
-        assertThat(response.jsonPath().getList("data.organization.edges[0].node.workspace.edges.node.name", String.class))
-                .as(response.asPrettyString())
-                .containsExactly("native-page-alpha", "native-page-bravo", "native-page-charlie");
+
+        assertThat(response.asString()).as(response.asPrettyString()).doesNotContain("native-page");
     }
 
     private Map<String, Object> nativePageVariables(String sort) {

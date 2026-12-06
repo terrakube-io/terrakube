@@ -1,7 +1,7 @@
 import { Button, ConfigProvider, Typography } from "antd";
 import { useState } from "react";
 import { mgr } from "../../config/authConfig";
-import { getUiRedirectUri } from "../../config/basePath";
+import { getPostLoginTarget } from "../../config/basePath";
 import {
   ColorSchemeOption,
   ThemeMode,
@@ -11,6 +11,7 @@ import {
 } from "../../config/themeConfig";
 import logo from "./logo.svg";
 import logoDark from "./logo-dark.svg";
+import { LoginAnnouncements } from "@/modules/announcements/components/LoginAnnouncements";
 import "./Login.css";
 
 const { Title, Text } = Typography;
@@ -33,8 +34,10 @@ const LoginContent = ({ themeMode }: { themeMode: ThemeMode }) => {
   const handleSignIn = () => {
     setSigninError(null);
     setIsSigningIn(true);
+    // The state carries the page the user opened (e.g. a deep link to a run) back through the identity
+    // provider, so the sign-in callback can return there instead of the base path.
     // signinRedirect() can reject (e.g. identity provider unreachable) before it navigates away.
-    mgr.signinRedirect({ state: getUiRedirectUri() }).catch(() => {
+    mgr.signinRedirect({ state: getPostLoginTarget() }).catch(() => {
       setIsSigningIn(false);
       setSigninError("Unable to reach the identity provider. Please try again in a moment.");
     });
@@ -42,6 +45,7 @@ const LoginContent = ({ themeMode }: { themeMode: ThemeMode }) => {
 
   return (
     <div className="login-container">
+      <LoginAnnouncements />
       <div className="login-card">
         <img src={themeMode === "dark" ? logoDark : logo} alt="Terrakube" className="login-logo" />
         <Title level={3}>Sign in to Terrakube</Title>

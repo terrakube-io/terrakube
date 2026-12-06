@@ -144,6 +144,19 @@ public class WebhookServiceBase {
         }
     }
 
+    protected ResponseEntity<String> makeApiRequest(HttpHeaders headers, String body, URI apiUri, HttpMethod method) {
+        if (body != null && !body.isEmpty() && headers.getContentType() == null) {
+            headers.setContentType(MediaType.APPLICATION_JSON);
+        }
+        HttpEntity<String> entity = new HttpEntity<>(body, headers);
+        try {
+            return webhookRestTemplate.exchange(apiUri, method, entity, String.class);
+        } catch (org.springframework.web.client.ResourceAccessException e) {
+            webhookTimeoutCounter.increment();
+            throw e;
+        }
+    }
+
     protected String parseTerrakubeCommand(String commentBody) {
         if (commentBody == null) return null;
         String lower = commentBody.trim().toLowerCase();

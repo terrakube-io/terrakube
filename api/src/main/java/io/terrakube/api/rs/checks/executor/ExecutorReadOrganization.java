@@ -4,6 +4,8 @@ import com.yahoo.elide.annotation.SecurityCheck;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
 import com.yahoo.elide.core.security.checks.OperationCheck;
+import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -35,7 +37,8 @@ public class ExecutorReadOrganization extends OperationCheck<Organization> {
         }
 
         Map<String, Object> claims = jwt.getTokenAttributes();
-        if (!"TerrakubeInternal".equals(claims.get("iss"))) {
+        // A runner token, told apart by what it is and not by the issuer alone
+        if (InternalTokenClassifier.classify(claims) != InternalTokenType.WORKSPACE_EXECUTOR) {
             return false;
         }
 

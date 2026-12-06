@@ -21,4 +21,22 @@ public class WebhookProperties {
      * Defaults to false for backward compatibility.
      */
     private boolean prBaseBranchFilter = false;
+
+    private V1 v1 = new V1();
+
+    @Getter
+    @Setter
+    public static class V1 {
+        /**
+         * Whether legacy webhook v1 (/webhook/v1/{webhookId}) is disabled.
+         * Defaults to true; when true, /webhook/v1/{webhookId} returns 404 Not Found and webhook creation/updates enforce v2.
+         */
+        private boolean disabled = true;
+
+        /**
+         * Whether the startup Quartz job that migrates remaining unmigrated v1 workspaces to v2 runs on API startup.
+         * Only takes effect when {@link #disabled} is true.
+         */
+        private boolean migrationOnStartup = true;
+    }
 }

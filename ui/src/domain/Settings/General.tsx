@@ -25,6 +25,7 @@ const ORGANIZATION_FIELDS = sparseFields<Organization>("organization")(
   "name",
   "description",
   "executionMode",
+  "default_project_id",
   "icon",
   "projectLandingTab",
   "managedInCodeRepository",
@@ -33,10 +34,18 @@ const ORGANIZATION_FIELDS = sparseFields<Organization>("organization")(
 );
 type SparseOrganization = SparseOf<typeof ORGANIZATION_FIELDS>;
 
+type ProjectOption = {
+  id: string;
+  attributes?: {
+    name?: string;
+  };
+};
+
 type GeneralSettingsForm = {
   name: string;
   description: string;
   executionMode: "remote" | "local";
+  default_project_id?: string | null;
   projectLandingTab?: string;
   managedInCodeRepository?: string;
   managedInCodeMode?: string;
@@ -52,6 +61,7 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
   const { orgid } = useParams();
   const { removeOrganization, updateOrganization } = useOrganizationSummaries();
   const [organization, setOrganization] = useState<SparseOrganization>();
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string>();
@@ -62,21 +72,32 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
   const onFinish = (values: GeneralSettingsForm) => {
     setWaiting(true);
     const iconField = icon ? `${icon}:${color}` : undefined;
+    const selectedProjectId = values.default_project_id?.trim() || undefined;
+    const previousProjectId = organization?.attributes.default_project_id?.trim() || undefined;
+
+    const attributes: Record<string, unknown> = {
+      name: values.name,
+      description: values.description,
+      executionMode: values.executionMode,
+      projectLandingTab:
+        values.projectLandingTab && values.projectLandingTab !== "overview" ? values.projectLandingTab : null,
+      managedInCodeRepository: values.managedInCodeRepository?.trim() || null,
+      managedInCodeMode: values.managedInCodeRepository?.trim() ? values.managedInCodeMode || "warn" : null,
+      icon: iconField,
+      prApplyMinRequirement: values.prApplyMinRequirement,
+    };
+
+    if (selectedProjectId) {
+      attributes.default_project_id = selectedProjectId;
+    } else if (previousProjectId) {
+      attributes.default_project_id = null;
+    }
+
     const body = {
       data: {
         type: "organization",
         id: orgid,
-        attributes: {
-          name: values.name,
-          description: values.description,
-          executionMode: values.executionMode,
-          projectLandingTab:
-            values.projectLandingTab && values.projectLandingTab !== "overview" ? values.projectLandingTab : null,
-          managedInCodeRepository: values.managedInCodeRepository?.trim() || null,
-          managedInCodeMode: values.managedInCodeRepository?.trim() ? values.managedInCodeMode || "warn" : null,
-          icon: iconField,
-          prApplyMinRequirement: values.prApplyMinRequirement,
-        },
+        attributes,
       },
     };
 
@@ -89,8 +110,20 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
       .then((response) => {
         if (response.status == 204) {
           message.success("Organization updated successfully");
+          const nextDefaultProjectId = selectedProjectId ?? null;
+          setOrganization((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  attributes: {
+                    ...prev.attributes,
+                    default_project_id: nextDefaultProjectId,
+                  },
+                }
+              : prev
+          );
           if (orgid) {
-            updateOrganization(orgid, { ...values, icon: iconField });
+            updateOrganization(orgid, { ...values, default_project_id: nextDefaultProjectId, icon: iconField });
             cacheOrganizationName(orgid, values.name);
             clearManagedInCode(orgid);
           }
@@ -139,11 +172,16 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
 
   useEffect(() => {
     setLoading(true);
-    axiosInstance
-      .get(`organization/${orgid}?${ORGANIZATION_FIELDS}`)
-      .then((response) => {
-        setOrganization(response.data.data);
-        const iconField = response.data.data.attributes.icon;
+    Promise.all([
+      axiosInstance.get(`organization/${orgid}?${ORGANIZATION_FIELDS}`),
+      axiosInstance.get(`organization/${orgid}/project`).catch(() => ({ data: { data: [] } })),
+    ])
+      .then(([response, projectsResponse]) => {
+        const orgData = response.data.data;
+        setOrganization(orgData);
+        const projectList = projectsResponse?.data?.data;
+        setProjects(Array.isArray(projectList) ? projectList : []);
+        const iconField = orgData.attributes.icon;
         if (iconField) {
           const [iconName, iconColor] = iconField.split(":");
           setIcon(iconName || DEFAULT_ICON);
@@ -153,13 +191,14 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
           setColor(DEFAULT_COLOR);
         }
         form.setFieldsValue({
-          name: response.data.data.attributes.name,
-          description: response.data.data.attributes.description,
-          executionMode: response.data.data.attributes.executionMode,
-          projectLandingTab: response.data.data.attributes.projectLandingTab ?? "overview",
-          managedInCodeRepository: response.data.data.attributes.managedInCodeRepository,
-          managedInCodeMode: response.data.data.attributes.managedInCodeMode ?? "warn",
-          prApplyMinRequirement: response.data.data.attributes.prApplyMinRequirement ?? "WRITE",
+          name: orgData.attributes.name,
+          description: orgData.attributes.description,
+          executionMode: orgData.attributes.executionMode,
+          default_project_id: orgData.attributes.default_project_id || undefined,
+          projectLandingTab: orgData.attributes.projectLandingTab ?? "overview",
+          managedInCodeRepository: orgData.attributes.managedInCodeRepository,
+          managedInCodeMode: orgData.attributes.managedInCodeMode ?? "warn",
+          prApplyMinRequirement: orgData.attributes.prApplyMinRequirement ?? "WRITE",
         });
         setLoading(false);
       })
@@ -194,6 +233,7 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
                 name: organization?.attributes.name,
                 description: organization?.attributes.description,
                 executionMode: organization?.attributes.executionMode,
+                default_project_id: organization?.attributes.default_project_id || undefined,
                 projectLandingTab: organization?.attributes.projectLandingTab ?? "overview",
                 managedInCodeRepository: organization?.attributes.managedInCodeRepository,
                 managedInCodeMode: organization?.attributes.managedInCodeMode ?? "warn",
@@ -223,6 +263,27 @@ export const GeneralSettings = ({ managePermission = true }: Props) => {
                     ]}
                   />
                 </Space>
+              </Form.Item>
+              <Form.Item
+                name="default_project_id"
+                label="Default project"
+                extra={
+                  projects.length === 0
+                    ? "No projects exist in this organization yet. Create a project first to set a default."
+                    : "Optional. New or unassigned workspaces will use this project by default."
+                }
+              >
+                <Select
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  disabled={projects.length === 0 && !organization?.attributes.default_project_id}
+                  placeholder={projects.length === 0 ? "No projects available" : "Select a default project (optional)"}
+                  options={projects.map((project) => ({
+                    value: project.id,
+                    label: project.attributes?.name || project.id,
+                  }))}
+                />
               </Form.Item>
 
               <Typography.Title level={4} className="general-settings-subtitle">

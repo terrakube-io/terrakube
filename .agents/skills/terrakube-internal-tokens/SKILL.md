@@ -58,7 +58,7 @@ flowchart TD
 
         ElideChecks -->|IsExecutorService| AllowExec["Executor Daemon Endpoints"]
         ElideChecks -->|IsRegistryService| AllowReg["Registry Metadata & Tarballs"]
-        ElideChecks -->|ExecutorManageJob / ExecutorManageJobStep| AllowRunner["Exact Job/Step UUID Matched Mutation"]
+        ElideChecks -->|ExecutorReadJob / ExecutorReadJobStep| AllowRunner["Exact Job/Step UUID Matched Read"]
         ElideChecks -->|ReadPrivateKey / ReadAccessToken| DenyRunner["Denied to Runners (Registry Only)"]
     end
 
@@ -80,7 +80,8 @@ All JWT tokens handled by Terrakube API are categorized using `io.terrakube.api.
 public enum InternalTokenType {
     NOT_INTERNAL,       // Real user identities: Dex OIDC, PAT, or Federated tokens
     WORKSPACE_EXECUTOR, // Per-job runner tokens (iss=TerrakubeInternal, carries workspaceId)
-    EXECUTOR_SERVICE,   // Executor backend daemon (iss=TerrakubeInternal, sub=TerrakubeInternal (EXECUTOR), no workspaceId)
+    EXECUTOR_SERVICE,   // Executor backend daemon (iss=TerrakubeInternal, sub=TerrakubeInternal (EXECUTOR), no workspaceId).
+                        // Names one job in its jobId claim and reaches only that job: see ExecutorServiceScope
     REGISTRY_SERVICE,   // Registry backend daemon (iss=TerrakubeInternal, sub=TerrakubeInternal (REGISTRY), no workspaceId)
     UNKNOWN_INTERNAL    // Legacy or forged internal token (missing/unrecognized subject without workspaceId) -> FAIL CLOSED
 }
@@ -92,7 +93,7 @@ public enum InternalTokenType {
 |---|---|---|
 | `NOT_INTERNAL` | `claims == null` OR `iss != "TerrakubeInternal"` | Human users, Personal Access Tokens (PAT), or Federated OIDC (GitHub Actions). Evaluated for user groups and platform administrator roles. |
 | `WORKSPACE_EXECUTOR` | `iss == "TerrakubeInternal"` AND non-empty `workspaceId` | Ephemeral step runner tokens passed to Terraform CLI, Bash scripts, or Groovy runners. Scoped to exact `organizationId`, `workspaceId`, `jobId`, `stepId`, with deterministic `jti = jobId-stepId`. |
-| `EXECUTOR_SERVICE` | `iss == "TerrakubeInternal"` AND no `workspaceId` AND `sub == "TerrakubeInternal (EXECUTOR)"` | Backend Executor daemon. Zero user groups, zero superuser status. Authorized only via dedicated microservice checks (`IsExecutorService`, `ExecutorManageHistory`). |
+| `EXECUTOR_SERVICE` | `iss == "TerrakubeInternal"` AND no `workspaceId` AND `sub == "TerrakubeInternal (EXECUTOR)"` | Backend Executor daemon. Zero user groups, zero superuser status. Scoped to the job in its `jobId` claim (`ExecutorServiceScope`): that job, its steps, its workspace and its organization, and nothing else. Without a `jobId` it reaches nothing. |
 | `REGISTRY_SERVICE` | `iss == "TerrakubeInternal"` AND no `workspaceId` AND `sub == "TerrakubeInternal (REGISTRY)"` | Backend Registry daemon. Zero user groups, zero superuser status. Authorized only via dedicated microservice checks (`IsRegistryService`). |
 | `UNKNOWN_INTERNAL` | `iss == "TerrakubeInternal"` without `workspaceId` and unrecognized or legacy subject (e.g. `TerrakubeInternal (TOKEN)`) | **Fails closed**. Categorized with zero permissions across all endpoints. |
 
@@ -194,11 +195,17 @@ public boolean ok(User user) {
 Microservice operations are strictly partitioned using dedicated Elide `@SecurityCheck` components:
 
 * **`IsExecutorService` (`user is an executor service`)**:
-  Matches exclusively `InternalTokenType.EXECUTOR_SERVICE`.
+  Matches `InternalTokenType.EXECUTOR_SERVICE` tokens **for the job they name**. It is an `OperationCheck` that compares the entity (`Job`, `Step`, `Address`, `History`, `Variable`, `Workspace`, `Organization`) with the job in the token's `jobId` claim through `ExecutorServiceScope`; any other entity, and a token without a job, is refused. For `History` it covers reading the state versions of the job's workspace.
+* **`ExecutorServiceCreateHistory` (`executor service create history`)**:
+  The executor daemon recording a state version: for the workspace of its job, and with that job in `jobReference`. One without a job, or of another job, is refused. `History` is written by `EXECUTOR_SERVICE` and super services only: per-job runner tokens may not write it, and the executor never updates one (there is no executor rule in its update permission).
+* **`ExecutorServiceManageJob` (`executor service manage job`)**:
+  The executor daemon writing its job. On top of naming the job, the job has to be executing (`pending`, `approved`, `queue` or `running` when the request read it, `Job.statusWhenRead`). On a job that waits for approval or is finished the executor writes nothing: not the plan, its artifacts, the commit, the branch or the approvers. `Job.status` keeps `user is an executor service`, because `JobApprovalHook` decides on status moves.
+* **`ExecutorServiceManageJobStep` (`executor service manage job step`)**:
+  The executor daemon updating a step. The token has to name the step (`stepId`) as well as its job, so a token for one step cannot complete another step of the job (such as the approval that follows a plan).
+* **`WorkspaceReadFilter` (`workspace read filter`)**:
+  Also decides what an `EXECUTOR_SERVICE` token reads of `Workspace` (the workspace of its job). `Workspace` is listed through this `FilterExpressionCheck`, and an `OperationCheck` next to it would stop Elide from paginating workspaces.
 * **`IsRegistryService` (`user is a registry service`)**:
   Matches exclusively `InternalTokenType.REGISTRY_SERVICE`.
-* **`ExecutorManageHistory` (`executor manage history`)**:
-  A `WORKSPACE_EXECUTOR` check validating `workspaceId`, `organizationId`, and `jobId` claims when creating state history records (paired on `History` with `executor manage history OR user is an executor service`).
 
 ### 2. Granular Workspace Runner Security Checks (`io.terrakube.api.rs.checks.executor.*`)
 
@@ -209,11 +216,10 @@ Ephemeral runner tokens (`WORKSPACE_EXECUTOR`) are strictly bounded by exact ent
 | `ExecutorReadOrganization` | `executor read organization` | `token.organizationId == org.id` |
 | `ExecutorReadWorkspace` | `executor read workspace` | `token.workspaceId == workspace.id` |
 | `ExecutorReadJob` | `executor read job` | `token.workspaceId == job.workspace.id && token.jobId == job.id` |
-| `ExecutorManageJob` | `executor manage job` | Same as read, validates status mutation |
-| `ExecutorReadJobStep` | `executor read job step` | `token.jobId == step.job.id && token.stepId == step.id` |
-| `ExecutorManageJobStep` | `executor manage job step` | Same as read, allows step status update |
+| `ExecutorReadJobStep` | `executor read job step` | runner token, `token.workspaceId == step.job.workspace.id`, and `token.stepId == step.id` or `token.jobId == step.job.id` |
 | `ExecutorReadHistory` | `executor read history` | `token.workspaceId == history.workspace.id` |
-| `ExecutorManageWorkspaceHistory` | `executor manage workspace history` | `token.workspaceId == workspace.id && token.organizationId == workspace.organization.id` |
+
+Runner tokens have **no write access** to `Job` or `Step` (the former `ExecutorManageJob` / `ExecutorManageJobStep` checks were removed in GHSA-jh8m-j8wq-fx4j). The code a step runs holds its runner token, and with write access it could report its own result, complete its step early, or change the commit, branch or plan of the steps that follow an approval. Every write comes from the executor daemon with the `EXECUTOR_SERVICE` token of the job.
 
 ### 3. Sensitive Resource Invariants
 Runner tokens are explicitly rejected from reading sensitive infrastructure credentials:
@@ -242,7 +248,7 @@ This prevents malicious actors from injecting arbitrary workflow YAML templates 
 The Terraform state storage endpoint enforces multi-layered authorization:
 
 * **Internal Token State Access (`validateInternalTokenStateAccess`)**:
-  - `EXECUTOR_SERVICE`: Granted.
+  - `EXECUTOR_SERVICE`: Granted for the workspace of the job the token names (`ExecutorServiceScope.coversWorkspace`), denied for every other workspace and for a token without a job.
   - `UNKNOWN_INTERNAL` and `REGISTRY_SERVICE`: Denied.
   - `WORKSPACE_EXECUTOR`:
     - Direct access: Authorized ONLY for its own `workspaceId` and matching `organizationId`.
@@ -257,18 +263,36 @@ The Terraform state storage endpoint enforces multi-layered authorization:
   - **Security Invariant**: `terraformPlan` steps are strictly prevented from writing state, neutralizing rogue providers or malicious code executing during speculative plans.
 
 ### 2. Job Log & Context Access Gateway (`JobLogAccessService`)
-* **`EXECUTOR_SERVICE`**: Granted full read and write access for all job contexts and console output.
+* **`EXECUTOR_SERVICE`**: Granted read and write access to the context and console output of the job its token names, and to no other job. Live log lines (`POST /logs`) are accepted only when every line belongs to that job.
 * **`WORKSPACE_EXECUTOR`**: Strictly bounded to matching `jobId` and `workspaceId`.
 * **Federated Identifiers**: Can read job logs through team permissions but are barred from calling `canWriteContext()`.
 
 ### 3. Pinned Version Gateway (`JobResolvedVersionController`)
-* Pinned Terraform/OpenTofu version registration (`PUT /version/v1/organization/{orgId}/job/{jobId}`) is strictly restricted to `InternalTokenType.EXECUTOR_SERVICE`.
+* Pinned Terraform/OpenTofu version registration (`PUT /version/v1/organization/{orgId}/job/{jobId}`) is strictly restricted to the `InternalTokenType.EXECUTOR_SERVICE` token of that job.
 * Runner tokens exposed to user scripts cannot alter pinned tool versions.
 * Validates `ActiveStepTokenValidator.isTerminalStatus()` to ensure completed jobs cannot have their version modified.
 
 ### 4. Scheduler Reconciliation Gateway (`SchedulerReconciliationAccessService`)
-* Triggering scheduler sweeps (`GET` / `POST /admin/v1/scheduler/reconciliation`) requires `EXECUTOR_SERVICE` or a user belonging to the configured `instanceOwner` group.
-* `WORKSPACE_EXECUTOR` runner tokens are strictly denied.
+* Triggering scheduler sweeps (`GET` / `POST /admin/v1/scheduler/reconciliation`) requires a user belonging to the configured `instanceOwner` group.
+* Every internal token is denied, `EXECUTOR_SERVICE` included: it is the identity of one job, and this endpoint acts on the jobs of every organization.
+
+### 5. Executor Service Scope (`ExecutorServiceScope`, GHSA-jh8m-j8wq-fx4j)
+The executor daemon has no identity of its own on the API. Every request it sends carries a one-minute token for the job the request is about:
+
+* **Executor side**: `WorkspaceSecurity.generateServiceToken(minutes, organizationId, jobId, stepId)` (a `jobId` is required). `ApiRequestScope` finds the job of a request in its path (`/organization/{id}/job/{id}[/step/{id}]`, `/context/v1/{id}`, `/logs/{id}/...`), in a job set around the call (`callForJob`, used for `POST /logs`), or in the job the thread runs (`JobContextHolder`, used for the workspace and history requests). A request for no job is not sent.
+* **API side**: `ExecutorServiceScope` loads the job the token names and answers `coversJob`, `coversJobUpdate`, `coversWorkspace`, `coversOrganization`, `coversWorkspaceInOrganization` (one lookup for a request that names both) and `coversStepUpdate`. The workspace and the organization come from the job row, never from the token; an `organizationId` claim, when present, must match.
+* **What it does not grant**: nothing through the Terraform CLI API beyond reading the workspace, its tags and the state of its job (`RemoteTfeService` no longer lets it queue, approve or manage), no notification, VCS discovery or scheduler administration endpoints, and no decision on a run (see `JobApprovalHook` below).
+* **Terraform CLI API and internal tokens**: no internal token uploads a state version (`createWorkspaceState`): a run keeps its state through the backend of the executor or `/tfstate/v1`, where `StateService.isStepWriteAuthorized` refuses a plan step. No internal token lists the projects of an organization, and `listTagBindings` answers for the workspace of the token's job only (`validateUserViewWorkspace`).
+* **Upgrade order**: an executor from before this change sends tokens without a job, which the API now refuses. Upgrade executors before, or together with, the API.
+
+### 6. Decisions on a Run (`JobApprovalHook`)
+* An internal token may move a job only between the statuses of a run that is executing: from `pending`, `approved`, `queue` or `running` to `running`, `pending`, `completed`, `failed` or `waitingApproval`. Moving it to `approved`, `rejected` or `cancelled`, or out of `waitingApproval`, `rejected` or a finished status, is refused with 403, whatever the field permission allows. (Reporting a waiting job `pending` would send its apply to an executor past the approval and the policy checks.)
+* `Job.approvalTeam` and `Job.terraformPlan` are written by the executor daemon (and super services) only: neither a user nor the runner token can name the approvers of a run or point the apply at another plan.
+* The executor daemon writes these and every other field of a job only while the job is executing (`executor service manage job`). A token that is still valid when the job waits for approval or is finished cannot change what is being reviewed or what was run.
+
+### 7. Executor-Owned Context Entries (`ContextController.EXECUTOR_OWNED_KEYS`)
+* A runner token shares the job context with the executor (scripts use it to pass data between steps, to render `terrakubeUI` and to save `infracost`), but it cannot change `policyEvaluation`, `planStructuredOutput`, `planRenderedText`, `applyStructuredOutput`, `structuredOutputStatus`, `jobDiagnostics` or `terraformOutputs`: a full-document `POST` keeps their stored values, and a `/patch` that names one of them is refused with 403.
+* `PolicyEvaluationService` records a policy evaluation only on a step of the job whose context names it.
 
 ---
 
@@ -348,14 +372,14 @@ Always execute the following test suites after modifying authentication or autho
 
 ### API Token & Step Validator Tests (`api`)
 ```bash
-mvn test -Dtest="InternalTokenSecurityTest,ActiveStepTokenValidatorTest"
+mvn test -Dtest="InternalTokenSecurityTest,ActiveStepTokenValidatorTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 * **`InternalTokenSecurityTest`**: Verifies 5-tier classification, `IsExecutorService`, `IsRegistryService`, and sensitive credential checks (`ReadPrivateKey`, `ReadAccessToken`, `ReadGitHubAppInstallationToken`).
 * **`ActiveStepTokenValidatorTest`**: Verifies compound `jti` parsing, step existence lookups, and immediate revocation on terminal step statuses.
 
 ### Executor Security & Isolation Tests (`executor`)
 ```bash
-mvn test -Dtest="WorkspaceSecurityTest,InternalSecretLoaderTest,ExecutorSecretEnvironmentPostProcessorTest,ProcessLauncherSecurityTest,GroovyEngineSecurityTest"
+mvn test -Dtest="WorkspaceSecurityTest,InternalSecretLoaderTest,ExecutorSecretEnvironmentPostProcessorTest,ProcessLauncherSecurityTest,GroovyEngineSecurityTest" -pl executor -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 * **`WorkspaceSecurityTest`**: Verifies JWT claim construction (`jti = jobId-stepId`, `workspaceId`, `organizationId`).
 * **`InternalSecretLoaderTest`**: Verifies directory ingestion and in-place zero-overwrite file shredding.

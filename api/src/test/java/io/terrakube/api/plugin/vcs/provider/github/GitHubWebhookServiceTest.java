@@ -820,4 +820,50 @@ public class GitHubWebhookServiceTest {
                     Arguments.of("https://ghe.example.com/api/v3/", "https://ghe.example.com/api/graphql"));
         }
     }
+
+    @Nested
+    class DeleteWebhookContract {
+
+        @Test
+        void returnsTrueOn2xxAnd404AndFalseWhenTokenMissing() throws Exception {
+            var server = new WireMockServer(options().dynamicPort());
+            server.start();
+            try {
+                TokenService tokenService = mock(TokenService.class);
+                when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("gh-token");
+                GitHubWebhookService localSubject = new GitHubWebhookService(new ObjectMapper(), tokenService);
+                localSubject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+
+                Vcs vcs = new Vcs();
+                vcs.setApiUrl(server.baseUrl());
+                vcs.setAccessToken("gh-token");
+                Workspace workspace = new Workspace();
+                workspace.setSource(server.baseUrl() + "/owner/repo");
+                workspace.setVcs(vcs);
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/1000"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
+                assertTrue(localSubject.deleteWebhook(workspace, "1000"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/4040"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(404)));
+                assertTrue(localSubject.deleteWebhook(workspace, "4040"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/5000"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(500)));
+                assertThrows(org.springframework.web.client.HttpServerErrorException.InternalServerError.class,
+                        () -> localSubject.deleteWebhook(workspace, "5000"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/3040"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(304)));
+                assertFalse(localSubject.deleteWebhook(workspace, "3040"));
+            } finally {
+                server.stop();
+            }
+        }
+    }
 }

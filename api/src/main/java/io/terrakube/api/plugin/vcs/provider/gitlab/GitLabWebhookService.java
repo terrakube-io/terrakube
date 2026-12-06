@@ -30,6 +30,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 import io.terrakube.api.plugin.vcs.PullRequestApproval;
 import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
@@ -49,6 +51,8 @@ import reactor.core.publisher.Mono;
 public class GitLabWebhookService extends WebhookServiceBase {
 
     private static final String FIELD_TARGET_BRANCH = "target_branch";
+    private static final int COMMIT_STATUS_ATTEMPTS = 3;
+    private static final Duration COMMIT_STATUS_RETRY_DELAY = Duration.ofSeconds(1);
 
     private ObjectMapper objectMapper;
     private String apiBaseUrl;
@@ -147,7 +151,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
     }
 
     private WebhookResult handleMergeRequestEvent(WebhookResult result, String jsonPayload, Workspace workspace) throws IOException, InterruptedException {
-        String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         try {
             GitlabMergeRequestModel mrModel = objectMapper.readValue(jsonPayload, GitlabMergeRequestModel.class);
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
@@ -173,13 +176,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                         result.setCommit(mrModel.getObjectAttributes().getLastCommit().getId());
                     }
 
-                    result.setFileChanges(
-                            getFileChanges(
-                                mrModel.getObjectAttributes().getIid().toString(),
-                                getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl()),
-                                workspace.getVcs().getAccessToken(),
-                                workspace.getVcs().getApiUrl()
-                            ));
+                    result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                            mrModel.getObjectAttributes().getIid().toString()));
 
                     log.info("Processing merge request event: {} - {} ({})",
                             mrModel.getObjectAttributes().getAction(),
@@ -255,14 +253,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 result.setCommit(mrNode.path("last_commit").path("id").asText());
             }
 
-            String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
-            result.setFileChanges(getFileChanges(
-                    String.valueOf(mrNode.path("iid").asInt()),
-                    projectId,
-                    workspace.getVcs().getAccessToken(),
-                    workspace.getVcs().getApiUrl()
-            ));
+            result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                    String.valueOf(mrNode.path("iid").asInt())));
 
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
@@ -473,13 +465,17 @@ public class GitLabWebhookService extends WebhookServiceBase {
         log.info(body);
         // Create the entity
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
-        String projectId = "";
+        String projectId;
         try {
             log.info("Search gitlab project id using {}, {}", ownerAndRepo, workspace.getVcs().getApiUrl());
             projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
-        } catch (InterruptedException | IOException e) {
+        } catch (IOException e) {
+            log.error(e.getMessage());
+            throw new IllegalStateException("Could not resolve the GitLab project of " + workspace.getSource(), e);
+        } catch (InterruptedException e) {
             log.error(e.getMessage());
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted resolving the GitLab project of " + workspace.getSource(), e);
         }
 
 
@@ -620,7 +616,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     throw e;
                 }
                 log.error("Failed to retrieve project ID. Error: {}", e.getMessage());
-                hasMorePages.set(false);
+                throw new IOException("Failed to retrieve the GitLab project id of " + ownerAndRepo, e);
             }
         }
         
@@ -633,23 +629,38 @@ public class GitLabWebhookService extends WebhookServiceBase {
         return projectId.get();
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
             String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
+            if (projectId == null || projectId.isBlank()) {
+                log.warn("Unable to resolve GitLab project ID for {}; keeping remote hook {}",
+                        ownerAndRepo, webhookRemoteId);
+                return false;
+            }
             String apiUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhookRemoteId;
 
-            ResponseEntity<String> response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
-            if (response.getStatusCode().value() == 204) {
-                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
-            } else {
-                log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId, ownerAndRepo, response.getBody());
+            ResponseEntity<String> response;
+            try {
+                response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+            } catch (HttpClientErrorException.NotFound _) {
+                log.info("Webhook {} on repository {} no longer exists on GitLab", webhookRemoteId, ownerAndRepo);
+                return true;
             }
+            if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
+                return true;
+            }
+            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}",
+                    webhookRemoteId, ownerAndRepo, response != null ? response.getBody() : "no response");
+            return false;
         } catch (IOException e) {
             log.error("Failed to delete webhook IOException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), e.getMessage());
+            return false;
         } catch (InterruptedException ex) {
             log.error("Failed to delete webhook InterruptedException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), ex.getMessage());
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -897,48 +908,72 @@ public class GitLabWebhookService extends WebhookServiceBase {
     }
 
     public void sendCommitStatus(Job job, String customContext, GitlabCommitStatus commitStatus, String description) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                postCommitStatus(job, customContext, commitStatus, description);
+                return;
+            } catch (InterruptedException e) {
+                log.error("Error sending commit status to GitLab", e);
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception e) {
+                if (attempt >= COMMIT_STATUS_ATTEMPTS || !isRetryable(e)) {
+                    log.error("Error sending commit status to GitLab", e);
+                    return;
+                }
+                log.warn("Sending commit status to GitLab for job {} failed on attempt {}, retrying: {}", job.getId(), attempt, e.getMessage());
+                try {
+                    Thread.sleep(COMMIT_STATUS_RETRY_DELAY.toMillis());
+                } catch (InterruptedException interruptedException) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    // A failed project lookup or a dropped connection is worth another try; a 4xx answers the same again.
+    private static boolean isRetryable(Exception e) {
+        if (e instanceof WebClientResponseException responseException) {
+            return responseException.getStatusCode().is5xxServerError();
+        }
+        return e instanceof WebClientRequestException || e instanceof IOException;
+    }
+
+    private void postCommitStatus(Job job, String customContext, GitlabCommitStatus commitStatus, String description) throws IOException, InterruptedException {
         Workspace workspace = job.getWorkspace();
         String jobUrl = String.format("%s/organizations/%s/workspaces/%s/runs/%s", uiUrl,
                 workspace.getOrganization().getId(), workspace.getId(), job.getId());
         String ownerAndRepos = extractOwnerAndRepoGitlab(workspace.getSource());
 
-        try {
-            String projectId = getGitlabProjectId(ownerAndRepos, job.getWorkspace().getVcs().getAccessToken(), job.getWorkspace().getVcs().getApiUrl());
+        String projectId = getGitlabProjectId(ownerAndRepos, job.getWorkspace().getVcs().getAccessToken(), job.getWorkspace().getVcs().getApiUrl());
 
-            // Create WebClient instance
-            WebClient webClient = webClientBuilder
-                    .clone()
-                    .baseUrl(job.getWorkspace().getVcs().getApiUrl())
-                    .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .defaultHeader(HttpHeaders.ACCEPT, "application/json")
-                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + job.getWorkspace().getVcs().getAccessToken())
-                    .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
-                    .build();
+        // Create WebClient instance
+        WebClient webClient = webClientBuilder
+                .clone()
+                .baseUrl(job.getWorkspace().getVcs().getApiUrl())
+                .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                .defaultHeader(HttpHeaders.ACCEPT, "application/json")
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + job.getWorkspace().getVcs().getAccessToken())
+                .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
+                .build();
 
-            // Create request body
-            Map<String, Object> requestBody = new HashMap<>();
-            requestBody.put("state", commitStatus.toString());
-            requestBody.put("name", customContext);
-            requestBody.put("target_url", jobUrl);
-            requestBody.put("description", description != null ? description : "");
+        // Create request body
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("state", commitStatus.toString());
+        requestBody.put("name", customContext);
+        requestBody.put("target_url", jobUrl);
+        requestBody.put("description", description != null ? description : "");
 
-            // Send POST request
-            String response = webClient.post()
-                    .uri("/projects/{id}/statuses/{sha}", projectId, job.getCommitId())
-                    .bodyValue(requestBody)
-                    .retrieve()
-                    .bodyToMono(String.class)
-                    .block(Duration.ofSeconds(timeout));
+        // Send POST request
+        String response = webClient.post()
+                .uri("/projects/{id}/statuses/{sha}", projectId, job.getCommitId())
+                .bodyValue(requestBody)
+                .retrieve()
+                .bodyToMono(String.class)
+                .block(Duration.ofSeconds(timeout));
 
-            log.info("Commit status sent to GitLab: {}", response);
-
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                log.error("Error sending commit status to GitLab", e);
-                Thread.currentThread().interrupt();
-            }
-            log.error("Error sending commit status to GitLab", e);
-        }
+        log.info("Commit status sent to GitLab: {}", response);
     }
 
     public void sendCommitStatus(Job job, JobStatus jobStatus, String runSummary) {

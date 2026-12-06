@@ -23,6 +23,7 @@ import { SECTION_LABELS, projectPath, sectionForTab, sectionFromParam } from "./
 import useApiRequest from "@/modules/api/useApiRequest";
 import { ProjectModel, ProjectSummaryModel } from "@/domain/types";
 import { ORGANIZATION_NAME } from "../../config/actionTypes";
+import { PROJECT_NAME_PATTERN } from "../../config/validation";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import { PermissionErrorMessage } from "@/components/feedback/PermissionErrorMessage";
 import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
@@ -120,7 +121,7 @@ function ProjectGeneralSettings({
       if (err?.response?.status === 403) {
         message.error(<PermissionErrorMessage action="update projects" permission="Manage Workspaces" />);
       } else {
-        message.error(err?.message ?? "Project update failed");
+        message.error(err?.response?.data?.errors?.[0]?.detail ?? err?.message ?? "Project update failed");
       }
     } finally {
       setWaiting(false);
@@ -133,8 +134,27 @@ function ProjectGeneralSettings({
       <SettingsPageHeader title="General Settings" description="Adjust the name and description for this project." />
       <Spin spinning={waiting}>
         <Form form={form} layout="vertical" name="project-general-settings" onFinish={onFinish} requiredMark={false}>
-          <Form.Item name="name" label="Name" rules={[{ required: true, message: "Name is required" }]}>
-            <Input disabled={!canEdit} />
+          <Form.Item
+            name="name"
+            label="Name"
+            rules={[
+              { required: true, message: "Name is required" },
+              { max: 256, message: "Project name must be 256 characters or fewer" },
+              {
+                validator: (_, value?: string) => {
+                  if (!value || value === project?.name || PROJECT_NAME_PATTERN.test(value)) {
+                    return Promise.resolve();
+                  }
+                  return Promise.reject(
+                    new Error(
+                      "Only letters, numbers, spaces, hyphens, and underscores are allowed, and it must not start or end with a space."
+                    )
+                  );
+                },
+              },
+            ]}
+          >
+            <Input disabled={!canEdit} maxLength={256} />
           </Form.Item>
           <Form.Item name="description" label="Description" extra="Optional">
             <Input.TextArea rows={5} placeholder="Project description" disabled={!canEdit} />

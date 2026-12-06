@@ -28,6 +28,7 @@ import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionType
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import organizationService from "@/modules/organizations/organizationService";
 import {
+  Organization,
   ProjectModel,
   SshKey,
   Template,
@@ -38,6 +39,7 @@ import {
   VcsRepositoryPage,
   VcsRepositorySummary,
   VcsTypeExtended,
+  sparseFields,
 } from "../types";
 import { compareVersions, gitRepoUrlPattern, validateTerraformVersion } from "./Workspaces";
 import projectService from "@/modules/projects/projectService";
@@ -55,6 +57,7 @@ const validateMessages = {
   },
 };
 const { Option } = Select;
+const ORGANIZATION_FIELDS = sparseFields<Organization>("organization")("default_project_id");
 
 type IacType = {
   id: string;
@@ -118,6 +121,7 @@ export const CreateWorkspace = () => {
     name: "Terraform",
   });
   const [projectList, setProjectList] = useState<ProjectModel[]>([]);
+  const [orgDefaultProjectId, setOrgDefaultProjectId] = useState<string>();
   const vcsLink = (vcsType: VcsTypeExtended, connectionType?: VcsConnectionType) =>
     `/organizations/${organizationId}/settings/vcs/new/${vcsType}${connectionType ? `?connectionType=${connectionType}` : ""}`;
 
@@ -202,15 +206,16 @@ export const CreateWorkspace = () => {
 
     const versionsApi = `${apiUrl("")}/${iacType.id}/index.json`;
 
-    // Parallel load: versions, SSH keys, templates, VCS, and projects
+    // Parallel load: versions, SSH keys, templates, VCS, projects, and organization default project
     Promise.all([
       axiosInstance.get(versionsApi),
       axiosInstance.get(`organization/${organizationId}/ssh`),
       axiosInstance.get(`organization/${organizationId}/template`),
       axiosInstance.get(`organization/${organizationId}/vcs`),
       projectService.listProjects(organizationId),
+      axiosInstance.get(`organization/${organizationId}?${ORGANIZATION_FIELDS}`).catch(() => null),
     ])
-      .then(([versionsRes, sshRes, templatesRes, vcsRes, projectsRes]) => {
+      .then(([versionsRes, sshRes, templatesRes, vcsRes, projectsRes, orgRes]) => {
         // Process versions
         const tfVersions: string[] = [];
         if (iacType.id === "tofu") {
@@ -240,11 +245,17 @@ export const CreateWorkspace = () => {
         // Set VCS
         setVCS(vcsRes.data.data);
 
+        const defaultProjectId: string | undefined = orgRes?.data?.data?.attributes?.default_project_id || undefined;
+        setOrgDefaultProjectId(defaultProjectId);
+
         // Set projects
         if (!projectsRes.isError) {
-          setProjectList(projectsRes.data ?? []);
+          const loadedProjects = projectsRes.data ?? [];
+          setProjectList(loadedProjects);
           if (preselectedProjectId) {
             form.setFieldsValue({ project: preselectedProjectId });
+          } else if (defaultProjectId && loadedProjects.some((p) => p.id === defaultProjectId)) {
+            form.setFieldsValue({ project: defaultProjectId });
           }
         }
 
@@ -423,11 +434,6 @@ export const CreateWorkspace = () => {
     setRequiredVcsPush(false);
     setExecutionMode("local");
     form.setFieldsValue({ source: "empty", branch: "remote-content" });
-  };
-
-  const onFinishFailed = (errorInfo: any) => {
-    console.log(errorInfo.values);
-    console.log(errorInfo.errorFields);
   };
 
   const loadVersions = (iacType: IacType) => {
@@ -763,7 +769,6 @@ export const CreateWorkspace = () => {
         name="create-workspace"
         layout="vertical"
         onFinish={onFinish}
-        onFinishFailed={onFinishFailed}
         validateMessages={validateMessages}
         initialValues={{ folder: "/" }}
       >
@@ -965,7 +970,9 @@ export const CreateWorkspace = () => {
             extra={
               projectDefaultVersion
                 ? `Terraform version ${projectDefaultVersion} was defaulted from this project.`
-                : "Optional. Assigning a project lets you group and filter workspaces."
+                : !preselectedProjectId && orgDefaultProjectId && selectedProject === orgDefaultProjectId
+                  ? "Pre-selected from the organization's default project. You can change it or choose (No project)."
+                  : "Optional. Assigning a project lets you group and filter workspaces."
             }
           >
             <Select placeholder="(No project)" className="ws-create-field">

@@ -1,12 +1,13 @@
 package io.terrakube.api.plugin.vcs.provider.bitbucket;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.Webhook;
+import io.terrakube.api.rs.webhook.WebhookEventType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -14,6 +15,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.reactive.function.client.WebClient;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.plugin.vcs.WebhookServiceBase;
@@ -30,10 +32,13 @@ import reactor.core.publisher.Mono;
 import java.io.BufferedReader;
 import java.io.StringReader;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -42,6 +47,9 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private static final String PATH_COMMENT = "comment";
     private static final int MAX_DIFF_REDIRECTS = 3;
     private static final Duration DIFF_FETCH_TIMEOUT = Duration.ofSeconds(10);
+    /** A Bitbucket Cloud user UUID as webhooks send it, braces included. */
+    private static final Pattern BITBUCKET_USER_UUID =
+            Pattern.compile("\\{\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}\\}");
 
     private final ObjectMapper objectMapper;
     private final WebClient.Builder webClientBuilder;
@@ -69,19 +77,50 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return handleWebhook(jsonPayload, headers, token, "x-hub-signature", JobVia.BITBUCKET.getValue(), this::handleEvent);
     }
 
+    public WebhookResult parseBitBucketPayload(String jsonPayload, Map<String, String> headers) {
+        List<WebhookResult> results = parseBitBucketPayloads(jsonPayload, headers);
+        if (!results.isEmpty()) {
+            return results.getFirst();
+        }
+        WebhookResult empty = new WebhookResult();
+        empty.setBranch("");
+        empty.setVia(JobVia.BITBUCKET.getValue());
+        empty.setValid(false);
+        return empty;
+    }
+
+    public List<WebhookResult> parseBitBucketPayloads(String jsonPayload, Map<String, String> headers) {
+        WebhookResult result = new WebhookResult();
+        result.setBranch("");
+        result.setVia(JobVia.BITBUCKET.getValue());
+        result.setValid(true);
+        try {
+            String event = headers.get("x-event-key");
+            log.info("Bitbucket event: {}", event);
+            if ("repo:push".equals(event)) {
+                return handlePushEventResults(jsonPayload, result);
+            }
+            return List.of(handleEvent(jsonPayload, result, headers));
+        } catch (Exception e) {
+            log.error("Error processing Bitbucket webhook payload", e);
+            result.setValid(false);
+            return List.of(result);
+        }
+    }
+
     public WebhookResult handleEvent(String jsonPayload, WebhookResult result, Map<String, String> headers) {
         // Extract event
         String event = headers.get("x-event-key");
         log.info("Bitbucket event: {}", event);
 
-        if (event.equals("repo:push")) {
+        if ("repo:push".equals(event)) {
             return handlePushEvent(jsonPayload, result);
-        } else if (event.equals("pullrequest:created") || event.equals("pullrequest:updated")) {
+        } else if ("pullrequest:created".equals(event) || "pullrequest:updated".equals(event)) {
             return handlePullRequestEvent(jsonPayload, result);
-        } else if (event.equals("pullrequest:comment_created")) {
+        } else if ("pullrequest:comment_created".equals(event)) {
             return handlePullRequestCommentEvent(jsonPayload, result);
         } else {
-            log.error("Unsupported Bitbucket event: {}", result.getEvent());
+            log.error("Unsupported Bitbucket event: {}", event);
             result.setValid(false);
         }
 
@@ -89,60 +128,115 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     }
 
     private WebhookResult handlePushEvent(String jsonPayload, WebhookResult result) {
-        result.setEvent("push");
+        List<WebhookResult> results = handlePushEventResults(jsonPayload, result);
+        if (!results.isEmpty()) {
+            WebhookResult preferredPush = results.stream()
+                    .filter(r -> "push".equals(r.getEvent()))
+                    .findFirst()
+                    .orElse(null);
+            if (preferredPush != null) {
+                results.stream()
+                        .map(WebhookResult::getTag)
+                        .filter(tag -> tag != null && !tag.isBlank())
+                        .findFirst()
+                        .ifPresent(preferredPush::setTag);
+                return preferredPush;
+            }
+            return results.getFirst();
+        }
+        result.setBranch("");
+        result.setValid(false);
+        return result;
+    }
+
+    private List<WebhookResult> handlePushEventResults(String jsonPayload, WebhookResult template) {
+        List<WebhookResult> results = new ArrayList<>();
         try {
-            // Extract branch from the changes
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
-            JsonNode changesNode = rootNode.path("push").path("changes").get(0);
-
-            // Check if this is a tag creation event
-            String changeType = changesNode.path("new").path("type").asText();
-            String targetType = changesNode.path("new").path("target").path("type").asText();
-
-            log.info("Bitbucket change type is empty: {}", changeType.isEmpty());
-            if (changeType.equals("tag")) {
-                return handleTagCreationEvent(jsonPayload, result);
-            } else if (changeType.equals("branch") && targetType.equals("commit")) {
-                return handlePushCommit(jsonPayload, result, changesNode);
-            } else {
-                log.error("Unsupported Bitbucket change type: {}", changeType);
-                result.setBranch("");
+            JsonNode changesArray = rootNode.path("push").path("changes");
+            if (!changesArray.isArray() || changesArray.isEmpty()) {
+                log.error("Bitbucket push event contains no changes");
+                return results;
             }
 
+            for (JsonNode change : changesArray) {
+                String changeType = change.path("new").path("type").asText("");
+                String targetType = change.path("new").path("target").path("type").asText("");
+                if ("branch".equals(changeType) && "commit".equals(targetType)) {
+                    WebhookResult branchResult = template.copy();
+                    branchResult.setEvent("push");
+                    results.add(handlePushCommit(rootNode, branchResult, change));
+                } else if ("tag".equals(changeType)) {
+                    WebhookResult tagResult = template.copy();
+                    results.add(handleTagCreationEvent(change, tagResult));
+                } else if (changeType.isEmpty()) {
+                    String oldName = change.path("old").path("name").asText("");
+                    log.debug("Ignoring Bitbucket delete-only push change for {}", oldName);
+                } else {
+                    log.warn("Unsupported Bitbucket push change type: {}", changeType);
+                }
+            }
         } catch (Exception e) {
             log.error("Error parsing push event JSON response", e);
-            result.setBranch("");
+        }
+
+        return results;
+    }
+
+    private WebhookResult handlePushCommit(JsonNode rootNode, WebhookResult result, JsonNode changesNode) {
+        String ref = changesNode.path("new").path("name").asText("");
+        result.setBranch(ref);
+
+        JsonNode targetNode = changesNode.path("new").path("target");
+        result.setCreatedBy(extractAuthorEmail(targetNode, "Unknown"));
+
+        String commit = targetNode.path("hash").asText("");
+        if (!commit.isBlank()) {
+            log.info("Bitbucket commit: {}", commit);
+            result.setCommit(commit);
+        }
+
+        String diffUrl = resolvePushDiffUrl(rootNode, changesNode, commit);
+        if (diffUrl != null) {
+            log.info("Bitbucket diff file: {}", diffUrl);
+            result.setPrFilesUrl(diffUrl);
+            if (result.getWorkspaceId() != null && !result.getWorkspaceId().isBlank()) {
+                result.setFileChanges(getFileChanges(diffUrl, result.getWorkspaceId()));
+            }
         }
 
         return result;
     }
 
-    private WebhookResult handlePushCommit(String jsonPayload, WebhookResult result, JsonNode changesNode) throws JsonProcessingException {
-        String ref = changesNode.path("new").path("name").asText();
-        result.setBranch(ref);
-
-        JsonNode authorNode = changesNode.path("new").path("target").path("author").path("raw");
-        String author = authorNode.asText();
-        author = author.substring(author.indexOf("<") + 1, author.indexOf(">"));
-        result.setCreatedBy(author);
-
-        BitbucketTokenModel bitbucketTokenModel = new ObjectMapper().readValue(jsonPayload,
-                BitbucketTokenModel.class);
-        if (bitbucketTokenModel.getPush().getChanges().size() == 1) {
-            log.info("Bitbucket commit: {}",
-                    bitbucketTokenModel.getPush().getChanges().get(0).getNewCommit().getTarget().getHash());
-            log.info("Bitbucket diff file: {}",
-                    bitbucketTokenModel.getPush().getChanges().get(0).getLinks().getDiff().getHref());
-            result.setCommit(
-                    bitbucketTokenModel.getPush().getChanges().get(0).getNewCommit().getTarget().getHash());
-            result.setFileChanges(getFileChanges(
-                    bitbucketTokenModel.getPush().getChanges().get(0).getLinks().getDiff().getHref(),
-                    result.getWorkspaceId()));
-        } else {
-            log.error("Bitbucket webhook with more than 1 changes is not supported");
+    private String resolvePushDiffUrl(JsonNode rootNode, JsonNode changesNode, String commit) {
+        String changeDiff = changesNode.path("links").path("diff").path("href").asText("");
+        if (!changeDiff.isBlank()) {
+            return changeDiff;
         }
+        // Fallback for new-branch pushes when Bitbucket omits links.diff; note /diff/{hash}
+        // diffs the tip commit against its first parent, so multi-commit new-branch pushes
+        // only inspect files from the tip commit.
+        if (commit != null && !commit.isBlank()) {
+            String repoSelfHref = rootNode.path("repository").path("links").path("self").path("href").asText("");
+            if (!repoSelfHref.isBlank()) {
+                return repoSelfHref.replaceAll("/+$", "") + "/diff/" + commit;
+            }
+        }
+        return null;
+    }
 
-        return result;
+    private String extractAuthorEmail(JsonNode targetNode, String defaultValue) {
+        JsonNode authorNode = targetNode.path("author");
+        if (!authorNode.has("raw")) {
+            return defaultValue;
+        }
+        String author = authorNode.path("raw").asText("");
+        int start = author.indexOf("<");
+        int end = author.indexOf(">", start + 1);
+        if (start >= 0 && end > start) {
+            return author.substring(start + 1, end);
+        }
+        return author.isBlank() ? defaultValue : author;
     }
 
     private WebhookResult handlePullRequestEvent(String jsonPayload, WebhookResult result) {
@@ -166,7 +260,10 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             JsonNode linksNode = pullRequestNode.path("links");
             if (linksNode.has("diff")) {
                 String diffUrl = linksNode.path("diff").path("href").asText();
-                result.setFileChanges(getFileChanges(diffUrl, result.getWorkspaceId()));
+                result.setPrFilesUrl(diffUrl);
+                if (result.getWorkspaceId() != null && !result.getWorkspaceId().isBlank()) {
+                    result.setFileChanges(getFileChanges(diffUrl, result.getWorkspaceId()));
+                }
             }
             
             log.info("Bitbucket pull request event processed for branch: {}", sourceBranch);
@@ -178,11 +275,9 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return result;
     }
 
-    private WebhookResult handleTagCreationEvent(String jsonPayload, WebhookResult result) {
+    private WebhookResult handleTagCreationEvent(JsonNode changesNode, WebhookResult result) {
         result.setEvent("release");
         try {
-            JsonNode rootNode = objectMapper.readTree(jsonPayload);
-            JsonNode changesNode = rootNode.path("push").path("changes").get(0);
             JsonNode newNode = changesNode.path("new");
 
             String tagName = newNode.path("name").asText();
@@ -196,15 +291,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
                 result.setCommit(commit);
             }
 
-            JsonNode authorNode = targetNode.path("author");
-            if (authorNode.has("raw")) {
-                String author = authorNode.path("raw").asText();
-                author = author.substring(author.indexOf("<") + 1, author.indexOf(">")); //extract email only
-                result.setCreatedBy(author);
-            } else {
-                result.setCreatedBy("Unknown");
-            }
-
+            result.setCreatedBy(extractAuthorEmail(targetNode, "Unknown"));
             result.setValid(true);
 
             log.info("Bitbucket tag creation event processed for tag: {}", tagName);
@@ -232,6 +319,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             result.setCommentCommand(command);
             result.setCommentId(rootNode.path(PATH_COMMENT).path("id").asText());
             result.setCreatedBy(rootNode.path(PATH_COMMENT).path("user").path("display_name").asText());
+            result.setCommentAuthorId(rootNode.path(PATH_COMMENT).path("user").path("uuid").asText(""));
 
             JsonNode pullRequestNode = rootNode.path("pullrequest");
             result.setPrNumber(pullRequestNode.path("id").asInt());
@@ -242,7 +330,10 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             JsonNode linksNode = pullRequestNode.path("links");
             if (linksNode.has("diff")) {
                 String diffUrl = linksNode.path("diff").path("href").asText();
-                result.setFileChanges(getFileChanges(diffUrl, result.getWorkspaceId()));
+                result.setPrFilesUrl(diffUrl);
+                if (result.getWorkspaceId() != null && !result.getWorkspaceId().isBlank()) {
+                    result.setFileChanges(getFileChanges(diffUrl, result.getWorkspaceId()));
+                }
             }
 
             log.info("Bitbucket PR comment event processed for PR #{}", pullRequestNode.path("id").asInt());
@@ -296,22 +387,91 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return false;
     }
 
+    /**
+     * The effective permission of a user on the workspace's repository, from Bitbucket Cloud's
+     * {@code GET /workspaces/{workspace}/permissions/repositories/{repo_slug}}: "admin", "write" or "read",
+     * the highest the user has directly, through a group or through the project, and "none" when
+     * Bitbucket lists no permission for the user. The endpoint needs a connection with admin permission
+     * on the repository, as creating its webhook does. Empty when Bitbucket could not be asked, so a
+     * caller that gates on it can refuse.
+     */
+    public Optional<String> getRepositoryPermission(Workspace workspace, String userUuid) {
+        if (userUuid == null || !BITBUCKET_USER_UUID.matcher(userUuid).matches()) {
+            log.warn("Not a Bitbucket user uuid, permission not checked: {}", userUuid);
+            return Optional.empty();
+        }
+        try {
+            String[] ownerAndRepo = extractOwnerAndRepo(workspace.getSource());
+            String query = URLEncoder.encode("user.uuid=\"" + userUuid + "\"", StandardCharsets.UTF_8);
+            // 100 is the largest page: should Bitbucket ignore the filter, the user is still on the first page
+            // of a repository with up to 100 members.
+            String apiUrl = workspace.getVcs().getApiUrl() + "/workspaces/" + ownerAndRepo[0]
+                    + "/permissions/repositories/" + ownerAndRepo[1] + "?q=" + query + "&pagelen=100";
+            ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), null, apiUrl,
+                    HttpMethod.GET);
+            if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+                log.error("Could not read the permission of user {} on workspace {}", userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            JsonNode page = objectMapper.readTree(response.getBody());
+            JsonNode values = page.path("values");
+            if (!values.isArray()) {
+                log.error("Could not read the permission of user {} on workspace {}: the response has no values list",
+                        userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            for (JsonNode entry : values) {
+                if (userUuid.equalsIgnoreCase(entry.path("user").path("uuid").asText(""))) {
+                    String permission = entry.path("permission").asText("");
+                    return permission.isEmpty() ? Optional.empty() : Optional.of(permission);
+                }
+            }
+            if (page.hasNonNull("next")) {
+                // The filter was not applied and the user may be on a later page: "none" could be wrong.
+                log.error("Could not read the permission of user {} on workspace {}: Bitbucket did not filter by user",
+                        userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            return Optional.of("none");
+        } catch (HttpClientErrorException.Forbidden e) {
+            log.error("Could not read the permission of user {} on workspace {}: Bitbucket answered 403, the VCS "
+                    + "connection needs admin permission on the repository", userUuid, workspace.getName());
+            return Optional.empty();
+        } catch (Exception e) {
+            log.error("Could not read the permission of user {} on workspace {}: {}", userUuid, workspace.getName(),
+                    e.getMessage());
+            return Optional.empty();
+        }
+    }
+
     private record DiffFetchResult(String body, String redirectLocation) {
     }
 
     private List<String> getFileChanges(String diffFile, String workspaceId) {
-        List<String> fileChanges = new ArrayList<>();
         if (diffFile == null || diffFile.isBlank() || workspaceId == null || workspaceId.isBlank()) {
-            return fileChanges;
+            return new ArrayList<>();
         }
 
         try {
             Workspace workspace = workspaceRepository.findById(UUID.fromString(workspaceId)).orElse(null);
             if (workspace == null || workspace.getVcs() == null) {
                 log.warn("Workspace {} or its VCS is missing, cannot fetch Bitbucket diff", workspaceId);
-                return fileChanges;
+                return new ArrayList<>();
             }
-            Vcs vcs = workspace.getVcs();
+            return fetchDiffFileChanges(workspace.getVcs(), diffFile);
+        } catch (Exception e) {
+            log.error(e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    public List<String> fetchDiffFileChanges(Vcs vcs, String diffFile) {
+        List<String> fileChanges = new ArrayList<>();
+        if (vcs == null || diffFile == null || diffFile.isBlank()) {
+            return fileChanges;
+        }
+
+        try {
             if (!VcsApiUrlValidator.isAllowedForVcs(vcs, diffFile)) {
                 log.warn("Blocked Bitbucket diff request to URL outside configured VCS API origin");
                 return fileChanges;
@@ -450,7 +610,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         return remoteHookId;
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         String apiUrl = webhookRemoteId;
         String ownerAndRepo = String.join("/", extractOwnerAndRepo(workspace.getSource()));
 
@@ -458,17 +618,115 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             apiUrl = workspace.getVcs().getApiUrl() + "/repositories/" + ownerAndRepo + "/hooks/" + webhookRemoteId;
         } else if (!VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), apiUrl)) {
             log.warn("Blocked Bitbucket webhook deletion to URL outside configured VCS API origin");
+            return false;
+        }
+
+        ResponseEntity<String> response;
+        try {
+            response = callBitBucketApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+        } catch (HttpClientErrorException.NotFound _) {
+            log.info("Webhook {} on repository {} no longer exists on Bitbucket", webhookRemoteId, ownerAndRepo);
+            return true;
+        }
+        if (response != null && response.getStatusCode().is2xxSuccessful()) {
+            log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId,
+                    ownerAndRepo);
+            return true;
+        }
+        log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId,
+                ownerAndRepo, response != null ? response.getBody() : "no response");
+        return false;
+    }
+
+    /**
+     * Creates or updates the single shared Bitbucket webhook for a repository, mirroring
+     * {@code GitHubWebhookService#createOrUpdateRepoWebhook}.
+     */
+    public String createOrUpdateRepoWebhook(RepoWebhook repoWebhook, Set<WebhookEventType> eventTypes,
+            boolean hasPrWorkflow, boolean tagEvents) {
+        String remoteHookId = repoWebhook.getRemoteHookId();
+        Vcs vcs = repoWebhook.getVcs();
+        String[] ownerAndRepo = extractOwnerAndRepo(repoWebhook.getRepositoryUrl());
+        String webhookUrl = String.format("%s/webhook/v2/%s", apiBaseUrl, repoWebhook.getId().toString());
+
+        Set<String> eventNames = new LinkedHashSet<>();
+        if (eventTypes.contains(WebhookEventType.PUSH) || eventTypes.contains(WebhookEventType.RELEASE) || tagEvents) {
+            eventNames.add("repo:push");
+        }
+        if (eventTypes.contains(WebhookEventType.PULL_REQUEST)) {
+            eventNames.add("pullrequest:created");
+            eventNames.add("pullrequest:updated");
+        }
+        if (hasPrWorkflow) {
+            eventNames.add("pullrequest:comment_created");
+        }
+
+        String eventsJson = eventNames.stream().map(e -> "\"" + e + "\"").collect(Collectors.joining(","));
+        String body = "{\"description\":\"Terrakube\",\"url\":\"" + webhookUrl
+                + "\",\"active\":true,\"events\":[" + eventsJson
+                + "],\"secret\":\"" + repoWebhook.getWebhookSecret() + "\"}";
+
+        String hooksUrl = vcs.getApiUrl() + "/repositories/" + String.join("/", ownerAndRepo) + "/hooks";
+
+        if (remoteHookId != null && !remoteHookId.isEmpty()) {
+            String updateUrl = remoteHookId.startsWith("http") ? remoteHookId : hooksUrl + "/" + remoteHookId;
+            if (remoteHookId.startsWith("http") && !VcsApiUrlValidator.isAllowedForVcs(vcs, updateUrl)) {
+                throw new IllegalStateException("Blocked Bitbucket webhook update to URL outside configured VCS API origin");
+            }
+            try {
+                callBitBucketApi(vcs.getAccessToken(), body, updateUrl, HttpMethod.PUT);
+                log.info("Bitbucket repo webhook {} updated", remoteHookId);
+                return remoteHookId;
+            } catch (HttpClientErrorException.NotFound _) {
+                log.warn("Bitbucket repo webhook {} of {} no longer exists, creating it again",
+                        remoteHookId, repoWebhook.getRepositoryUrl());
+                remoteHookId = null;
+            }
+        }
+
+        ResponseEntity<String> response = callBitBucketApi(vcs.getAccessToken(), body, hooksUrl, HttpMethod.POST);
+        if (response != null && (response.getStatusCode().value() == 201 || response.getStatusCode().value() == 200)) {
+            try {
+                remoteHookId = objectMapper.readTree(response.getBody()).path("uuid").asText();
+            } catch (Exception e) {
+                log.error("Error parsing JSON response", e);
+            }
+            log.info("Bitbucket repo webhook created successfully with id {}", remoteHookId);
+        }
+        if (remoteHookId == null || remoteHookId.isBlank()) {
+            throw new IllegalStateException("The Bitbucket repository webhook of " + repoWebhook.getRepositoryUrl()
+                    + " was not created (" + (response == null ? "no response" : "no id returned") + ")");
+        }
+
+        return remoteHookId;
+    }
+
+    /**
+     * Deletes the shared Bitbucket webhook of an orphaned repository.
+     */
+    public void deleteRepoWebhook(RepoWebhook repoWebhook) {
+        String remoteHookId = repoWebhook.getRemoteHookId();
+        if (remoteHookId == null || remoteHookId.isEmpty()) {
+            log.warn("No remote hook id found for repo webhook {}, skipping deletion", repoWebhook.getId());
+            return;
+        }
+        Vcs vcs = repoWebhook.getVcs();
+        String ownerAndRepo = String.join("/", extractOwnerAndRepo(repoWebhook.getRepositoryUrl()));
+        String apiUrl = remoteHookId.startsWith("http")
+                ? remoteHookId
+                : vcs.getApiUrl() + "/repositories/" + ownerAndRepo + "/hooks/" + remoteHookId;
+        if (remoteHookId.startsWith("http") && !VcsApiUrlValidator.isAllowedForVcs(vcs, apiUrl)) {
+            log.warn("Blocked Bitbucket repo webhook deletion to URL outside configured VCS API origin");
             return;
         }
 
-        ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), "", apiUrl,
-                HttpMethod.DELETE);
-        if (response.getStatusCode().value() == 204) {
-            log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId,
+        ResponseEntity<String> response = callBitBucketApi(vcs.getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+        if (response != null && response.getStatusCode().value() == 204) {
+            log.info("Repo webhook with remote hook id {} on repository {} deleted successfully", remoteHookId,
                     ownerAndRepo);
         } else {
-            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId,
-                    ownerAndRepo, response.getBody());
+            log.warn("Failed to delete repo webhook with remote hook id {} on repository {}, message {}", remoteHookId,
+                    ownerAndRepo, response != null ? response.getBody() : "no response");
         }
     }
 
@@ -477,6 +735,8 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         headers.set("Accept", "application/json");
         headers.set("Authorization", "Bearer " + token);
 
-        return makeApiRequest(headers, body, apiUrl, httpMethod);
+        // Bitbucket webhook UUIDs contain '{...}', which RestTemplate's String overload interprets as URI template variables.
+        URI encodedUri = URI.create(apiUrl.replace("{", "%7B").replace("}", "%7D"));
+        return makeApiRequest(headers, body, encodedUri, httpMethod);
     }
 }

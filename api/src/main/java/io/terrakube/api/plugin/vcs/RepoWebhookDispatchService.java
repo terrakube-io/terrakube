@@ -60,12 +60,13 @@ public class RepoWebhookDispatchService {
             repoWebhookService.processClaimedDelivery(claimed.repoWebhook(), claimed.payload(), headers);
             newStatus = RepoWebhookDeliveryStatus.PROCESSED;
         } catch (Exception e) {
-            // Anything that reaches here failed BEFORE (or while establishing) the per-workspace
-            // fan-out - e.g. an unparseable payload, or a transient DB error listing workspaces.
-            // Once the fan-out loop itself starts, RepoWebhookService.processClaimedDelivery catches
-            // and logs every per-workspace failure individually and never lets one propagate here,
-            // specifically so a retry of the whole delivery can never re-create a Job for a
-            // workspace whose job was already created and scheduled on an earlier attempt.
+            // Anything that reaches here failed BEFORE the per-workspace fan-out begins - e.g. an
+            // unparseable payload, a transient DB error in markDueBySource, or listing workspaces.
+            // Even for multi-result deliveries (e.g. Bitbucket pushes with multiple branches/tags),
+            // all markDueBySource calls, repo-level diff fetches, and workspace queries finish before
+            // the first fan-out starts; once fan-out begins, RepoWebhookService.processClaimedDelivery
+            // catches and logs failures individually so a retry of the whole delivery can never
+            // re-create a Job for a workspace whose job was already created on an earlier attempt.
             lastError = e.getMessage();
             if (claimed.attemptCount() >= MAX_ATTEMPTS) {
                 newStatus = RepoWebhookDeliveryStatus.FAILED;

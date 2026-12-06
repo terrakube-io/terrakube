@@ -28,6 +28,8 @@ const org = (overrides: Partial<OrgPermissionSet> = {}): OrgPermissionSet => ({
   approveJob: false,
   managePermission: false,
   managePolicies: false,
+  manageAnnouncements: false,
+  superUser: false,
   ...overrides,
 });
 

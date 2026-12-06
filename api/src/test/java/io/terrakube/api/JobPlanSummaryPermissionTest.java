@@ -80,7 +80,7 @@ class JobPlanSummaryPermissionTest extends ServerApplicationTests {
 
     @Test
     void theExecutorCannotEitherBecauseTheApiRecordsThemItself() {
-        int status = patch(generateExecutorToken(), "{\"planAdd\":3,\"planChange\":1,\"planDestroy\":0}");
+        int status = patch(generateExecutorToken(job.getId()), "{\"planAdd\":3,\"planChange\":1,\"planDestroy\":0}");
 
         assertThat(status).isEqualTo(HttpStatus.FORBIDDEN.value());
         assertThat(jobRepository.findById(job.getId()).orElseThrow().getPlanAdd()).isNull();

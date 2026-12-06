@@ -13,11 +13,16 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
+import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
@@ -288,6 +293,34 @@ public class GitLabWebhookServiceTest {
         }
     }
 
+    @Test
+    public void getGitlabProjectIdFailsWhenGitLabCannotBeReached() {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(anyUrl()).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            assertThrows(java.io.IOException.class,
+                    () -> newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void getGitlabProjectIdReturnsEmptyWhenTheProjectIsNotListed() throws Exception {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+
+            assertEquals("", newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
     @org.junit.jupiter.api.Nested
     class CreateOrUpdateRepoWebhook {
 
@@ -546,6 +579,139 @@ public class GitLabWebhookServiceTest {
             wireMockServer.stubFor(get(urlEqualTo(MR)).willReturn(aResponse().withStatus(500)));
 
             assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
+    class DeleteWebhookContract {
+
+        @Test
+        void returnsTrueOn2xxAnd404AndFalseWhenProjectLookupFails() throws Exception {
+            WireMockServer server = new WireMockServer(options().dynamicPort());
+            server.start();
+            try {
+                GitLabWebhookService localSubject = newService();
+                localSubject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+                Vcs vcs = new Vcs();
+                vcs.setApiUrl(server.baseUrl() + "/api/v4");
+                vcs.setAccessToken("gl-token");
+                io.terrakube.api.rs.workspace.Workspace workspace = new io.terrakube.api.rs.workspace.Workspace();
+                workspace.setSource(server.baseUrl() + "/owner/repo");
+                workspace.setVcs(vcs);
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/api/v4/projects"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("[{\"id\":42,\"path_with_namespace\":\"owner/repo\"}]")));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/7"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
+                assertTrue(localSubject.deleteWebhook(workspace, "7"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/404"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(404)));
+                assertTrue(localSubject.deleteWebhook(workspace, "404"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/api/v4/projects"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("[]")));
+                assertFalse(localSubject.deleteWebhook(workspace, "7"));
+            } finally {
+                server.stop();
+            }
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
+    class SendCommitStatus {
+
+        static final String STATUSES = "/projects/42/statuses/abc123";
+        static final String PROJECTS = "[{\"id\":42,\"path_with_namespace\":\"owner/repo\"}]";
+
+        WireMockServer server;
+        Job job;
+
+        @org.junit.jupiter.api.BeforeEach
+        void setUp() {
+            server = new WireMockServer(options().dynamicPort());
+            server.start();
+
+            Vcs vcs = new Vcs();
+            vcs.setApiUrl(server.baseUrl());
+            vcs.setAccessToken("token");
+            Organization organization = new Organization();
+            organization.setId(UUID.randomUUID());
+            Workspace workspace = new Workspace();
+            workspace.setId(UUID.randomUUID());
+            workspace.setOrganization(organization);
+            workspace.setSource("https://gitlab.example.com/owner/repo.git");
+            workspace.setVcs(vcs);
+            job = new Job();
+            job.setId(100);
+            job.setCommitId("abc123");
+            job.setWorkspace(workspace);
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void tearDown() {
+            server.stop();
+        }
+
+        private void send() {
+            newService().sendCommitStatus(job, "Terrakube - org - workspace", GitlabCommitStatus.success, "Apply finished");
+        }
+
+        @Test
+        void retriesTheStatusAfterTheConnectionIsReset() {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).inScenario("reset").whenScenarioStateIs(STARTED)
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)).willSetStateTo("recovered"));
+            server.stubFor(post(urlEqualTo(STATUSES)).inScenario("reset").whenScenarioStateIs("recovered")
+                    .willReturn(aResponse().withStatus(201)));
+
+            send();
+
+            server.verify(2, postRequestedFor(urlEqualTo(STATUSES)));
+        }
+
+        @Test
+        void retriesWhenTheProjectLookupIsReset() {
+            server.stubFor(get(urlPathEqualTo("/projects")).inScenario("lookup").whenScenarioStateIs(STARTED)
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)).willSetStateTo("recovered"));
+            server.stubFor(get(urlPathEqualTo("/projects")).inScenario("lookup").whenScenarioStateIs("recovered")
+                    .willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).willReturn(aResponse().withStatus(201)));
+
+            send();
+
+            server.verify(1, postRequestedFor(urlEqualTo(STATUSES)));
+        }
+
+        @Test
+        void doesNotRetryWhenGitLabRejectsTheStatus() {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).willReturn(aResponse().withStatus(400)));
+
+            send();
+
+            server.verify(1, postRequestedFor(urlEqualTo(STATUSES)));
+        }
+
+        @Test
+        void givesUpAfterThreeAttempts() {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            send();
+
+            server.verify(3, postRequestedFor(urlEqualTo(STATUSES)));
         }
     }
 }

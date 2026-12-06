@@ -61,9 +61,81 @@ class ContextPatchIntegrationTest extends ServerApplicationTests {
         return job.getId();
     }
 
+    // What the executor daemon sends: the token of the job whose context it writes.
     private String executorToken(int jobId) {
+        return generateExecutorToken(jobId);
+    }
+
+    // What the code of the running step holds.
+    private String runnerToken(int jobId) {
         return generateSystemToken(Map.of("organizationId", ORG_ID, "workspaceId", WORKSPACE_ID,
                 "jobId", String.valueOf(jobId), "stepId", runningStepByJob.get(jobId).toString()));
+    }
+
+    private io.restassured.response.ValidatableResponse replace(String token, int jobId, String body) {
+        return given()
+                .headers("Authorization", "Bearer " + token, "Content-Type", "application/json")
+                .body(body)
+                .when()
+                .post("/context/v1/" + jobId)
+                .then();
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: the code of a step shares the context with the executor, but it cannot rewrite what
+    // the executor recorded there: the result of the policy checks and the plan the approver reads.
+    @Test
+    void theRunnerTokenWritesItsOwnEntriesButNotTheOnesTheExecutorOwns() {
+        int jobId = runningJob();
+        patch(executorToken(jobId), jobId, "{\"revision\":" + (revision + 1) + ",\"set\":{"
+                + "\"planStructuredOutput/s1\":[{\"address\":\"aws_instance.real\"}],"
+                + "\"policyEvaluation\":{\"status\":\"WAITING_APPROVAL\",\"softMandatoryViolations\":1}}}")
+                .statusCode(HttpStatus.OK.value());
+
+        // Its own entries: fine. Templates save their cost report from a script, so that is one of them
+        patch(runnerToken(jobId), jobId, "{\"revision\":" + (revision + 2) + ",\"set\":{\"terrakubeUI/s1\":\"ui\",\"infracost\":{\"totalMonthlyCost\":\"1\"}}}")
+                .statusCode(HttpStatus.OK.value())
+                .body("applied", Matchers.equalTo(2));
+
+        // The executor's entries, alone or next to one of its own: refused as a whole
+        for (String set : new String[] {
+                "\"policyEvaluation\":{\"status\":\"PASSED\",\"softMandatoryViolations\":0}",
+                "\"policyEvaluation/status\":\"PASSED\"",
+                "\"planStructuredOutput/s1\":[]",
+                "\"planRenderedText/s1\":\"No changes.\"",
+                "\"structuredOutputStatus\":{\"state\":\"PERSISTED\"}",
+                "\"terraformOutputs\":{}",
+                "\"terrakubeUI/s2\":\"ui\",\"policyEvaluation\":null"}) {
+            patch(runnerToken(jobId), jobId, "{\"revision\":" + (revision + 3) + ",\"set\":{" + set + "}}")
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+        }
+
+        read(jobId)
+                .body("terrakubeUI.s1", Matchers.equalTo("ui"))
+                .body("terrakubeUI.s2", Matchers.nullValue())
+                .body("planStructuredOutput.s1[0].address", Matchers.equalTo("aws_instance.real"))
+                .body("policyEvaluation.status", Matchers.equalTo("WAITING_APPROVAL"))
+                .body("policyEvaluation.softMandatoryViolations", Matchers.equalTo(1));
+    }
+
+    @Test
+    void aDocumentWrittenBackWithTheRunnerTokenKeepsWhatTheExecutorRecorded() {
+        int jobId = runningJob();
+        // The executor records an evaluation with a plain write, so no revision protects it
+        replace(executorToken(jobId), jobId, "{\"policyEvaluation\":{\"status\":\"WAITING_APPROVAL\",\"softMandatoryViolations\":1}}")
+                .statusCode(HttpStatus.OK.value());
+
+        // A script reads the document, changes it and writes all of it back: its entry lands, the forged
+        // evaluation and the plan it made up do not
+        replace(runnerToken(jobId), jobId, "{\"custom\":\"value\","
+                + "\"policyEvaluation\":{\"status\":\"PASSED\",\"softMandatoryViolations\":0},"
+                + "\"planStructuredOutput\":{\"s1\":[]}}")
+                .statusCode(HttpStatus.OK.value());
+
+        read(jobId)
+                .body("custom", Matchers.equalTo("value"))
+                .body("policyEvaluation.status", Matchers.equalTo("WAITING_APPROVAL"))
+                .body("policyEvaluation.softMandatoryViolations", Matchers.equalTo(1))
+                .body("planStructuredOutput", Matchers.nullValue());
     }
 
     private io.restassured.response.ValidatableResponse patch(String token, int jobId, String body) {
@@ -188,8 +260,10 @@ class ContextPatchIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void patchForMissingJobReturnsNotFound() {
-        patch(generateSystemToken(), 987654, "{\"revision\":" + revision + ",\"set\":{\"terrakubeUI/s1\":\"ui\"}}")
-                .statusCode(HttpStatus.NOT_FOUND.value());
+    void patchForMissingJobIsRefused() {
+        // The executor token names its job; a token for a job that does not exist reaches nothing, so the
+        // request is refused before the job is looked up (GHSA-jh8m-j8wq-fx4j).
+        patch(generateExecutorToken(987654), 987654, "{\"revision\":" + revision + ",\"set\":{\"terrakubeUI/s1\":\"ui\"}}")
+                .statusCode(HttpStatus.FORBIDDEN.value());
     }
 }

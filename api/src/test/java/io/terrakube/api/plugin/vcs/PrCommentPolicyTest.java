@@ -215,6 +215,51 @@ class PrCommentPolicyTest {
     }
 
     @Test
+    void testPolicyGuardrailsSummaryEscapesPipesInCells() {
+        Job job = createTestJob(VcsType.GITHUB);
+
+        String contextJson = """
+                {
+                  "policyEvaluation": {
+                    "status": "FAILED",
+                    "hardMandatoryViolations": 1,
+                    "results": [
+                      {
+                        "policySetName": "set|a",
+                        "enforcementLevel": "hard-mandatory",
+                        "status": "FAILED",
+                        "exemptedViolations": [
+                          {
+                            "ruleId": "rule|x",
+                            "address": "grants[\\"WH|EXEMPT\\"]",
+                            "justification": "ok|fine"
+                          }
+                        ],
+                        "violations": [
+                          {
+                            "ruleId": "rule|y",
+                            "address": "grants[\\"WH|ANALYST\\"]",
+                            "message": "a|b"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+                """;
+
+        when(storageTypeService.getContext(456)).thenReturn(contextJson);
+        when(policyEvaluationRepository.findByJob(job)).thenReturn(List.of());
+
+        String summary = prCommentService.renderPolicyGuardrailsSummary(job).orElseThrow();
+
+        assertTrue(summary.contains(
+                "| `set\\|a` | 🛡️ **EXEMPTED** | `grants[\"WH\\|EXEMPT\"]` | Rule: `rule\\|x`<br/>_ok\\|fine_ |"));
+        assertTrue(summary.contains(
+                "| `set\\|a` | ❌ **FAILED** (Hard) | `grants[\"WH\\|ANALYST\"]` | Rule: `rule\\|y`<br/>a\\|b |"));
+    }
+
+    @Test
     void testPolicyGuardrailsSummaryAsSentByExecutor() {
         Job job = createTestJob(VcsType.GITHUB);
 

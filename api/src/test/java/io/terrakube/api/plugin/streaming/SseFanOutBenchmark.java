@@ -19,7 +19,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * Not a CI gate (name ends "Benchmark"). Run explicitly:
- *   mvn -pl api test -Dtest=SseFanOutBenchmark
+ *   mvn -pl api -am test -Dtest=SseFanOutBenchmark -Dsurefire.failIfNoSpecifiedTests=false
  *
  * Shows the Redis read rate for a single job as the number of concurrent viewers grows. On the old
  * code every viewer ran its own XREAD loop (+ a findById every 2s); here one loop per job serves

@@ -7,25 +7,25 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Proves the executor's metric names and exception type. The retry itself is tested in the common module
+ * ({@code StorageRetrySupportTest}).
+ */
 class StorageRetryMetricsTest {
 
     @Test
-    void recordsASuccessTimerWithoutIncrementingFailuresOrRetrying() {
+    void recordsASuccessUnderTheExecutorTimer() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         StorageRetryMetrics storageRetryMetrics = new StorageRetryMetrics(registry);
-        AtomicInteger calls = new AtomicInteger();
 
-        String result = storageRetryMetrics.withRetry("aws", "plan-read", () -> {
-            calls.incrementAndGet();
-            return "ok";
-        });
+        assertEquals("ok", storageRetryMetrics.withRetry("aws", "plan-read", () -> "ok"));
 
-        assertEquals("ok", result);
-        assertEquals(1, calls.get(), "a successful call must not retry");
         assertNull(registry.find("terrakube.executor.storage.failures").counter(), "no failure counter should be created on success");
         Timer successTimer = registry.find("terrakube.executor.storage.duration")
                 .tag("backend", "aws").tag("operation", "plan-read").tag("outcome", "success").timer();
@@ -33,17 +33,21 @@ class StorageRetryMetricsTest {
     }
 
     @Test
-    void retriesThreeTimesThenIncrementsTheFailureCounterAndThrows() {
+    void exhaustedRetriesThrowTerraformStateUnavailableAndCountTheExecutorFailure() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         StorageRetryMetrics storageRetryMetrics = new StorageRetryMetrics(registry);
         AtomicInteger calls = new AtomicInteger();
+        RuntimeException last = new RuntimeException("third");
 
-        assertThrows(TerraformStateUnavailableException.class, () -> storageRetryMetrics.withRetry("gcp", "state-write", () -> {
-            calls.incrementAndGet();
-            throw new RuntimeException("boom");
+        TerraformStateUnavailableException thrown = assertThrows(TerraformStateUnavailableException.class, () -> storageRetryMetrics.withRetry("gcp", "state-write", () -> {
+            if (calls.incrementAndGet() == 3) {
+                throw last;
+            }
+            throw new RuntimeException("earlier");
         }));
 
-        assertEquals(3, calls.get());
+        assertEquals("gcp state-write failed after 3 attempts", thrown.getMessage());
+        assertSame(last, thrown.getCause());
         assertEquals(1.0, registry.counter("terrakube.executor.storage.failures", "backend", "gcp", "operation", "state-write").count());
         Timer failureTimer = registry.find("terrakube.executor.storage.duration")
                 .tag("backend", "gcp").tag("operation", "state-write").tag("outcome", "failure").timer();
@@ -51,40 +55,17 @@ class StorageRetryMetricsTest {
     }
 
     @Test
-    void recoversOnRetryAfterATransientFailureWithoutCountingAFailure() {
-        SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        StorageRetryMetrics storageRetryMetrics = new StorageRetryMetrics(registry);
-        AtomicInteger calls = new AtomicInteger();
-
-        String result = storageRetryMetrics.withRetry("aws", "state-write", () -> {
-            if (calls.incrementAndGet() == 1) {
-                throw new RuntimeException("transient");
-            }
-            return "recovered";
-        });
-
-        assertEquals("recovered", result);
-        assertEquals(2, calls.get());
-        assertNull(registry.find("terrakube.executor.storage.failures").counter(), "a recovered call must not count as a failure");
-        Timer successTimer = registry.find("terrakube.executor.storage.duration")
-                .tag("backend", "aws").tag("operation", "state-write").tag("outcome", "success").timer();
-        assertEquals(1, successTimer.count());
-    }
-
-    @Test
-    void abortsRetryLoopWhenInterruptedDuringBackoff() {
-        SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        StorageRetryMetrics storageRetryMetrics = new StorageRetryMetrics(registry);
-        AtomicInteger calls = new AtomicInteger();
+    void interruptedBackoffThrowsTerraformStateUnavailable() {
+        StorageRetryMetrics storageRetryMetrics = new StorageRetryMetrics(new SimpleMeterRegistry());
 
         Thread.currentThread().interrupt();
         try {
-            assertThrows(TerraformStateUnavailableException.class, () -> storageRetryMetrics.withRetry("aws", "state-write", () -> {
-                calls.incrementAndGet();
+            TerraformStateUnavailableException thrown = assertThrows(TerraformStateUnavailableException.class, () -> storageRetryMetrics.withRetry("aws", "state-write", () -> {
                 throw new RuntimeException("boom");
             }));
-            assertEquals(1, calls.get(), "an interrupted backoff must not spin through the remaining attempts");
             assertTrue(Thread.currentThread().isInterrupted(), "the interrupt flag must be preserved");
+            assertEquals("aws state-write interrupted during retry backoff", thrown.getMessage());
+            assertInstanceOf(InterruptedException.class, thrown.getCause());
         } finally {
             Thread.interrupted();
         }

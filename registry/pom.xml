@@ -15,7 +15,7 @@
     <description>Open Source Terraform Registry for Terrakube</description>
     <properties>
         <java.version>25</java.version>
-        <azure.version>6.5.0</azure.version>
+        <azure.version>6.6.0</azure.version>
         <msal4j.version>1.26.1</msal4j.version>
         <lombok.version>1.18.48</lombok.version>
         <terrakube-client-starter.version>1.12.0</terrakube-client-starter.version>
@@ -25,15 +25,15 @@
         <rest-assured.version>6.3.0</rest-assured.version>
         <wiremock.version>4.4.3</wiremock.version>
         <!--groovy.version>3.0.8</groovy.version-->
-        <aws-sdk.version>2.59.1</aws-sdk.version>
+        <aws-sdk.version>2.59.11</aws-sdk.version>
         <zt-zip.version>1.18.3</zt-zip.version>
-        <gcp-libraries-bom.version>26.93.0</gcp-libraries-bom.version>
+        <gcp-libraries-bom.version>26.94.0</gcp-libraries-bom.version>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
         </sonar.coverage.jacoco.xmlReportPaths>
         <!--BUILDPACK DATA-->
-        <buildpack.builder>paketobuildpacks/builder-jammy-java-tiny:0.1.104</buildpack.builder>
-        <buildpack.java>paketobuildpacks/java:22.9.1</buildpack.java>
-        <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.3</buildpack.telemetry>
+        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.227</buildpack.builder>
+        <buildpack.java>paketobuildpacks/java:22.11.0</buildpack.java>
+        <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.4</buildpack.telemetry>
     </properties>
     <build>
         <plugins>
@@ -54,6 +54,10 @@
                         <env>
                             <BP_OPENTELEMETRY_ENABLED>true</BP_OPENTELEMETRY_ENABLED>
                             <BP_JVM_VERSION>25</BP_JVM_VERSION>
+                            <!-- Paketo otherwise calculates -XX:MaxDirectMemorySize=10M, too small for Netty 4.2 (see docs/ops/jvm-direct-memory.md).
+                                 Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
+                            <BPE_DELIM_JAVA_TOOL_OPTIONS xml:space="preserve"> </BPE_DELIM_JAVA_TOOL_OPTIONS>
+                            <BPE_PREPEND_JAVA_TOOL_OPTIONS>-XX:MaxDirectMemorySize=64M</BPE_PREPEND_JAVA_TOOL_OPTIONS>
                         </env>
                     </image>
                 </configuration>
@@ -81,6 +85,11 @@
         </plugins>
     </build>
     <dependencies>
+        <dependency>
+            <groupId>io.terrakube.common</groupId>
+            <artifactId>terrakube-common</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>

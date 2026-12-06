@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -21,13 +22,14 @@ public class ProviderServiceImpl implements ProviderService {
     @Autowired
     TerrakubeClient terrakubeClient;
 
-    private static final String SEARCH_PROVIDER_VERSIONS="{ \n" +
-            "  organization(filter: \"name==%s\") {\n" +
+    // Path values travel as GraphQL variables so they can never change the query itself.
+    private static final String SEARCH_PROVIDER_VERSIONS = "query ($organizationFilter: String, $providerFilter: String) { \n" +
+            "  organization(filter: $organizationFilter) {\n" +
             "    edges {\n" +
             "      node {\n" +
             "        id\n" +
             "        name\n" +
-            "        provider(filter: \"name==%s\") {\n" +
+            "        provider(filter: $providerFilter) {\n" +
             "            edges{\n" +
             "                node{\n" +
             "                    id\n" +
@@ -58,24 +60,24 @@ public class ProviderServiceImpl implements ProviderService {
             "  }\n" +
             "}";
 
-    private static final String SEARCH_PROVIDER_IMPLEMENTATIONS="{ \n" +
-            "  organization(filter: \"name==%s\") {\n" +
+    private static final String SEARCH_PROVIDER_IMPLEMENTATIONS = "query ($organizationFilter: String, $providerFilter: String, $versionFilter: String, $implementationFilter: String) { \n" +
+            "  organization(filter: $organizationFilter) {\n" +
             "    edges {\n" +
             "      node {\n" +
             "        id\n" +
             "        name\n" +
-            "        provider(filter: \"name==%s\") {\n" +
+            "        provider(filter: $providerFilter) {\n" +
             "            edges{\n" +
             "                node{\n" +
             "                    id\n" +
             "                    name\n" +
-            "                    version(filter: \"versionNumber==%s;status!=removed\"){\n" +
+            "                    version(filter: $versionFilter){\n" +
             "                        edges{\n" +
             "                            node{\n" +
             "                                id\n" +
             "                                versionNumber\n" +
             "                                protocols\n" +
-            "                                implementation(filter: \"os==%s;arch==%s\"){\n" +
+            "                                implementation(filter: $implementationFilter){\n" +
             "                                    edges{\n" +
             "                                        node{\n" +
             "                                            id\n" +
@@ -106,11 +108,11 @@ public class ProviderServiceImpl implements ProviderService {
             "}";
 
     private static final String SEARCH_DEPRECATED_PROVIDER_VERSIONS = """
-            {
-              organization(filter: "name==%s") {
+            query ($organizationFilter: String, $providerFilter: String) {
+              organization(filter: $organizationFilter) {
                 edges {
                   node {
-                    provider(filter: "name==%s") {
+                    provider(filter: $providerFilter) {
                       edges {
                         node {
                           version(filter: "status==deprecated") {
@@ -142,8 +144,9 @@ public class ProviderServiceImpl implements ProviderService {
         log.info("Organization Provider: {} {}", organization, provider);
         List<VersionDTO> versionDTOList = new ArrayList<>();
 
-        GraphQLRequest query = new GraphQLRequest();
-        query.setQuery(String.format(SEARCH_PROVIDER_VERSIONS, organization, provider));
+        GraphQLRequest query = new GraphQLRequest(SEARCH_PROVIDER_VERSIONS, Map.of(
+                "organizationFilter", "name==" + organization,
+                "providerFilter", "name==" + provider));
         terrakubeClient.searchOrganizationProviders(query).getData().getOrganization().getEdges().forEach(organizationEdge -> {
             organizationEdge.getNode().getProvider().getEdges().forEach(providerEdge -> {
                 providerEdge.getNode().getVersion().getEdges().forEach(versionEdge -> {
@@ -175,8 +178,9 @@ public class ProviderServiceImpl implements ProviderService {
                 || !RegistryPathValidator.isValidIdentifier(provider)) {
             return List.of();
         }
-        GraphQLRequest query = new GraphQLRequest();
-        query.setQuery(String.format(SEARCH_DEPRECATED_PROVIDER_VERSIONS, organization, provider));
+        GraphQLRequest query = new GraphQLRequest(SEARCH_DEPRECATED_PROVIDER_VERSIONS, Map.of(
+                "organizationFilter", "name==" + organization,
+                "providerFilter", "name==" + provider));
         List<String> deprecated = terrakubeClient.searchOrganizationProviders(query).getData().getOrganization().getEdges().stream()
                 .flatMap(organizationEdge -> organizationEdge.getNode().getProvider().getEdges().stream())
                 .flatMap(providerEdge -> providerEdge.getNode().getVersion().getEdges().stream())
@@ -206,8 +210,11 @@ public class ProviderServiceImpl implements ProviderService {
                     organization, provider, version, os, arch);
             return fileDTO;
         }
-        GraphQLRequest query = new GraphQLRequest();
-        query.setQuery(String.format(SEARCH_PROVIDER_IMPLEMENTATIONS, organization, provider, version, os, arch));
+        GraphQLRequest query = new GraphQLRequest(SEARCH_PROVIDER_IMPLEMENTATIONS, Map.of(
+                "organizationFilter", "name==" + organization,
+                "providerFilter", "name==" + provider,
+                "versionFilter", "versionNumber==" + version + ";status!=removed",
+                "implementationFilter", "os==" + os + ";arch==" + arch));
         terrakubeClient.searchOrganizationProviders(query).getData().getOrganization().getEdges().forEach(organizationEdge -> {
             organizationEdge.getNode().getProvider().getEdges().forEach(providerEdge -> {
                 providerEdge.getNode().getVersion().getEdges().forEach(versionEdge -> {
