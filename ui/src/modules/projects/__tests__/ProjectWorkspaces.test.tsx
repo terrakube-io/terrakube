@@ -23,7 +23,10 @@ jest.mock("../projectService", () => ({
   __esModule: true,
   default: { listProjectDefaultTags: jest.fn().mockResolvedValue([{ id: "d1", tagId: "t-env", value: "prod" }]) },
 }));
-jest.mock("antd", () => ({ ...jest.requireActual("antd"), message: { error: jest.fn() } }));
+jest.mock("antd", () => ({
+  ...jest.requireActual("antd"),
+  message: { error: jest.fn(), warning: jest.fn(), destroy: jest.fn() },
+}));
 
 const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
@@ -81,6 +84,7 @@ const poll = () =>
 describe("ProjectWorkspaces", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     listWorkspacePage.mockResolvedValue(page([workspace()]));
   });
 
@@ -92,13 +96,14 @@ describe("ProjectWorkspaces", () => {
     expect(listWorkspacePage).toHaveBeenCalledWith(
       {
         organizationId: "org-1",
-        first: 10,
+        first: 20,
         after: 0,
         projectId: "proj-1",
         sort: "name_asc",
         search: undefined,
         status: "All",
         policyStatus: "All",
+        drift: false,
         tagFilters: [],
       },
       true
@@ -131,7 +136,7 @@ describe("ProjectWorkspaces", () => {
     listWorkspacePage.mockResolvedValue(page([workspace({ currentMonthlyCost: 125.4, costCurrency: "USD" })]));
     renderTab();
 
-    expect(await screen.findByText("Estimated Project Monthly Spend (Current Page)")).toBeInTheDocument();
+    expect(await screen.findByText("Estimated monthly spend (this page)")).toBeInTheDocument();
     expect(screen.getAllByText("$125.40/mo").length).toBeGreaterThanOrEqual(2);
 
     await userEvent.click(screen.getByText("Est. Monthly Cost"));
@@ -168,11 +173,11 @@ describe("ProjectWorkspaces", () => {
     expect(screen.queryByRole("link", { name: "acme/network" })).not.toBeInTheDocument();
   });
 
-  it("shows Never executed for a workspace without a run", async () => {
+  it("shows Never run for a workspace without a run", async () => {
     listWorkspacePage.mockResolvedValue(page([workspace({ lastRun: undefined, lastStatus: undefined })]));
     renderTab();
 
-    expect((await screen.findAllByText("Never executed")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Never run")).length).toBeGreaterThan(0);
   });
 
   it("shows the exact time with the timezone when the last run is focused", async () => {
@@ -184,11 +189,11 @@ describe("ProjectWorkspaces", () => {
   });
 
   it("sorts by last run on the server, newest first, and restarts at the first page", async () => {
-    listWorkspacePage.mockResolvedValue(page([workspace()], 25));
+    listWorkspacePage.mockResolvedValue(page([workspace()], 45));
     renderTab();
     await screen.findByText("network-production");
     await userEvent.click(screen.getByRole("button", { name: "Page 2" }));
-    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ after: 10, sort: "name_asc" })));
+    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ after: 20, sort: "name_asc" })));
 
     const header = () => within(document.querySelector(".workspace-list-header") as HTMLElement);
     await userEvent.click(header().getByText("Last run"));
@@ -215,11 +220,11 @@ describe("ProjectWorkspaces", () => {
     await screen.findByText("network-production");
 
     await userEvent.click(screen.getByRole("button", { name: "Page 3" }));
-    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ first: 10, after: 20 })));
+    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ first: 20, after: 40 })));
   });
 
   it("goes back to the last page when the page it is on no longer exists", async () => {
-    listWorkspacePage.mockResolvedValueOnce(page([workspace()], 25));
+    listWorkspacePage.mockResolvedValueOnce(page([workspace()], 45));
     renderTab();
     await screen.findByText("network-production");
 
@@ -234,14 +239,14 @@ describe("ProjectWorkspaces", () => {
 
     expect(await screen.findByText("No workspaces in this project.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New workspace" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Move existing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add unassigned" })).toBeInTheDocument();
   });
 
   it("shows a failed first load as an error with a retry, not as an empty project", async () => {
     listWorkspacePage.mockResolvedValueOnce(failure("Failed to load workspaces", "The API is not reachable"));
     renderTab();
 
-    expect(await screen.findByText("The API is not reachable")).toBeInTheDocument();
+    expect(await screen.findByText(/The API is not reachable/)).toBeInTheDocument();
     expect(screen.queryByText("No workspaces assigned to this project yet.")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -250,7 +255,7 @@ describe("ProjectWorkspaces", () => {
   });
 
   it("keeps the rows and says so when a later page or sort fails", async () => {
-    listWorkspacePage.mockResolvedValue(page([workspace()], 25));
+    listWorkspacePage.mockResolvedValue(page([workspace()], 45));
     renderTab();
     await screen.findByText("network-production");
 
@@ -316,6 +321,20 @@ describe("ProjectWorkspaces", () => {
       expect(await screen.findByText("No workspaces match these filters.")).toBeInTheDocument();
       expect(screen.queryByText("No workspaces in this project.")).not.toBeInTheDocument();
     });
+
+    it("offers Clear filters when they hide every row, and clearing them asks for the unfiltered list", async () => {
+      renderTab();
+      await screen.findByText("network-production");
+      listWorkspacePage.mockResolvedValue(page([]));
+      act(() => mockFilterProps.onStatusChange("failed"));
+      await screen.findByText("No workspaces match these filters.");
+
+      listWorkspacePage.mockResolvedValue(page([workspace()]));
+      await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+
+      expect(await screen.findByText("network-production")).toBeInTheDocument();
+      expect(lastRequest()).toEqual(expect.objectContaining({ status: "All", search: undefined, tagFilters: [] }));
+    });
   });
 
   it("marks tags that came from the project", async () => {
@@ -352,6 +371,215 @@ describe("ProjectWorkspaces", () => {
     });
   });
 
+  it("lets cards be ticked too, so bulk actions work in both views and the count is announced", async () => {
+    listWorkspacePage.mockResolvedValue(
+      page([workspace({ id: "a", name: "alpha" }), workspace({ id: "b", name: "beta" })], 2)
+    );
+    renderTab("proj-1", true);
+    await screen.findByText("alpha");
+    await userEvent.click(screen.getByText("Cards"));
+
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select alpha" }));
+
+    expect(screen.getByText("1 workspace selected")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 selected")).toBeInTheDocument();
+  });
+
+  it("says nothing matches in the cards view too, with a way back, and has a box for the whole page", async () => {
+    listWorkspacePage.mockResolvedValue(
+      page([workspace({ id: "a", name: "alpha" }), workspace({ id: "b", name: "beta" })], 2)
+    );
+    renderTab("proj-1", true);
+    await screen.findByText("alpha");
+    await userEvent.click(screen.getByText("Cards"));
+
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select this page" }));
+    expect(screen.getByText("2 of 2 selected")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select this page" }));
+    expect(screen.queryByText(/of 2 selected/)).not.toBeInTheDocument();
+
+    listWorkspacePage.mockResolvedValue(page([], 0));
+    act(() => mockFilterProps.onStatusChange("failed"));
+    expect(await screen.findByText("No workspaces match these filters.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+  });
+
+  it("keeps the pager for a project that fits one page of 20 but not one page of 10", async () => {
+    listWorkspacePage.mockResolvedValue(page([workspace()], 15));
+    renderTab("proj-1", true, "/projects/proj-1/workspaces?size=10&view=cards");
+    await screen.findByText("network-production");
+    await userEvent.click(screen.getByText("Cards"));
+
+    expect(await screen.findByRole("button", { name: "Page 2" })).toBeInTheDocument();
+  });
+
+  it("says when a refresh failed, so the stamp is not mistaken for current", async () => {
+    renderTab("proj-1", true);
+    await screen.findByText("network-production");
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+
+    listWorkspacePage.mockResolvedValue({ isError: true, responseCode: 500, error: { message: "down" } });
+    await poll();
+
+    expect(await screen.findByText(/Could not refresh, showing the list from/)).toBeInTheDocument();
+    listWorkspacePage.mockResolvedValue(page([workspace()]));
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/^Updated /)).toBeInTheDocument();
+  });
+
+  it("opens in the view that was last chosen, here or on the organization list", async () => {
+    const first = renderTab();
+    await screen.findByText("network-production");
+    await userEvent.click(screen.getByText("Cards"));
+    first.unmount();
+
+    renderTab();
+
+    expect(await screen.findByRole("link", { name: "Open workspace network-production" })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("shows a skeleton, not an empty state, while the first page loads", async () => {
+    listWorkspacePage.mockReturnValue(new Promise(() => {}));
+    renderTab();
+
+    expect(await screen.findByRole("status", { name: "Loading workspaces" })).toBeInTheDocument();
+    expect(screen.queryByText("No workspaces assigned to this project yet.")).not.toBeInTheDocument();
+  });
+
+  it("says when the list was read, and stops refreshing while rows are selected", async () => {
+    listWorkspacePage.mockResolvedValue(page([workspace({ id: "a", name: "alpha" })], 1));
+    renderTab("proj-1", true);
+    await screen.findByText("alpha");
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+    expect((usePolling as jest.Mock).mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ enabled: true }));
+
+    await userEvent.click(screen.getAllByRole("checkbox")[1]);
+
+    expect(screen.getByText("Not refreshing while rows are selected")).toBeInTheDocument();
+    expect((usePolling as jest.Mock).mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ enabled: false }));
+  });
+
+  it("nests no link inside another in the cards: the card link sits beside the card", async () => {
+    renderTab();
+    await screen.findByText("network-production");
+
+    await userEvent.click(screen.getByText("Cards"));
+
+    const cardLink = await screen.findByRole("link", { name: "Open workspace network-production" });
+    expect(cardLink).toHaveAttribute("href", "/organizations/org-1/workspaces/ws-1");
+    expect(document.querySelectorAll("a a")).toHaveLength(0);
+    expect(cardLink).toBeEmptyDOMElement();
+  });
+
+  describe("selecting every match", () => {
+    const rowsOfPage = (after: number, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        workspace({ id: `ws-${after + index}`, name: `ws-${after + index}` })
+      );
+
+    it("offers it once the whole page is ticked, and selects the matches of every page", async () => {
+      listWorkspacePage.mockImplementation((request: { first: number; after: number }) =>
+        Promise.resolve(
+          request.first === 100
+            ? page(rowsOfPage(request.after, Math.min(100, 250 - request.after)), 250)
+            : page(rowsOfPage(0, 2), 250)
+        )
+      );
+      renderTab("proj-1", true);
+      await screen.findByText("ws-0");
+
+      expect(screen.queryByRole("button", { name: /Select all/ })).not.toBeInTheDocument();
+      const boxes = screen.getAllByRole("checkbox");
+      await userEvent.click(boxes[1]);
+      await userEvent.click(boxes[2]);
+      await userEvent.click(await screen.findByRole("button", { name: "Select all 250 matching" }));
+
+      expect(await screen.findByText("250 of 250 selected")).toBeInTheDocument();
+      expect(screen.getByText("(across all pages)")).toBeInTheDocument();
+      expect(listWorkspacePage).toHaveBeenCalledWith(expect.objectContaining({ first: 100, after: 200 }), false);
+    });
+
+    it("clears an all-pages selection when the page box of the cards view is unticked", async () => {
+      listWorkspacePage.mockImplementation((request: { first: number; after: number }) =>
+        Promise.resolve(
+          request.first === 100
+            ? page(rowsOfPage(request.after, Math.min(100, 250 - request.after)), 250)
+            : page(rowsOfPage(0, 2), 250)
+        )
+      );
+      renderTab("proj-1", true);
+      await screen.findByText("ws-0");
+      await userEvent.click(screen.getByText("Cards"));
+
+      await userEvent.click(await screen.findByRole("checkbox", { name: "Select this page" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Select all 250 matching" }));
+      expect(await screen.findByText("250 of 250 selected")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select this page" }));
+
+      // Nothing is ticked on screen, so nothing is left selected out of sight under "this page only".
+      expect(screen.queryByText(/of 250 selected/)).not.toBeInTheDocument();
+    });
+
+    it("selects a workspace once when it moves onto two pages while the pages are read", async () => {
+      listWorkspacePage.mockImplementation((request: { first: number; after: number }) =>
+        Promise.resolve(
+          request.first === 100
+            ? page(request.after === 0 ? rowsOfPage(0, 100) : rowsOfPage(99, 50), 150)
+            : page(rowsOfPage(0, 2), 150)
+        )
+      );
+      renderTab("proj-1", true);
+      await screen.findByText("ws-0");
+
+      const boxes = screen.getAllByRole("checkbox");
+      await userEvent.click(boxes[1]);
+      await userEvent.click(boxes[2]);
+      await userEvent.click(await screen.findByRole("button", { name: "Select all 150 matching" }));
+
+      // ws-99 came back on both pages and is counted once.
+      expect(await screen.findByText("149 of 150 selected")).toBeInTheDocument();
+    });
+
+    it("keeps saying every match is selected when ticking the page box puts the last unticked ones back", async () => {
+      listWorkspacePage.mockImplementation((request: { first: number; after: number }) =>
+        Promise.resolve(
+          request.first === 100
+            ? page(rowsOfPage(request.after, Math.min(100, 250 - request.after)), 250)
+            : page(rowsOfPage(0, 2), 250)
+        )
+      );
+      renderTab("proj-1", true);
+      await screen.findByText("ws-0");
+      await userEvent.click(screen.getByText("Cards"));
+      await userEvent.click(await screen.findByRole("checkbox", { name: "Select this page" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Select all 250 matching" }));
+      await screen.findByText("250 of 250 selected");
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select ws-0" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select ws-1" }));
+      expect(await screen.findByText("248 of 250 selected")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select this page" }));
+
+      expect(await screen.findByText("250 of 250 selected")).toBeInTheDocument();
+      expect(screen.getByText("(across all pages)")).toBeInTheDocument();
+    });
+
+    it("does not offer it when more workspaces match than a bulk action reaches, and says why", async () => {
+      listWorkspacePage.mockResolvedValue(page(rowsOfPage(0, 2), 900));
+      renderTab("proj-1", true);
+      await screen.findByText("ws-0");
+
+      const boxes = screen.getAllByRole("checkbox");
+      await userEvent.click(boxes[1]);
+      await userEvent.click(boxes[2]);
+
+      expect(await screen.findByRole("button", { name: "Select all 900 matching" })).toBeDisabled();
+      expect(screen.getByRole("group", { name: /up to 500 workspaces/ })).toBeInTheDocument();
+    });
+  });
+
   it("switches to cards", async () => {
     renderTab();
     await screen.findByText("network-production");
@@ -370,7 +598,7 @@ describe("ProjectWorkspaces", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Page 3" }));
 
-    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ first: 10, after: 20 })), {
+    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ first: 20, after: 40 })), {
       timeout: 20000,
     });
   }, 30000);
@@ -421,7 +649,7 @@ describe("ProjectWorkspaces", () => {
 
       await screen.findByText("network-production");
       expect(lastRequest()).toEqual(
-        expect.objectContaining({ status: "All", policyStatus: "All", sort: "name_asc", first: 10, after: 0 })
+        expect.objectContaining({ status: "All", policyStatus: "All", sort: "name_asc", first: 20, after: 0 })
       );
     });
 

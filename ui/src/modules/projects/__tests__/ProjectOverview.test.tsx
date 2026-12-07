@@ -364,7 +364,7 @@ describe("an empty project", () => {
     expect(screen.getByText("No workspaces in this project yet.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New workspace" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Add unassigned" }));
-    expect(screen.getByRole("dialog", { name: /Move existing workspaces into/ })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /Add unassigned workspaces to/ })).toBeInTheDocument();
   });
 
   it("draws only the way forward and the details, not empty health, attention, activity or delivery cards", () => {

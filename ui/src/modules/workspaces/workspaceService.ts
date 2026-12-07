@@ -152,7 +152,7 @@ function tagPairExpression({ tagId, value }: WorkspaceTagFilter): string {
   return value ? `${key};workspaceTag.value==${quoteRsql(value)}` : key;
 }
 
-type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus">;
+type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus" | "drift">;
 
 function workspaceFilter(
   request: WorkspacePageRequest,
@@ -161,6 +161,7 @@ function workspaceFilter(
 ): string | undefined {
   const status = overrides.status ?? request.status;
   const policyStatus = overrides.policyStatus ?? request.policyStatus;
+  const drift = overrides.drift ?? request.drift;
   const search = request.search?.trim();
   return combineFilters(
     search ? `(name=ini=${quoteRsql(`*${search}*`)},description=ini=${quoteRsql(`*${search}*`)})` : undefined,
@@ -184,6 +185,7 @@ function workspaceFilter(
         ? "(policyComplianceStatus=isnull=true,policyComplianceStatus==UNKNOWN)"
         : `policyComplianceStatus==${quoteRsql(policyStatus)}`
       : undefined,
+    drift ? "driftStatus==drifted" : undefined,
     // PostgreSQL sorts NULLs first on DESC; exclude unpriced workspaces when sorting by cost
     request.sort === "cost_desc" || request.sort === "cost_asc" ? "currentMonthlyCost=isnull=false" : undefined
   );
@@ -320,6 +322,9 @@ async function listWorkspacePage(
         ...Object.fromEntries(
           STATUS_COUNT_KEYS.map((key) => [`status_${key}`, workspaceFilter(request, { status: key }, tagExpression)])
         ),
+        // Only for a list that offers the drift filter (it passes `drift`): how many are drifted among the workspaces
+        // the other filters leave, so the pill can show its number. Other lists do not pay for the extra count.
+        ...(request.drift !== undefined ? { drifted: workspaceFilter(request, { drift: true }, tagExpression) } : {}),
         policyAll: workspaceFilter(request, { policyStatus: "All" }, tagExpression),
         ...Object.fromEntries(
           POLICY_COUNT_KEYS.map((key) => [
@@ -434,6 +439,7 @@ async function listWorkspacePage(
       statusCounts: {
         All: count("statusAll"),
         ...Object.fromEntries(STATUS_COUNT_KEYS.map((key) => [key, count(`status_${key}`)])),
+        ...(request.drift !== undefined ? { drifted: count("drifted") } : {}),
       },
       policyCounts: {
         All: count("policyAll"),

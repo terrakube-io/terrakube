@@ -6,9 +6,9 @@ import { formatDateTimeWithZone } from "@/modules/utils/dates";
 const twoHoursAgo = () => new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
 describe("LastRun", () => {
-  it.each([undefined, null, "", "not a date"])("shows Never executed for %p", (value) => {
+  it.each([undefined, null, "", "not a date"])("shows Never run for %p", (value) => {
     render(<LastRun lastRun={value} />);
-    expect(screen.getByText("Never executed")).toBeInTheDocument();
+    expect(screen.getByText("Never run")).toBeInTheDocument();
     expect(document.querySelector("time")).not.toBeInTheDocument();
   });
 

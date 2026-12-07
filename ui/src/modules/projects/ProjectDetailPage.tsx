@@ -568,6 +568,7 @@ export default function ProjectDetailPage({ organizationName, setOrganizationNam
             projectId={id!}
             projectName={project?.name}
             canManage={canManageProject}
+            canCreate={permissions.manageWorkspace || projectPermissions.manageWorkspace}
             canRemove={permissions.manageWorkspace}
           />
         );

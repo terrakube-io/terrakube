@@ -1,7 +1,16 @@
-import { CloseOutlined, DeleteOutlined, DownOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
+import type { InputRef } from "antd";
+import { useSlashToFocus } from "@/modules/projects/useSlashToFocus";
+import {
+  CloseOutlined,
+  DeleteOutlined,
+  DiffOutlined,
+  DownOutlined,
+  PlusOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { Button, Input, Popover, Select, Switch, Tag } from "antd";
 import clsx from "classnames";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import organizationService from "@/modules/organizations/organizationService";
 import { TagModel } from "@/modules/organizations/types";
 import { WorkspaceTagFilter } from "@/modules/workspaces/types";
@@ -34,6 +43,9 @@ type Props = {
   projects?: { id: string; name: string }[];
   compact?: boolean;
   statusCounts?: Record<string, number>;
+  /** Offered where the list can be narrowed to the workspaces whose last drift check found changes. */
+  drifted?: boolean;
+  onDriftedChange?: (drifted: boolean) => void;
 };
 
 export default function WorkspaceFilter({
@@ -57,9 +69,18 @@ export default function WorkspaceFilter({
   projects = [],
   compact = false,
   statusCounts,
+  drifted = false,
+  onDriftedChange,
 }: Props) {
   const [searchInputValue, setSearchInputValue] = useState(search);
+  const searchRef = useRef<InputRef>(null);
+  useSlashToFocus(searchRef);
   const [tags, setTags] = useState<TagModel[]>([]);
+
+  // The parent can change the search without the box (a reset, a saved view, a link); the box follows it.
+  useEffect(() => {
+    setSearchInputValue(search);
+  }, [search]);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,13 +119,12 @@ export default function WorkspaceFilter({
     setIsTagsPopoverOpen(newOpen);
   };
 
-  const handleApplyTags = () => {
+  // Like every other filter here, the tag filter applies as it is set: no Apply button to forget.
+  const commitRows = (rows: { key: string; value: string }[]) => {
     // A row without a value matches the key whatever value it carries.
-    const validTags = tempTagRows
-      .filter((row) => row.key)
-      .map((row) => ({ tagId: row.key, value: row.value.trim() || undefined }));
-    onTagFiltersChange(validTags);
-    setIsTagsPopoverOpen(false);
+    onTagFiltersChange(
+      rows.filter((row) => row.key).map((row) => ({ tagId: row.key, value: row.value.trim() || undefined }))
+    );
   };
 
   const handleClearTags = () => {
@@ -119,13 +139,17 @@ export default function WorkspaceFilter({
   // Removing the last row leaves an empty one, so the popover always has a row to fill in
   const removeFilterRow = (index: number) => {
     const newRows = tempTagRows.filter((_, current) => current !== index);
-    setTempTagRows(newRows.length > 0 ? newRows : [{ key: "", value: "" }]);
+    const kept = newRows.length > 0 ? newRows : [{ key: "", value: "" }];
+    setTempTagRows(kept);
+    commitRows(kept);
   };
 
   const updateFilterRow = (index: number, field: "key" | "value", val: string) => {
     const newRows = [...tempTagRows];
     newRows[index] = { ...newRows[index], [field]: val };
     setTempTagRows(newRows);
+    // A key is a choice and applies at once; a value is typed, so it applies when the box is left.
+    if (field === "key") commitRows(newRows);
   };
 
   const tagsContent = (
@@ -152,11 +176,20 @@ export default function WorkspaceFilter({
             value={row.value}
             maxLength={TAG_VALUE_MAX_LENGTH}
             onChange={(e) => updateFilterRow(index, "value", e.target.value)}
+            onBlur={(event) => {
+              // Remove and Clear apply the change themselves, so the blur that leads to them must not apply it first.
+              const next = event.relatedTarget;
+              if (next instanceof HTMLElement && next.matches(".workspace-tag-filter-clear, [data-tag-filter-remove]"))
+                return;
+              commitRows(tempTagRows);
+            }}
+            onPressEnter={() => commitRows(tempTagRows)}
           />
           <Button
             type="text"
             icon={<DeleteOutlined />}
             aria-label="Remove this tag filter"
+            data-tag-filter-remove=""
             onClick={() => removeFilterRow(index)}
           />
         </div>
@@ -170,52 +203,81 @@ export default function WorkspaceFilter({
             Clear
           </Button>
         )}
-        <Button onClick={() => setIsTagsPopoverOpen(false)}>Cancel</Button>
-        <Button type="primary" onClick={handleApplyTags}>
-          Apply filter
+        <Button type="primary" onClick={() => setIsTagsPopoverOpen(false)}>
+          Done
         </Button>
       </div>
     </div>
   );
 
+  // A cost sort leaves out the workspaces that have no estimate, so it narrows the list like a filter does.
+  const costSorted = sortOption === "cost_asc" || sortOption === "cost_desc";
   const hasActiveFilters =
+    costSorted ||
     status !== WorkspaceStatusFilter.All ||
     (policyStatus && policyStatus !== PolicyComplianceFilter.All) ||
     tagFilters.length > 0 ||
-    !!projectId;
+    !!projectId ||
+    drifted ||
+    search.trim() !== "";
   const handleClearFilters = () => {
+    setSearchInputValue("");
+    onSearchChange("");
     onStatusChange(WorkspaceStatusFilter.All);
     if (onPolicyStatusChange) {
       onPolicyStatusChange(PolicyComplianceFilter.All);
     }
     onTagFiltersChange([]);
+    setTempTagRows([{ key: "", value: "" }]);
     onProjectIdChange(null);
+    onDriftedChange?.(false);
+    if (costSorted) onSortChange("name_asc");
   };
 
+  // A count that is not known yet is left out of the label, never drawn as 0.
+  const withCount = (label: string, count: number | undefined) => (count === undefined ? label : `${label} (${count})`);
   const policyOptions = [
-    { value: PolicyComplianceFilter.All, label: `All policies (${policyCounts?.All ?? 0})` },
-    { value: PolicyComplianceFilter.Compliant, label: `Compliant (${policyCounts?.COMPLIANT ?? 0})` },
-    { value: PolicyComplianceFilter.NonCompliant, label: `Non-compliant (${policyCounts?.NON_COMPLIANT ?? 0})` },
-    { value: PolicyComplianceFilter.Exempted, label: `Exempted (${policyCounts?.EXEMPTED ?? 0})` },
-    { value: PolicyComplianceFilter.Unknown, label: `Unknown (${policyCounts?.UNKNOWN ?? 0})` },
+    { value: PolicyComplianceFilter.All, label: withCount("All policies", policyCounts?.All) },
+    { value: PolicyComplianceFilter.Compliant, label: withCount("Compliant", policyCounts?.COMPLIANT) },
+    { value: PolicyComplianceFilter.NonCompliant, label: withCount("Non-compliant", policyCounts?.NON_COMPLIANT) },
+    { value: PolicyComplianceFilter.Exempted, label: withCount("Exempted", policyCounts?.EXEMPTED) },
+    { value: PolicyComplianceFilter.Unknown, label: withCount("Unknown", policyCounts?.UNKNOWN) },
   ];
 
-  // Statuses nobody is in stay out of the way; "All" and the selected one always show.
+  // Statuses nobody is in stay out of the way; "All" and the selected one always show. Once a status has shown, it
+  // stays while this list is open (at 0 if it empties), so the row does not reflow under the pointer as runs finish.
+  // What was seen belongs to the list it was seen in, so another organization or project starts again.
+  const [seenStatuses, setSeenStatuses] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setSeenStatuses(new Set());
+  }, [organizationId, projectId]);
+  useEffect(() => {
+    if (!statusCounts) return;
+    const present = WORKSPACE_STATUS_PALETTE.filter((opt) => (statusCounts[opt.value] ?? 0) > 0).map(
+      (opt) => opt.value
+    );
+    setSeenStatuses((before) =>
+      present.every((value) => before.has(value)) ? before : new Set([...before, ...present])
+    );
+  }, [statusCounts]);
   const visibleStatuses = WORKSPACE_STATUS_PALETTE.filter(
     (opt) =>
       opt.value === WorkspaceStatusFilter.All ||
       opt.value === status ||
       statusCounts === undefined ||
-      (statusCounts[opt.value] ?? 0) > 0
+      (statusCounts[opt.value] ?? 0) > 0 ||
+      seenStatuses.has(opt.value)
   );
 
   return (
     <div className={clsx("workspace-filter-container", { "workspace-filter-container--compact": compact })}>
       <div className="workspace-filter-controls">
         <Input
+          ref={searchRef}
           aria-label="Search workspaces by name"
           placeholder="Search by name"
           prefix={<SearchOutlined />}
+          suffix={searchInputValue ? undefined : <kbd className="search-shortcut">/</kbd>}
           value={searchInputValue}
           onChange={(e) => {
             setSearchInputValue(e.target.value);
@@ -291,12 +353,29 @@ export default function WorkspaceFilter({
               )}
             </button>
           ))}
-          {hasActiveFilters && (
-            <button type="button" className="workspace-clear-filters" onClick={handleClearFilters}>
-              Clear all
-            </button>
-          )}
         </div>
+        {/* Drift is not a status: it combines with one, so it is a group of its own. */}
+        {onDriftedChange && (
+          <div className="workspace-status-pills" role="group" aria-label="Also show">
+            <button
+              type="button"
+              aria-pressed={drifted}
+              className={clsx("workspace-status-pill", { "workspace-status-pill--active": drifted })}
+              onClick={() => onDriftedChange(!drifted)}
+            >
+              <DiffOutlined aria-hidden />
+              Drifted
+              {statusCounts?.drifted !== undefined && (
+                <span className="workspace-status-count">{statusCounts.drifted}</span>
+              )}
+            </button>
+          </div>
+        )}
+        {hasActiveFilters && (
+          <button type="button" className="workspace-clear-filters" onClick={handleClearFilters}>
+            Clear all
+          </button>
+        )}
         {compact && (
           <span className="workspace-group-toggle">
             <Switch

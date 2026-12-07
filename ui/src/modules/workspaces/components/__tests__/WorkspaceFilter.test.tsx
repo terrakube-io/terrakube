@@ -107,7 +107,7 @@ describe("WorkspaceFilter", () => {
     expect(baseProps.onTagFiltersChange).toHaveBeenCalledWith([]);
   });
 
-  it("reopens the tag popover with the active values and applies them unchanged", async () => {
+  it("reopens the tag popover with the active values and applies a value when the box is left", async () => {
     mockListOrganizationTags.mockResolvedValue([{ id: "tag-1", name: "billing" }]);
     render(<WorkspaceFilter {...baseProps} compact tagFilters={[{ tagId: "tag-1", value: "prod" }]} />);
 
@@ -117,7 +117,8 @@ describe("WorkspaceFilter", () => {
     expect(valueInput).toHaveValue("prod");
 
     fireEvent.change(valueInput, { target: { value: "staging" } });
-    fireEvent.click(screen.getByText("Apply filter"));
+    expect(baseProps.onTagFiltersChange).not.toHaveBeenCalled();
+    fireEvent.blur(valueInput);
 
     expect(baseProps.onTagFiltersChange).toHaveBeenCalledWith([{ tagId: "tag-1", value: "staging" }]);
   });
@@ -129,7 +130,7 @@ describe("WorkspaceFilter", () => {
     fireEvent.click(screen.getByRole("button", { name: /Tags/ }));
     const valueInput = await screen.findByPlaceholderText("Any value");
     fireEvent.change(valueInput, { target: { value: "  " } });
-    fireEvent.click(screen.getByText("Apply filter"));
+    fireEvent.blur(valueInput);
 
     expect(baseProps.onTagFiltersChange).toHaveBeenCalledWith([{ tagId: "tag-1", value: undefined }]);
   });
@@ -151,7 +152,7 @@ describe("WorkspaceFilter", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Tags/ }));
 
-    await screen.findByText("Apply filter");
+    await screen.findByText("Done");
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
   });
 
@@ -164,7 +165,6 @@ describe("WorkspaceFilter", () => {
     fireEvent.click(screen.getByLabelText("Remove this tag filter"));
 
     expect(screen.getByPlaceholderText("Any value")).toHaveValue("");
-    fireEvent.click(screen.getByText("Apply filter"));
     expect(baseProps.onTagFiltersChange).toHaveBeenCalledWith([]);
   });
 
@@ -233,6 +233,69 @@ describe("WorkspaceFilter", () => {
     expect(baseProps.onStatusChange).toHaveBeenCalledWith("All");
     expect(baseProps.onTagFiltersChange).toHaveBeenCalledWith([]);
     expect(baseProps.onProjectIdChange).toHaveBeenCalledWith(null);
+  });
+
+  it("counts a search as an active filter, and Clear all empties the search box and tells the parent", () => {
+    render(<WorkspaceFilter {...baseProps} compact search="payments" />);
+
+    expect(screen.getByRole("textbox", { name: "Search workspaces by name" })).toHaveValue("payments");
+    fireEvent.click(screen.getByText("Clear all"));
+
+    expect(baseProps.onSearchChange).toHaveBeenCalledWith("");
+    expect(screen.getByRole("textbox", { name: "Search workspaces by name" })).toHaveValue("");
+  });
+
+  it("follows a search the parent changes, such as a reset or a link", () => {
+    const { rerender } = render(<WorkspaceFilter {...baseProps} search="payments" />);
+    rerender(<WorkspaceFilter {...baseProps} search="" />);
+
+    expect(screen.getByRole("textbox", { name: "Search workspaces by name" })).toHaveValue("");
+  });
+
+  it("offers a Drifted pill with its count where the list can filter by drift, and Clear all turns it off", () => {
+    const onDriftedChange = jest.fn();
+    render(
+      <WorkspaceFilter
+        {...baseProps}
+        compact
+        statusCounts={{ All: 9, drifted: 3 }}
+        drifted
+        onDriftedChange={onDriftedChange}
+      />
+    );
+
+    const pill = screen.getByRole("button", { name: /Drifted/ });
+    expect(pill).toHaveAttribute("aria-pressed", "true");
+    expect(pill).toHaveTextContent("3");
+    fireEvent.click(pill);
+    expect(onDriftedChange).toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByText("Clear all"));
+    expect(onDriftedChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps the Drifted pill when nothing has drifted, so the filter can be found", () => {
+    render(
+      <WorkspaceFilter {...baseProps} compact statusCounts={{ All: 9, drifted: 0 }} onDriftedChange={jest.fn()} />
+    );
+    expect(screen.getByRole("button", { name: /Drifted/ })).toBeInTheDocument();
+  });
+
+  it("focuses the search box on /", () => {
+    render(<WorkspaceFilter {...baseProps} />);
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(screen.getByLabelText("Search workspaces by name")).toHaveFocus();
+  });
+
+  it("counts a cost sort as narrowing the list, and Clear all puts the sort back", () => {
+    render(<WorkspaceFilter {...baseProps} compact sortOption="cost_desc" />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(baseProps.onSortChange).toHaveBeenCalledWith("name_asc");
+  });
+
+  it("has no Drifted pill where the list does not filter by drift", () => {
+    render(<WorkspaceFilter {...baseProps} compact statusCounts={{ All: 9, drifted: 3 }} />);
+
+    expect(screen.queryByRole("button", { name: /Drifted/ })).not.toBeInTheDocument();
   });
 
   it("renders policy status select with count options and calls onPolicyStatusChange", () => {
