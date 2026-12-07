@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.configuration;
 
+import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftEvaluationJob;
 import io.terrakube.api.plugin.scheduler.logs.DeleteJobLogStreamJob;
 import io.terrakube.api.plugin.scheduler.notification.NotificationOutboxPollerJob;
 import io.terrakube.api.plugin.scheduler.notification.NotificationOutboxRetentionJob;
@@ -37,6 +38,7 @@ public class FixedScheduleJobsConfiguration {
     private static final String DELETE_JOB_LOG_STREAM = "TerrakubeV2_DeleteJobLogStream";
     private static final String POLICY_DRIFT_EVALUATION = "TerrakubeV2_PolicyDriftEvaluation";
     private static final String POLICY_EVALUATION_RETENTION = "TerrakubeV2_PolicyEvaluationRetention";
+    private static final String WORKSPACE_DRIFT_EVALUATION = "TerrakubeV2_WorkspaceDriftEvaluation";
 
     @Bean
     public JobDetail notificationOutboxPollerJobDetail() {
@@ -143,6 +145,19 @@ public class FixedScheduleJobsConfiguration {
     public Trigger policyEvaluationRetentionTrigger(
             @Value("${io.terrakube.policy.evaluation.retentionCron:0 0 4 * * ?}") String cron) {
         return trigger(policyEvaluationRetentionJobDetail(),
+                CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
+    }
+
+    @Bean
+    public JobDetail workspaceDriftEvaluationJobDetail() {
+        return jobDetail(WorkspaceDriftEvaluationJob.class, WORKSPACE_DRIFT_EVALUATION,
+                "WorkspaceDriftEvaluationV1", "WorkspaceDriftEvaluation");
+    }
+
+    @Bean
+    public Trigger workspaceDriftEvaluationTrigger(
+            @Value("${io.terrakube.workspace.drift.cron:0 0 0 * * ?}") String cron) {
+        return trigger(workspaceDriftEvaluationJobDetail(),
                 CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
     }
 

@@ -57,6 +57,7 @@ routes:
       - /notification/v1
       - /vcs/v1
       - /policy/v1
+      - /drift/v1
       - /importer
       - /admin/v1
       - /migrate/v1

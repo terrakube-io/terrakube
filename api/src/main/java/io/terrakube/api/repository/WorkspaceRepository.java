@@ -86,6 +86,22 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                                 @Param("threshold") int autoPauseThreshold,
                                 @Param("jobId") int jobId);
 
+    /**
+     * Resets consecutive drift check failures and clears auto-pause state.
+     */
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.driftConsecutiveFailures = 0, w.driftAutoPaused = false where w.id = :id")
+    int resetDriftFailures(@Param("id") UUID id);
+
+    /**
+     * Returns a page of workspaces opted into nightly batch drift detection that are not auto-paused or deleted.
+     */
+    @Query("select w from workspace w where w.driftDetectionEnabled = true "
+            + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
+            + "and w.driftAutoPaused = false and w.deleted = false order by w.id")
+    Page<Workspace> findNightlyDriftCandidates(Pageable pageable);
+
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")
     Slice<UUID> findIdsByProject(@Param("project") Project project, Pageable pageable);

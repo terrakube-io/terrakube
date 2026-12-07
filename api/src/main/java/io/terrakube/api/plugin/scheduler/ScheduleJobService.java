@@ -2,8 +2,12 @@ package io.terrakube.api.plugin.scheduler;
 
 import java.text.ParseException;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Date;
+import java.util.TimeZone;
 import java.util.UUID;
+
+import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftCustomTriggerJob;
 
 import org.quartz.CronExpression;
 import org.quartz.CronScheduleBuilder;
@@ -41,6 +45,7 @@ public class ScheduleJobService {
 
     public static final String PREFIX_JOB = "TerrakubeV2_Trigger_";
     public static final String PREFIX_JOB_CONTEXT = "TerrakubeV2_Job_";
+    public static final String PREFIX_WORKSPACE_DRIFT = "TerrakubeV2_WorkspaceDrift_";
     public static final int JOB_CONTEXT_INTERVAL = 30;
 
     Scheduler scheduler;
@@ -189,6 +194,45 @@ public class ScheduleJobService {
     public void deleteJobTrigger(String triggerId) throws ParseException, SchedulerException {
         log.info("Delete Schedule Job Trigger {}", triggerId);
         scheduler.deleteJob(new JobKey(PREFIX_JOB + triggerId));
+    }
+
+    public void createWorkspaceDriftTrigger(String workspaceId, String cronExpression, String timezone)
+            throws ParseException, SchedulerException {
+        deleteWorkspaceDriftTrigger(workspaceId);
+
+        String resolvedZone = (timezone != null && !timezone.isBlank()) ? timezone : "UTC";
+        TimeZone tz = TimeZone.getTimeZone(ZoneId.of(resolvedZone));
+
+        JobDataMap jobDataMap = new JobDataMap();
+        jobDataMap.put(WorkspaceDriftCustomTriggerJob.WORKSPACE_ID, workspaceId);
+
+        JobDetail jobDetail = JobBuilder.newJob().ofType(WorkspaceDriftCustomTriggerJob.class)
+                .storeDurably()
+                .setJobData(jobDataMap)
+                .withIdentity(PREFIX_WORKSPACE_DRIFT + workspaceId)
+                .withDescription("WorkspaceDrift_" + workspaceId)
+                .build();
+
+        Trigger trigger = TriggerBuilder.newTrigger()
+                .startNow()
+                .forJob(jobDetail)
+                .withIdentity(PREFIX_WORKSPACE_DRIFT + workspaceId)
+                .withDescription("WorkspaceDrift_" + workspaceId)
+                .withSchedule(CronScheduleBuilder.cronSchedule(new CronExpression(cronExpression))
+                        .inTimeZone(tz)
+                        .withMisfireHandlingInstructionDoNothing())
+                .build();
+
+        log.info("Create Workspace Drift Trigger {} (tz={})", jobDetail.getKey(), resolvedZone);
+        scheduler.scheduleJob(jobDetail, trigger);
+    }
+
+    public void deleteWorkspaceDriftTrigger(String workspaceId) throws SchedulerException {
+        JobKey jobKey = new JobKey(PREFIX_WORKSPACE_DRIFT + workspaceId);
+        if (scheduler.checkExists(jobKey)) {
+            log.info("Delete Workspace Drift Trigger {}", jobKey);
+            scheduler.deleteJob(jobKey);
+        }
     }
 
     @Transactional

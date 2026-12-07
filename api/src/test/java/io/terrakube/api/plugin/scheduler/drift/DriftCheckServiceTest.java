@@ -362,4 +362,20 @@ class DriftCheckServiceTest {
 
         verify(workspaceRepository, never()).recordDriftCheckFailure(any(), any(Integer.class), any(Integer.class));
     }
+
+    @Test
+    void aDriftedWorkspaceDriftRunTriggersAutoRemediationWhenEnabled() {
+        WorkspaceDriftDispatchService dispatchService = mock(WorkspaceDriftDispatchService.class);
+        DriftCheckService serviceWithRemediation = new DriftCheckService(
+                jobRepository, workspaceRepository, 5, dispatchService);
+
+        workspace.setDriftAutoRemediate(true);
+        Job job = check(17, 0, 1, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        serviceWithRemediation.record(17);
+
+        verify(dispatchService).dispatchAutoRemediateIfEligible(workspace, 17);
+    }
 }
