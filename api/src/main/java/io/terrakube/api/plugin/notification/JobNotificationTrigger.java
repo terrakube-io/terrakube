@@ -17,6 +17,7 @@ import io.terrakube.api.plugin.notification.payload.NotificationPayloadRenderer;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
+import io.terrakube.api.rs.notification.NotificationEventType;
 import io.terrakube.api.rs.notification.NotificationOutbox;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
 import io.terrakube.api.rs.template.Template;
@@ -96,7 +97,9 @@ public class JobNotificationTrigger {
             List<NotificationConfiguration> configs = notificationConfigResolver.resolve(job.getWorkspace());
             for (NotificationConfiguration configuration : configs) {
                 boolean statusMatches = configuration.getTriggers() != null && configuration.getTriggers().stream()
-                        .anyMatch(trigger -> trigger.getJobStatus() == job.getStatus());
+                        .anyMatch(trigger -> (trigger.getEventType() == null
+                                || trigger.getEventType() == NotificationEventType.JOB_STATUS)
+                                && trigger.getJobStatus() == job.getStatus());
                 if (!statusMatches || !templateMatches(configuration, job)) {
                     continue;
                 }

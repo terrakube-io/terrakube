@@ -41,6 +41,17 @@ public class WebhookPayloadBuilder implements NotificationPayloadBuilder {
         if (context.costSummary() != null) {
             body.put("costEstimation", buildCostEstimationMap(context.costSummary()));
         }
+        if (context.driftSummary() != null) {
+            body.put("event", "drift_detected");
+            Map<String, Object> driftNode = new java.util.LinkedHashMap<>();
+            driftNode.put("add", context.driftSummary().add());
+            driftNode.put("change", context.driftSummary().change());
+            driftNode.put("destroy", context.driftSummary().destroy());
+            if (context.driftSummary().firstSeen() != null) {
+                driftNode.put("firstSeen", context.driftSummary().firstSeen().toInstant().toString());
+            }
+            body.put("drift", driftNode);
+        }
         try {
             return objectMapper.writeValueAsString(body);
         } catch (Exception e) {

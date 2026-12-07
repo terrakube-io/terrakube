@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.api.repository.NotificationOutboxRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.notification.NotificationEventType;
 import io.terrakube.api.rs.notification.NotificationOutbox;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
 
@@ -76,6 +77,9 @@ public class NotificationOutboxTransactions {
     // nothing is delivered and the poller never retries it. Rows written before the jobStatus
     // column existed have null here and are always delivered, exactly as before.
     private boolean skipSupersededRow(NotificationOutbox outbox, Date now) {
+        if (outbox.getEventType() == NotificationEventType.DRIFT_DETECTED) {
+            return false;
+        }
         JobStatus renderedFor = outbox.getJobStatus();
         JobStatus liveStatus = renderedFor == null ? null : outbox.getJob().getStatus();
         if (renderedFor == null || liveStatus == renderedFor) {

@@ -40,6 +40,10 @@ public class NotificationTrigger extends GenericAuditFields {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @Column(name = "event_type", nullable = false)
+    @Enumerated(EnumType.STRING)
+    private NotificationEventType eventType = NotificationEventType.JOB_STATUS;
+
     @Column(name = "job_status")
     @Enumerated(EnumType.STRING)
     private JobStatus jobStatus;
