@@ -36,6 +36,13 @@ async function listWorkspaces(organizationId: string): Promise<ApiResponse<ListW
                       lastJobDate
                       locked
                       policyComplianceStatus
+                      driftStatus
+                      driftAdd
+                      driftChange
+                      driftDestroy
+                      driftJobId
+                      driftDetectionEnabled
+                      driftAutoPaused
                       currentMonthlyCost
                       costCurrency
                       costUpdatedAt
@@ -102,6 +109,13 @@ async function listWorkspaces(organizationId: string): Promise<ApiResponse<ListW
       terraformVersion: element.node.terraformVersion,
       locked: element.node.locked,
       policyComplianceStatus: element.node.policyComplianceStatus,
+      driftStatus: element.node.driftStatus ?? null,
+      driftAdd: element.node.driftAdd ?? null,
+      driftChange: element.node.driftChange ?? null,
+      driftDestroy: element.node.driftDestroy ?? null,
+      driftJobId: element.node.driftJobId ?? null,
+      driftDetectionEnabled: element.node.driftDetectionEnabled ?? false,
+      driftAutoPaused: element.node.driftAutoPaused ?? false,
       currentMonthlyCost: element.node.currentMonthlyCost != null ? Number(element.node.currentMonthlyCost) : null,
       costCurrency: element.node.costCurrency ?? null,
       costUpdatedAt: element.node.costUpdatedAt ?? null,
@@ -154,7 +168,7 @@ function tagPairExpression({ tagId, value }: WorkspaceTagFilter): string {
   return value ? `${key};workspaceTag.value==${quoteRsql(value)}` : key;
 }
 
-type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus" | "drift">;
+type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus" | "drift" | "driftStatus">;
 
 function workspaceFilter(
   request: WorkspacePageRequest,
@@ -164,6 +178,7 @@ function workspaceFilter(
   const status = overrides.status ?? request.status;
   const policyStatus = overrides.policyStatus ?? request.policyStatus;
   const drift = overrides.drift ?? request.drift;
+  const driftStatus = overrides.driftStatus ?? request.driftStatus;
   const search = request.search?.trim();
   return combineFilters(
     search ? `(name=ini=${quoteRsql(`*${search}*`)},description=ini=${quoteRsql(`*${search}*`)})` : undefined,
@@ -187,7 +202,18 @@ function workspaceFilter(
         ? "(policyComplianceStatus=isnull=true,policyComplianceStatus==UNKNOWN)"
         : `policyComplianceStatus==${quoteRsql(policyStatus)}`
       : undefined,
-    drift ? "driftStatus==drifted" : undefined,
+    drift ? "driftStatus=='drifted'" : undefined,
+    driftStatus && driftStatus !== "All"
+      ? driftStatus === "drifted"
+        ? "driftStatus=='drifted'"
+        : driftStatus === "clean"
+          ? "driftStatus=='clean'"
+          : driftStatus === "enabled"
+            ? "driftDetectionEnabled==true"
+            : driftStatus === "auto_paused"
+              ? "driftAutoPaused==true"
+              : undefined
+      : undefined,
     // PostgreSQL sorts NULLs first on DESC; exclude unpriced workspaces when sorting by cost
     request.sort === "cost_desc" || request.sort === "cost_asc" ? "currentMonthlyCost=isnull=false" : undefined
   );
@@ -368,6 +394,13 @@ async function listWorkspacePage(
                   locked
                   driftStatus
                   policyComplianceStatus
+                  driftStatus
+                  driftAdd
+                  driftChange
+                  driftDestroy
+                  driftJobId
+                  driftDetectionEnabled
+                  driftAutoPaused
                   currentMonthlyCost
                   costCurrency
                   costUpdatedAt
@@ -422,6 +455,13 @@ async function listWorkspacePage(
     locked: node.locked,
     driftStatus: node.driftStatus,
     policyComplianceStatus: node.policyComplianceStatus,
+    driftStatus: node.driftStatus ?? null,
+    driftAdd: node.driftAdd ?? null,
+    driftChange: node.driftChange ?? null,
+    driftDestroy: node.driftDestroy ?? null,
+    driftJobId: node.driftJobId ?? null,
+    driftDetectionEnabled: node.driftDetectionEnabled ?? false,
+    driftAutoPaused: node.driftAutoPaused ?? false,
     currentMonthlyCost: node.currentMonthlyCost != null ? Number(node.currentMonthlyCost) : null,
     costCurrency: node.costCurrency ?? null,
     costUpdatedAt: node.costUpdatedAt ?? null,
