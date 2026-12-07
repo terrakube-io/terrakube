@@ -10,3 +10,11 @@ export enum PolicyComplianceFilter {
   Exempted = "EXEMPTED",
   Unknown = "UNKNOWN",
 }
+
+export enum DriftStatusFilter {
+  All = "All",
+  Drifted = "drifted",
+  Clean = "clean",
+  Enabled = "enabled",
+  AutoPaused = "auto_paused",
+}

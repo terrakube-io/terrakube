@@ -11,7 +11,11 @@ import EstimatedSpendRollupCard from "@/modules/workspaces/components/EstimatedS
 import { WorkspaceListItem, WorkspacePageRequest, WorkspaceTagFilter } from "@/modules/workspaces/types";
 import workspaceService from "@/modules/workspaces/workspaceService";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
-import { PolicyComplianceFilter, WorkspaceStatusFilter } from "@/modules/workspaces/utils/workspaceFilter";
+import {
+  DriftStatusFilter,
+  PolicyComplianceFilter,
+  WorkspaceStatusFilter,
+} from "@/modules/workspaces/utils/workspaceFilter";
 import { TagModel } from "@/modules/organizations/types";
 import { ErrorInformation } from "@/modules/api/types";
 import { usePolling } from "@/hooks";
@@ -39,6 +43,7 @@ const POLL_INTERVAL_MS = 10000;
 const SEARCH_DEBOUNCE_MS = 300;
 const STATUS_VALUES = WORKSPACE_STATUS_PALETTE.map((entry) => entry.value);
 const POLICY_VALUES = Object.values(PolicyComplianceFilter) as string[];
+const DRIFT_VALUES = Object.values(DriftStatusFilter) as string[];
 const SORT_VALUES: WorkspaceSortOption[] = [
   "name_asc",
   "name_desc",
@@ -95,6 +100,9 @@ export default function ProjectWorkspaces({
   const [policyStatus, setPolicyStatus] = useState<string>(
     readChoice(initial, "policy", POLICY_VALUES, PolicyComplianceFilter.All)
   );
+  const [driftStatus, setDriftStatus] = useState<string>(
+    readChoice(initial, "drift", DRIFT_VALUES, DriftStatusFilter.All)
+  );
   const [tagFilters, setTagFilters] = useState<WorkspaceTagFilter[]>(readTagFilters(initial));
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>();
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>();
@@ -127,6 +135,7 @@ export default function ProjectWorkspaces({
           q: debouncedSearch.trim(),
           status,
           policy: policyStatus,
+          drift: driftStatus,
           sort,
           page,
           size: pageSize,
@@ -134,6 +143,7 @@ export default function ProjectWorkspaces({
         {
           status: WorkspaceStatusFilter.All,
           policy: PolicyComplianceFilter.All,
+          drift: DriftStatusFilter.All,
           sort: DEFAULT_SORT,
           page: 1,
           size: DEFAULT_PAGE_SIZE,
@@ -144,7 +154,7 @@ export default function ProjectWorkspaces({
     next.delete("tag");
     tagFilters.forEach((filter) => next.append("tag", filter.value ? `${filter.tagId}~${filter.value}` : filter.tagId));
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
-  }, [debouncedSearch, status, policyStatus, sort, page, pageSize, tagFilters]);
+  }, [debouncedSearch, status, policyStatus, driftStatus, sort, page, pageSize, tagFilters]);
 
   useEffect(() => {
     projectService
@@ -163,9 +173,10 @@ export default function ProjectWorkspaces({
       search: debouncedSearch || undefined,
       status,
       policyStatus,
+      driftStatus,
       tagFilters,
     }),
-    [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, tagFilters]
+    [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, driftStatus, tagFilters]
   );
 
   const load = useCallback(
@@ -248,6 +259,7 @@ export default function ProjectWorkspaces({
     debouncedSearch !== "" ||
     status !== WorkspaceStatusFilter.All ||
     policyStatus !== PolicyComplianceFilter.All ||
+    driftStatus !== DriftStatusFilter.All ||
     tagFilters.length > 0 ||
     costSortActive;
   const projectIsEmpty = loaded && total === 0 && !filtersActive;
@@ -305,6 +317,8 @@ export default function ProjectWorkspaces({
             policyStatus={policyStatus}
             onPolicyStatusChange={firstPage(setPolicyStatus)}
             policyCounts={policyCounts}
+            driftStatus={driftStatus}
+            onDriftStatusChange={firstPage(setDriftStatus)}
             statusCounts={statusCounts}
             search={search}
             onSearchChange={setSearch}

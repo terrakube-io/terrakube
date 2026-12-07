@@ -7,6 +7,7 @@ import {
   CaretDownOutlined,
   DownOutlined,
   RightOutlined,
+  SwapOutlined,
 } from "@ant-design/icons";
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
@@ -25,6 +26,7 @@ import getVcsTypeFromUrl from "@/modules/workspaces/utils/getVcsTypeFromUrl";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
 import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { relativeTime } from "@/modules/utils/dates";
+import { formatDriftCounts } from "@/modules/workspaces/driftService";
 import "./WorkspaceTable.css";
 
 const GROUP_PREVIEW_SIZE = 10;
@@ -219,6 +221,19 @@ function WorkspaceRow({
       </div>
       <div className="workspace-col-status">
         <WorkspaceStatusTag status={item.lastStatus} />
+        {item.driftStatus === "drifted" && (
+          <Tag color="warning" icon={<SwapOutlined />} style={{ marginTop: 4 }}>
+            Drifted
+            {formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)
+              ? ` (${formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)})`
+              : ""}
+          </Tag>
+        )}
+        {item.driftAutoPaused && (
+          <Tag color="error" style={{ marginTop: 4 }}>
+            Drift paused
+          </Tag>
+        )}
       </div>
       <div className="workspace-col-policy">
         <PolicyStatusTag

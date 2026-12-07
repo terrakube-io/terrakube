@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Select, Skeleton, Tooltip, Typography } from "antd";
 import { projectOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
 import { useEffect, useState } from "react";
-import { ClockCircleOutlined, CloseCircleOutlined, SafetyOutlined } from "@ant-design/icons";
+import { ClockCircleOutlined, CloseCircleOutlined, SafetyOutlined, SwapOutlined } from "@ant-design/icons";
 import { Action, ActionCard, HealthRing, StatusBadge, Tone } from "@/components/display/OverviewCards/OverviewCards";
 import { RingSegment } from "@/components/display/OverviewCards/overviewModel";
 import { badgeForStatusTone } from "@/components/display/OverviewCards/statusBadge";
@@ -15,6 +15,7 @@ import { describeWorkspace } from "./projectStatus";
 import DisabledReason from "./DisabledReason";
 import { SourceMix } from "./SourceMix";
 import { projectWorkspacesLink, statusForHealth } from "./projectLinks";
+import { formatDriftCounts } from "@/modules/workspaces/driftService";
 import ProjectDelivery from "./ProjectDelivery";
 
 type Props = {
@@ -47,11 +48,28 @@ function StatusLine({
   projectId: string;
   workspace: ProjectWorkspaceBrief;
 }) {
-  const { label, tone } = describeWorkspace(workspace.lastJobStatus, workspace.policyComplianceStatus);
+  const isDriftedOnly =
+    workspace.driftStatus === "drifted" &&
+    workspace.lastJobStatus !== "failed" &&
+    workspace.lastJobStatus !== "waitingApproval" &&
+    workspace.policyComplianceStatus !== "NON_COMPLIANT";
+  const { label: baseLabel, tone } = describeWorkspace(workspace.lastJobStatus, workspace.policyComplianceStatus);
+  const driftSummary =
+    workspace.driftStatus === "drifted"
+      ? formatDriftCounts(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
+      : null;
+  const label = isDriftedOnly ? `Drifted${driftSummary ? ` (${driftSummary})` : ""}` : baseLabel;
   // A policy violation is the one amber state that is not a clock: nothing is waiting, a rule is broken.
-  const badge =
-    label === "Non-compliant" ? { tone: "warning" as Tone, icon: <SafetyOutlined /> } : badgeForStatusTone(tone);
+  const badge = isDriftedOnly
+    ? { tone: "warning" as Tone, icon: <SwapOutlined /> }
+    : label === "Non-compliant"
+      ? { tone: "warning" as Tone, icon: <SafetyOutlined /> }
+      : badgeForStatusTone(tone);
   const remember = () => rememberWorkspaceOrigin(workspace.id, projectOrigin(orgid, projectId));
+  const targetUrl =
+    isDriftedOnly && workspace.driftJobId != null
+      ? `/organizations/${orgid}/workspaces/${workspace.id}/runs/${workspace.driftJobId}`
+      : `/organizations/${orgid}/workspaces/${workspace.id}/runs`;
   return (
     <li className="overview-row">
       <StatusBadge tone={badge.tone}>{badge.icon}</StatusBadge>
@@ -66,13 +84,9 @@ function StatusLine({
           </Typography.Text>
         </Tooltip>
       </span>
-      {/* The status leads to the runs, which is where a failure or a pending approval is read. */}
-      <Link
-        to={`/organizations/${orgid}/workspaces/${workspace.id}/runs`}
-        onClick={remember}
-        aria-label={`${label}, open the runs of ${workspace.name}`}
-      >
-        Open
+      {/* The status leads to the runs, which is where a failure, pending approval, or drift plan is read. */}
+      <Link to={targetUrl} onClick={remember} aria-label={`${label}, open the runs of ${workspace.name}`}>
+        {isDriftedOnly && workspace.driftJobId != null ? "View plan" : "Open"}
       </Link>
     </li>
   );
@@ -181,6 +195,15 @@ export default function ProjectOverview({
       label: "Policy violations",
       cta: "View",
       to: projectWorkspacesLink(orgid, summary.id, { policy: "NON_COMPLIANT" }),
+    },
+    {
+      key: "drifted",
+      icon: <SwapOutlined />,
+      tone: "warning",
+      count: summary.driftedCount ?? 0,
+      label: "Drifted",
+      cta: "View",
+      to: projectWorkspacesLink(orgid, summary.id, { drift: "drifted" }),
     },
   ];
 

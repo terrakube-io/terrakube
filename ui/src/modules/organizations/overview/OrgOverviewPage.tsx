@@ -19,6 +19,7 @@ import { attentionBadge, shortAgo } from "@/modules/projects/projectHealth";
 import projectService from "@/modules/projects/projectService";
 import { ProjectSummaryModel } from "@/domain/types";
 import { inboxOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
+import { formatDriftCounts } from "@/modules/workspaces/driftService";
 import { Action, ActionCard, HealthRing, StatusBadge, Tone } from "@/components/display/OverviewCards/OverviewCards";
 import { OrgOverview, complianceRate, loadOrgOverview } from "./orgOverviewService";
 import "@/modules/projects/Projects.css";
@@ -207,7 +208,12 @@ export default function OrgOverviewPage() {
                           </Link>
                           <Typography.Text type="secondary" className="overview-row-sub">
                             {item.projectName ? `${item.projectName} · ` : ""}
-                            {badge.text} · {shortAgo(item.at)}
+                            {badge.text}
+                            {item.kind === "drifted" &&
+                            formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)
+                              ? ` (${formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)})`
+                              : ""}{" "}
+                            · {shortAgo(item.at)}
                           </Typography.Text>
                         </span>
                         {item.kind === "waiting" ? (

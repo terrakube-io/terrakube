@@ -28,6 +28,13 @@ export type WorkspaceListItem = {
   projectName?: string;
   locked?: boolean;
   policyComplianceStatus?: string;
+  driftStatus?: "drifted" | "clean" | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
+  driftJobId?: number | null;
+  driftDetectionEnabled?: boolean;
+  driftAutoPaused?: boolean | null;
   currentMonthlyCost?: number | null;
   costCurrency?: string | null;
   costUpdatedAt?: string | null;
@@ -60,6 +67,7 @@ export type WorkspacePageRequest = {
   search?: string;
   status?: string;
   policyStatus?: string;
+  driftStatus?: string;
   tagFilters?: WorkspaceTagFilter[];
   projectId?: string | null;
   sort:

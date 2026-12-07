@@ -520,6 +520,16 @@ const routes: RouteObject[] = [
         handle: workspacePage,
       },
       {
+        path: "/workspaces/:id/settings/drift",
+        element: <WorkspaceDetailsRoute selectedTab="6" settingsSection="drift" />,
+        handle: workspacePage,
+      },
+      {
+        path: "/organizations/:orgid/workspaces/:id/settings/drift",
+        element: <WorkspaceDetailsRoute selectedTab="6" settingsSection="drift" />,
+        handle: workspacePage,
+      },
+      {
         path: "/workspaces/:id/settings/state-shared",
         element: <WorkspaceDetailsRoute selectedTab="6" settingsSection="state-shared" />,
         handle: workspacePage,

@@ -71,6 +71,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     debouncedSearch,
     filterState.status,
     filterState.policyStatus,
+    filterState.driftStatus,
     filterState.tagFilters,
     filterState.projectId,
     sortOption,
@@ -86,6 +87,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       search: debouncedSearch,
       status: filterState.status,
       policyStatus: filterState.policyStatus,
+      driftStatus: filterState.driftStatus,
       tagFilters: filterState.tagFilters,
       projectId: filterState.projectId,
       sort: sortOption,
@@ -97,6 +99,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     debouncedSearch,
     filterState.status,
     filterState.policyStatus,
+    filterState.driftStatus,
     filterState.tagFilters,
     filterState.projectId,
     sortOption,
@@ -259,6 +262,8 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             policyStatus={filterState.policyStatus}
             onPolicyStatusChange={filterState.setPolicyStatus}
             policyCounts={policyCounts}
+            driftStatus={filterState.driftStatus}
+            onDriftStatusChange={filterState.setDriftStatus}
             search={filterState.search}
             onSearchChange={filterState.setSearch}
             tagFilters={filterState.tagFilters}

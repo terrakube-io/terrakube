@@ -81,7 +81,7 @@ export async function listProjectSummaries(
               edges {
                 node {
                   id name description ownerTeam workspaceCount completedCount failedCount runningCount queuedCount
-                  waitingApprovalCount neverRunCount nonCompliantCount hardViolationCount softViolationCount compliantCount exemptedCount lockedCount attentionCount cliDrivenCount vcsDrivenCount noRunStatusCount lastRunAt queuedJobCount queuedSince teamCount
+                  waitingApprovalCount neverRunCount nonCompliantCount hardViolationCount softViolationCount compliantCount exemptedCount lockedCount driftedCount attentionCount cliDrivenCount vcsDrivenCount noRunStatusCount lastRunAt queuedJobCount queuedSince teamCount
                 }
               }
               pageInfo { totalRecords }
@@ -214,7 +214,8 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
         ${count("nonCompliant", "policyComplianceStatus=='NON_COMPLIANT'")}
         ${count("compliant", "policyComplianceStatus=='COMPLIANT'")}
         ${count("locked", "locked==true")}
-        ${count("attention", "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT')")}
+        ${count("drifted", "driftStatus=='drifted'")}
+        ${count("attention", "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT',driftStatus=='drifted')")}
         ${count("cli", "branch=='remote-content';vcs=isnull=true;ssh=isnull=true")}
         ${count("noStatus", "branch=='remote-content';vcs=isnull=true;ssh=isnull=true;executionMode==local;lastJobStatus=='NeverExecuted'")}
         latest: workspace(first: "1", after: "0", sort: "-lastJobDate", filter: "${base};lastJobDate=isnull=false") { edges { node { lastJobDate } } }
@@ -244,6 +245,7 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
     exemptedCount: 0,
     queuedJobCount: 0,
     lockedCount: 0,
+    driftedCount: 0,
     attentionCount: 0,
     cliDrivenCount: 0,
     vcsDrivenCount: 0,
@@ -268,6 +270,7 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
       nonCompliantCount: total("nonCompliant"),
       compliantCount: total("compliant"),
       lockedCount: total("locked"),
+      driftedCount: total("drifted"),
       attentionCount: total("attention"),
       cliDrivenCount: total("cli"),
       vcsDrivenCount: total("total") - total("cli"),
@@ -327,6 +330,11 @@ export type ProjectWorkspaceBrief = {
   lastJobStatus: string;
   lastJobDate?: string;
   policyComplianceStatus?: string;
+  driftStatus?: string | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
+  driftJobId?: number | null;
 };
 
 export type AttentionWorkspace = ProjectWorkspaceBrief;
@@ -342,7 +350,7 @@ async function listProjectWorkspaceBriefs(
     query: `query ($orgId: String!, $first: StringOrInt, $filter: String) {
       organization(ids: [$orgId]) {
         edges { node { workspace(first: $first, after: "0", sort: "-lastJobDate", filter: $filter) {
-          edges { node { id name lastJobStatus lastJobDate policyComplianceStatus } }
+          edges { node { id name lastJobStatus lastJobDate policyComplianceStatus driftStatus driftAdd driftChange driftDestroy driftJobId } }
         } } }
       }
     }`,
@@ -369,6 +377,11 @@ async function listProjectWorkspaceBriefs(
       lastJobStatus: edge.node.lastJobStatus,
       lastJobDate: edge.node.lastJobDate ?? undefined,
       policyComplianceStatus: edge.node.policyComplianceStatus ?? undefined,
+      driftStatus: edge.node.driftStatus ?? null,
+      driftAdd: edge.node.driftAdd ?? null,
+      driftChange: edge.node.driftChange ?? null,
+      driftDestroy: edge.node.driftDestroy ?? null,
+      driftJobId: edge.node.driftJobId ?? null,
     })),
   };
 }
