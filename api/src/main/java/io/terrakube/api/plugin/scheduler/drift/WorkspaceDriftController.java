@@ -1,0 +1,91 @@
+package io.terrakube.api.plugin.scheduler.drift;
+
+import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.ExecutionMode;
+import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.rs.workspace.Workspace;
+import lombok.AllArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Triggers an on-demand plan-only drift check run for a workspace.
+ */
+@Slf4j
+@AllArgsConstructor
+@RestController
+@RequestMapping("/drift/v1/organization/{organizationId}/workspace/{workspaceId}/check")
+public class WorkspaceDriftController {
+
+    private final WorkspaceRepository workspaceRepository;
+    private final JobRepository jobRepository;
+    private final WorkspaceDriftDispatchService workspaceDriftDispatchService;
+
+    @PostMapping(produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("@workspaceDriftAccessService.hasDriftCheckPermission(authentication, #organizationId, #workspaceId)")
+    public ResponseEntity<?> triggerDriftCheck(
+            @PathVariable("organizationId") String organizationId,
+            @PathVariable("workspaceId") String workspaceId,
+            Authentication authentication) {
+        UUID orgUuid;
+        UUID wsUuid;
+        try {
+            orgUuid = UUID.fromString(organizationId);
+            wsUuid = UUID.fromString(workspaceId);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Invalid organizationId or workspaceId UUID format"));
+        }
+
+        Optional<Workspace> workspaceOptional = workspaceRepository.findById(wsUuid);
+        if (workspaceOptional.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Workspace not found"));
+        }
+
+        Workspace workspace = workspaceOptional.get();
+        if (workspace.getOrganization() == null || !orgUuid.equals(workspace.getOrganization().getId())) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("message", "Workspace does not belong to specified organization"));
+        }
+
+        if (workspace.isDeleted()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Workspace is deleted"));
+        }
+
+        if (workspace.getExecutionMode() == ExecutionMode.local) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Drift detection requires remote execution mode"));
+        }
+
+        if (workspace.isLocked()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", "Workspace is currently locked"));
+        }
+
+        List<Integer> activeJobs = jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString());
+        if (activeJobs != null && !activeJobs.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("message", "Workspace already has an active job in progress"));
+        }
+
+        String username = authentication != null ? authentication.getName() : "UI";
+        Job job = workspaceDriftDispatchService.dispatchDriftCheck(workspace, username);
+
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
+                "jobId", String.valueOf(job.getId()),
+                "status", job.getStatus().name()
+        ));
+    }
+}
