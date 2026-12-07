@@ -10,6 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import io.terrakube.api.plugin.notification.DriftNotificationService;
+import io.terrakube.api.plugin.notification.payload.DriftNotificationSummary;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -45,8 +47,11 @@ public class DriftCheckService {
     @Autowired(required = false)
     private WorkspaceDriftDispatchService workspaceDriftDispatchService;
 
+    @Autowired(required = false)
+    private DriftNotificationService driftNotificationService;
+
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
-        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD);
+        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD, null, null);
     }
 
     @Autowired
@@ -54,7 +59,7 @@ public class DriftCheckService {
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
             @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold) {
-        this(jobRepository, workspaceRepository, autoPauseThreshold, null);
+        this(jobRepository, workspaceRepository, autoPauseThreshold, null, null);
     }
 
     public DriftCheckService(
@@ -62,10 +67,20 @@ public class DriftCheckService {
             WorkspaceRepository workspaceRepository,
             int autoPauseThreshold,
             WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+        this(jobRepository, workspaceRepository, autoPauseThreshold, workspaceDriftDispatchService, null);
+    }
+
+    public DriftCheckService(
+            JobRepository jobRepository,
+            WorkspaceRepository workspaceRepository,
+            int autoPauseThreshold,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService,
+            DriftNotificationService driftNotificationService) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;
         this.workspaceDriftDispatchService = workspaceDriftDispatchService;
+        this.driftNotificationService = driftNotificationService;
     }
 
     @Transactional
@@ -126,6 +141,11 @@ public class DriftCheckService {
         }
         String status = drifted ? DRIFTED : CLEAN;
 
+        String previousStatus = workspace.getDriftStatus();
+        Integer previousAdd = workspace.getDriftAdd();
+        Integer previousChange = workspace.getDriftChange();
+        Integer previousDestroy = workspace.getDriftDestroy();
+
         jobRepository.updateDriftResult(job.getId(), drifted ? "drift" : "clean");
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them
         // would be flushed as an update of the whole row and could write back a status the executor changed meanwhile.
@@ -137,6 +157,19 @@ public class DriftCheckService {
             return;
         }
         log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+
+        if (!isBackfill && drifted && driftNotificationService != null) {
+            boolean transitionedToDrifted = !DRIFTED.equals(previousStatus);
+            boolean countsChanged = !Objects.equals(previousAdd, driftAdd)
+                    || !Objects.equals(previousChange, driftChange)
+                    || !Objects.equals(previousDestroy, driftDestroy);
+            if (transitionedToDrifted || countsChanged) {
+                driftNotificationService.notifyDriftDetected(
+                        job,
+                        workspace,
+                        new DriftNotificationSummary(driftAdd, driftChange, driftDestroy, firstSeen));
+            }
+        }
 
         if (!isBackfill && drifted && isWorkspaceDrift && workspace.isDriftAutoRemediate()
                 && workspaceDriftDispatchService != null) {

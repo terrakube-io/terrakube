@@ -36,9 +36,17 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
             return buildCompactPayload(context);
         }
 
+        boolean isDrift = context.driftSummary() != null;
         List<Map<String, Object>> facts = new ArrayList<>();
         facts.add(Map.of("title", "Organization", "value", context.organizationName()));
         facts.add(Map.of("title", "Job", "value", "#" + context.jobId()));
+        if (isDrift) {
+            facts.add(Map.of("title", "Event", "value", "Drift Detected"));
+            facts.add(Map.of("title", "Drifted Resources", "value", context.driftSummary().formattedCounts()));
+            if (context.driftSummary().firstSeen() != null) {
+                facts.add(Map.of("title", "First Seen", "value", context.driftSummary().firstSeen().toInstant().toString()));
+            }
+        }
         if (context.commitId() != null && !context.commitId().isBlank()) {
             facts.add(Map.of("title", "Commit", "value", context.commitId()));
         }
@@ -53,9 +61,9 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
                     + context.organizationName() + "/" + context.workspaceName() + "](" + context.workspaceUrl() + ")"));
         }
         body.add(Map.of("type", "TextBlock", "size", "Large", "weight", "Bolder",
-                "text", context.workspaceName() + " - " + context.jobStatus().name()));
+                "text", context.workspaceName() + " - " + (isDrift ? "Drift Detected" : context.jobStatus().name())));
         body.add(Map.of("type", "FactSet", "facts", facts));
-        if (context.jobStatus() == JobStatus.failed && context.failureReason() != null
+        if (!isDrift && context.jobStatus() == JobStatus.failed && context.failureReason() != null
                 && !context.failureReason().isBlank()) {
             body.add(Map.of("type", "TextBlock", "wrap", true,
                     "text", "Failure reason: " + context.failureReason()));
@@ -69,7 +77,7 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
         if (context.runUrl() != null && !context.runUrl().isBlank()) {
             card.put("actions", List.of(Map.of(
                     "type", "Action.OpenUrl",
-                    "title", "View Run",
+                    "title", isDrift ? "View Drift Plan" : "View Run",
                     "url", context.runUrl())));
         }
 
@@ -146,8 +154,11 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
     // documented plain-text-only message form, so this still has to be a valid (if minimal)
     // Adaptive Card rather than a bare "text" field.
     private String buildCompactPayload(NotificationContext context) {
+        String text = context.driftSummary() != null
+                ? context.workspaceName() + " - Drift Detected (" + context.driftSummary().formattedCounts() + ")"
+                : context.workspaceName() + " - " + context.jobStatus().name();
         Map<String, Object> body = Map.of("type", "TextBlock", "wrap", true,
-                "text", context.workspaceName() + " - " + context.jobStatus().name());
+                "text", text);
 
         Map<String, Object> card = Map.of(
                 "$schema", "http://adaptivecards.io/schemas/adaptive-card.json",

@@ -1832,6 +1832,19 @@
           "optional": false
         },
         {
+          "name": "eventType",
+          "type": {
+            "kind": "enum",
+            "name": "NotificationEventType",
+            "values": [
+              "JOB_STATUS",
+              "DRIFT_DETECTED"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "jobStatus",
           "type": {
             "kind": "enum",
@@ -1852,7 +1865,7 @@
               "NeverExecuted"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
