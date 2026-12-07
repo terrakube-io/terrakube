@@ -754,6 +754,27 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, never()).send(any(), any());
     }
 
+    // GHSA-46v9-49r4-cgrj: a workspace whose name makes the token subject ambiguous gets no AWS, Azure or GCP token
+    // either, and the job stops before anything is submitted.
+    @Test
+    void refusedAwsCredentialsStopTheDispatchBeforeAnythingIsSubmitted() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        enable.setValue("true");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull()))
+                .thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                        "Dynamic credentials: the workspace name 'prod:run_phase:apply' contains ':'"));
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("contains ':'");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
     @Test
     void planStepSetsRunPhaseVariablesAndOverwritesStaleWorkspaceValues() throws Exception {
         dispatchableJob();

@@ -588,30 +588,31 @@ public class ExecutorService {
             workspaceEnvVariables.put("TF_VAR_terrakube_run_phase", runPhase);
         }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
-            workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAzure(job,
-                    workspaceEnvVariables, runPhase);
-        }
+        // Stop before anything is submitted when credentials cannot be issued: an executor started without them
+        // only fails later with an unrelated error, and a workspace whose name would make the token subject
+        // ambiguous must get no token at all (GHSA-46v9-49r4-cgrj).
+        try {
+            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
+                workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAzure(job,
+                        workspaceEnvVariables, runPhase);
+            }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
-            try {
+            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsVault(job,
                         workspaceEnvVariables, runPhase);
-            } catch (DynamicCredentialsException e) {
-                // Stop before anything is submitted: an executor started with no VAULT_TOKEN only
-                // fails later with an unrelated error.
-                throw new ExecutionException(e.getMessage(), e);
             }
-        }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
-            workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAws(job, workspaceEnvVariables,
-                    runPhase);
-        }
+            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+                workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAws(job, workspaceEnvVariables,
+                        runPhase);
+            }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
-            workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsGcp(job, workspaceEnvVariables,
-                    runPhase);
+            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
+                workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsGcp(job, workspaceEnvVariables,
+                        runPhase);
+            }
+        } catch (DynamicCredentialsException e) {
+            throw new ExecutionException(e.getMessage(), e);
         }
 
         if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH")) {
