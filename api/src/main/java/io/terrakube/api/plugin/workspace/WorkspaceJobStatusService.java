@@ -105,9 +105,21 @@ public class WorkspaceJobStatusService {
         workspaceRepository.updateLastJobStatus(workspace.getId(), shown.status(), shown.date());
     }
 
-    /** A scheduled plan that finished well is a drift check. The service ignores any other run and a repeat. */
+    /** A scheduled or automated drift plan is a drift check. Failed workspace drift runs increment failure tracking. */
     private void recordDrift(Job changed) {
-        if (driftCheckService == null || changed.getDriftResult() != null
+        if (driftCheckService == null) {
+            return;
+        }
+        if (changed.getStatus() == JobStatus.failed
+                && io.terrakube.api.rs.job.JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())) {
+            try {
+                driftCheckService.recordFailure(changed.getId());
+            } catch (RuntimeException e) {
+                log.warn("Could not record the drift failure of job {}: {}", changed.getId(), e.getMessage());
+            }
+            return;
+        }
+        if (changed.getDriftResult() != null
                 || (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges)) {
             return;
         }

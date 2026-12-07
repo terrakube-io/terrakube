@@ -13,6 +13,7 @@ public enum JobVia {
    AZURE_DEVOPS("AzureDevops"),
    SCHEDULE("Schedule"),
    DRIFT("Drift"),
+   WORKSPACE_DRIFT("WorkspaceDrift"),
    RUN_TRIGGER("RunTrigger");
 
    private final String value;

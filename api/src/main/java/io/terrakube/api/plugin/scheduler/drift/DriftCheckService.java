@@ -2,6 +2,8 @@ package io.terrakube.api.plugin.scheduler.drift;
 
 import java.util.Date;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,21 +14,21 @@ import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Drift is when what is deployed no longer matches the code. Terrakube finds it by running a plan on a schedule, so
- * a scheduled run of a plan-only template is a drift check, and when its plan has changes the workspace is drifted.
+ * Drift is when what is deployed no longer matches the code. Terrakube finds it by running a plan on a schedule or an
+ * automated/on-demand workspace drift run, so a plan-only run triggered by {@link JobVia#SCHEDULE} or
+ * {@link JobVia#WORKSPACE_DRIFT} is a drift check, and when its plan has changes the workspace is drifted.
  * A run of any other kind, including a scheduled apply, says nothing about drift and is left alone.
  *
- * <p>Called when a run has finished well, with the plan counts recorded. A run that failed, even after it streamed a
- * plan, says nothing: an unknown result must not turn a drifted workspace clean, and a plan cut short would show
- * fewer changes than there are. A run that has a result recorded is not looked at again.
+ * <p>Called when a run has finished well, with the plan counts recorded (or {@code planChanges} as a fallback for
+ * {@link JobVia#WORKSPACE_DRIFT}). A run that failed, even after it streamed a plan, says nothing about drift status:
+ * an unknown result must not turn a drifted workspace clean, and a plan cut short would show fewer changes than there
+ * are. For {@link JobVia#WORKSPACE_DRIFT} failures, consecutive failure tracking can auto-pause automated checks.
  */
 @Slf4j
 @Service
-@AllArgsConstructor
 public class DriftCheckService {
 
     public static final String DRIFTED = "drifted";
@@ -34,6 +36,21 @@ public class DriftCheckService {
 
     private final JobRepository jobRepository;
     private final WorkspaceRepository workspaceRepository;
+    private final int autoPauseThreshold;
+
+    public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
+        this(jobRepository, workspaceRepository, 5);
+    }
+
+    @Autowired
+    public DriftCheckService(
+            JobRepository jobRepository,
+            WorkspaceRepository workspaceRepository,
+            @Value("${io.terrakube.workspace.drift.autoPauseThreshold:5}") int autoPauseThreshold) {
+        this.jobRepository = jobRepository;
+        this.workspaceRepository = workspaceRepository;
+        this.autoPauseThreshold = autoPauseThreshold;
+    }
 
     @Transactional
     public void record(int jobId) {
@@ -44,10 +61,12 @@ public class DriftCheckService {
         if (job.getStatus() != JobStatus.completed && job.getStatus() != JobStatus.noChanges) {
             return;
         }
-        if (job.getPlanAdd() == null || job.getPlanChange() == null || job.getPlanDestroy() == null) {
+        boolean isSchedule = JobVia.SCHEDULE.getValue().equals(job.getVia());
+        boolean isWorkspaceDrift = JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia());
+        if (!isSchedule && !isWorkspaceDrift) {
             return;
         }
-        if (!JobVia.SCHEDULE.getValue().equals(job.getVia()) || !TclService.isDriftCheckFlow(job.getTcl())) {
+        if (!TclService.isDriftCheckFlow(job.getTcl())) {
             return;
         }
         if (job.isRefreshOnly()) {
@@ -59,7 +78,17 @@ public class DriftCheckService {
             return;
         }
 
-        boolean drifted = job.getPlanAdd() + job.getPlanChange() + job.getPlanDestroy() > 0;
+        boolean hasCounts = job.getPlanAdd() != null && job.getPlanChange() != null && job.getPlanDestroy() != null;
+        if (!hasCounts && !isWorkspaceDrift) {
+            return;
+        }
+
+        boolean drifted = hasCounts
+                ? (job.getPlanAdd() + job.getPlanChange() + job.getPlanDestroy() > 0)
+                : job.isPlanChanges();
+        Integer driftAdd = hasCounts ? job.getPlanAdd() : null;
+        Integer driftChange = hasCounts ? job.getPlanChange() : null;
+        Integer driftDestroy = hasCounts ? job.getPlanDestroy() : null;
         Date now = new Date();
 
         // Drift is first seen when the workspace goes from clean (or never checked) to drifted, and stays that date
@@ -75,12 +104,29 @@ public class DriftCheckService {
         jobRepository.updateDriftResult(job.getId(), drifted ? "drift" : "clean");
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them
         // would be flushed as an update of the whole row and could write back a status the executor changed meanwhile.
-        int recorded = workspaceRepository.updateDrift(workspace.getId(), status, firstSeen, now, job.getId());
+        int recorded = workspaceRepository.updateDrift(workspace.getId(), status, firstSeen, now, job.getId(),
+                driftAdd, driftChange, driftDestroy);
         if (recorded == 0) {
             log.info("Drift check of job {} on workspace {} ignored: a newer check is already recorded", job.getId(),
                     workspace.getName());
             return;
         }
         log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+    }
+
+    @Transactional
+    public void recordFailure(int jobId) {
+        Job job = jobRepository.findById(jobId).orElse(null);
+        if (job == null || job.getStatus() != JobStatus.failed
+                || !JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())) {
+            return;
+        }
+        Workspace workspace = job.getWorkspace();
+        if (workspace == null) {
+            return;
+        }
+        workspaceRepository.recordDriftCheckFailure(workspace.getId(), autoPauseThreshold);
+        log.warn("Recorded workspace drift check failure for workspace {} (job {}); auto-pause threshold={}",
+                workspace.getName(), job.getId(), autoPauseThreshold);
     }
 }

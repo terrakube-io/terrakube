@@ -206,6 +206,49 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "drift_job_id", insertable = false, updatable = false)
     private Integer driftJobId;
 
+    // Opt-in drift detection configuration (writable by workspace managers).
+    @Column(name = "drift_detection_enabled")
+    private boolean driftDetectionEnabled = false;
+
+    @Column(name = "drift_schedule_mode")
+    @Enumerated(EnumType.STRING)
+    private DriftScheduleMode driftScheduleMode = DriftScheduleMode.NIGHTLY_BATCH;
+
+    @Column(name = "drift_cron")
+    private String driftCron;
+
+    @Column(name = "drift_timezone")
+    private String driftTimezone = "UTC";
+
+    @Column(name = "drift_auto_remediate")
+    private boolean driftAutoRemediate = false;
+
+    // Runtime drift counters and auto-pause state; managed only by DriftCheckService / WorkspaceRepository.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_consecutive_failures", insertable = false, updatable = false)
+    private Integer driftConsecutiveFailures;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_auto_paused", insertable = false, updatable = false)
+    private Boolean driftAutoPaused;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_add", insertable = false, updatable = false)
+    private Integer driftAdd;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_change", insertable = false, updatable = false)
+    private Integer driftChange;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_destroy", insertable = false, updatable = false)
+    private Integer driftDestroy;
+
     @Column(name = "policy_compliance_status")
     @Enumerated(EnumType.STRING)
     private io.terrakube.api.rs.policy.PolicyComplianceStatus policyComplianceStatus = io.terrakube.api.rs.policy.PolicyComplianceStatus.UNKNOWN;

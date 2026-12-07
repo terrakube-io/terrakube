@@ -65,8 +65,10 @@ import java.util.UUID;
                coalesce(sum(case when w.policy_compliance_status = 'COMPLIANT' then 1 else 0 end), 0) as compliant_count,
                coalesce(sum(case when w.policy_compliance_status = 'EXEMPTED' then 1 else 0 end), 0) as exempted_count,
                coalesce(sum(case when cast(w.locked as integer) = 1 then 1 else 0 end), 0) as locked_count,
+               coalesce(sum(case when w.drift_status = 'drifted' then 1 else 0 end), 0) as drifted_count,
                coalesce(sum(case when w.last_job_status in ('failed', 'waitingApproval')
-                                   or w.policy_compliance_status = 'NON_COMPLIANT' then 1 else 0 end), 0) as attention_count,
+                                   or w.policy_compliance_status = 'NON_COMPLIANT'
+                                   or w.drift_status = 'drifted' then 1 else 0 end), 0) as attention_count,
                coalesce(sum(case when (w.branch = 'remote-content' and w.vcs_id is null and w.ssh_id is null) then 1 else 0 end), 0) as cli_driven_count,
                count(w.id) - coalesce(sum(case when (w.branch = 'remote-content' and w.vcs_id is null and w.ssh_id is null) then 1 else 0 end), 0) as vcs_driven_count,
                coalesce(sum(case when (w.branch = 'remote-content' and w.vcs_id is null and w.ssh_id is null) and w.execution_mode = 'local'
@@ -187,9 +189,12 @@ public class ProjectSummary {
     @Column(name = "no_run_status_count")
     private Long noRunStatusCount;
 
-    /** Failed, waiting for approval or non-compliant. Locked workspaces are deliberate and counted separately. */
+    /** Failed, waiting for approval, non-compliant or drifted. Locked workspaces are deliberate and counted separately. */
     @Column(name = "attention_count")
     private Long attentionCount;
+
+    @Column(name = "drifted_count")
+    private Long driftedCount;
 
     @Column(name = "last_run_at")
     private Date lastRunAt;
