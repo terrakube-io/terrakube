@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!-- The OAuth state a VCS connection is waiting for: a hash of a one-time value and when it expires. -->
+    <changeSet id="2-35-0-vcs-oauth-state" author="terrakube">
+        <addColumn tableName="vcs">
+            <column name="oauth_state_hash" type="varchar(64)">
+                <constraints nullable="true"/>
+            </column>
+            <column name="oauth_state_expiration" type="datetime">
+                <constraints nullable="true"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
+</databaseChangeLog>

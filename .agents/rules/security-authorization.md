@@ -35,6 +35,7 @@ All development across Terrakube API, Executor, and Client modules MUST strictly
   1. MUST NOT execute database queries or repository lookups.
   2. MUST NOT disclose internal database UUIDs in URL paths, headers, or payloads.
   3. MUST NOT leak existence oracles (e.g., returning 404 for non-existent entities and 401/403 for existing ones).
+* Public OAuth callbacks (`/callback/v1/vcs/{id}`) are the exception that must touch the database. They MUST accept a code only with a one-time `state` issued to a user who may manage that connection (`VcsOAuthStateService`, `POST /vcs/v1/{id}/oauth-state`). Without a valid state they MUST change nothing, and they MUST answer an unknown connection the same way as a bad state. Callback ids are not unique: resolve the path to every connection it could name and use the one whose state matches, never a single-row lookup. Connections that do not use OAuth (GitHub Apps, `AZURE_SP_MI`) get no state and are never connected through the callback.
 * Error responses for unauthorized or invalid resource resolution in the UI MUST use unified error screens (e.g., HTTP 403 "Not Authorized or resource does not exist") to prevent enumerating valid tenant identifiers.
 
 ## 4. Child Process & Worker Environment Sanitization

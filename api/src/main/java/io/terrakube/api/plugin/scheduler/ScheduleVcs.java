@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler;
 
 import java.util.Date;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,23 +40,46 @@ public class ScheduleVcs implements org.quartz.Job {
     GitHubAppTokenRepository gitHubAppTokenRepository;
     ScheduleGitHubAppTokenService scheduleGitHubAppTokenService;
 
+    private static void deleteJob(JobExecutionContext jobExecutionContext) {
+        try {
+            jobExecutionContext.getScheduler().deleteJob(jobExecutionContext.getJobDetail().getKey());
+        } catch (SchedulerException e) {
+            log.error(e.getMessage());
+        }
+    }
+
+    private Optional<Vcs> findById(String vcsId) {
+        try {
+            return vcsRepository.findById(UUID.fromString(vcsId));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
     @Transactional
     @Override
     public void execute(JobExecutionContext jobExecutionContext) throws JobExecutionException {
         String vcsId = jobExecutionContext.getJobDetail().getJobDataMap().getString(VCS_ID);
         Vcs vcs = null;
-        Optional<Vcs> search = vcsRepository.findById(UUID.fromString(vcsId));
+        Optional<Vcs> search = findById(vcsId);
         if (search.isPresent()) {
             log.info("VCS connection found using Id");
             vcs = search.get();
         } else {
-            vcs = vcsRepository.findByCallback(vcsId);
-            if (vcs == null) {
-                log.warn(
-                        "VCS Job Id {} is still active but no longer needed it, vcs connection cannot be found in the database",
-                        vcsId);
+            // Older jobs are keyed by the custom callback id, which is not unique: refresh only when it names one
+            // connection, rather than refreshing the wrong one.
+            List<Vcs> byCallback = vcsRepository.findAllByCallback(vcsId);
+            if (byCallback.isEmpty()) {
+                log.warn("VCS Job Id {} names no connection any more, deleting it", vcsId);
+                deleteJob(jobExecutionContext);
                 return;
             }
+            if (byCallback.size() > 1) {
+                log.warn("VCS Job Id {} matches {} connections by callback id, nothing to refresh", vcsId,
+                        byCallback.size());
+                return;
+            }
+            vcs = byCallback.get(0);
             log.info("VCS found with custom callback");
         }
 
