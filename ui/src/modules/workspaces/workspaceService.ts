@@ -359,6 +359,7 @@ async function listWorkspacePage(
                   lastJobStatus
                   lastJobDate
                   locked
+                  driftStatus
                   policyComplianceStatus
                   currentMonthlyCost
                   costCurrency
@@ -412,6 +413,7 @@ async function listWorkspacePage(
     lastStatus: node.lastJobStatus,
     lastRun: node.lastJobDate,
     locked: node.locked,
+    driftStatus: node.driftStatus,
     policyComplianceStatus: node.policyComplianceStatus,
     currentMonthlyCost: node.currentMonthlyCost != null ? Number(node.currentMonthlyCost) : null,
     costCurrency: node.costCurrency ?? null,

@@ -29,14 +29,26 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
   cursor: pointer;
+}
+
+/* The header text is secondary text on a fill that is lighter than the page in the dark theme: 3.9:1. Primary clears it. */
+[data-theme="dark"] .workspace-list-header {
+  color: var(--tk-text-primary);
 }
 
 .workspace-sort-carets {
   display: inline-flex;
   flex-direction: column;
   line-height: 0;
-  font-size: 8px;
+  font-size: 11px;
 }
 
 .workspace-sortable-header--active {
@@ -94,16 +106,6 @@
   white-space: nowrap;
 }
 
-.workspace-col-version {
-  width: 80px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  white-space: nowrap;
-}
-
 .workspace-col-cost {
   width: 120px;
   flex-shrink: 0;
@@ -113,15 +115,6 @@
   font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-/* The source link ellipsizes, so this is the column that gives way before the name does. */
-.workspace-col-source {
-  flex: 0 1 260px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
 }
 
 .workspace-row {
@@ -292,14 +285,9 @@
   .workspace-col-status,
   .workspace-col-policy,
   .workspace-col-run,
-  .workspace-col-version,
   .workspace-col-cost {
     width: auto;
     justify-content: flex-start;
-  }
-
-  .workspace-col-source {
-    flex-basis: 100%;
   }
 }
 
@@ -332,4 +320,28 @@
 .workspace-col-run .workspace-last-run-line {
   position: relative;
   z-index: 1;
+}
+
+/* The second line of the name column: quiet, and the source gives way before the name does. */
+.workspace-name-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-left: 16px;
+  font-size: 13px;
+  color: var(--tk-text-secondary);
+}
+
+.workspace-meta-version,
+.workspace-meta-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.workspace-meta-source {
+  overflow: hidden;
 }
