@@ -569,13 +569,9 @@ public class RepoWebhookService {
         job.setPrNumber(prNumber != null ? prNumber.intValue() : null);
         job.setAutoApply(true);
         job.setCommandCommentId(webhookResult.getCommentId());
-        Job savedJob = saveJob(webhookResult, job);
-
-        // Persist the job before locking so a rejected job creation cannot strand the workspace.
-        workspace.setLocked(true);
-        workspace.setLockDescription(
-                WebhookService.buildPrApplyLockDescription(prNumber != null ? prNumber.intValue() : null));
-        workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
+        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.createPrApply(job,
+                        WebhookService.buildPrApplyLockDescription(job.getPrNumber())));
         sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
     }
 

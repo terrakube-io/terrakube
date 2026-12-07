@@ -429,20 +429,16 @@ describe("ProjectDetailPage", () => {
     });
 
     it.each([
-      ["named pool", "pool-1", true],
-      ["default executor", null, false],
-    ])("preserves a hidden %s override", async (_label, agentId, shouldWarn) => {
+      ["named pool", "pool-1", "This project has an existing custom agent pool override."],
+      ["default executor", null, "This project explicitly uses the default executor."],
+    ])("preserves a hidden %s override", async (_label, agentId, warning) => {
       service.getProject.mockResolvedValue(
         project({ inheritAgent: false, defaultAgentId: agentId, defaultExecutionMode: null }) as never
       );
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("payments-prod"));
-      if (shouldWarn) {
-        expect(await screen.findByText("This project has an existing custom agent pool override.")).toBeVisible();
-      } else {
-        expect(screen.queryByText("This project has an existing custom agent pool override.")).not.toBeInTheDocument();
-      }
+      expect(await screen.findByText(warning)).toBeVisible();
       expect(screen.queryByRole("combobox", { name: "Agent pool" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -450,6 +446,73 @@ describe("ProjectDetailPage", () => {
         "org",
         "p1",
         expect.objectContaining({ defaultExecutionMode: null, inheritAgent: false, defaultAgentId: agentId })
+      );
+    });
+
+    it.each([
+      ["named pool", "pool-1"],
+      ["default executor", null],
+    ])("can replace a legacy hidden %s override with organization inheritance", async (_label, agentId) => {
+      service.getProject.mockResolvedValue(
+        project({ inheritAgent: false, defaultAgentId: agentId, defaultExecutionMode: null }) as never
+      );
+      renderAt("/organizations/org/projects/p1/settings");
+
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Organization default/ })).toBeChecked());
+      fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+      await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
+      expect(service.updateProject).toHaveBeenCalledWith(
+        "org",
+        "p1",
+        expect.objectContaining({ defaultExecutionMode: null, inheritAgent: true, defaultAgentId: null })
+      );
+    });
+
+    it.each([
+      ["agent", "named pool", "remote", /Agent \(custom\)/, "pool-1"],
+      ["agent", "default executor", "remote", /Agent \(custom\)/, null],
+      ["local", "named pool", "local", /Local \(custom\)/, "pool-1"],
+      ["local", "default executor", "local", /Local \(custom\)/, null],
+    ])(
+      "inherits mode and pool when selecting organization default from %s with %s",
+      async (_modeLabel, _poolLabel, mode, radio, agentId) => {
+        service.getProject.mockResolvedValue(
+          project({ inheritAgent: false, defaultAgentId: agentId, defaultExecutionMode: mode }) as never
+        );
+        renderAt("/organizations/org/projects/p1/settings");
+
+        await waitFor(() => expect(screen.getByRole("radio", { name: radio })).toBeChecked());
+        fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+        await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
+        expect(service.updateProject).toHaveBeenCalledWith(
+          "org",
+          "p1",
+          expect.objectContaining({ defaultExecutionMode: null, inheritAgent: true, defaultAgentId: null })
+        );
+      }
+    );
+
+    it("restores the default executor when organization default is only an intermediate selection", async () => {
+      service.getProject.mockResolvedValue(
+        project({ inheritAgent: false, defaultAgentId: null, defaultExecutionMode: "remote" }) as never
+      );
+      renderAt("/organizations/org/projects/p1/settings");
+
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Agent \(custom\)/ })).toBeChecked());
+      fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+      await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
+      expect(service.updateProject).toHaveBeenCalledWith(
+        "org",
+        "p1",
+        expect.objectContaining({ defaultExecutionMode: "remote", inheritAgent: false, defaultAgentId: null })
       );
     });
 

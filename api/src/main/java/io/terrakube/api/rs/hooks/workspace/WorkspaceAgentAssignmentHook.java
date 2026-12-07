@@ -23,6 +23,13 @@ public class WorkspaceAgentAssignmentHook implements LifeCycleHook<Workspace> {
     @Override
     public void execute(Operation operation, TransactionPhase phase, Workspace workspace, RequestScope scope,
             Optional<ChangeSpec> changes) {
+        validateAgent(workspace);
+        if (operation == Operation.UPDATE && !workspace.isInheritAgent()) {
+            guard.workspaceAgentChange(workspace, scope);
+        }
+    }
+
+    void validateAgent(Workspace workspace) {
         if (workspace.getAgent() != null
                 && (workspace.getOrganization() == null || workspace.getOrganization().getId() == null
                 || workspace.getAgent().getOrganization() == null
@@ -31,8 +38,5 @@ public class WorkspaceAgentAssignmentHook implements LifeCycleHook<Workspace> {
                     "Agent does not belong to the workspace organization");
         }
         assignment.validate(workspace.getOrganization(), workspace.getAgent());
-        if (operation == Operation.UPDATE && !workspace.isInheritAgent()) {
-            guard.workspaceAgentChange(workspace, scope);
-        }
     }
 }

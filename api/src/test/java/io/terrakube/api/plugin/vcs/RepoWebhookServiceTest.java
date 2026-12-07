@@ -104,6 +104,8 @@ class RepoWebhookServiceTest {
         jobRepository = mock(JobRepository.class);
         jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
         org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0)))
+                .when(jobCreationWriter).createPrApply(any(), anyString());
         scheduleJobService = mock(ScheduleJobService.class);
         prCommentService = mock(PrCommentService.class);
         repoWebhookDeliveryTransactions = mock(RepoWebhookDeliveryTransactions.class);
@@ -981,17 +983,12 @@ class RepoWebhookServiceTest {
 
             subject.processClaimedDelivery(rw, payload, headers);
 
-            assertThat(ws.isLocked()).isTrue();
-            verify(workspaceRepository).updateLockState(ws.getId(), true,
-                    WebhookService.buildPrApplyLockDescription(12));
-
             ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
             verify(jobRepository).save(jobCaptor.capture());
             Job savedJob = jobCaptor.getValue();
 
-            InOrder creationOrder = inOrder(jobCreationWriter, workspaceRepository, scheduleJobService);
-            creationOrder.verify(jobCreationWriter).create(any(Job.class));
-            creationOrder.verify(workspaceRepository).updateLockState(ws.getId(), true,
+            InOrder creationOrder = inOrder(jobCreationWriter, scheduleJobService);
+            creationOrder.verify(jobCreationWriter).createPrApply(savedJob,
                     WebhookService.buildPrApplyLockDescription(12));
             creationOrder.verify(scheduleJobService).createJobContext(savedJob);
 
@@ -1016,7 +1013,8 @@ class RepoWebhookServiceTest {
 
             WebhookResult commentResult = resolvedCommentResult("apply", 13, "comment-apply-failure");
             when(gitHubWebhookService.parseGitHubPayload(eq(payload), any())).thenReturn(commentResult);
-            doThrow(new IllegalStateException("job creation failed")).when(jobCreationWriter).create(any(Job.class));
+            doThrow(new IllegalStateException("job creation failed")).when(jobCreationWriter)
+                    .createPrApply(any(Job.class), anyString());
 
             Map<String, String> headers = Map.of("x-github-event", "issue_comment");
 

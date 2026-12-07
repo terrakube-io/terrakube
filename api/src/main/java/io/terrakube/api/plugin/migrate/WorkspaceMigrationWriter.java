@@ -8,6 +8,7 @@ import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.ExecutionMode;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.ExecutionAgentValidation;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.project.Project;
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -60,6 +62,20 @@ public class WorkspaceMigrationWriter {
             if (before != after) {
                 guard.ensureNoActiveWorkspaceRuns(workspace);
             }
+        }
+        if (workspace.isInheritAgent() && (project == null || project.isInheritAgent())) {
+            Agent currentAgent = ExecutionSettings.agent(workspace);
+            Agent targetAgent = target.getDefaultAgent();
+            UUID currentAgentId = currentAgent == null ? null : currentAgent.getId();
+            UUID targetAgentId = targetAgent == null ? null : targetAgent.getId();
+            if (!Objects.equals(currentAgentId, targetAgentId)) {
+                guard.workspaceAgentChange(workspace, null);
+            }
+        }
+        if (workspace.isInheritAgent() && workspace.getAgent() != null
+                && (workspace.getAgent().getOrganization() == null
+                    || !targetId.equals(workspace.getAgent().getOrganization().getId()))) {
+            workspace.setAgent(null);
         }
         workspace.setOrganization(target);
         workspaces.save(workspace);

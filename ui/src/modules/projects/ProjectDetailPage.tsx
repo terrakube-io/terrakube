@@ -81,6 +81,10 @@ function ProjectGeneralSettings({
   const [form] = Form.useForm<ProjectForm>();
   const [selectedExecutionMode, setSelectedExecutionMode] = useState<string>();
   const [agentPoolMode, setAgentPoolMode] = useState<ProjectForm["agentPoolMode"]>();
+  const agentBeforeInheritance = useRef<{
+    mode: ProjectForm["agentPoolMode"];
+    selection: ProjectForm["agentSelection"];
+  } | null>(null);
   const navigate = useNavigate();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [templates, setTemplates] = useState<OrganizationTemplate[]>([]);
@@ -121,6 +125,7 @@ function ProjectGeneralSettings({
       });
       setSelectedExecutionMode(executionMode);
       setAgentPoolMode(poolMode);
+      agentBeforeInheritance.current = null;
     }
   }, [project, form]);
 
@@ -228,7 +233,23 @@ function ProjectGeneralSettings({
           <Form.Item name="defaultExecutionMode" label="Execution mode">
             <RadioChoices
               disabled={!canEdit}
-              onChange={(event) => setSelectedExecutionMode(event.target.value)}
+              onChange={(event) => {
+                const mode = event.target.value;
+                if (mode === "default") {
+                  agentBeforeInheritance.current = {
+                    mode: form.getFieldValue("agentPoolMode"),
+                    selection: form.getFieldValue("agentSelection"),
+                  };
+                  form.setFieldsValue({ agentPoolMode: "inherit", agentSelection: undefined });
+                  setAgentPoolMode("inherit");
+                } else if (agentBeforeInheritance.current) {
+                  const previous = agentBeforeInheritance.current;
+                  form.setFieldsValue({ agentPoolMode: previous.mode, agentSelection: previous.selection });
+                  setAgentPoolMode(previous.mode);
+                  agentBeforeInheritance.current = null;
+                }
+                setSelectedExecutionMode(mode);
+              }}
               options={[
                 {
                   value: "default",
@@ -289,18 +310,27 @@ function ProjectGeneralSettings({
               }}
             />
           </Form.Item>
-          {selectedExecutionMode !== "remote" && agentPoolMode === "pool" && (
+          {((selectedExecutionMode !== "remote" && agentPoolMode === "pool") ||
+            (selectedExecutionMode === "default" && agentPoolMode === "default")) && (
             <Alert
               type="warning"
               showIcon
-              message="This project has an existing custom agent pool override."
-              description="The override remains configured and applies to agent execution. Select Agent (custom) to change it."
+              message={
+                agentPoolMode === "default"
+                  ? "This project explicitly uses the default executor."
+                  : "This project has an existing custom agent pool override."
+              }
+              description={
+                selectedExecutionMode === "default"
+                  ? "The override remains configured. To inherit the organization pool, select a custom mode, then select Organization default and save."
+                  : "The override remains configured and applies to agent execution. Select Agent (custom) to change it."
+              }
             />
           )}
           <Alert
             type="warning"
             showIcon
-            message="An execution mode change is blocked while affected workspaces have active runs."
+            message="Execution mode or agent pool changes are blocked while affected workspaces have active runs."
           />
           <Form.Item
             name="defaultTemplate"

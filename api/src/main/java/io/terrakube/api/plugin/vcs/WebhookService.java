@@ -206,15 +206,13 @@ public class WebhookService {
             log.info("PR comment apply for workspace {}, using default template {}", workspace.getName(), templateId);
             // Before the lock below, so a refused command does not leave the workspace locked.
             enforceBranchPolicy(workspace, webhookResult, templateId);
-            // Create first: its organization -> workspace locks must precede the workspace update.
-            Job savedJob = createAndScheduleJob(templateId, webhookResult, workspace);
-            workspace.setLocked(true);
-            workspace.setLockDescription(buildPrApplyLockDescription(prNumber));
-            workspaceRepository.updateLockState(workspace.getId(), true, workspace.getLockDescription());
-            savedJob.setPrNumber(prNumber);
-            savedJob.setAutoApply(true);
-            savedJob.setCommandCommentId(webhookResult.getCommentId());
-            jobRepository.save(savedJob);
+            Job job = buildJob(templateId, webhookResult, workspace);
+            job.setPrNumber(prNumber);
+            job.setAutoApply(true);
+            job.setCommandCommentId(webhookResult.getCommentId());
+            Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                    () -> jobCreationWriter.createPrApply(job, buildPrApplyLockDescription(prNumber)));
+            scheduleJobService.createJobContextAfterCommit(savedJob);
             sendCommitStatus(savedJob);
         }
     }
@@ -249,6 +247,15 @@ public class WebhookService {
     }
 
     private Job createAndScheduleJob(String templateId, WebhookResult webhookResult, Workspace workspace) throws Exception {
+        Job job = buildJob(templateId, webhookResult, workspace);
+        // @PrePersist auditing runs during save, inside the outer webhook transaction.
+        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.create(job));
+        scheduleJobService.createJobContextAfterCommit(savedJob);
+        return savedJob;
+    }
+
+    private Job buildJob(String templateId, WebhookResult webhookResult, Workspace workspace) {
         enforceBranchPolicy(workspace, webhookResult, templateId);
         Job job = new Job();
         job.setTemplateReference(templateId);
@@ -263,11 +270,7 @@ public class WebhookService {
         job.setUpdatedDate(triggerDate);
         job.setVia(webhookResult.getVia() != null ? webhookResult.getVia() : JobVia.UI.getValue());
         job.setCommitId(webhookResult.getCommit());
-        // @PrePersist auditing runs during save, inside the outer webhook transaction.
-        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
-                () -> jobCreationWriter.create(job));
-        scheduleJobService.createJobContextAfterCommit(savedJob);
-        return savedJob;
+        return job;
     }
 
     /**

@@ -17,9 +17,11 @@ to a custom value and back to the default. If another mode is selected before sa
 selection is restored. API clients can still configure the two settings independently.
 
 In project settings, Agent (custom) offers the default executor and the organization's agent pools.
-Selecting Agent (custom) initially selects the default executor. Existing projects with an inherited pool
-or default executor retain that setting until changed. A pool override remains configured when another
-mode is selected, and the UI warns about it; select Agent (custom) to change it.
+Existing projects with an inherited pool or default executor retain that setting until changed.
+Selecting Organization default resets the project pool to inherit when saved. If another mode is selected
+before saving, the previous pool selection is restored. Existing projects that already inherit the mode
+but override the pool retain that override; the UI warns about it until the mode is switched to a custom
+value and back to the default. A pool override remains configured when Local (custom) is selected.
 Workspace settings offer the same executor and pool choices. Switching to Agent (custom) selects the
 default executor when the pool was inherited; an existing custom pool remains selected.
 
@@ -49,13 +51,20 @@ This includes moving a workspace between projects, or out of a project, when it 
 inherited pool. Wait for those runs to finish before changing either setting. Changing a pool does not
 itself change execution mode.
 Default-project migrations defer affected workspaces and retry with exponential backoff from 30 seconds
-to a maximum of 15 minutes until their active runs finish.
+to a maximum of 15 minutes until their active runs finish. Retries only revisit deferred workspaces
+that still have their original project; later project assignments and changes to the organization
+default take precedence when the retry runs.
+Retries scheduled by an earlier version without a deferred-workspace list stop with an error rather
+than rescan and overwrite later assignments. Review and reconcile those workspaces manually.
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
-To migrate a workspace to another organization, first remove any project or agent pool belonging
-to the source organization. Use the workspace migration endpoint, which requires management rights
+To migrate a workspace to another organization, first remove any project or explicitly selected agent
+pool belonging to the source organization. Use the workspace migration endpoint, which requires management rights
 on the source workspace and target organization. Direct organization relationship changes through
 the Elide API are rejected; the migration endpoint atomically moves the workspace's jobs and history
 as well. A project with attached workspaces cannot be moved between organizations.
-The migration endpoint returns HTTP 409 when an active run blocks an effective execution-mode change;
-wait for the run to finish and retry.
+When the workspace inherits its pool, migration clears any dormant workspace pool belonging to a
+different organization. Older migrated workspaces can retain such a dormant reference; it cannot be
+activated as a custom pool, but it does not prevent other relationship changes.
+The migration endpoint returns HTTP 409 when an active run blocks an effective execution-mode or
+agent-pool change; wait for the run to finish and retry.

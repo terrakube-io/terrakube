@@ -16,11 +16,15 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class WorkspaceAgentInheritanceHook implements LifeCycleHook<Workspace> {
     private final ExecutionModeGuard guard;
+    private final WorkspaceAgentAssignmentHook agentAssignment;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Workspace workspace, RequestScope scope,
             Optional<ChangeSpec> changes) {
         if (operation == Operation.UPDATE && phase == TransactionPhase.PREFLUSH) {
+            if (!workspace.isInheritAgent()) {
+                agentAssignment.validateAgent(workspace);
+            }
             guard.workspaceAgentChange(workspace, scope);
         }
     }

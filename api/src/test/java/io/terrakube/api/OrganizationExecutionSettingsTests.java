@@ -357,6 +357,44 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
                 .isEqualTo(secondProject.getId());
     }
 
+    @Test
+    void deferredAssignmentPreservesManualReassignmentAndStopsWhenDefaultChanges() {
+        setupProjectPoolMove();
+        Organization organization = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+        String originalDefault = organization.getDefault_project_id();
+        organization.setDefault_project_id(secondProject.getId().toString());
+        organizationRepository.saveAndFlush(organization);
+        try {
+            assertThatThrownBy(() -> assignmentWriter.assignIfUnchanged(
+                    workspace.getId(), organization, secondProject, project.getId()))
+                    .isInstanceOf(WorkspaceManagementException.class);
+            job.setStatus(JobStatus.completed);
+            jobRepository.saveAndFlush(job);
+            workspace.setProject(null);
+            workspace = workspaceRepository.saveAndFlush(workspace);
+            assertThat(assignmentWriter.assignIfUnchanged(
+                    workspace.getId(), organization, secondProject, project.getId())).isFalse();
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject()).isNull();
+
+            workspace.setProject(project);
+            workspace = workspaceRepository.saveAndFlush(workspace);
+            assertThat(assignmentWriter.assignIfUnchanged(
+                    workspace.getId(), organization, secondProject, project.getId())).isTrue();
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                    .isEqualTo(secondProject.getId());
+
+            Organization changed = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+            changed.setDefault_project_id(null);
+            organizationRepository.saveAndFlush(changed);
+            assertThat(assignmentWriter.assignIfUnchanged(
+                    workspace.getId(), organization, secondProject, secondProject.getId())).isFalse();
+        } finally {
+            Organization restored = organizationRepository.findById(ORGANIZATION_ID).orElseThrow();
+            restored.setDefault_project_id(originalDefault);
+            organizationRepository.saveAndFlush(restored);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = { true, false })
     void scheduledProjectAssignmentAllowsUnchangedOrExplicitPools(boolean explicitPool) {

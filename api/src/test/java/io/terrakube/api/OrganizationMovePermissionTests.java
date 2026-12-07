@@ -16,6 +16,8 @@ import io.terrakube.api.rs.workspace.access.Access;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -38,8 +40,10 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     private Team sourceManager;
     private Team targetReader;
     private Project project;
+    private Project targetProject;
     private Workspace workspace;
     private Agent staleAgent;
+    private Agent targetAgent;
     private String token;
 
     @BeforeEach
@@ -66,8 +70,14 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     void removeFixtures() {
         workspaceRepository.deleteById(workspace.getId());
         projectRepository.deleteById(project.getId());
+        if (targetProject != null) {
+            projectRepository.deleteById(targetProject.getId());
+        }
         if (staleAgent != null) {
             agentRepository.deleteById(staleAgent.getId());
+        }
+        if (targetAgent != null) {
+            agentRepository.deleteById(targetAgent.getId());
         }
         teamRepository.delete(sourceManager);
         teamRepository.delete(targetReader);
@@ -220,6 +230,121 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void migrationRejectsInheritedPoolChangeDuringActiveRun(boolean poolOnSource) {
+        Organization source = organizationRepository.findById(SOURCE_ID).orElseThrow();
+        Organization target = organizationRepository.findById(TARGET_ID).orElseThrow();
+        Agent originalSourceAgent = source.getDefaultAgent();
+        Agent originalTargetAgent = target.getDefaultAgent();
+        staleAgent = new Agent();
+        staleAgent.setName("migration-pool-" + UUID.randomUUID());
+        staleAgent.setUrl("http://example.test");
+        staleAgent.setOrganization(poolOnSource ? source : target);
+        staleAgent = agentRepository.save(staleAgent);
+        source.setDefaultAgent(poolOnSource ? staleAgent : null);
+        target.setDefaultAgent(poolOnSource ? null : staleAgent);
+        organizationRepository.saveAndFlush(source);
+        organizationRepository.saveAndFlush(target);
+        workspace.setInheritAgent(true);
+        workspace.setAgent(staleAgent);
+        workspace.setInheritExecutionMode(false);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace = workspaceRepository.saveAndFlush(workspace);
+        Job active = new Job();
+        active.setWorkspace(workspace);
+        active.setOrganization(source);
+        active.setStatus(JobStatus.waitingApproval);
+        active = jobRepository.saveAndFlush(active);
+        Team targetManager = team(target, "admin");
+        try {
+            token = generatePAT(sourceManager.getName(), targetManager.getName());
+            String path = "/migrate/v1/workspace/" + workspace.getId() + "/moveTo/" + TARGET_ID;
+            var response = given().header("Authorization", "Bearer " + token).post(path);
+
+            assertThat(response.statusCode()).isEqualTo(409);
+            assertThat(response.jsonPath().getString("message"))
+                    .contains("Agent pool").contains("Wait for active runs to finish and retry");
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(SOURCE_ID);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getAgent().getId())
+                    .isEqualTo(staleAgent.getId());
+            assertThat(jobRepository.findById(active.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(SOURCE_ID);
+            verify(storage, never())
+                    .migrateToOrganization(SOURCE_ID.toString(), workspace.getId().toString(), TARGET_ID.toString());
+
+            active.setStatus(JobStatus.completed);
+            jobRepository.saveAndFlush(active);
+            assertThat(given().header("Authorization", "Bearer " + token).post(path).statusCode()).isEqualTo(200);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(TARGET_ID);
+            Agent retained = workspaceRepository.findById(workspace.getId()).orElseThrow().getAgent();
+            if (poolOnSource) {
+                assertThat(retained).isNull();
+            } else {
+                assertThat(retained.getId()).isEqualTo(staleAgent.getId());
+            }
+            assertThat(jobRepository.findById(active.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(TARGET_ID);
+            verify(storage).migrateToOrganization(SOURCE_ID.toString(), workspace.getId().toString(), TARGET_ID.toString());
+        } finally {
+            jobRepository.deleteById(active.getId());
+            source.setDefaultAgent(originalSourceAgent);
+            target.setDefaultAgent(originalTargetAgent);
+            organizationRepository.saveAndFlush(source);
+            organizationRepository.saveAndFlush(target);
+            teamRepository.delete(targetManager);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void migrationAllowsUnchangedEffectivePoolDuringActiveRun(boolean inheritPool) {
+        Organization source = organizationRepository.findById(SOURCE_ID).orElseThrow();
+        Organization target = organizationRepository.findById(TARGET_ID).orElseThrow();
+        Agent originalSourceAgent = source.getDefaultAgent();
+        Agent originalTargetAgent = target.getDefaultAgent();
+        source.setDefaultAgent(null);
+        if (inheritPool) {
+            target.setDefaultAgent(null);
+        } else {
+            staleAgent = new Agent();
+            staleAgent.setName("migration-target-pool-" + UUID.randomUUID());
+            staleAgent.setUrl("http://example.test");
+            staleAgent.setOrganization(target);
+            staleAgent = agentRepository.save(staleAgent);
+            target.setDefaultAgent(staleAgent);
+        }
+        organizationRepository.saveAndFlush(source);
+        organizationRepository.saveAndFlush(target);
+        workspace.setInheritAgent(inheritPool);
+        workspace.setAgent(null);
+        workspace.setInheritExecutionMode(false);
+        workspace.setExecutionMode(ExecutionMode.remote);
+        workspace = workspaceRepository.saveAndFlush(workspace);
+        Job active = new Job();
+        active.setWorkspace(workspace);
+        active.setOrganization(source);
+        active.setStatus(JobStatus.waitingApproval);
+        active = jobRepository.saveAndFlush(active);
+        Team targetManager = team(target, "admin");
+        try {
+            token = generatePAT(sourceManager.getName(), targetManager.getName());
+            String path = "/migrate/v1/workspace/" + workspace.getId() + "/moveTo/" + TARGET_ID;
+            assertThat(given().header("Authorization", "Bearer " + token).post(path).statusCode()).isEqualTo(200);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
+                    .isEqualTo(TARGET_ID);
+        } finally {
+            jobRepository.deleteById(active.getId());
+            source.setDefaultAgent(originalSourceAgent);
+            target.setDefaultAgent(originalTargetAgent);
+            organizationRepository.saveAndFlush(source);
+            organizationRepository.saveAndFlush(target);
+            teamRepository.delete(targetManager);
+        }
+    }
+
     @Test
     void inheritedWorkspaceCanMoveWithStaleWorkspaceAgent() {
         Organization source = organizationRepository.findById(SOURCE_ID).orElseThrow();
@@ -242,7 +367,56 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
             Workspace moved = workspaceRepository.findById(workspace.getId()).orElseThrow();
             assertThat(moved.getOrganization().getId()).isEqualTo(TARGET_ID);
             assertThat(moved.isInheritAgent()).isTrue();
-            assertThat(moved.getAgent().getId()).isEqualTo(staleAgent.getId());
+            assertThat(moved.getAgent()).isNull();
+        } finally {
+            teamRepository.delete(targetManager);
+        }
+    }
+
+    @Test
+    void legacyInheritedAgentDoesNotBlockRelationshipUpdatesOrPermitCrossOrganizationOverride() {
+        Organization source = organizationRepository.findById(SOURCE_ID).orElseThrow();
+        Organization target = organizationRepository.findById(TARGET_ID).orElseThrow();
+        staleAgent = new Agent();
+        staleAgent.setName("legacy-agent-" + UUID.randomUUID());
+        staleAgent.setUrl("http://example.test");
+        staleAgent.setOrganization(source);
+        staleAgent = agentRepository.save(staleAgent);
+        targetAgent = new Agent();
+        targetAgent.setName("target-agent-" + UUID.randomUUID());
+        targetAgent.setUrl("http://example.test");
+        targetAgent.setOrganization(target);
+        targetAgent = agentRepository.save(targetAgent);
+        targetProject = new Project();
+        targetProject.setName("target-project-" + UUID.randomUUID());
+        targetProject.setOrganization(target);
+        targetProject = projectRepository.save(targetProject);
+        workspace.setInheritAgent(true);
+        workspace = workspaceRepository.saveAndFlush(workspace);
+        Team targetManager = team(target, "admin");
+        try {
+            token = generatePAT(sourceManager.getName(), targetManager.getName());
+            String path = "/migrate/v1/workspace/" + workspace.getId() + "/moveTo/" + TARGET_ID;
+            assertThat(given().header("Authorization", "Bearer " + token).post(path).statusCode()).isEqualTo(200);
+            assertThat(patchTargetWorkspace("\"relationships\":{\"agent\":{\"data\":{\"type\":\"agent\",\"id\":\""
+                    + staleAgent.getId() + "\"}}}")).isEqualTo(403);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getAgent()).isNull();
+            Workspace legacy = workspaceRepository.findById(workspace.getId()).orElseThrow();
+            legacy.setAgent(staleAgent);
+            workspaceRepository.saveAndFlush(legacy);
+
+            assertThat(patchTargetWorkspace("\"relationships\":{\"project\":{\"data\":{\"type\":\"project\",\"id\":\""
+                    + targetProject.getId() + "\"}}}")).isEqualTo(204);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                    .isEqualTo(targetProject.getId());
+            assertThat(patchTargetWorkspace("\"attributes\":{\"inheritAgent\":false}")).isEqualTo(403);
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().isInheritAgent()).isTrue();
+            assertThat(patchTargetWorkspace("\"attributes\":{\"inheritAgent\":false},"
+                    + "\"relationships\":{\"agent\":{\"data\":{\"type\":\"agent\",\"id\":\""
+                    + targetAgent.getId() + "\"}}}")).isEqualTo(204);
+            Workspace updated = workspaceRepository.findById(workspace.getId()).orElseThrow();
+            assertThat(updated.isInheritAgent()).isFalse();
+            assertThat(updated.getAgent().getId()).isEqualTo(targetAgent.getId());
         } finally {
             teamRepository.delete(targetManager);
         }
@@ -334,6 +508,13 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
                         + "\",\"attributes\":{\"description\":\"updated\"}}}")
                 .patch("/api/v1/organization/" + SOURCE_ID + "/" + type + "/" + id)
                 .then().extract().statusCode();
+    }
+
+    private int patchTargetWorkspace(String fields) {
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", JSON_API)
+                .body("{\"data\":{\"type\":\"workspace\",\"id\":\"" + workspace.getId() + "\"," + fields + "}}")
+                .patch("/api/v1/organization/" + TARGET_ID + "/workspace/" + workspace.getId())
+                .statusCode();
     }
 
     private int move(String type, UUID id, boolean relationshipEndpoint) {

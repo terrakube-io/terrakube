@@ -22,6 +22,18 @@ public class JobCreationWriter {
     }
 
     @Transactional
+    public Job createPrApply(Job job, String lockDescription) {
+        lock(job);
+        Job saved = jobRepository.save(job);
+        if (workspaceRepository.updateLockState(job.getWorkspace().getId(), true, lockDescription) != 1) {
+            throw new IllegalStateException("Could not lock the workspace for the PR apply job");
+        }
+        job.getWorkspace().setLocked(true);
+        job.getWorkspace().setLockDescription(lockDescription);
+        return saved;
+    }
+
+    @Transactional
     public Job activate(Job job) {
         lock(job);
         return jobRepository.save(job);

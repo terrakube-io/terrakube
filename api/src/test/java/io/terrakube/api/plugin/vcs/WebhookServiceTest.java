@@ -19,6 +19,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -90,6 +91,8 @@ public class WebhookServiceTest {
         jobRepository = mock(JobRepository.class);
         jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
         org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0)))
+                .when(jobCreationWriter).createPrApply(any(), any());
         scheduleJobService = mock(ScheduleJobService.class);
         objectMapper = new ObjectMapper();
         workspaceRepository = mock(WorkspaceRepository.class);
@@ -246,15 +249,26 @@ public class WebhookServiceTest {
 
         subject.handlePrCommentCommand(result, webhook, workspace);
 
-        assertTrue(workspace.isLocked());
-        verify(workspaceRepository, times(1)).updateLockState(workspace.getId(), true,
-                WebhookService.buildPrApplyLockDescription(7));
-        var lockOrder = inOrder(jobCreationWriter, workspaceRepository);
-        lockOrder.verify(jobCreationWriter).create(any());
-        lockOrder.verify(workspaceRepository).updateLockState(workspace.getId(), true,
-                WebhookService.buildPrApplyLockDescription(7));
+        var lockOrder = inOrder(jobCreationWriter, scheduleJobService);
+        ArgumentCaptor<Job> job = ArgumentCaptor.forClass(Job.class);
+        lockOrder.verify(jobCreationWriter).createPrApply(job.capture(), eq(WebhookService.buildPrApplyLockDescription(7)));
+        assertTrue(job.getValue().isAutoApply());
+        assertEquals(7, job.getValue().getPrNumber());
+        lockOrder.verify(scheduleJobService).createJobContextAfterCommit(any());
         verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
+    }
+
+    @Test
+    public void applyCommentDoesNotScheduleWhenAtomicCreationFails() throws Exception {
+        pullRequestEvent.setPrWorkflowEnabled(true);
+        pullRequestEvent.setPrApplyEnabled(true);
+        WebhookResult result = createCommentResult("apply", 7);
+        org.mockito.Mockito.doThrow(new IllegalStateException("lock write failed"))
+                .when(jobCreationWriter).createPrApply(any(), any());
+
+        assertThrows(IllegalStateException.class, () -> subject.handlePrCommentCommand(result, webhook, workspace));
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -387,7 +401,9 @@ public class WebhookServiceTest {
 
         subject.handlePrCommentCommand(result, webhook, workspace);
 
-        assertEquals("112233", savedJob.getCommandCommentId());
+        ArgumentCaptor<Job> job = ArgumentCaptor.forClass(Job.class);
+        verify(jobCreationWriter).createPrApply(job.capture(), eq(WebhookService.buildPrApplyLockDescription(7)));
+        assertEquals("112233", job.getValue().getCommandCommentId());
     }
 
     @Test

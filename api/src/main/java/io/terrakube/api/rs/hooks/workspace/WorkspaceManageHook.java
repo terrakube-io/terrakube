@@ -194,7 +194,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
             return;
         }
         UUID orgId = workspace.getOrganization().getId();
-        if (workspace.getAgent() != null) {
+        if (!workspace.isInheritAgent() && workspace.getAgent() != null) {
             UUID agentOrgId = workspace.getAgent().getOrganization() != null
                     ? workspace.getAgent().getOrganization().getId()
                     : null;

@@ -5,6 +5,7 @@ import io.terrakube.api.plugin.execution.ExecutionSettings;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.ExecutionMode;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -43,6 +44,30 @@ public class WorkspaceProjectAssignmentWriter {
         guard.lockOrganization(workspace.getOrganization());
         entityManager.refresh(workspace);
         entityManager.refresh(workspace.getOrganization());
+        assignLocked(workspace, project);
+    }
+
+    @Transactional
+    public boolean assignIfUnchanged(UUID workspaceId, Organization organization, Project project,
+            UUID expectedProjectId) {
+        guard.lockOrganization(organization);
+        if (!workspaces.lockOrganizationId(workspaceId).filter(organization.getId()::equals).isPresent()) {
+            return false;
+        }
+        Workspace workspace = workspaces.findById(workspaceId).orElseThrow();
+        entityManager.refresh(workspace);
+        Organization currentOrganization = entityManager.find(Organization.class, organization.getId());
+        entityManager.refresh(currentOrganization);
+        UUID currentProjectId = workspace.getProject() == null ? null : workspace.getProject().getId();
+        if (!Objects.equals(currentProjectId, expectedProjectId)
+                || !project.getId().toString().equalsIgnoreCase(currentOrganization.getDefault_project_id())) {
+            return false;
+        }
+        assignLocked(workspace, project);
+        return true;
+    }
+
+    private void assignLocked(Workspace workspace, Project project) {
         if (workspace.getProject() != null) {
             entityManager.refresh(workspace.getProject());
         }

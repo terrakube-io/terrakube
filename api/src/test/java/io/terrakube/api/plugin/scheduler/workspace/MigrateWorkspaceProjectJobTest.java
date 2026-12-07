@@ -29,6 +29,7 @@ import java.time.Instant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -69,6 +70,8 @@ class MigrateWorkspaceProjectJobTest {
         data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
         if (previousDelay > 0) {
             data.put(MigrateWorkspaceProjectJob.RETRY_DELAY_SECONDS, Long.toString(previousDelay));
+            data.put(MigrateWorkspaceProjectJob.DEFERRED_WORKSPACES,
+                    blockedWorkspace.getId() + ":," + laterWorkspace.getId() + ":");
         }
         JobDetail detail = JobBuilder.newJob(MigrateWorkspaceProjectJob.class)
                 .withIdentity("workspace-migration-test", "test")
@@ -84,19 +87,22 @@ class MigrateWorkspaceProjectJobTest {
         when(workspaceRepository.findAllByOrganization(organization))
                 .thenReturn(List.of(blockedWorkspace, laterWorkspace));
         Mockito.doThrow(new WorkspaceManagementException(409, "Workspace has active runs"))
-                .when(assignmentWriter).assign(blockedWorkspace.getId(), project);
+                .when(assignmentWriter).assignIfUnchanged(blockedWorkspace.getId(), organization, project, null);
+        when(assignmentWriter.assignIfUnchanged(laterWorkspace.getId(), organization, project, null)).thenReturn(true);
 
         Instant before = Instant.ofEpochMilli(System.currentTimeMillis());
         job.execute(context);
         Instant after = Instant.now();
 
-        verify(assignmentWriter).assign(blockedWorkspace.getId(), project);
-        verify(assignmentWriter).assign(laterWorkspace.getId(), project);
+        verify(assignmentWriter).assignIfUnchanged(blockedWorkspace.getId(), organization, project, null);
+        verify(assignmentWriter).assignIfUnchanged(laterWorkspace.getId(), organization, project, null);
         ArgumentCaptor<Trigger> retryCaptor = ArgumentCaptor.forClass(Trigger.class);
         verify(scheduler).scheduleJob(retryCaptor.capture());
         assertThat(retryCaptor.getValue().getJobKey()).isEqualTo(detail.getKey());
         assertThat(retryCaptor.getValue().getJobDataMap().getString(MigrateWorkspaceProjectJob.RETRY_DELAY_SECONDS))
                 .isEqualTo(Long.toString(expectedDelay));
+        assertThat(retryCaptor.getValue().getJobDataMap().getString(MigrateWorkspaceProjectJob.DEFERRED_WORKSPACES))
+                .isEqualTo(blockedWorkspace.getId() + ":");
         assertThat(retryCaptor.getValue().getStartTime().toInstant())
                 .isBetween(before.plusSeconds(expectedDelay), after.plusSeconds(expectedDelay));
     }
@@ -120,7 +126,7 @@ class MigrateWorkspaceProjectJobTest {
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         when(workspaceRepository.findAllByOrganization(organization)).thenReturn(List.of(workspace));
         Mockito.doThrow(new WorkspaceManagementException(403, "Assignment forbidden"))
-                .when(assignmentWriter).assign(workspace.getId(), project);
+                .when(assignmentWriter).assignIfUnchanged(workspace.getId(), organization, project, null);
 
         assertThatThrownBy(() -> job.execute(context)).isInstanceOf(org.quartz.JobExecutionException.class)
                 .hasCauseInstanceOf(WorkspaceManagementException.class);
@@ -150,8 +156,80 @@ class MigrateWorkspaceProjectJobTest {
 
         job.execute(context);
 
-        verify(assignmentWriter).assign(workspace.getId(), project);
+        verify(assignmentWriter).assignIfUnchanged(workspace.getId(), organization, project, null);
         verify(scheduler, never()).scheduleJob(any(Trigger.class));
+    }
+
+    @Test
+    void retryOnlyVisitsDeferredWorkspacesAndRetainsTheirOriginalProjects() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID originalProjectId = UUID.randomUUID();
+        Organization organization = new Organization();
+        Project target = new Project();
+        target.setId(projectId);
+        Project original = new Project();
+        original.setId(originalProjectId);
+        Workspace blocked = workspace();
+        blocked.setProject(original);
+        Workspace alreadyAssigned = workspace();
+        JobDataMap data = new JobDataMap();
+        data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, organizationId.toString());
+        data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
+        JobDetail detail = JobBuilder.newJob(MigrateWorkspaceProjectJob.class)
+                .withIdentity("workspace-migration-test", "test").usingJobData(data).build();
+        Scheduler scheduler = Mockito.mock(Scheduler.class);
+        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
+        when(context.getMergedJobDataMap()).thenReturn(data);
+        when(context.getJobDetail()).thenReturn(detail);
+        when(context.getScheduler()).thenReturn(scheduler);
+        when(organizationRepository.findById(organizationId)).thenReturn(Optional.of(organization));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(target));
+        when(workspaceRepository.findAllByOrganization(organization)).thenReturn(List.of(blocked, alreadyAssigned));
+        Mockito.doThrow(new WorkspaceManagementException(409, "Workspace has active runs"))
+                .when(assignmentWriter).assignIfUnchanged(blocked.getId(), organization, target, originalProjectId);
+        when(assignmentWriter.assignIfUnchanged(alreadyAssigned.getId(), organization, target, null)).thenReturn(true);
+
+        job.execute(context);
+
+        ArgumentCaptor<Trigger> retryCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(scheduler).scheduleJob(retryCaptor.capture());
+        JobDataMap retryData = new JobDataMap(data);
+        retryData.putAll(retryCaptor.getValue().getJobDataMap());
+        assertThat(retryData.getString(MigrateWorkspaceProjectJob.DEFERRED_WORKSPACES))
+                .isEqualTo(blocked.getId() + ":" + originalProjectId);
+        Mockito.reset(assignmentWriter, workspaceRepository, scheduler);
+        when(context.getMergedJobDataMap()).thenReturn(retryData);
+        when(assignmentWriter.assignIfUnchanged(blocked.getId(), organization, target, originalProjectId))
+                .thenReturn(false);
+
+        job.execute(context);
+
+        verify(workspaceRepository, never()).findAllByOrganization(any());
+        verify(assignmentWriter).assignIfUnchanged(blocked.getId(), organization, target, originalProjectId);
+        verify(assignmentWriter, never()).assignIfUnchanged(
+                org.mockito.ArgumentMatchers.eq(alreadyAssigned.getId()), any(), any(), isNull());
+        verify(scheduler, never()).scheduleJob(any(Trigger.class));
+    }
+
+    @Test
+    void legacyRetryWithoutDeferredWorkspaceListDoesNotRescan() {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        Organization organization = new Organization();
+        Project project = new Project();
+        JobDataMap data = new JobDataMap();
+        data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, organizationId.toString());
+        data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
+        data.put(MigrateWorkspaceProjectJob.RETRY_DELAY_SECONDS, "30");
+        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
+        when(context.getMergedJobDataMap()).thenReturn(data);
+        when(organizationRepository.findById(organizationId)).thenReturn(Optional.of(organization));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+
+        assertThatThrownBy(() -> job.execute(context)).isInstanceOf(org.quartz.JobExecutionException.class)
+                .hasCauseInstanceOf(IllegalStateException.class);
+        verify(workspaceRepository, never()).findAllByOrganization(any());
     }
 
     private Workspace workspace() {
