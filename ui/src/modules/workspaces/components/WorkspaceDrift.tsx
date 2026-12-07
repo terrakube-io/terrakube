@@ -1,22 +1,37 @@
-import { Button, Card, Tag, Typography } from "antd";
+import { Button, Card, Space, Tag, Typography, message } from "antd";
 import { SwapOutlined } from "@ant-design/icons";
 import { StatusBadge } from "@/components/display/OverviewCards/OverviewCards";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Workspace } from "@/domain/types";
 import { shortAgo } from "@/modules/projects/projectHealth";
 import { formatDateTime } from "@/modules/utils/dates";
-import { DriftCheck, listDriftChecks } from "../driftService";
+import { DriftCheck, formatDriftCounts, listDriftChecks, triggerDriftCheck } from "../driftService";
 import PlanSummaryText from "./PlanSummaryText";
 import "./WorkspaceDrift.css";
 
 const HISTORY = 6;
 
-/** What the last drift check found, and the checks before it. Nothing for a workspace that was never checked. */
+/** What the last drift check found, and the checks before it. Nothing for a workspace that was never checked or opted in. */
 export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; workspace: Workspace }) {
-  const { driftStatus, driftFirstSeen, driftLastChecked, driftJobId } = workspace.attributes;
+  const {
+    driftStatus,
+    driftFirstSeen,
+    driftLastChecked,
+    driftJobId,
+    driftAdd,
+    driftChange,
+    driftDestroy,
+    driftDetectionEnabled,
+    driftAutoPaused,
+    driftConsecutiveFailures,
+    executionMode,
+    locked,
+  } = workspace.attributes;
   const [checks, setChecks] = useState<DriftCheck[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (!driftStatus) return;
@@ -30,11 +45,35 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
     };
   }, [orgId, workspace.id, driftStatus, driftLastChecked]);
 
-  if (!driftStatus) return null;
+  if (!driftStatus && !driftDetectionEnabled && !driftAutoPaused) return null;
   const drifted = driftStatus === "drifted";
   const latest = checks?.[0];
+  const countsSummary = formatDriftCounts(
+    driftAdd ?? latest?.add ?? null,
+    driftChange ?? latest?.change ?? null,
+    driftDestroy ?? latest?.destroy ?? null
+  );
   const resources =
-    latest && latest.add !== null ? (latest.add ?? 0) + (latest.change ?? 0) + (latest.destroy ?? 0) : null;
+    latest && latest.add !== null
+      ? (latest.add ?? 0) + (latest.change ?? 0) + (latest.destroy ?? 0)
+      : driftAdd != null && driftChange != null && driftDestroy != null
+        ? driftAdd + driftChange + driftDestroy
+        : null;
+
+  const handleCheckNow = async () => {
+    setChecking(true);
+    try {
+      const result = await triggerDriftCheck(orgId, workspace.id);
+      message.success("Drift check queued");
+      if (result?.jobId) {
+        navigate(`/organizations/${orgId}/workspaces/${workspace.id}/runs/${result.jobId}`);
+      }
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || err?.message || "Failed to start drift check");
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <Card
@@ -42,20 +81,36 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
       role="region"
       aria-label="Drift"
     >
-      <StatusBadge tone={drifted ? "warning" : "success"}>
+      <StatusBadge tone={driftAutoPaused ? "error" : drifted ? "warning" : "success"}>
         <SwapOutlined />
       </StatusBadge>
       <div className="overview-state-text">
         <div className="workspace-drift-line">
-          {drifted ? <Tag color="warning">Drifted</Tag> : <Tag color="success">No drift</Tag>}
+          {driftAutoPaused ? (
+            <Tag color="error">Auto-paused</Tag>
+          ) : !driftStatus ? (
+            <Tag color="blue">Drift enabled</Tag>
+          ) : drifted ? (
+            <Tag color="warning">Drifted</Tag>
+          ) : (
+            <Tag color="success">No drift</Tag>
+          )}
           <span>
-            {drifted ? (
+            {driftAutoPaused ? (
+              <>
+                Paused after {driftConsecutiveFailures ?? 0} consecutive failed checks.{" "}
+                <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/settings/drift`}>Review settings</Link>
+              </>
+            ) : !driftStatus ? (
+              <>Scheduled drift detection is enabled; no checks have completed yet.</>
+            ) : drifted ? (
               <>
                 First seen{" "}
                 <time dateTime={driftFirstSeen ?? undefined} title={formatDateTime(driftFirstSeen)}>
                   {shortAgo(driftFirstSeen)}
                 </time>
-                {resources !== null && `, ${resources} resource${resources === 1 ? "" : "s"} differ`}.
+                {resources !== null && `, ${resources} resource${resources === 1 ? "" : "s"} differ`}
+                {countsSummary ? ` (${countsSummary})` : ""}.
               </>
             ) : (
               <>
@@ -67,9 +122,17 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
               </>
             )}
           </span>
-          {driftJobId != null && (
-            <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${driftJobId}`}>View plan</Link>
-          )}
+          <Space size="small">
+            {driftJobId != null && (
+              <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${driftJobId}`}>View plan</Link>
+            )}
+            <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/settings/drift`}>Drift settings</Link>
+            {executionMode !== "local" && !locked && (
+              <Button type="link" size="small" loading={checking} onClick={handleCheckNow}>
+                Check now
+              </Button>
+            )}
+          </Space>
         </div>
         {checks && checks.length > 1 && (
           <div className="workspace-drift-bar">
