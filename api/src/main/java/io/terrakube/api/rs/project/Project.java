@@ -20,6 +20,7 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 
 import java.sql.Types;
@@ -46,6 +47,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @Entity(name = "project")
+@DynamicUpdate
 public class Project extends GenericAuditFields {
 
     @Id

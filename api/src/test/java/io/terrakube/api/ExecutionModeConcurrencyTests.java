@@ -1,6 +1,7 @@
 package io.terrakube.api;
 
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
+import io.terrakube.api.plugin.execution.ExecutionSettings;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.migrate.WorkspaceMigrationWriter;
 import io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter;
@@ -10,6 +11,7 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.security.ChangeSpec;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -580,6 +582,113 @@ class ExecutionModeConcurrencyTests extends ServerApplicationTests {
             workers.shutdownNow();
         }
     }
+
+    @Test
+    void managedOrganizationEditDoesNotUndoConcurrentAgentChange() throws Exception {
+        managedParentEditDoesNotUndoConcurrentAgentChange(false);
+    }
+
+    @Test
+    void managedProjectEditDoesNotUndoConcurrentAgentChange() throws Exception {
+        managedParentEditDoesNotUndoConcurrentAgentChange(true);
+    }
+
+    private void managedParentEditDoesNotUndoConcurrentAgentChange(boolean projectParent) throws Exception {
+        Workspace workspace = createWorkspace();
+        UUID workspaceId = workspace.getId();
+        UUID organizationId = workspace.getOrganization().getId();
+        ParentPoolFixture fixture = transaction().execute(status -> {
+            Workspace current = workspaceRepository.findById(workspaceId).orElseThrow();
+            Organization organization = current.getOrganization();
+            Agent original = new Agent();
+            original.setName("pool-x");
+            original.setUrl("http://x.example.test");
+            original.setOrganization(organization);
+            original = agentRepository.save(original);
+            Agent replacement = new Agent();
+            replacement.setName("pool-y");
+            replacement.setUrl("http://y.example.test");
+            replacement.setOrganization(organization);
+            replacement = agentRepository.save(replacement);
+            UUID projectId = null;
+            if (projectParent) {
+                Project project = new Project();
+                project.setName("project");
+                project.setOrganization(organization);
+                project.setInheritAgent(false);
+                project.setDefaultAgent(original);
+                project = projectRepository.save(project);
+                projectId = project.getId();
+                current.setProject(project);
+            } else {
+                organization.setDefaultAgent(original);
+            }
+            current.setInheritAgent(true);
+            return new ParentPoolFixture(projectId, original.getId(), replacement.getId());
+        });
+
+        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch update = new CountDownLatch(1);
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> edit = workers.submit(() -> transaction().executeWithoutResult(status -> {
+                if (projectParent) {
+                    Project stale = projectRepository.findById(fixture.projectId()).orElseThrow();
+                    assertThat(stale.getDefaultAgent().getId()).isEqualTo(fixture.originalAgentId());
+                    loaded.countDown();
+                    await(update);
+                    stale.setDescription("unrelated update");
+                    projectRepository.saveAndFlush(stale);
+                } else {
+                    Organization stale = organizationRepository.findById(organizationId).orElseThrow();
+                    assertThat(stale.getDefaultAgent().getId()).isEqualTo(fixture.originalAgentId());
+                    loaded.countDown();
+                    await(update);
+                    stale.setDescription("unrelated update");
+                    organizationRepository.saveAndFlush(stale);
+                }
+            }));
+            assertThat(loaded.await(10, TimeUnit.SECONDS)).isTrue();
+            transaction().executeWithoutResult(status -> {
+                Agent replacement = agentRepository.findById(fixture.replacementAgentId()).orElseThrow();
+                if (projectParent) {
+                    Project current = projectRepository.findById(fixture.projectId()).orElseThrow();
+                    guard.projectAgentChange(current);
+                    current.setDefaultAgent(replacement);
+                    projectRepository.saveAndFlush(current);
+                } else {
+                    Organization current = organizationRepository.findById(organizationId).orElseThrow();
+                    guard.organizationAgentChange(current);
+                    current.setDefaultAgent(replacement);
+                    organizationRepository.saveAndFlush(current);
+                }
+            });
+            int jobId = transaction().execute(status -> {
+                Workspace current = workspaceRepository.findById(workspaceId).orElseThrow();
+                assertThat(ExecutionSettings.agent(current).getId()).isEqualTo(fixture.replacementAgentId());
+                Job job = new Job();
+                job.setWorkspace(current);
+                job.setOrganization(current.getOrganization());
+                job.setStatus(JobStatus.pending);
+                return writer.create(job).getId();
+            });
+            update.countDown();
+            edit.get(10, TimeUnit.SECONDS);
+            transaction().executeWithoutResult(status -> {
+                Workspace current = workspaceRepository.findById(workspaceId).orElseThrow();
+                String description = projectParent ? current.getProject().getDescription()
+                        : current.getOrganization().getDescription();
+                assertThat(description).isEqualTo("unrelated update");
+                assertThat(jobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(JobStatus.pending);
+                assertThat(ExecutionSettings.agent(current).getId()).isEqualTo(fixture.replacementAgentId());
+            });
+        } finally {
+            update.countDown();
+            workers.shutdownNow();
+        }
+    }
+
+    private record ParentPoolFixture(UUID projectId, UUID originalAgentId, UUID replacementAgentId) {}
 
     protected Workspace createWorkspace() {
         return transaction().execute(status -> {

@@ -26,6 +26,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 
@@ -46,6 +47,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @Entity(name = "organization")
+@DynamicUpdate
 @SQLRestriction(value = "disabled = false")
 public class Organization {
 
