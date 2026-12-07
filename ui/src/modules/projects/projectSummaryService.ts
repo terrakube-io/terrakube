@@ -35,7 +35,8 @@ export function chipFilter(chip: ProjectSummaryQuery["chip"], groups: string[] =
     case "empty":
       return "workspaceCount==0";
     case "stale":
-      return `lastRunAt=lt=${new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000).toISOString()}`;
+      // A project whose workspaces never ran has no last run at all, and `lt` does not match a NULL.
+      return `(lastRunAt=lt=${new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000).toISOString()},lastRunAt=isnull=true);workspaceCount=gt=0`;
     default:
       return undefined;
   }

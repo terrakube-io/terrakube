@@ -1,3 +1,4 @@
+import { NEVER_RUN_LABEL } from "@/modules/utils/dates";
 import { Tooltip } from "antd";
 import { Link } from "react-router-dom";
 import { ProjectSummaryModel } from "@/domain/types";
@@ -11,7 +12,7 @@ type Props = {
   canSeeTeams?: boolean;
   orgid: string;
   project: ProjectSummaryModel;
-  /** The workspaces that are in no project. Drawn dashed, with a way to move them into one. */
+  /** The workspaces that are in no project. Drawn dashed, and listed in the organization workspaces, where they can be moved into a project. */
   unassigned?: boolean;
 };
 
@@ -21,7 +22,6 @@ function plural(count: number, noun: string): string {
 
 export default function ProjectCard({ orgid, project, unassigned = false, canSeeTeams = true }: Props) {
   const badge = attentionBadge(project);
-  const neverRan = !unassigned && project.workspaceCount > 0 && !project.lastRunAt;
 
   return (
     <article className={`project-card${unassigned ? " project-card-unassigned" : ""}`}>
@@ -46,27 +46,23 @@ export default function ProjectCard({ orgid, project, unassigned = false, canSee
             </Link>
           ))}
       </header>
-      <p className="project-card-description">{project.description || "No description"}</p>
+      {project.description && <p className="project-card-description">{project.description}</p>}
       <ProjectHealthBar summary={project} />
       <footer className="project-card-footer">
-        <span>{neverRan ? "0 runs yet" : plural(project.workspaceCount, "workspace")}</span>
+        <span>{plural(project.workspaceCount, "workspace")}</span>
         {unassigned ? (
-          <Link to={`/organizations/${orgid}/workspaces`}>List all workspaces</Link>
+          <Link to={`/organizations/${orgid}/workspaces`}>Find them under Workspaces</Link>
         ) : (
           <>
-            {canSeeTeams ? (
-              <span>{plural(project.teamCount, "team")}</span>
-            ) : (
-              <Tooltip
-                title={`Only users who manage project access can see team names. Total: ${plural(project.teamCount, "team")}.`}
-              >
-                <span role="img" aria-label={`${plural(project.teamCount, "team")}, names hidden`}>
-                  -
-                </span>
-              </Tooltip>
-            )}
+            {canSeeTeams && <span>{plural(project.teamCount, "team")}</span>}
             <Tooltip title={project.lastRunAt ? new Date(project.lastRunAt).toLocaleString() : "No runs yet"}>
-              <span>{project.lastRunAt ? `last run ${shortAgo(project.lastRunAt)}` : "-"}</span>
+              <span className="project-card-last-run">
+                {project.lastRunAt ? `last run ${shortAgo(project.lastRunAt)}` : NEVER_RUN_LABEL.toLowerCase()}
+                {/* The exact time is in the tooltip for a pointer, and here for a screen reader. */}
+                {project.lastRunAt && (
+                  <span className="project-sr-only"> ({new Date(project.lastRunAt).toLocaleString()})</span>
+                )}
+              </span>
             </Tooltip>
           </>
         )}

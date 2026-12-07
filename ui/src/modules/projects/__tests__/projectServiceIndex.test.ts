@@ -21,7 +21,10 @@ describe("chipFilter", () => {
   it("has a filter for each of the other chips and none for All", () => {
     expect(chipFilter("attention")).toBe("attentionCount=gt=0");
     expect(chipFilter("empty")).toBe("workspaceCount==0");
-    expect(chipFilter("stale")).toMatch(/^lastRunAt=lt=\d{4}-\d{2}-\d{2}T/);
+    // A project that never ran has no last run: it counts as well, and an empty project does not.
+    expect(chipFilter("stale")).toMatch(
+      /^\(lastRunAt=lt=\d{4}-\d{2}-\d{2}T[^,]*,lastRunAt=isnull=true\);workspaceCount=gt=0$/
+    );
     expect(chipFilter("all")).toBeUndefined();
   });
 });
@@ -126,8 +129,9 @@ describe("getDelivery", () => {
                 edges: Array.from({ length: count }, () => ({
                   node: {
                     status: "completed",
-                    createdDate: "2026-11-01T10:00:00Z",
-                    updatedDate: "2026-11-01T10:05:00Z",
+                    // Inside the window, whenever the test runs: the runs are split by their date.
+                    createdDate: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+                    updatedDate: new Date(Date.now() - 24 * 60 * 60 * 1000 + 5 * 60 * 1000).toISOString(),
                   },
                 })),
               },
