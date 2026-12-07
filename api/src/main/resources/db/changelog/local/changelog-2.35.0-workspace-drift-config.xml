@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet id="2-35-0-workspace-drift-config" author="terrakube">
+        <addColumn tableName="workspace">
+            <column name="drift_detection_enabled" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="drift_schedule_mode" type="varchar(32)" defaultValue="NIGHTLY_BATCH">
+                <constraints nullable="false"/>
+            </column>
+            <column name="drift_cron" type="varchar(128)"/>
+            <column name="drift_timezone" type="varchar(64)" defaultValue="UTC">
+                <constraints nullable="false"/>
+            </column>
+            <column name="drift_auto_remediate" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="drift_consecutive_failures" type="int" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="drift_auto_paused" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="drift_add" type="int"/>
+            <column name="drift_change" type="int"/>
+            <column name="drift_destroy" type="int"/>
+        </addColumn>
+        <createIndex tableName="workspace" indexName="idx_workspace_drift_enabled">
+            <column name="drift_detection_enabled"/>
+            <column name="drift_auto_paused"/>
+            <column name="deleted"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

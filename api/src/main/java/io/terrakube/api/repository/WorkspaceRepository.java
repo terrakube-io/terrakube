@@ -64,10 +64,33 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Transactional
     @Modifying
     @Query("update workspace w set w.driftStatus = :status, w.driftFirstSeen = :firstSeen, "
-            + "w.driftLastChecked = :checked, w.driftJobId = :jobId where w.id = :id "
+            + "w.driftLastChecked = :checked, w.driftJobId = :jobId, "
+            + "w.driftAdd = :driftAdd, w.driftChange = :driftChange, w.driftDestroy = :driftDestroy, "
+            + "w.driftConsecutiveFailures = 0, w.driftAutoPaused = false where w.id = :id "
             + "and (w.driftJobId is null or w.driftJobId <= :jobId)")
     int updateDrift(@Param("id") UUID id, @Param("status") String status, @Param("firstSeen") Date firstSeen,
-                    @Param("checked") Date checked, @Param("jobId") Integer jobId);
+                    @Param("checked") Date checked, @Param("jobId") Integer jobId,
+                    @Param("driftAdd") Integer driftAdd, @Param("driftChange") Integer driftChange,
+                    @Param("driftDestroy") Integer driftDestroy);
+
+    /**
+     * Increments the consecutive failure counter for automated workspace drift checks and auto-pauses
+     * drift detection once the failure threshold is reached.
+     */
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.driftConsecutiveFailures = w.driftConsecutiveFailures + 1, "
+            + "w.driftAutoPaused = case when w.driftConsecutiveFailures + 1 >= :threshold then true else w.driftAutoPaused end "
+            + "where w.id = :id")
+    int recordDriftCheckFailure(@Param("id") UUID id, @Param("threshold") int autoPauseThreshold);
+
+    /**
+     * Returns a page of workspaces opted into nightly batch drift detection that are not auto-paused or deleted.
+     */
+    @Query("select w from workspace w where w.driftDetectionEnabled = true "
+            + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
+            + "and w.driftAutoPaused = false and w.deleted = false order by w.id")
+    Page<Workspace> findNightlyDriftCandidates(Pageable pageable);
 
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")

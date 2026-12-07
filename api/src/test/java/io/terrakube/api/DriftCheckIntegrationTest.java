@@ -73,7 +73,8 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     void restore() {
         // The drift columns are not written by an entity save, so they are cleared with the statement that owns them.
         jdbcTemplate.update("update workspace set drift_status = null, drift_first_seen = null, "
-                + "drift_last_checked = null, drift_job_id = null where id = ?", WORKSPACE_ID);
+                + "drift_last_checked = null, drift_job_id = null, drift_add = null, drift_change = null, "
+                + "drift_destroy = null, drift_consecutive_failures = 0, drift_auto_paused = false where id = ?", WORKSPACE_ID);
         templateRepository.deleteById(planOnly.getId());
         templateRepository.deleteById(planAndApply.getId());
         templateRepository.deleteById(planDestroy.getId());

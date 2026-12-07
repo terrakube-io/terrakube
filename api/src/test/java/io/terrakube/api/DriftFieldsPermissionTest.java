@@ -89,7 +89,9 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
     @Test
     void aTeamMemberCannotWriteTheDriftFieldsOfAWorkspace() {
         for (String attributes : new String[] {"{\"driftStatus\":\"clean\"}", "{\"driftJobId\":999999}",
-                "{\"driftFirstSeen\":\"2020-01-01T00:00:00Z\"}", "{\"driftLastChecked\":\"2020-01-01T00:00:00Z\"}"}) {
+                "{\"driftFirstSeen\":\"2020-01-01T00:00:00Z\"}", "{\"driftLastChecked\":\"2020-01-01T00:00:00Z\"}",
+                "{\"driftConsecutiveFailures\":0}", "{\"driftAutoPaused\":false}",
+                "{\"driftAdd\":1}", "{\"driftChange\":2}", "{\"driftDestroy\":3}"}) {
             assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), attributes)).as(attributes)
                     .isEqualTo(HttpStatus.FORBIDDEN.value());
         }
@@ -98,6 +100,31 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
         assertThat(workspace().getDriftJobId()).isNull();
         assertThat(workspace().getDriftFirstSeen()).isNull();
         assertThat(workspace().getDriftLastChecked()).isNull();
+        assertThat(workspace().getDriftConsecutiveFailures()).isZero();
+        assertThat(workspace().getDriftAutoPaused()).isFalse();
+        assertThat(workspace().getDriftAdd()).isNull();
+        assertThat(workspace().getDriftChange()).isNull();
+        assertThat(workspace().getDriftDestroy()).isNull();
+    }
+
+    @Test
+    void aWorkspaceManagerCanConfigureOptInDriftSettings() {
+        String enablePayload = "{\"driftDetectionEnabled\":true,\"driftScheduleMode\":\"CUSTOM\","
+                + "\"driftCron\":\"0 0 3 * * ?\",\"driftTimezone\":\"America/New_York\",\"driftAutoRemediate\":true}";
+        assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), enablePayload))
+                .isEqualTo(HttpStatus.NO_CONTENT.value());
+
+        Workspace updated = workspace();
+        assertThat(updated.isDriftDetectionEnabled()).isTrue();
+        assertThat(updated.getDriftScheduleMode()).isEqualTo(io.terrakube.api.rs.workspace.DriftScheduleMode.CUSTOM);
+        assertThat(updated.getDriftCron()).isEqualTo("0 0 3 * * ?");
+        assertThat(updated.getDriftTimezone()).isEqualTo("America/New_York");
+        assertThat(updated.isDriftAutoRemediate()).isTrue();
+
+        String resetPayload = "{\"driftDetectionEnabled\":false,\"driftScheduleMode\":\"NIGHTLY_BATCH\","
+                + "\"driftCron\":null,\"driftTimezone\":\"UTC\",\"driftAutoRemediate\":false}";
+        assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), resetPayload))
+                .isEqualTo(HttpStatus.NO_CONTENT.value());
     }
 
     @Test

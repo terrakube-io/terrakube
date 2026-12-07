@@ -502,6 +502,22 @@ class ProjectSummaryTests extends ServerApplicationTests {
                 .body("data.organization.edges[0].node.workspace.edges.size()", is(2));
     }
 
+    @Test
+    void summaryCountsDriftedWorkspacesAndIncludesThemInAttention() {
+        Project driftProject = project("health-drift");
+        Workspace drifted = workspace(driftProject, "drifted", JobStatus.completed, PolicyComplianceStatus.COMPLIANT, false);
+        Workspace clean = workspace(driftProject, "clean", JobStatus.completed, PolicyComplianceStatus.COMPLIANT, false);
+        jdbcTemplate.update("update workspace set drift_status = 'drifted' where id = ?", drifted.getId().toString());
+        jdbcTemplate.update("update workspace set drift_status = 'clean' where id = ?", clean.getId().toString());
+
+        Map<String, Object> node = firstNode(summaries("name==health-drift", null, 10,
+                "workspaceCount driftedCount attentionCount"));
+
+        org.junit.jupiter.api.Assertions.assertEquals(2, ((Number) node.get("workspaceCount")).intValue());
+        org.junit.jupiter.api.Assertions.assertEquals(1, ((Number) node.get("driftedCount")).intValue());
+        org.junit.jupiter.api.Assertions.assertEquals(1, ((Number) node.get("attentionCount")).intValue());
+    }
+
     private String summaryQuery(String filter, String sort, int first, int offset, String fields) {
         return "{ organization(ids: [\"" + ORG + "\"]) { edges { node { projectSummary(filter: \"" + filter + "\""
                 + (sort == null ? "" : ", sort: \"" + sort + "\"") + ", first: " + first + ", after: \"" + offset + "\") { "
