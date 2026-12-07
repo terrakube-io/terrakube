@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import io.terrakube.api.plugin.notification.DriftNotificationService;
+import io.terrakube.api.plugin.notification.payload.DriftNotificationSummary;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -45,8 +47,18 @@ public class DriftCheckService {
 
     private final WorkspaceDriftDispatchService workspaceDriftDispatchService;
 
+    private final DriftNotificationService driftNotificationService;
+
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
-        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD, null);
+        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD, null, null);
+    }
+
+    public DriftCheckService(
+            JobRepository jobRepository,
+            WorkspaceRepository workspaceRepository,
+            int autoPauseThreshold,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+        this(jobRepository, workspaceRepository, autoPauseThreshold, workspaceDriftDispatchService, null);
     }
 
     @Autowired
@@ -54,11 +66,13 @@ public class DriftCheckService {
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
             @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold,
-            @Lazy WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+            @Lazy WorkspaceDriftDispatchService workspaceDriftDispatchService,
+            DriftNotificationService driftNotificationService) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;
         this.workspaceDriftDispatchService = workspaceDriftDispatchService;
+        this.driftNotificationService = driftNotificationService;
     }
 
     @Transactional
@@ -141,6 +155,11 @@ public class DriftCheckService {
         }
         String status = drifted ? DRIFTED : CLEAN;
 
+        String previousStatus = workspace.getDriftStatus();
+        Integer previousAdd = workspace.getDriftAdd();
+        Integer previousChange = workspace.getDriftChange();
+        Integer previousDestroy = workspace.getDriftDestroy();
+
         if (jobRepository.markDriftResultIfUnset(job.getId(), drifted ? "drift" : "clean") == 0) {
             if (isWorkspaceDrift && hasCounts) {
                 int backfilled = workspaceRepository.backfillDriftCounts(
@@ -169,6 +188,19 @@ public class DriftCheckService {
             return;
         }
         log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+
+        if (drifted && driftNotificationService != null) {
+            boolean transitionedToDrifted = !DRIFTED.equals(previousStatus);
+            boolean countsChanged = !Objects.equals(previousAdd, driftAdd)
+                    || !Objects.equals(previousChange, driftChange)
+                    || !Objects.equals(previousDestroy, driftDestroy);
+            if (transitionedToDrifted || countsChanged) {
+                driftNotificationService.notifyDriftDetected(
+                        job,
+                        workspace,
+                        new DriftNotificationSummary(driftAdd, driftChange, driftDestroy, firstSeen));
+            }
+        }
 
         if (drifted && isWorkspaceDrift && workspace.isDriftAutoRemediate()
                 && workspaceDriftDispatchService != null) {

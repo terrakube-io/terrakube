@@ -56,6 +56,10 @@ public class NotificationOutbox extends GenericAuditFields {
     // and the row is marked SKIPPED instead of sent. Null on rows created before this column
     // existed - those are always sent, exactly as before.
     @Enumerated(EnumType.STRING)
+    @Column(name = "event_type", nullable = false)
+    private NotificationEventType eventType = NotificationEventType.JOB_STATUS;
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "job_status")
     private JobStatus jobStatus;
 
