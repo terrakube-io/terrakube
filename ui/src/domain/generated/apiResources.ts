@@ -119,6 +119,14 @@ export const PolicyEvaluationStatus = {
 
 export type PolicyEvaluationStatus = (typeof PolicyEvaluationStatus)[keyof typeof PolicyEvaluationStatus];
 
+/** The values the API serialises for the `PrApplyRequirement` Java enum. */
+export const PrApplyRequirement = {
+  WRITE: "WRITE",
+  APPROVED: "APPROVED",
+} as const;
+
+export type PrApplyRequirement = (typeof PrApplyRequirement)[keyof typeof PrApplyRequirement];
+
 /** The values the API serialises for the `ReferenceScope` Java enum. */
 export const ReferenceScope = {
   WORKSPACE: "WORKSPACE",
@@ -420,6 +428,7 @@ export interface ApiAttributes {
     managedInCodeMode: string | null;
     managedInCodeRepository: string | null;
     name: string;
+    prApplyMinRequirement: PrApplyRequirement;
     projectLandingTab: string | null;
   };
   policy_attachment: {
@@ -677,6 +686,7 @@ export interface ApiAttributes {
     path: string;
     pathType: WebhookEventPathType;
     prApplyEnabled: boolean;
+    prApplyRequirement: PrApplyRequirement;
     priority: number;
     prWorkflowEnabled: boolean;
     templateId: string;
@@ -1015,6 +1025,7 @@ export const API_SCHEMA = {
       "managedInCodeMode",
       "managedInCodeRepository",
       "name",
+      "prApplyMinRequirement",
       "projectLandingTab",
     ],
     relationships: {
@@ -1379,6 +1390,7 @@ export const API_SCHEMA = {
       "path",
       "pathType",
       "prApplyEnabled",
+      "prApplyRequirement",
       "priority",
       "prWorkflowEnabled",
       "templateId",
