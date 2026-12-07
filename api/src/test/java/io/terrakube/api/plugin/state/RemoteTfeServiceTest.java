@@ -2502,6 +2502,8 @@ class RemoteTfeServiceTest {
 
         JwtAuthenticationToken userToken = currentUser();
         when(teamTokenService.getCurrentGroups(userToken)).thenReturn(List.of("sample-team"));
+        // An organization team sees a workspace in a project only when it may manage workspaces.
+        when(rbacService.canManageWorkspace(orgTeam)).thenReturn(true);
 
         var result = service.getWorkspaceStateConsumers(targetWsId.toString(), userToken);
 
