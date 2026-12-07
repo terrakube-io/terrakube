@@ -82,7 +82,7 @@ export default function ProjectVariablesTab({ orgid, projectId, canManage }: Pro
         title="Variables"
         description="Variable collections attached here apply to every workspace in this project."
       />
-      {error && <Alert type="error" showIcon message={error} className="project-overview-alert" />}
+      {error && <Alert type="error" showIcon title={error} className="project-overview-alert" />}
       <Flex gap={8} align="center" wrap className="project-bulk-bar">
         <DisabledReason disabled={!canManage} reason="Attaching a collection needs the Manage Collections permission.">
           <Select

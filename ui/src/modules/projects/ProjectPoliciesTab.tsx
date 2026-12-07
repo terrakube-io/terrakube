@@ -41,7 +41,7 @@ export default function ProjectPoliciesTab({ orgid, projectId }: Props) {
         title="Policies"
         description="Policy sets that run on every workspace in this project. Sets attached to a single workspace or to a tag are not listed."
       />
-      {error && <Alert type="warning" showIcon message={error} className="project-overview-alert" />}
+      {error && <Alert type="warning" showIcon title={error} className="project-overview-alert" />}
       <Table<ProjectPolicySet>
         rowKey="id"
         loading={loading}

@@ -71,3 +71,12 @@ export function withViewState(
   });
   return next.toString() === current.toString() ? current : next;
 }
+
+/** The words on the link that opens the list behind the number: it names the part it opens, so its count is true. */
+export function attentionLinkLabel(summary: ProjectSummaryModel): string {
+  if (summary.failedCount > 0) return `View the ${summary.failedCount} failed in Workspaces →`;
+  if (summary.waitingApprovalCount > 0)
+    return `View the ${summary.waitingApprovalCount} waiting for approval in Workspaces →`;
+  if (summary.nonCompliantCount > 0) return `View the ${summary.nonCompliantCount} non-compliant in Workspaces →`;
+  return "View in Workspaces →";
+}

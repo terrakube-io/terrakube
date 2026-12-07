@@ -1,31 +1,40 @@
-import { Card, Skeleton, Tooltip, Typography } from "antd";
-import { useEffect, useId, useState } from "react";
+import { Button, Card, Popover, Skeleton, Typography } from "antd";
+import { InfoCircleOutlined } from "@ant-design/icons";
+import { useEffect, useState } from "react";
 import "@/components/display/OverviewCards/OverviewCards.css";
-import { Delivery, formatSpan } from "./deliveryStats";
+import { formatSpan } from "./deliveryStats";
 import projectService from "./projectService";
+import type { DeliveryWithPrevious } from "./projectSummaryService";
 
 const DAYS = 30;
 
-function Figure({ value, label, hint }: { value: string; label: string; hint: string }) {
-  const hintId = useId();
+// What each number counts. One button opens all four, so a figure does not take a tab stop of its own.
+const DEFINITIONS: [string, string][] = [
+  ["Runs", "Runs started in this time."],
+  ["Succeeded", "Of the runs that finished. Runs a person rejected or cancelled are left out."],
+  ["Median run start to approval", "From a run starting to someone approving it, so it includes the plan."],
+  ["Median run time", "From a run starting to it finishing, so it includes any wait for approval."],
+];
+
+function Figure({ value, label, before }: { value: string; label: string; before?: string }) {
   return (
-    <Tooltip title={hint} trigger={["hover", "focus"]}>
-      {/* Focusable, so the definition opens from the keyboard too, and the same words are read out with the figure. */}
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-      <div className="overview-figure" tabIndex={0} aria-describedby={hintId}>
-        <div className="overview-figure-number">{value}</div>
-        <Typography.Text type="secondary">{label}</Typography.Text>
-        <span id={hintId} className="overview-figure-hint">
-          {hint}
-        </span>
-      </div>
-    </Tooltip>
+    <div className="overview-figure">
+      <div className="overview-figure-number">{value}</div>
+      <Typography.Text type="secondary">{label}</Typography.Text>
+      {before !== undefined && (
+        <div>
+          <Typography.Text type="secondary" className="overview-figure-before">
+            {`Previous ${DAYS} days: ${before}`}
+          </Typography.Text>
+        </div>
+      )}
+    </div>
   );
 }
 
 /** Four numbers about how a project's runs went lately, with where each comes from a hover away. */
 export default function ProjectDelivery({ orgid, projectId }: { orgid: string; projectId: string }) {
-  const [state, setState] = useState<{ delivery?: Delivery; failed?: boolean } | null>(null);
+  const [state, setState] = useState<{ delivery?: DeliveryWithPrevious; failed?: boolean } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -44,32 +53,61 @@ export default function ProjectDelivery({ orgid, projectId }: { orgid: string; p
   const delivery = state?.delivery;
   return (
     <Card className="overview-card" role="region" aria-label="Delivery">
-      <h3 className="overview-card-title">{`Delivery, last ${DAYS} days`}</h3>
+      <div className="overview-card-head">
+        <h3 className="overview-card-title">{`Delivery, last ${DAYS} days`}</h3>
+        <Popover
+          title="How these are counted"
+          trigger="click"
+          content={
+            <dl className="project-delivery-definitions">
+              {DEFINITIONS.map(([term, text]) => (
+                <div key={term}>
+                  <dt>{term}</dt>
+                  <dd>{text}</dd>
+                </div>
+              ))}
+            </dl>
+          }
+        >
+          <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label="How these numbers are counted" />
+        </Popover>
+      </div>
       {state === null && <Skeleton active paragraph={{ rows: 1 }} />}
       {state?.failed && <Typography.Text type="secondary">Not available right now.</Typography.Text>}
-      {delivery && delivery.runs === 0 && <Typography.Text type="secondary">No runs in this time.</Typography.Text>}
+      {delivery && delivery.runs === 0 && (
+        <Typography.Text type="secondary">
+          No runs in this time.
+          {delivery.previous && delivery.previous.runs > 0 && ` Previous ${DAYS} days: ${delivery.previous.runs}.`}
+        </Typography.Text>
+      )}
       {delivery && delivery.runs > 0 && (
         <>
           <div className="overview-figures">
             <Figure
               value={delivery.partial ? `${delivery.runs}+` : String(delivery.runs)}
               label="Runs"
-              hint="Runs started in this time."
+              before={delivery.previous ? String(delivery.previous.runs) : undefined}
             />
             <Figure
               value={delivery.succeededPercent === null ? "-" : `${delivery.succeededPercent}%`}
               label="Succeeded"
-              hint="Of the runs that finished. Runs a person rejected or cancelled are left out."
+              before={
+                delivery.previous
+                  ? delivery.previous.succeededPercent === null
+                    ? "-"
+                    : `${delivery.previous.succeededPercent}%`
+                  : undefined
+              }
             />
             <Figure
               value={formatSpan(delivery.medianApproveMs)}
-              label="Median time to approve"
-              hint="From a run starting to someone approving it, so it includes the plan."
+              label="Median run start to approval"
+              before={delivery.previous ? formatSpan(delivery.previous.medianApproveMs) : undefined}
             />
             <Figure
               value={formatSpan(delivery.medianRunMs)}
               label="Median run time"
-              hint="From a run starting to it finishing, so it includes any wait for approval."
+              before={delivery.previous ? formatSpan(delivery.previous.medianRunMs) : undefined}
             />
           </div>
           {delivery.partial && (

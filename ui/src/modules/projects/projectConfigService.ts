@@ -188,6 +188,15 @@ export async function applyProjectDefaultTags(
 
 export type OrganizationTemplate = { id: string; name: string; planOnly: boolean };
 
+/** The names of the organization's teams, so a field that takes a team name can suggest them. */
+export async function listOrganizationTeamNames(organizationId: string): Promise<string[]> {
+  const response = await axiosInstance.get(`organization/${organizationId}/team`);
+  return (response.data?.data ?? [])
+    .map((item: any) => item.attributes?.name)
+    .filter((name: unknown): name is string => typeof name === "string" && name !== "")
+    .sort((a: string, b: string) => a.localeCompare(b));
+}
+
 export async function listOrganizationTemplates(organizationId: string): Promise<OrganizationTemplate[]> {
   const response = await axiosInstance.get(`organization/${organizationId}/template`);
   // The template body is base64, which isPlanOnlyTemplate decodes. Only templates that just plan are offered.
