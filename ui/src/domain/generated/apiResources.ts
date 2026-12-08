@@ -89,6 +89,14 @@ export const NotificationChannelType = {
 
 export type NotificationChannelType = (typeof NotificationChannelType)[keyof typeof NotificationChannelType];
 
+/** The values the API serialises for the `NotificationEventType` Java enum. */
+export const NotificationEventType = {
+  JOB_STATUS: "JOB_STATUS",
+  DRIFT_DETECTED: "DRIFT_DETECTED",
+} as const;
+
+export type NotificationEventType = (typeof NotificationEventType)[keyof typeof NotificationEventType];
+
 /** The values the API serialises for the `NotificationMessageStyle` Java enum. */
 export const NotificationMessageStyle = {
   DETAILED: "DETAILED",
@@ -423,7 +431,8 @@ export interface ApiAttributes {
   notification_trigger: {
     createdBy: string | null;
     createdDate: string | null;
-    jobStatus: JobStatus;
+    eventType: NotificationEventType;
+    jobStatus: JobStatus | null;
     updatedBy: string | null;
     updatedDate: string | null;
   };
@@ -1033,7 +1042,7 @@ export const API_SCHEMA = {
   },
   notification_trigger: {
     root: true,
-    attributes: ["createdBy", "createdDate", "jobStatus", "updatedBy", "updatedDate"],
+    attributes: ["createdBy", "createdDate", "eventType", "jobStatus", "updatedBy", "updatedDate"],
     relationships: {
       configuration: { type: "notification_configuration", many: false, required: true },
     },
