@@ -221,6 +221,7 @@ function workspaceFilter(
 
 const STATUS_COUNT_KEYS = ["waitingApproval", "failed", "pending", "queue", "running", "completed", "NeverExecuted"];
 const POLICY_COUNT_KEYS = ["COMPLIANT", "NON_COMPLIANT", "EXEMPTED", "UNKNOWN"];
+const DRIFT_COUNT_KEYS = ["drifted", "clean", "enabled", "auto_paused"];
 
 // Workspace is annotated @Paginate(maxPageSize = 10000) on the API side; asking for more is rejected.
 const TAG_MATCH_PAGE_SIZE = 10000;
@@ -330,6 +331,7 @@ function failedPage(response: ApiResponse<unknown>): ApiResponse<WorkspacePageRe
       pageInfo: { hasNextPage: false, totalRecords: 0 },
       statusCounts: {},
       policyCounts: {},
+      driftCounts: {},
     },
   };
 }
@@ -359,6 +361,10 @@ async function listWorkspacePage(
             `policy_${key}`,
             workspaceFilter(request, { policyStatus: key }, tagExpression),
           ])
+        ),
+        driftAll: workspaceFilter(request, { driftStatus: "All" }, tagExpression),
+        ...Object.fromEntries(
+          DRIFT_COUNT_KEYS.map((key) => [`drift_${key}`, workspaceFilter(request, { driftStatus: key }, tagExpression)])
         ),
       }
     : {};
@@ -486,6 +492,10 @@ async function listWorkspacePage(
       policyCounts: {
         All: count("policyAll"),
         ...Object.fromEntries(POLICY_COUNT_KEYS.map((key) => [key, count(`policy_${key}`)])),
+      },
+      driftCounts: {
+        All: count("driftAll"),
+        ...Object.fromEntries(DRIFT_COUNT_KEYS.map((key) => [key, count(`drift_${key}`)])),
       },
     },
   };

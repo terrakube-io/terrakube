@@ -13,10 +13,10 @@ const list = listDriftChecks as jest.Mock;
 const workspace = (attributes: Partial<Workspace["attributes"]>): Workspace =>
   ({ id: "ws-1", attributes: { name: "ledger-db", ...attributes }, relationships: {} }) as unknown as Workspace;
 
-const renderDrift = (ws: Workspace) =>
+const renderDrift = (ws: Workspace, canCheckDrift = true) =>
   render(
     <MemoryRouter>
-      <WorkspaceDrift orgId="org-1" workspace={ws} />
+      <WorkspaceDrift orgId="org-1" workspace={ws} canCheckDrift={canCheckDrift} />
     </MemoryRouter>
   );
 
@@ -51,10 +51,29 @@ describe("WorkspaceDrift", () => {
 
     expect(await screen.findByText("Drifted")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/2 resources differ/)).toBeInTheDocument());
+    expect(screen.getByText("Recent checks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View plan" })).toHaveAttribute(
       "href",
       "/organizations/org-1/workspaces/ws-1/runs/9"
     );
+  });
+
+  it("shows a single settings link when auto-paused and hides Check now when canCheckDrift is false", () => {
+    renderDrift(
+      workspace({
+        driftDetectionEnabled: true,
+        driftAutoPaused: true,
+        driftConsecutiveFailures: 5,
+        executionMode: "remote",
+        locked: false,
+      }),
+      false
+    );
+
+    expect(screen.getByText("Auto-paused")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Drift settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Review settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
   });
 
   it("draws one block per check, oldest first, and says how many found drift", async () => {

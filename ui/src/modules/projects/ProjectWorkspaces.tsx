@@ -126,6 +126,7 @@ export default function ProjectWorkspaces({
   const [drifted, setDrifted] = useState(initial.get("drift") === "1");
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>();
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>();
+  const [driftCounts, setDriftCounts] = useState<Record<string, number>>();
   const [tags, setTags] = useState<TagModel[]>([]);
   // The value each default tag has in the project. A workspace's own value for it is not "from project".
   const [defaultTags, setDefaultTags] = useState<Map<string, string>>(new Map());
@@ -265,7 +266,13 @@ export default function ProjectWorkspaces({
         return;
       }
 
-      const { workspaces: rows, pageInfo, statusCounts: statuses, policyCounts: policies } = response.data;
+      const {
+        workspaces: rows,
+        pageInfo,
+        statusCounts: statuses,
+        policyCounts: policies,
+        driftCounts: drifts,
+      } = response.data;
       // The last page can disappear while it is open (workspaces moved to another project).
       if (rows.length === 0 && pageInfo.totalRecords > 0 && request.after >= pageInfo.totalRecords) {
         setPage(Math.ceil(pageInfo.totalRecords / request.first));
@@ -275,6 +282,7 @@ export default function ProjectWorkspaces({
       setTotal(pageInfo.totalRecords);
       setStatusCounts(statuses);
       setPolicyCounts(policies);
+      setDriftCounts(drifts);
       // Ticked rows stay selected only while they are still on the page, unless every match was selected on purpose.
       if (scopeRef.current === "page") {
         setSelected((current) => current.filter((item) => rows.some((row) => row.id === item.id)));
@@ -482,6 +490,7 @@ export default function ProjectWorkspaces({
             policyCounts={policyCounts}
             driftStatus={driftStatus}
             onDriftStatusChange={firstPage(setDriftStatus)}
+            driftCounts={driftCounts}
             statusCounts={statusCounts}
             search={search}
             onSearchChange={setSearch}

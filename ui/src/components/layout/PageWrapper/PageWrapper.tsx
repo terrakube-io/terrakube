@@ -69,7 +69,7 @@ export default function PageWrapper({
             }
             const label = isOrgCrumb ? orgName! : bc.label;
             return {
-              key: bc.path ?? label,
+              key: `${index}:${bc.path ?? label}`,
               title: bc.path ? <NavLink to={bc.path}>{label}</NavLink> : label,
             };
           })}

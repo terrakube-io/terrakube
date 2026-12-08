@@ -57,6 +57,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const [pageInfo, setPageInfo] = useState<WorkspacePageInfo>({ hasNextPage: false, totalRecords: 0 });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>({});
+  const [driftCounts, setDriftCounts] = useState<Record<string, number>>({});
   const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
   const costSummarySequence = useRef(0);
   const costSummaryInFlight = useRef(false);
@@ -154,6 +155,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       if (includeStatusCounts) {
         setStatusCounts(response.data.statusCounts);
         setPolicyCounts(response.data.policyCounts);
+        setDriftCounts(response.data.driftCounts ?? {});
         loadedCountsKey.current = countsKey;
       }
       setError(undefined);
@@ -311,6 +313,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             policyCounts={policyCounts}
             driftStatus={filterState.driftStatus}
             onDriftStatusChange={filterState.setDriftStatus}
+            driftCounts={driftCounts}
             search={filterState.search}
             onSearchChange={filterState.setSearch}
             tagFilters={filterState.tagFilters}
