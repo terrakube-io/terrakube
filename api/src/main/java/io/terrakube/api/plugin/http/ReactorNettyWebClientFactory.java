@@ -56,6 +56,10 @@ public final class ReactorNettyWebClientFactory {
         return maxIdleTime;
     }
 
+    /**
+     * Sets the idle time of the shared connection pool. Call it before any client is created: a change
+     * starts a new pool for clients built afterwards, while clients already built keep the previous one.
+     */
     public static synchronized void maxIdleTime(Duration maxIdleTime) {
         if (maxIdleTime == null || maxIdleTime.isNegative() || maxIdleTime.isZero()) {
             throw new IllegalArgumentException("maxIdleTime must be positive: " + maxIdleTime);
