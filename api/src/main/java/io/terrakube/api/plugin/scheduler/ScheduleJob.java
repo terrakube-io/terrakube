@@ -612,7 +612,9 @@ public class ScheduleJob implements org.quartz.Job {
             // ephemeral Kubernetes Job never takes one, so an older job waiting for a busy pool must not
             // hold it back. This is only a guess made from the job's variables: ExecutorService asks the
             // gate again if the step turns out to need the pool after all.
-            if (!isEphemeralCandidate(job, stepId)) {
+            if (!isEphemeralCandidate(job, stepId, flow)) {
+                log.info("Job {} Step {} is not yet the oldest job waiting for the executor pool, will retry",
+                        job.getId(), stepId);
                 return false;
             }
             log.info("Job {} Step {} does not need the shared executor pool, dispatching it ahead of older queued jobs",
@@ -625,7 +627,7 @@ public class ScheduleJob implements org.quartz.Job {
             } else {
                 executorService.execute(job, stepId, flow);
             }
-            return onDispatchSucceeded(job, stepId);
+            return onDispatchSucceeded(job, stepId, !poolBypass);
         } catch (DispatchNotClaimedException e) {
             log.info("Job {} Step {} was not dispatched, will retry: {}", job.getId(), stepId, e.getMessage());
             return false;
@@ -711,7 +713,9 @@ public class ScheduleJob implements org.quartz.Job {
         return nextRetryAt != null && nextRetryAt.after(new Date());
     }
 
-    private boolean onDispatchSucceeded(Job job, String stepId) {
+    // wakeQueueHead is false for a run that went past the FIFO gate without a pool slot: it neither was the
+    // head of the queue nor frees anything, so waking the head again would only repeat its dispatch attempt.
+    private boolean onDispatchSucceeded(Job job, String stepId, boolean wakeQueueHead) {
         // Atomic CAS on (jobId, stepId): transitions to queue only while the job is still
         // pending/approved AND stepId is still pending. If cancelled or already progressed on
         // the executor, markDispatched matches 0 rows and reconcileProgressedDispatch recovers.
@@ -727,7 +731,9 @@ public class ScheduleJob implements org.quartz.Job {
         job.setDispatchLastError(null);
         job.setUpdatedDate(now);
         jobNotificationTrigger.notifyStatusChanged(job);
-        scheduleJobService.wakeQueueHead();
+        if (wakeQueueHead) {
+            scheduleJobService.wakeQueueHead();
+        }
         return true;
     }
 
@@ -761,9 +767,9 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
     // Fails closed like isNextInDispatchOrder: when the variables cannot be read the job waits its turn.
-    private boolean isEphemeralCandidate(Job job, String stepId) {
+    private boolean isEphemeralCandidate(Job job, String stepId, Flow flow) {
         try {
-            return executorService.isEphemeralCandidate(job);
+            return executorService.isEphemeralCandidate(job, flow);
         } catch (DataAccessException e) {
             log.warn("Could not tell whether Job {} Step {} needs the shared executor pool, will retry: {}",
                     job.getId(), stepId, e.getMessage());
@@ -782,11 +788,7 @@ public class ScheduleJob implements org.quartz.Job {
                     : admissionGuard
                         ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId())
                         : jobRepository.isJobNextInDispatchOrder(job.getId());
-            if (!oldest) {
-                log.info("Job {} Step {} is not yet the oldest job waiting for the executor pool, will retry", job.getId(), stepId);
-                return false;
-            }
-            return true;
+            return oldest;
         } catch (DataAccessException e) {
             log.warn("Could not determine dispatch order for Job {} Step {}, will retry: {}", job.getId(), stepId, e.getMessage());
             return false;

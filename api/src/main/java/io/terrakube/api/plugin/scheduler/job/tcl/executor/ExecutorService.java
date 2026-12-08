@@ -344,37 +344,72 @@ public class ExecutorService {
     /**
      * Cheap, side-effect-free guess whether the job will run as an ephemeral Kubernetes Job, so the
      * scheduler does not hold it behind older jobs that are waiting for the shared executor pool (an
-     * ephemeral run never takes a pool slot). Reads only the places the flag is normally set: workspace
-     * variables, organization global variables and collections, in the precedence {@link #execute} uses.
-     * It does not resolve credentials or tokens. A wrong answer is safe: see
-     * {@link #execute(Job, String, Flow, BooleanSupplier)}.
+     * ephemeral run never takes a pool slot). It looks the flag up the way {@link #execute} would load it,
+     * one key at a time: the workspace variable first, then, for a template that declares {@code inputsEnv}
+     * (or imports them), only the organization global variables those inputs map to, otherwise every
+     * organization global variable and then the collections. It does not resolve credentials or tokens. A
+     * wrong answer is safe: see {@link #execute(Job, String, Flow, BooleanSupplier)}.
      */
-    public boolean isEphemeralCandidate(Job job) {
+    public boolean isEphemeralCandidate(Job job, Flow flow) {
         Workspace workspace = job.getWorkspace();
         if (ExecutionSettings.agent(workspace) != null) {
             return false;
         }
-        Map<String, String> flag = new HashMap<>();
-        variableRepository.findByWorkspace(workspace).ifPresent(variables -> variables.stream()
-                .filter(variable -> variable.getCategory() == Category.ENV
-                        && EPHEMERAL_EXECUTOR_FLAG.equals(variable.getKey()))
-                .forEach(variable -> flag.putIfAbsent(EPHEMERAL_EXECUTOR_FLAG, variable.getValue())));
-        if (!flag.containsKey(EPHEMERAL_EXECUTOR_FLAG)) {
-            globalVarRepository.findByOrganization(job.getOrganization()).stream()
-                    .filter(globalvar -> globalvar.getCategory() == Category.ENV
-                            && EPHEMERAL_EXECUTOR_FLAG.equals(globalvar.getKey()))
-                    .forEach(globalvar -> flag.putIfAbsent(EPHEMERAL_EXECUTOR_FLAG, globalvar.getValue()));
+        Optional<Variable> workspaceFlag = variableRepository.findFirstByWorkspaceAndCategoryAndKey(workspace,
+                Category.ENV, EPHEMERAL_EXECUTOR_FLAG);
+        if (workspaceFlag.isPresent()) {
+            return isEnabled(workspaceFlag.get().getValue());
         }
-        if (!flag.containsKey(EPHEMERAL_EXECUTOR_FLAG)) {
-            collectionResolutionService.resolve(workspace, job.getOrganization()).forEach(collection -> {
-                for (Item item : collection.getItem()) {
-                    if (item.getCategory() == Category.ENV && EPHEMERAL_EXECUTOR_FLAG.equals(item.getKey())) {
-                        flag.putIfAbsent(EPHEMERAL_EXECUTOR_FLAG, item.getValue());
-                    }
+        if (declaresEnvInputs(flow)) {
+            // loadOtherEnvironmentVariables skips the organization defaults and the collections for such a
+            // template and only maps the declared inputs, so the flag is only set if one of them maps it.
+            return isEnabled(declaredEnvInput(job, flow));
+        }
+        Optional<Globalvar> globalFlag = Optional.ofNullable(globalVarRepository
+                .getGlobalvarByOrganizationAndCategoryAndKey(job.getOrganization(), Category.ENV,
+                        EPHEMERAL_EXECUTOR_FLAG));
+        if (globalFlag.isPresent()) {
+            return isEnabled(globalFlag.get().getValue());
+        }
+        for (Collection collection : collectionResolutionService.resolve(workspace, job.getOrganization())) {
+            for (Item item : collection.getItem()) {
+                if (item.getCategory() == Category.ENV && EPHEMERAL_EXECUTOR_FLAG.equals(item.getKey())) {
+                    return isEnabled(item.getValue());
                 }
-            });
+            }
         }
-        return isEphemeralExecutorEnabled(flag);
+        return false;
+    }
+
+    private static boolean declaresEnvInputs(Flow flow) {
+        return flow.getInputsEnv() != null
+                || (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null);
+    }
+
+    // Same order as loadOtherEnvironmentVariables: imported inputs first, then the step's own, first one wins.
+    private String declaredEnvInput(Job job, Flow flow) {
+        List<Map<String, String>> inputs = new ArrayList<>();
+        if (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null) {
+            inputs.add(flow.getImportCommands().getInputsEnv());
+        }
+        if (flow.getInputsEnv() != null) {
+            inputs.add(flow.getInputsEnv());
+        }
+        for (Map<String, String> mapping : inputs) {
+            String source = mapping.get(EPHEMERAL_EXECUTOR_FLAG);
+            if (source != null) {
+                Globalvar globalvar = globalVarRepository.getGlobalvarByOrganizationAndCategoryAndKey(
+                        job.getOrganization(), Category.ENV, source.replace("$", ""));
+                if (globalvar != null) {
+                    return globalvar.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isEnabled(String value) {
+        return value != null && !"0".equals(value);
     }
 
     static boolean isEphemeralExecutorEnabled(Map<String, String> environmentVariables) {

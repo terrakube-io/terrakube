@@ -889,7 +889,7 @@ public class ScheduleJobTest {
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
-        doReturn(false).when(executorService).isEphemeralCandidate(any());
+        doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         // An older job elsewhere is still waiting for the pool - this job must not even attempt
         // dispatch, so an older job never loses a race to a newer one.
@@ -908,13 +908,15 @@ public class ScheduleJobTest {
         job.setPlanChanges(true);
         stubPendingDispatch(job);
         doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
-        doReturn(true).when(executorService).isEphemeralCandidate(any());
+        doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
         doNothing().when(executorService).execute(any(), any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
 
         verify(executorService, times(1)).execute(any(), any(), any(), any());
         verify(executorService, times(0)).execute(any(), any(), any());
+        // It was not the head of the queue and frees no pool slot, so the head is not woken for it.
+        verify(scheduleJobService, times(0)).wakeQueueHead();
     }
 
     @Test
@@ -923,7 +925,7 @@ public class ScheduleJobTest {
         job.setPlanChanges(true);
         stubPendingDispatch(job);
         doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
-        doReturn(true).when(executorService).isEphemeralCandidate(any());
+        doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
         doNothing().when(executorService).execute(any(), any(), any(), any());
 
         subject().runExecution(job);
@@ -944,7 +946,7 @@ public class ScheduleJobTest {
         stubPendingDispatch(job);
         doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
         doThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"))
-                .when(executorService).isEphemeralCandidate(any());
+                .when(executorService).isEphemeralCandidate(any(), any());
 
         Assert.assertFalse(subject().runExecution(job));
 
@@ -1368,7 +1370,7 @@ public class ScheduleJobTest {
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId());
-        doReturn(false).when(executorService).isEphemeralCandidate(any());
+        doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         Assert.assertFalse(subject().runExecution(job));
 

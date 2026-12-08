@@ -752,46 +752,125 @@ class ExecutorServiceTest {
         return enable;
     }
 
+    private void workspaceFlag(String value) {
+        when(variableRepository.findFirstByWorkspaceAndCategoryAndKey(workspace, Category.ENV,
+                "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR")).thenReturn(Optional.of(ephemeralFlag(Category.ENV, value)));
+    }
+
+    private void organizationFlag(String key, String value) {
+        io.terrakube.api.rs.globalvar.Globalvar global = new io.terrakube.api.rs.globalvar.Globalvar();
+        global.setKey(key);
+        global.setValue(value);
+        global.setCategory(Category.ENV);
+        when(globalVarRepository.getGlobalvarByOrganizationAndCategoryAndKey(job.getOrganization(), Category.ENV, key))
+                .thenReturn(global);
+    }
+
+    private io.terrakube.api.rs.collection.Collection collectionWithFlag(String value) {
+        io.terrakube.api.rs.collection.item.Item item = new io.terrakube.api.rs.collection.item.Item();
+        item.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        item.setValue(value);
+        item.setCategory(Category.ENV);
+        io.terrakube.api.rs.collection.Collection collection = new io.terrakube.api.rs.collection.Collection();
+        collection.setItem(List.of(item));
+        return collection;
+    }
+
     @Test
     void aWorkspaceVariableMakesTheJobAnEphemeralCandidate() {
         dispatchableJob();
-        when(variableRepository.findByWorkspace(workspace))
-                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "1"))));
+        workspaceFlag("1");
 
-        assertThat(executorService.isEphemeralCandidate(job)).isTrue();
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
     }
 
     @Test
     void anOrganizationGlobalVariableMakesTheJobAnEphemeralCandidate() {
         dispatchableJob();
-        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of()));
-        io.terrakube.api.rs.globalvar.Globalvar global = new io.terrakube.api.rs.globalvar.Globalvar();
-        global.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
-        global.setValue("1");
-        global.setCategory(Category.ENV);
-        when(globalVarRepository.findByOrganization(job.getOrganization())).thenReturn(List.of(global));
+        organizationFlag("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "1");
 
-        assertThat(executorService.isEphemeralCandidate(job)).isTrue();
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+        verify(variableRepository, never()).findByWorkspace(any());
+        verify(globalVarRepository, never()).findByOrganization(any());
     }
 
     @Test
     void aWorkspaceVariableSetToZeroWinsOverAnEnabledGlobalVariable() {
         dispatchableJob();
-        when(variableRepository.findByWorkspace(workspace))
-                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "0"))));
+        workspaceFlag("0");
 
-        assertThat(executorService.isEphemeralCandidate(job)).isFalse();
-        verify(globalVarRepository, never()).findByOrganization(any());
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(globalVarRepository, never()).getGlobalvarByOrganizationAndCategoryAndKey(any(), any(), any());
+    }
+
+    @Test
+    void aCollectionItemMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of(collectionWithFlag("1")));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+    }
+
+    @Test
+    void anOrganizationGlobalVariableSetToZeroWinsOverAnEnabledCollection() {
+        dispatchableJob();
+        organizationFlag("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "0");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(collectionResolutionService, never()).resolve(any(), any());
     }
 
     @Test
     void aJobWithoutTheFlagIsNotAnEphemeralCandidate() {
         dispatchableJob();
-        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of()));
-        when(globalVarRepository.findByOrganization(job.getOrganization())).thenReturn(List.of());
         when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of());
 
-        assertThat(executorService.isEphemeralCandidate(job)).isFalse();
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+    }
+
+    @Test
+    void aTemplateWithInputsEnvIgnoresTheOrganizationDefaultsAndCollections() {
+        dispatchableJob();
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("SOME_OTHER_VARIABLE", "$SOME_GLOBAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isFalse();
+        verify(collectionResolutionService, never()).resolve(any(), any());
+        verify(globalVarRepository, never()).getGlobalvarByOrganizationAndCategoryAndKey(any(), any(),
+                eq("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR"));
+    }
+
+    @Test
+    void aTemplateThatMapsTheFlagFromAGlobalVariableIsAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isTrue();
+    }
+
+    @Test
+    void aTemplateThatImportsTheFlagIsAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands imported =
+                new io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands();
+        imported.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setImportCommands(imported);
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isTrue();
+    }
+
+    @Test
+    void aWorkspaceVariableStillWinsOverTheInputsOfATemplate() {
+        dispatchableJob();
+        workspaceFlag("0");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isFalse();
     }
 
     @Test
@@ -800,8 +879,8 @@ class ExecutorServiceTest {
         workspace.setInheritAgent(true);
         workspace.getOrganization().setDefaultAgent(new Agent());
 
-        assertThat(executorService.isEphemeralCandidate(job)).isFalse();
-        verify(variableRepository, never()).findByWorkspace(any());
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(variableRepository, never()).findFirstByWorkspaceAndCategoryAndKey(any(), any(), any());
     }
 
     @Test
