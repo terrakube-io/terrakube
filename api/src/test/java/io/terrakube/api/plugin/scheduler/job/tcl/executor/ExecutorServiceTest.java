@@ -744,6 +744,101 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, never()).send(any(), any());
     }
 
+    private Variable ephemeralFlag(Category category, String value) {
+        Variable enable = new Variable();
+        enable.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        enable.setValue(value);
+        enable.setCategory(category);
+        return enable;
+    }
+
+    @Test
+    void aWorkspaceVariableMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace))
+                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "1"))));
+
+        assertThat(executorService.isEphemeralCandidate(job)).isTrue();
+    }
+
+    @Test
+    void anOrganizationGlobalVariableMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of()));
+        io.terrakube.api.rs.globalvar.Globalvar global = new io.terrakube.api.rs.globalvar.Globalvar();
+        global.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        global.setValue("1");
+        global.setCategory(Category.ENV);
+        when(globalVarRepository.findByOrganization(job.getOrganization())).thenReturn(List.of(global));
+
+        assertThat(executorService.isEphemeralCandidate(job)).isTrue();
+    }
+
+    @Test
+    void aWorkspaceVariableSetToZeroWinsOverAnEnabledGlobalVariable() {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace))
+                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "0"))));
+
+        assertThat(executorService.isEphemeralCandidate(job)).isFalse();
+        verify(globalVarRepository, never()).findByOrganization(any());
+    }
+
+    @Test
+    void aJobWithoutTheFlagIsNotAnEphemeralCandidate() {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of()));
+        when(globalVarRepository.findByOrganization(job.getOrganization())).thenReturn(List.of());
+        when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of());
+
+        assertThat(executorService.isEphemeralCandidate(job)).isFalse();
+    }
+
+    @Test
+    void aSelectedAgentIsNeverAnEphemeralCandidate() {
+        dispatchableJob();
+        workspace.setInheritAgent(true);
+        workspace.getOrganization().setDefaultAgent(new Agent());
+
+        assertThat(executorService.isEphemeralCandidate(job)).isFalse();
+        verify(variableRepository, never()).findByWorkspace(any());
+    }
+
+    @Test
+    void anEphemeralStepIsSentWithoutAskingForAPoolSlot() throws Exception {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace))
+                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "1"))));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> {
+            throw new AssertionError("an ephemeral step must not wait for the shared executor pool");
+        });
+
+        verify(ephemeralExecutorService).send(eq(job), any());
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aStepThatNeedsThePoolStaysQueuedWhileAnOlderJobIsWaitingForIt() throws Exception {
+        dispatchableJob();
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> false))
+                .isInstanceOf(DispatchNotClaimedException.class)
+                .hasMessageContaining("older job is waiting");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aStepThatNeedsThePoolIsSentOnceItIsTheOldestOneWaiting() throws Exception {
+        dispatchableJob();
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> true);
+
+        verify(persistentExecutorService).send(eq(job), any());
+    }
+
     @org.junit.jupiter.api.AfterEach
     void clearLease() {
         io.terrakube.api.plugin.scheduler.ExecutionLeaseContext.clear();

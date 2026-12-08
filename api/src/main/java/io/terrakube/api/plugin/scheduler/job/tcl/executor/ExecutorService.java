@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,7 @@ import io.terrakube.api.rs.job.address.AddressType;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
+import io.terrakube.api.plugin.execution.ExecutionSettings;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.parameters.Category;
 import io.terrakube.api.rs.workspace.parameters.Variable;
@@ -115,6 +117,18 @@ public class ExecutorService {
     private io.terrakube.api.plugin.policy.PolicyResolutionService policyResolutionService;
 
     public void execute(Job job, String stepId, Flow flow) throws ExecutionException {
+        execute(job, stepId, flow, null);
+    }
+
+    /**
+     * Dispatches one step. {@code persistentPoolAdmission} is only given for a job the scheduler let past
+     * the global FIFO gate because it looked like an ephemeral run (see {@link #isEphemeralCandidate}). The
+     * real executor choice is only known once the job's variables and credentials are resolved, so if the
+     * step turns out to need the shared executor pool the gate is asked again just before submission and
+     * the step stays queued when it is not the oldest one waiting for the pool.
+     */
+    public void execute(Job job, String stepId, Flow flow, BooleanSupplier persistentPoolAdmission)
+            throws ExecutionException {
         log.info("Pending Job: {} WorkspaceId: {}", job.getId(), job.getWorkspace().getId());
 
         ExecutorContext executorContext = ExecutorContext.builder().build();
@@ -272,13 +286,22 @@ public class ExecutorService {
             executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
-        sendClaimed(job, stepId, executorContext);
+        sendClaimed(job, stepId, executorContext, persistentPoolAdmission);
     }
 
     // Credential preparation above can take a while. Before anything leaves for an executor, the
     // scheduler's execution lock must still be this worker's and the step must not have been
     // claimed by an earlier attempt; otherwise another worker may already have submitted it.
-    private void sendClaimed(Job job, String stepId, ExecutorContext executorContext) throws ExecutionException {
+    private void sendClaimed(Job job, String stepId, ExecutorContext executorContext,
+            BooleanSupplier persistentPoolAdmission) throws ExecutionException {
+        boolean ephemeral = ExecutionSettings.agent(job.getWorkspace()) == null
+                && isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables());
+        // Checked before the claim so a step that stays queued leaves nothing to release.
+        if (!ephemeral && persistentPoolAdmission != null && !persistentPoolAdmission.getAsBoolean()) {
+            throw new DispatchNotClaimedException(String.format(
+                    "Job %s step %s was not submitted: it needs the shared executor pool and an older job is waiting for it",
+                    job.getId(), stepId));
+        }
         ExecutionLease lease = ExecutionLeaseContext.current();
         if (lease != null && !lease.claimDispatch(stepId)) {
             throw new DispatchNotClaimedException(String.format(
@@ -286,8 +309,7 @@ public class ExecutorService {
                     job.getId(), stepId));
         }
         try {
-            if (io.terrakube.api.plugin.execution.ExecutionSettings.agent(job.getWorkspace()) == null
-                    && isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
+            if (ephemeral) {
                 ephemeralExecutorService.send(job, executorContext);
             } else {
                 persistentExecutorService.send(job, executorContext);
@@ -317,6 +339,42 @@ public class ExecutorService {
         }
         String value = environmentVariables.get(PLAN_ARTIFACTS_VARIABLE);
         return value == null || value.isBlank() ? List.of() : List.of(value);
+    }
+
+    /**
+     * Cheap, side-effect-free guess whether the job will run as an ephemeral Kubernetes Job, so the
+     * scheduler does not hold it behind older jobs that are waiting for the shared executor pool (an
+     * ephemeral run never takes a pool slot). Reads only the places the flag is normally set: workspace
+     * variables, organization global variables and collections, in the precedence {@link #execute} uses.
+     * It does not resolve credentials or tokens. A wrong answer is safe: see
+     * {@link #execute(Job, String, Flow, BooleanSupplier)}.
+     */
+    public boolean isEphemeralCandidate(Job job) {
+        Workspace workspace = job.getWorkspace();
+        if (ExecutionSettings.agent(workspace) != null) {
+            return false;
+        }
+        Map<String, String> flag = new HashMap<>();
+        variableRepository.findByWorkspace(workspace).ifPresent(variables -> variables.stream()
+                .filter(variable -> variable.getCategory() == Category.ENV
+                        && EPHEMERAL_EXECUTOR_FLAG.equals(variable.getKey()))
+                .forEach(variable -> flag.putIfAbsent(EPHEMERAL_EXECUTOR_FLAG, variable.getValue())));
+        if (!flag.containsKey(EPHEMERAL_EXECUTOR_FLAG)) {
+            globalVarRepository.findByOrganization(job.getOrganization()).stream()
+                    .filter(globalvar -> globalvar.getCategory() == Category.ENV
+                            && EPHEMERAL_EXECUTOR_FLAG.equals(globalvar.getKey()))
+                    .forEach(globalvar -> flag.putIfAbsent(EPHEMERAL_EXECUTOR_FLAG, globalvar.getValue()));
+        }
+        if (!flag.containsKey(EPHEMERAL_EXECUTOR_FLAG)) {
+            collectionResolutionService.resolve(workspace, job.getOrganization()).forEach(collection -> {
+                for (Item item : collection.getItem()) {
+                    if (item.getCategory() == Category.ENV && EPHEMERAL_EXECUTOR_FLAG.equals(item.getKey())) {
+                        flag.putIfAbsent(EPHEMERAL_EXECUTOR_FLAG, item.getValue());
+                    }
+                }
+            });
+        }
+        return isEphemeralExecutorEnabled(flag);
     }
 
     static boolean isEphemeralExecutorEnabled(Map<String, String> environmentVariables) {

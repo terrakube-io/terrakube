@@ -606,11 +606,25 @@ public class ScheduleJob implements org.quartz.Job {
                     job.getDispatchNextRetryAt());
             return false;
         }
+        boolean poolBypass = false;
         if (!isNextInDispatchOrder(job, stepId)) {
-            return false;
+            // The queue is the order in which jobs get a slot of the shared executor pool. A run on an
+            // ephemeral Kubernetes Job never takes one, so an older job waiting for a busy pool must not
+            // hold it back. This is only a guess made from the job's variables: ExecutorService asks the
+            // gate again if the step turns out to need the pool after all.
+            if (!isEphemeralCandidate(job, stepId)) {
+                return false;
+            }
+            log.info("Job {} Step {} does not need the shared executor pool, dispatching it ahead of older queued jobs",
+                    job.getId(), stepId);
+            poolBypass = true;
         }
         try {
-            executorService.execute(job, stepId, flow);
+            if (poolBypass) {
+                executorService.execute(job, stepId, flow, () -> isNextInDispatchOrder(job, stepId));
+            } else {
+                executorService.execute(job, stepId, flow);
+            }
             return onDispatchSucceeded(job, stepId);
         } catch (DispatchNotClaimedException e) {
             log.info("Job {} Step {} was not dispatched, will retry: {}", job.getId(), stepId, e.getMessage());
@@ -744,6 +758,17 @@ public class ScheduleJob implements org.quartz.Job {
         log.warn("Job {} Step {} dispatch failed (attempt {}), will retry at {}: {}", job.getId(), stepId,
                 decision.newFailureCount(), decision.nextRetryAt(), e.getMessage());
         return false;
+    }
+
+    // Fails closed like isNextInDispatchOrder: when the variables cannot be read the job waits its turn.
+    private boolean isEphemeralCandidate(Job job, String stepId) {
+        try {
+            return executorService.isEphemeralCandidate(job);
+        } catch (DataAccessException e) {
+            log.warn("Could not tell whether Job {} Step {} needs the shared executor pool, will retry: {}",
+                    job.getId(), stepId, e.getMessage());
+            return false;
+        }
     }
 
     // Fails closed: if we can't determine dispatch order, treat it the same as losing the race
