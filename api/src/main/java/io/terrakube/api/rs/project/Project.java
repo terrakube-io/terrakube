@@ -3,9 +3,14 @@ package io.terrakube.api.rs.project;
 import com.yahoo.elide.annotation.*;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.hooks.project.ProjectDefaultTemplateHook;
 import io.terrakube.api.rs.hooks.project.ProjectDeleteGuardHook;
+import io.terrakube.api.rs.hooks.project.ProjectAgentInheritanceHook;
 import io.terrakube.api.rs.hooks.project.ProjectNameValidationHook;
+import io.terrakube.api.rs.hooks.project.ProjectExecutionSettingsHook;
+import io.terrakube.api.rs.hooks.project.ProjectExecutionModeHook;
+import io.terrakube.api.rs.hooks.project.ProjectOrganizationChangeHook;
 import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.project.tag.ProjectTag;
 import jakarta.persistence.*;
@@ -15,6 +20,7 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 
 import java.sql.Types;
@@ -34,10 +40,14 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectNameValidationHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectDefaultTemplateHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectDefaultTemplateHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = ProjectExecutionSettingsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectExecutionSettingsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = ProjectExecutionSettingsHook.class)
 @Include
 @Getter
 @Setter
 @Entity(name = "project")
+@DynamicUpdate
 public class Project extends GenericAuditFields {
 
     @Id
@@ -77,10 +87,22 @@ public class Project extends GenericAuditFields {
     private String defaultTemplate;
 
     @Pattern(regexp = "remote|local", message = "Default execution mode must be remote or local")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectExecutionModeHook.class)
     @Column(name = "default_execution_mode")
     private String defaultExecutionMode;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectAgentInheritanceHook.class)
+    @Column(name = "inherit_agent", nullable = false)
+    private boolean inheritAgent = true;
+
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectExecutionSettingsHook.class)
     @ManyToOne
+    @JoinColumn(name = "default_agent_id")
+    private Agent defaultAgent;
+
+    @UpdatePermission(expression = "user is a superuser")
+    @ManyToOne
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ProjectOrganizationChangeHook.class)
     private Organization organization;
 
     @UpdatePermission(expression = "team manage project OR team project admin manages project access field")

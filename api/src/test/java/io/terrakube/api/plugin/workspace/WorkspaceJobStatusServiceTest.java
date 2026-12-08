@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -169,7 +170,7 @@ class WorkspaceJobStatusServiceTest {
 
         assertEquals(JobStatus.waitingApproval, workspace.getLastJobStatus());
         assertNotNull(workspace.getLastJobDate());
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(isNull(), eq(JobStatus.waitingApproval), any(Date.class));
     }
 
     @Test
@@ -185,7 +186,7 @@ class WorkspaceJobStatusServiceTest {
         service.refresh(waiting);
 
         assertEquals(shownSince, workspace.getLastJobDate());
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 
     @Test
@@ -201,7 +202,7 @@ class WorkspaceJobStatusServiceTest {
         service.refresh(approved);
 
         assertTrue(workspace.getLastJobDate().getTime() >= before);
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(isNull(), eq(JobStatus.approved), any(Date.class));
     }
 
     @Test
@@ -216,7 +217,7 @@ class WorkspaceJobStatusServiceTest {
         service.refresh(waiting);
 
         assertTrue(workspace.getLastJobDate().getTime() > 2_000_000_000L);
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(isNull(), eq(JobStatus.waitingApproval), any(Date.class));
     }
 
     @Test
@@ -228,6 +229,6 @@ class WorkspaceJobStatusServiceTest {
         service.refresh(orphan);
 
         assertEquals(JobStatus.running, service.statusFor(orphan));
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 }

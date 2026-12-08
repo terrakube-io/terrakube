@@ -34,6 +34,7 @@ import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.RepoWebhookRepository;
 import io.terrakube.api.repository.WebhookEventRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -66,6 +67,7 @@ public class RepoWebhookService {
     AzDevOpsWebhookService azDevOpsWebhookService;
     BitBucketWebhookService bitBucketWebhookService;
     JobRepository jobRepository;
+    JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
     RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions;
@@ -563,15 +565,14 @@ public class RepoWebhookService {
         log.info("PR comment apply for workspace {}, using default template {}", workspace.getName(), templateId);
         // Before the lock below, so a refused command does not leave the workspace locked.
         enforceBranchPolicy(workspace, webhookResult, templateId);
-        workspace.setLocked(true);
-        workspace.setLockDescription(WebhookService.buildPrApplyLockDescription(prNumber != null ? prNumber.intValue() : null));
-        workspaceRepository.save(workspace);
-
         Job job = buildJob(workspace, webhookResult, templateId);
         job.setPrNumber(prNumber != null ? prNumber.intValue() : null);
         job.setAutoApply(true);
         job.setCommandCommentId(webhookResult.getCommentId());
-        saveAndScheduleJob(workspace, webhookResult, job);
+        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.createPrApply(job,
+                        WebhookService.buildPrApplyLockDescription(job.getPrNumber())));
+        sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
     }
 
     /** A workspace that restricts apply to its configured branch does not run a mutating template from this event. */
@@ -612,10 +613,19 @@ public class RepoWebhookService {
 
     private void saveAndScheduleJob(Workspace workspace, WebhookResult webhookResult, Job job)
             throws ParseException, SchedulerException {
+        Job savedJob = saveJob(webhookResult, job);
+        sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
+    }
+
+    private Job saveJob(WebhookResult webhookResult, Job job) {
         // Auditing runs on this worker, which has no request authentication. Supplying the
         // verified actor here prevents @CreatedBy from replacing it with Internal.
-        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
-                () -> jobRepository.save(job));
+        return AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.create(job));
+    }
+
+    private void sendCommitStatusAndScheduleJob(Workspace workspace, WebhookResult webhookResult, Job savedJob)
+            throws ParseException, SchedulerException {
         if (!webhookResult.isRelease() && workspace.getVcs() != null) {
             if (isAzureDevOps(workspace)) {
                 azDevOpsWebhookService.sendCommitStatus(savedJob, JobStatus.pending, null);

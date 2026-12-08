@@ -107,12 +107,8 @@ class PolicyEvaluationServiceTest {
         assertEquals(5, saved.getPassedRules());
         assertEquals(0, saved.getHardMandatoryViolations());
 
-        ArgumentCaptor<Workspace> wsCaptor = ArgumentCaptor.forClass(Workspace.class);
-        verify(workspaceRepository).save(wsCaptor.capture());
-        assertEquals(PolicyComplianceStatus.COMPLIANT, wsCaptor.getValue().getPolicyComplianceStatus());
-        // The counts that tell hard from soft in the project list are reset to zero by a clean evaluation.
-        assertEquals(0, wsCaptor.getValue().getPolicyHardViolations());
-        assertEquals(0, wsCaptor.getValue().getPolicySoftViolations());
+        verify(workspaceRepository).updatePolicyCompliance(workspace.getId(), 0, 0,
+                PolicyComplianceStatus.COMPLIANT);
     }
 
     @Test
@@ -186,11 +182,8 @@ class PolicyEvaluationServiceTest {
         assertEquals("policy-evaluations/200/violations.json", uriCaptor.getValue());
         assertTrue(contentCaptor.getValue().contains("tag_check"));
 
-        ArgumentCaptor<Workspace> wsCaptor = ArgumentCaptor.forClass(Workspace.class);
-        verify(workspaceRepository).save(wsCaptor.capture());
-        assertEquals(PolicyComplianceStatus.NON_COMPLIANT, wsCaptor.getValue().getPolicyComplianceStatus());
-        assertEquals(1, wsCaptor.getValue().getPolicyHardViolations());
-        assertEquals(0, wsCaptor.getValue().getPolicySoftViolations());
+        verify(workspaceRepository).updatePolicyCompliance(workspace.getId(), 1, 0,
+                PolicyComplianceStatus.NON_COMPLIANT);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PolicySet>> policySetsCaptor = ArgumentCaptor.forClass(List.class);

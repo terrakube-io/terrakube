@@ -3,15 +3,13 @@ package io.terrakube.api.plugin.migrate;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
 import io.terrakube.api.plugin.storage.StorageTypeService;
-import io.terrakube.api.repository.HistoryRepository;
-import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
-import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.workspace.Workspace;
-import io.terrakube.api.rs.workspace.history.History;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -21,11 +19,10 @@ import java.util.UUID;
 @AllArgsConstructor
 public class MigrateService {
 
-    private final HistoryRepository historyRepository;
     private WorkspaceRepository workspaceRepository;
     private OrganizationRepository organizationRepository;
-    private JobRepository jobRepository;
     private StorageTypeService storageService;
+    private WorkspaceMigrationWriter migrationWriter;
 
     public boolean migrateWorkspace(String workspaceId, String organizationId) {
         log.info("Migrating workspace {} to organization {}", workspaceId, organizationId);
@@ -58,28 +55,16 @@ public class MigrateService {
             return false;
         }
 
-        Organization newOrganization = organizationOptional.get();
-
-        // Update the Workspace's organization
-        workspace.setOrganization(newOrganization);
-        workspace = workspaceRepository.save(workspace);
-
-        // Log and return success
+        try {
+            migrationWriter.move(workspace.getId(), workspace.getOrganization().getId(), organizationOptional.get().getId());
+        } catch (WorkspaceManagementException e) {
+            HttpStatus status = e.getStatus() == HttpStatus.CONFLICT.value()
+                    ? HttpStatus.CONFLICT : HttpStatus.BAD_REQUEST;
+            throw new MigrationValidationException(e.getMessage(), e, status);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw new MigrationValidationException(e.getMessage(), e);
+        }
         log.info("Workspace {} successfully migrated to organization {}", workspaceId, organizationId);
-
-        log.info("Starting job migration....");
-        for(Job job: workspace.getJob()){
-            job.setOrganization(newOrganization);
-            jobRepository.save(job);
-            log.info("Job {} successfully migrated to organization {}", job.getId(), organizationId);
-        }
-
-        log.info("Migrating history data for workspace {} to organization {}", workspaceId, organizationId);
-        for(History history: workspace.getHistory()){
-            history.setOutput(history.getOutput().replace(originalOrg, organizationId));
-            historyRepository.save(history);
-        }
-
         storageService.migrateToOrganization(originalOrg, workspaceId, organizationId);
         return true;
 

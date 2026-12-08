@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,6 +35,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -76,6 +79,7 @@ class RepoWebhookServiceTest {
     AzDevOpsWebhookService azDevOpsWebhookService;
     BitBucketWebhookService bitBucketWebhookService;
     JobRepository jobRepository;
+    io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
     WorkspaceBranchPolicy workspaceBranchPolicy;
@@ -98,6 +102,10 @@ class RepoWebhookServiceTest {
         azDevOpsWebhookService = mock(AzDevOpsWebhookService.class);
         bitBucketWebhookService = mock(BitBucketWebhookService.class);
         jobRepository = mock(JobRepository.class);
+        jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0)))
+                .when(jobCreationWriter).createPrApply(any(), anyString());
         scheduleJobService = mock(ScheduleJobService.class);
         prCommentService = mock(PrCommentService.class);
         repoWebhookDeliveryTransactions = mock(RepoWebhookDeliveryTransactions.class);
@@ -118,6 +126,7 @@ class RepoWebhookServiceTest {
                 azDevOpsWebhookService,
                 bitBucketWebhookService,
                 jobRepository,
+                jobCreationWriter,
                 scheduleJobService,
                 prCommentService,
                 repoWebhookDeliveryTransactions,
@@ -974,12 +983,14 @@ class RepoWebhookServiceTest {
 
             subject.processClaimedDelivery(rw, payload, headers);
 
-            assertThat(ws.isLocked()).isTrue();
-            verify(workspaceRepository).save(ws);
-
             ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
             verify(jobRepository).save(jobCaptor.capture());
             Job savedJob = jobCaptor.getValue();
+
+            InOrder creationOrder = inOrder(jobCreationWriter, scheduleJobService);
+            creationOrder.verify(jobCreationWriter).createPrApply(savedJob,
+                    WebhookService.buildPrApplyLockDescription(12));
+            creationOrder.verify(scheduleJobService).createJobContext(savedJob);
 
             assertThat(savedJob.getTemplateReference()).isEqualTo("default-template-id");
             assertThat(savedJob.getPrNumber()).isEqualTo(12);
@@ -987,6 +998,31 @@ class RepoWebhookServiceTest {
             assertThat(savedJob.getCommandCommentId()).isEqualTo("comment-apply-1");
             verify(gitHubWebhookService).sendCommitStatus(eq(savedJob), eq(JobStatus.pending), any());
             verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
+        }
+
+        @Test
+        void v2WebhookIssueCommentApplyDoesNotLockWorkspaceWhenJobCreationFails() throws Exception {
+            String repoUrl = "https://github.com/owner/repo";
+            String payload = "{\"action\":\"created\", \"comment\": {\"body\": \"terrakube apply\"}}";
+
+            RepoWebhook rw = repoWebhookWith(repoUrl, "issue-comment-apply-job-failure-secret");
+
+            Workspace ws = prCommentWorkspace(repoUrl, "ws-apply-job-failure", "apply", 13, true, true);
+            ws.setDefaultTemplate("default-template-id");
+            when(workspaceRepository.findByNormalizedSourceWithMigratedWebhook(repoUrl)).thenReturn(List.of(ws));
+
+            WebhookResult commentResult = resolvedCommentResult("apply", 13, "comment-apply-failure");
+            when(gitHubWebhookService.parseGitHubPayload(eq(payload), any())).thenReturn(commentResult);
+            doThrow(new IllegalStateException("job creation failed")).when(jobCreationWriter)
+                    .createPrApply(any(Job.class), anyString());
+
+            Map<String, String> headers = Map.of("x-github-event", "issue_comment");
+
+            subject.processClaimedDelivery(rw, payload, headers);
+
+            assertThat(ws.isLocked()).isFalse();
+            verify(workspaceRepository, never()).updateLockState(any(), anyBoolean(), anyString());
+            verify(scheduleJobService, never()).createJobContext(any(Job.class));
         }
 
         @Test
@@ -2356,6 +2392,7 @@ class RepoWebhookServiceTest {
                         azDevOpsWebhookService,
                         bitBucketWebhookService,
                         jobRepository,
+                        jobCreationWriter,
                         scheduleJobService,
                         prCommentService,
                         repoWebhookDeliveryTransactions,

@@ -1,4 +1,9 @@
-import { organizationCapabilities, projectCapabilities, workspaceCapabilities } from "../accessModel";
+import {
+  canManageOrganizationExecutionSettings,
+  organizationCapabilities,
+  projectCapabilities,
+  workspaceCapabilities,
+} from "../accessModel";
 import type { OrgPermissionSet } from "../useOrgPermissions";
 import type { ProjectPermissionSet } from "../useProjectPermissions";
 
@@ -27,6 +32,7 @@ const org = (overrides: Partial<OrgPermissionSet> = {}): OrgPermissionSet => ({
   planJob: false,
   approveJob: false,
   managePermission: false,
+  manageExecutionSettings: false,
   managePolicies: false,
   manageAnnouncements: false,
   superUser: false,
@@ -71,6 +77,13 @@ describe("organizationCapabilities", () => {
     expect(result["Manage modules and providers"]).toBe(true);
     expect(result["Manage VCS connections and templates"]).toBe(true);
     expect(result["Manage policies"]).toBe(false);
+  });
+});
+
+describe("canManageOrganizationExecutionSettings", () => {
+  it("uses the dedicated organization execution-settings permission, not a derived access level", () => {
+    expect(canManageOrganizationExecutionSettings(org({ manageExecutionSettings: true }))).toBe(true);
+    expect(canManageOrganizationExecutionSettings(org({ accessLevel: "admin" }))).toBe(false);
   });
 });
 

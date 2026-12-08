@@ -72,6 +72,20 @@ class RbacV2ServiceTest {
     }
 
     @Test
+    void canManageExecutionSettingsRequiresAdmin() {
+        Team admin = teamWithRole("admin");
+        admin.setManageWorkspace(false);
+        assertTrue(rbacService.canManageExecutionSettings(admin));
+
+        for (String role : new String[] {"custom", "write", "plan", "read", null, "", "unknown"}) {
+            Team team = teamWithRole(role);
+            team.setManageWorkspace(true);
+            assertFalse(rbacService.canManageExecutionSettings(team),
+                    "Role " + role + " must not manage organization execution settings");
+        }
+    }
+
+    @Test
     void canDestroyJob_adminAndWriteAlwaysPlanAndReadNever() {
         for (String role : new String[] {"admin", "write"}) {
             Team team = new Team();
