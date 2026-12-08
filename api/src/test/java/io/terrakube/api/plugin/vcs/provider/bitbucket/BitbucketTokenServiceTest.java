@@ -52,7 +52,7 @@ class BitbucketTokenServiceTest {
         String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
 
         BitBucketToken token = service.getAccessToken("client-id", "client-secret", "temp-code", null, endpoint);
-        Thread.sleep(1000);
+        Thread.sleep(500);
         service.refreshAccessToken("client-id", "client-secret", "test-refresh", endpoint);
 
         assertEquals("test-token", token.getAccess_token());

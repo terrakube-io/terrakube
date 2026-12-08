@@ -121,7 +121,7 @@ class ReactorNettyWebClientFactoryTest {
             WebClient client = WebClient.builder().clientConnector(connector).build();
 
             String first = clientPort(client);
-            Thread.sleep(1000);
+            Thread.sleep(500);
 
             assertNotEquals(first, clientPort(client));
         }
