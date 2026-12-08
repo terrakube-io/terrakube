@@ -19,11 +19,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.terrakube.api.plugin.scheduler.module.ModuleLatestVersion;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.module.ModuleVersion;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -37,6 +39,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
     @Autowired
     ModuleRefreshTransactions transactions;
+
+    @Autowired
+    ModuleLatestVersion moduleLatestVersion;
 
     @Autowired
     ModuleRepository moduleRepository;
@@ -225,7 +230,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Date lease = plusMinutes(now, 5);
         transactions.claim(module.getId(), lease, now);
 
-        // A new version also moves latest_version, which ModuleLatestVersion saves through the entity.
+        // A new version also moves latest_version, which ModuleLatestVersion writes through a targeted UPDATE.
         transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
 
         Module stored = reload(module);
@@ -255,6 +260,36 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module stored = reload(module);
         assertThat(stored.getDescription()).isEqualTo("changed while claimed");
         assertThat(stored.getNextRefresh().getTime()).isEqualTo(lease.getTime());
+    }
+
+    @Test
+    void refreshKeepsADescriptionEditedWhileItRuns() {
+        Module seeded = seed(null);
+        seeded.setDescription("original description");
+        Module module = moduleRepository.save(seeded);
+
+        // A module snapshot from before the edit, as held by ModuleVersionManageHook (it recalculates
+        // POSTCOMMIT, outside a transaction) or by any caller with a stale snapshot. The refresh worker
+        // itself holds no Module across ls-remote: loadTarget returns a ModuleRefreshTarget DTO, and
+        // recordSuccess takes the row lock via markRefreshed before loading the Module.
+        Module older = reload(module);
+
+        // The API edits the description while the refresh runs its ls-remote.
+        TransactionTemplate request = new TransactionTemplate(transactionManager);
+        request.executeWithoutResult(edit -> moduleRepository.findById(module.getId()).orElseThrow()
+                .setDescription("edited while refreshing"));
+
+        // The recalculation then runs from the stale snapshot: latest_version moves through a targeted
+        // UPDATE, never an entity save, so the description edit survives. In recordSuccess, not calling
+        // save(module) also keeps refreshes from bumping updatedDate/updatedBy.
+        ModuleVersion discovered = new ModuleVersion();
+        discovered.setVersion("1.0.0");
+        discovered.setStatus(VersionStatus.active);
+        moduleLatestVersion.recalculate(older, List.of(discovered));
+
+        Module stored = reload(module);
+        assertThat(stored.getDescription()).isEqualTo("edited while refreshing");
+        assertThat(stored.getLatestVersion()).isEqualTo("1.0.0");
     }
 
     @Test

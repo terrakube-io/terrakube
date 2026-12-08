@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -52,70 +53,107 @@ public class TokenService {
     AzDevOpsTokenService azDevOpsTokenService;
     ScheduleVcsService scheduleVcsService;
 
+    /** Whether the provider gave a token for the code, and where to send the browser then (may be empty). */
+    public record ConnectResult(boolean connected, String redirectUrl) {
+    }
+
+    // What a code exchange returned, before anything is written to the connection.
+    private record ExchangedToken(String accessToken, String refreshToken, Date expiration, String refreshCron) {
+    }
+
+    /**
+     * Exchanges an OAuth code for the connection the callback already resolved and checked the state of. A failed
+     * exchange changes no token; a connection that already works stays as it is, any other is marked ERROR. A failure
+     * to schedule the token refresh rolls everything back (IllegalStateException).
+     */
     @Transactional
-    public String generateAccessToken(String vcsId, String tempCode) {
-        String result = "";
-        Vcs vcs = vcsRepository.findByCallback(vcsId);
-        if (vcs == null) {
-            log.info("Searching VCS by Id");
-            vcs = vcsRepository.getReferenceById(UUID.fromString(vcsId));
-        } else {
-            log.info("VCS found with custom callback");
-        }
-        int minutes = Calendar.getInstance().get(Calendar.MINUTE);
+    public ConnectResult generateAccessToken(UUID id, String tempCode) {
+        Vcs vcs = vcsRepository.findById(id).orElseThrow();
+        ExchangedToken token;
         try {
-            switch (vcs.getVcsType()) {
-                case GITHUB:
-                    GitHubToken gitHubToken = gitHubTokenService.getAccessToken(vcs.getClientId(),
-                            vcs.getClientSecret(), tempCode, null, vcs.getEndpoint());
-                    vcs.setAccessToken(gitHubToken.getAccess_token());
-                    break;
-                case BITBUCKET:
-                    BitBucketToken bitBucketToken = bitbucketTokenService.getAccessToken(vcs.getClientId(),
-                            vcs.getClientSecret(), tempCode, null, vcs.getEndpoint());
-                    vcs.setAccessToken(bitBucketToken.getAccess_token());
-                    vcs.setRefreshToken(bitBucketToken.getRefresh_token());
-                    vcs.setTokenExpiration(
-                            new Date(System.currentTimeMillis() + bitBucketToken.getExpires_in() * 1000));
-                    // Refresh token every hour, Bitbucket Token expire after 2 hours (7200 seconds)
-                    scheduleVcsService.createTask(String.format(QUARTZ_EVERY_60_MINUTES, minutes), vcsId);
-                    break;
-                case GITLAB:
-                    GitLabToken gitLabToken = gitLabTokenService.getAccessToken(vcs.getId().toString(),
-                            vcs.getClientId(), vcs.getClientSecret(), tempCode, vcs.getCallback(), vcs.getEndpoint());
-                    vcs.setAccessToken(gitLabToken.getAccess_token());
-                    vcs.setRefreshToken(gitLabToken.getRefresh_token());
-                    vcs.setTokenExpiration(new Date(System.currentTimeMillis() + gitLabToken.getExpires_in() * 1000));
-                    // Refresh token every hour, GitLab Token expire after 2 hours (7200 seconds)
-                    scheduleVcsService.createTask(String.format(QUARTZ_EVERY_60_MINUTES, minutes), vcsId);
-                    break;
-                case AZURE_DEVOPS:
-                    AzDevOpsToken azDevOpsToken = azDevOpsTokenService.getAccessToken(vcs.getId().toString(),
-                            vcs.getClientSecret(), tempCode, vcs.getCallback(), vcs.getEndpoint());
-                    vcs.setAccessToken(azDevOpsToken.getAccess_token());
-                    vcs.setRefreshToken(azDevOpsToken.getRefresh_token());
-                    vcs.setTokenExpiration(new Date(System.currentTimeMillis() + azDevOpsToken.getExpires_in() * 1000));
-                    // Refresh token every 30 minutes, Azure DevOps Token expire after 1 hour (3599
-                    // seconds)
-                    scheduleVcsService.createTask(String.format(QUARTZ_EVERY_30_MINUTES, minutes), vcsId);
-                    break;
-                default:
-                    break;
+            token = exchange(vcs, tempCode);
+        } catch (TokenException | RuntimeException e) {
+            // Only the type: a WebClient exception message carries the request URI, client secret included.
+            log.error("Could not exchange the OAuth code for VCS {}: {}", vcs.getId(), e.getClass().getSimpleName());
+            if (vcs.getStatus() != VcsStatus.COMPLETED) {
+                vcs.setStatus(VcsStatus.ERROR);
+                vcsRepository.save(vcs);
             }
-            vcs.setStatus(VcsStatus.COMPLETED);
-            vcsRepository.save(vcs);
-            result = vcs.getRedirectUrl();
-        } catch (TokenException e) {
-            log.error(e.getMessage());
-            vcs.setStatus(VcsStatus.ERROR);
-            vcsRepository.save(vcs);
-        } catch (SchedulerException e) {
-            log.error(e.getMessage());
-        } catch (ParseException e) {
-            log.error(e.getMessage());
+            return new ConnectResult(false, "");
         }
 
-        return result;
+        vcs.setAccessToken(token.accessToken());
+        if (token.refreshCron() != null) {
+            vcs.setRefreshToken(token.refreshToken());
+            vcs.setTokenExpiration(token.expiration());
+            scheduleRefresh(token.refreshCron(), vcs);
+        }
+        vcs.setStatus(VcsStatus.COMPLETED);
+        vcsRepository.save(vcs);
+        return new ConnectResult(true, vcs.getRedirectUrl() != null ? vcs.getRedirectUrl() : "");
+    }
+
+    private ExchangedToken exchange(Vcs vcs, String tempCode) throws TokenException {
+        int minutes = Calendar.getInstance().get(Calendar.MINUTE);
+        switch (vcs.getVcsType()) {
+            case GITHUB:
+                GitHubToken gitHubToken = gitHubTokenService.getAccessToken(vcs.getClientId(),
+                        vcs.getClientSecret(), tempCode, null, vcs.getEndpoint());
+                return new ExchangedToken(gitHubToken.getAccess_token(), null, null, null);
+            case BITBUCKET:
+                BitBucketToken bitBucketToken = bitbucketTokenService.getAccessToken(vcs.getClientId(),
+                        vcs.getClientSecret(), tempCode, null, vcs.getEndpoint());
+                // Refresh token every hour, Bitbucket Token expire after 2 hours (7200 seconds)
+                return new ExchangedToken(bitBucketToken.getAccess_token(), bitBucketToken.getRefresh_token(),
+                        new Date(System.currentTimeMillis() + bitBucketToken.getExpires_in() * 1000),
+                        String.format(QUARTZ_EVERY_60_MINUTES, minutes));
+            case GITLAB:
+                GitLabToken gitLabToken = gitLabTokenService.getAccessToken(vcs.getId().toString(),
+                        vcs.getClientId(), vcs.getClientSecret(), tempCode, vcs.getCallback(), vcs.getEndpoint());
+                // Refresh token every hour, GitLab Token expire after 2 hours (7200 seconds)
+                return new ExchangedToken(gitLabToken.getAccess_token(), gitLabToken.getRefresh_token(),
+                        new Date(System.currentTimeMillis() + gitLabToken.getExpires_in() * 1000),
+                        String.format(QUARTZ_EVERY_60_MINUTES, minutes));
+            case AZURE_DEVOPS:
+                AzDevOpsToken azDevOpsToken = azDevOpsTokenService.getAccessToken(vcs.getId().toString(),
+                        vcs.getClientSecret(), tempCode, vcs.getCallback(), vcs.getEndpoint());
+                // Refresh token every 30 minutes, Azure DevOps Token expire after 1 hour (3599 seconds)
+                return new ExchangedToken(azDevOpsToken.getAccess_token(), azDevOpsToken.getRefresh_token(),
+                        new Date(System.currentTimeMillis() + azDevOpsToken.getExpires_in() * 1000),
+                        String.format(QUARTZ_EVERY_30_MINUTES, minutes));
+            default:
+                // VcsOAuthStateService.usesOAuth keeps other types away from the callback; never mark one connected.
+                throw new TokenException("400", "VCS type " + vcs.getVcsType() + " has no OAuth code exchange");
+        }
+    }
+
+    // Refresh jobs used to be keyed by the callback path segment, which is the custom callback id when the connection
+    // has one. Once the job keyed by the id exists, that older job is dropped so two jobs do not race on the rotating
+    // refresh token. It is dropped only when the callback id names this connection alone: a job keyed by a shared
+    // callback id, or by another connection's id, may be another connection's.
+    private void scheduleRefresh(String cronExpression, Vcs vcs) {
+        String id = vcs.getId().toString();
+        String callback = vcs.getCallback();
+        try {
+            scheduleVcsService.createTask(cronExpression, id);
+            if (callback != null && !callback.isBlank() && !callback.equals(id) && namesOnly(callback, vcs)) {
+                scheduleVcsService.deleteTask(callback);
+            }
+        } catch (ParseException | SchedulerException e) {
+            throw new IllegalStateException("Could not schedule the token refresh of VCS " + id, e);
+        }
+    }
+
+    private boolean namesOnly(String callback, Vcs vcs) {
+        List<Vcs> named = vcsRepository.findAllByCallback(callback);
+        if (named.size() != 1 || !named.get(0).getId().equals(vcs.getId())) {
+            return false;
+        }
+        try {
+            return !vcsRepository.existsById(UUID.fromString(callback));
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
     }
 
     public Map refreshAccessToken(String vcsId, VcsType vcsType, Date tokenExpiration, String clientId,

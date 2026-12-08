@@ -32,10 +32,12 @@ import reactor.core.publisher.Mono;
 import java.io.BufferedReader;
 import java.io.StringReader;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -45,6 +47,9 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private static final String PATH_COMMENT = "comment";
     private static final int MAX_DIFF_REDIRECTS = 3;
     private static final Duration DIFF_FETCH_TIMEOUT = Duration.ofSeconds(10);
+    /** A Bitbucket Cloud user UUID as webhooks send it, braces included. */
+    private static final Pattern BITBUCKET_USER_UUID =
+            Pattern.compile("\\{\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}\\}");
 
     private final ObjectMapper objectMapper;
     private final WebClient.Builder webClientBuilder;
@@ -314,6 +319,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             result.setCommentCommand(command);
             result.setCommentId(rootNode.path(PATH_COMMENT).path("id").asText());
             result.setCreatedBy(rootNode.path(PATH_COMMENT).path("user").path("display_name").asText());
+            result.setCommentAuthorId(rootNode.path(PATH_COMMENT).path("user").path("uuid").asText(""));
 
             JsonNode pullRequestNode = rootNode.path("pullrequest");
             result.setPrNumber(pullRequestNode.path("id").asInt());
@@ -379,6 +385,63 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         }
         log.error("Failed to update PR comment {} on PR #{} in workspace {}", commentId, job.getPrNumber(), workspace.getName());
         return false;
+    }
+
+    /**
+     * The effective permission of a user on the workspace's repository, from Bitbucket Cloud's
+     * {@code GET /workspaces/{workspace}/permissions/repositories/{repo_slug}}: "admin", "write" or "read",
+     * the highest the user has directly, through a group or through the project, and "none" when
+     * Bitbucket lists no permission for the user. The endpoint needs a connection with admin permission
+     * on the repository, as creating its webhook does. Empty when Bitbucket could not be asked, so a
+     * caller that gates on it can refuse.
+     */
+    public Optional<String> getRepositoryPermission(Workspace workspace, String userUuid) {
+        if (userUuid == null || !BITBUCKET_USER_UUID.matcher(userUuid).matches()) {
+            log.warn("Not a Bitbucket user uuid, permission not checked: {}", userUuid);
+            return Optional.empty();
+        }
+        try {
+            String[] ownerAndRepo = extractOwnerAndRepo(workspace.getSource());
+            String query = URLEncoder.encode("user.uuid=\"" + userUuid + "\"", StandardCharsets.UTF_8);
+            // 100 is the largest page: should Bitbucket ignore the filter, the user is still on the first page
+            // of a repository with up to 100 members.
+            String apiUrl = workspace.getVcs().getApiUrl() + "/workspaces/" + ownerAndRepo[0]
+                    + "/permissions/repositories/" + ownerAndRepo[1] + "?q=" + query + "&pagelen=100";
+            ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), null, apiUrl,
+                    HttpMethod.GET);
+            if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+                log.error("Could not read the permission of user {} on workspace {}", userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            JsonNode page = objectMapper.readTree(response.getBody());
+            JsonNode values = page.path("values");
+            if (!values.isArray()) {
+                log.error("Could not read the permission of user {} on workspace {}: the response has no values list",
+                        userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            for (JsonNode entry : values) {
+                if (userUuid.equalsIgnoreCase(entry.path("user").path("uuid").asText(""))) {
+                    String permission = entry.path("permission").asText("");
+                    return permission.isEmpty() ? Optional.empty() : Optional.of(permission);
+                }
+            }
+            if (page.hasNonNull("next")) {
+                // The filter was not applied and the user may be on a later page: "none" could be wrong.
+                log.error("Could not read the permission of user {} on workspace {}: Bitbucket did not filter by user",
+                        userUuid, workspace.getName());
+                return Optional.empty();
+            }
+            return Optional.of("none");
+        } catch (HttpClientErrorException.Forbidden e) {
+            log.error("Could not read the permission of user {} on workspace {}: Bitbucket answered 403, the VCS "
+                    + "connection needs admin permission on the repository", userUuid, workspace.getName());
+            return Optional.empty();
+        } catch (Exception e) {
+            log.error("Could not read the permission of user {} on workspace {}: {}", userUuid, workspace.getName(),
+                    e.getMessage());
+            return Optional.empty();
+        }
     }
 
     private record DiffFetchResult(String body, String redirectLocation) {

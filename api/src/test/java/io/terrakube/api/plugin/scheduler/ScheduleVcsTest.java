@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import io.terrakube.api.plugin.vcs.TokenService;
@@ -113,6 +116,33 @@ class ScheduleVcsTest {
         verify(vcsRepository, never()).save(any());
     }
 
+    @Test
+    void aJobKeyedByACallbackIdIsDeletedWhenNoConnectionHasIt() throws Exception {
+        JobExecutionContext context = jobExecutionContext("gone-callback");
+        Scheduler scheduler = mock(Scheduler.class);
+        JobKey key = JobKey.jobKey("TerrakubeV2_Vcs_gone-callback");
+        JobDetail jobDetail = context.getJobDetail();
+        doReturn(scheduler).when(context).getScheduler();
+        doReturn(key).when(jobDetail).getKey();
+        doReturn(List.of()).when(vcsRepository).findAllByCallback("gone-callback");
+
+        subject().execute(context);
+
+        verify(scheduler).deleteJob(key);
+        verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    void aCallbackIdSharedByTwoConnectionsRefreshesNeither() throws Exception {
+        doReturn(List.of(vcs(UUID.randomUUID(), VcsStatus.COMPLETED), vcs(UUID.randomUUID(), VcsStatus.COMPLETED)))
+                .when(vcsRepository).findAllByCallback("shared-callback");
+
+        subject().execute(jobExecutionContext("shared-callback"));
+
+        verifyNoInteractions(tokenService);
+        verify(vcsRepository, never()).save(any());
+    }
+
     private ScheduleVcs subject() {
         return new ScheduleVcs(tokenService, vcsRepository, null, null);
     }
@@ -132,8 +162,12 @@ class ScheduleVcsTest {
     }
 
     private JobExecutionContext jobExecutionContext(UUID vcsId) {
+        return jobExecutionContext(vcsId.toString());
+    }
+
+    private JobExecutionContext jobExecutionContext(String vcsId) {
         JobDataMap jobDataMap = new JobDataMap();
-        jobDataMap.put(ScheduleVcs.VCS_ID, vcsId.toString());
+        jobDataMap.put(ScheduleVcs.VCS_ID, vcsId);
 
         JobDetail jobDetail = mock(JobDetail.class);
         doReturn(jobDataMap).when(jobDetail).getJobDataMap();

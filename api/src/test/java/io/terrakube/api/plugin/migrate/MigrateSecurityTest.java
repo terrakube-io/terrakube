@@ -57,11 +57,10 @@ class MigrateSecurityTest {
         );
 
         migrateService = new MigrateService(
-                historyRepository,
                 workspaceRepository,
                 organizationRepository,
-                jobRepository,
-                storageTypeService
+                storageTypeService,
+                mock(WorkspaceMigrationWriter.class)
         );
     }
 

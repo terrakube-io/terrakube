@@ -64,7 +64,8 @@ class PrCommentCostTest {
                 stepOutputReader,
                 objectMapper,
                 policyEvaluationRepository,
-                extractor
+                extractor,
+                mock(io.terrakube.api.repository.WebhookEventRepository.class)
         );
     }
 

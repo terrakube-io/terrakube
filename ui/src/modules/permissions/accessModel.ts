@@ -8,6 +8,12 @@ export type Capability = { label: string; allowed: boolean };
 export const accessLevelLabel = (level: string) =>
   level === "custom" ? "Custom" : level.charAt(0).toUpperCase() + level.slice(1);
 
+export function canManageOrganizationExecutionSettings(
+  permissions: Pick<OrgPermissionSet, "manageExecutionSettings">
+): boolean {
+  return permissions.manageExecutionSettings;
+}
+
 /** What a person can do in a project. Manage Workspaces in the organization also reaches every project. */
 export function projectCapabilities(
   permissions: ProjectPermissionSet,

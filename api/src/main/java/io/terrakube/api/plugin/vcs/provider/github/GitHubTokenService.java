@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import io.terrakube.api.plugin.scheduler.ScheduleGitHubAppTokenService;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.http.RestClientFactory;
@@ -88,14 +89,20 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
 
         log.info("Calling GitHub API");
 
-        GitHubToken gitHubToken = client.post().uri(uriBuilder -> uriBuilder.path("/login/oauth/access_token")
-                        .queryParam("client_id", clientId)
-                        .queryParam("client_secret", clientSecret)
-                        .queryParam("code", tempCode)
-                        .build())
-                .retrieve().bodyToMono(GitHubToken.class).block(Duration.ofSeconds(30));
+        GitHubToken gitHubToken;
+        try {
+            gitHubToken = client.post().uri(uriBuilder -> uriBuilder.path("/login/oauth/access_token")
+                            .queryParam("client_id", clientId)
+                            .queryParam("client_secret", clientSecret)
+                            .queryParam("code", tempCode)
+                            .build())
+                    .retrieve().bodyToMono(GitHubToken.class).block(Duration.ofSeconds(30));
+        } catch (WebClientResponseException e) {
+            throw new TokenException(String.valueOf(e.getStatusCode().value()), "Unable to get GitHub Token");
+        }
 
-        if (gitHubToken != null)
+        // GitHub answers a bad or used code with 200 and an "error" field instead of a token.
+        if (gitHubToken != null && gitHubToken.getAccess_token() != null && !gitHubToken.getAccess_token().isBlank())
             return gitHubToken;
         else {
             throw new TokenException("500", "Unable to get GitHub Token");

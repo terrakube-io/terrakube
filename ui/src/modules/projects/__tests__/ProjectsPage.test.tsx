@@ -471,6 +471,27 @@ describe("ProjectsPage", () => {
     await waitFor(() => expect(projectService.createProject).toHaveBeenCalledWith("org-1", { name: "Platform" }));
   });
 
+  it("shows server error detail when project creation returns 400", async () => {
+    renderProjectsPage();
+    await screen.findByText("Billing API");
+    (projectService.createProject as jest.Mock).mockRejectedValue({
+      message: "Request failed with status code 400",
+      response: {
+        status: 400,
+        data: {
+          errors: [{ detail: "Project name is invalid" }],
+        },
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /New project/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Platform" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByText("Project name is invalid")).toBeInTheDocument();
+  });
+
   describe("the view lives in the address", () => {
     it("opens with the filter, search, sort and page from the link", async () => {
       renderProjectsPage(
