@@ -63,22 +63,43 @@ export const tsTypeOf = (descriptor: TypeDescriptorJson): string => {
   }
 };
 
-/** Reads the exported JSON into the emitter's model, preserving the export's order and flags untouched. */
-export const readModel = (json: ModelJson): ResourceModel => ({
-  types: json.types.map((type): TypeModel => ({
-    ...type,
-    attributes: type.attributes.map(({ name, type, nullable, optional }): AttributeModel => ({
-      name,
-      tsType: tsTypeOf(type),
-      nullable,
-      optional,
-      ...(type.kind === "enum" && type.name ? { enumName: type.name, enumValues: type.values } : {}),
+// Every name becomes a key in a generated object literal, where `__proto__` sets the prototype instead of adding the entry.
+const checkName = (name: string, label: string): void => {
+  if (name === "__proto__") {
+    throw new Error(`${label} cannot be a generated object key`);
+  }
+};
+
+const checkNames = (json: ModelJson): void => {
+  json.types.forEach((type) => {
+    checkName(type.name, `Type ${JSON.stringify(type.name)}`);
+    type.attributes.forEach(({ name }) => checkName(name, `Attribute ${type.name}.${name}`));
+    type.relationships.forEach(({ name }) => checkName(name, `Relationship ${type.name}.${name}`));
+  });
+};
+
+/**
+ * Reads the exported JSON into the emitter's model, preserving the export's order and flags untouched. Throws on a
+ * `__proto__` type, attribute or relationship name.
+ */
+export const readModel = (json: ModelJson): ResourceModel => {
+  checkNames(json);
+  return {
+    types: json.types.map((type): TypeModel => ({
+      ...type,
+      attributes: type.attributes.map(({ name, type, nullable, optional }): AttributeModel => ({
+        name,
+        tsType: tsTypeOf(type),
+        nullable,
+        optional,
+        ...(type.kind === "enum" && type.name ? { enumName: type.name, enumValues: type.values } : {}),
+      })),
+      relationships: type.relationships.map(({ name, target, many, required }): RelationshipModel => ({
+        name,
+        target,
+        many,
+        required,
+      })),
     })),
-    relationships: type.relationships.map(({ name, target, many, required }): RelationshipModel => ({
-      name,
-      target,
-      many,
-      required,
-    })),
-  })),
-});
+  };
+};

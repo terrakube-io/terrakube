@@ -167,13 +167,13 @@ mvn test -pl api -am -Dtest=ResourceModelExportTest,ResourceModelExporterTest,El
 ```
 Never hand-edit or run Prettier on `ui/src/domain/generated/resource-model.json` (excluded in `ui/.prettierignore` and marked `linguist-generated=true eol=lf` in `.gitattributes`).
 
-Then render the UI's TypeScript types from the new JSON and commit both files. The UI workflow's `yarn api-types:test` fails if `apiResources.ts` is not an exact render of the committed `resource-model.json`:
+Then render the UI's TypeScript types from the new JSON and commit all three files. The UI workflow's `yarn api-types:test` fails if `apiResources.ts` and `apiPaths.ts` are not an exact render of the committed `resource-model.json`:
 ```bash
 cd ui
-yarn api-types:generate   # writes src/domain/generated/apiResources.ts
+yarn api-types:generate   # writes src/domain/generated/apiResources.ts and apiPaths.ts
 yarn api-types:test
 ```
-Never hand-edit `apiResources.ts`; the generator already formats it with the UI's Prettier config.
+Never hand-edit `apiResources.ts` or `apiPaths.ts`; the generator already formats them with the UI's Prettier config.
 
 ---
 
