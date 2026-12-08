@@ -54,8 +54,6 @@ Default-project migrations defer affected workspaces and retry with exponential 
 to a maximum of 15 minutes until their active runs finish. Retries only revisit deferred workspaces
 that still have their original project; later project assignments and changes to the organization
 default take precedence when the retry runs.
-Retries scheduled by an earlier version without a deferred-workspace list stop with an error rather
-than rescan and overwrite later assignments. Review and reconcile those workspaces manually.
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
 To migrate a workspace to another organization, first remove any project or explicitly selected agent

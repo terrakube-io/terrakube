@@ -335,7 +335,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                       : form.getFieldValue("executorAgent");
                     form.setFieldValue(
                       "executorAgent",
-                      event.target.value === "remote" && agent === "inherit" ? "default" : agent
+                      !resetAgentOverride && event.target.value === "remote" && agent === "inherit" ? "default" : agent
                     );
                     setResetAgentOverride(false);
                   }
@@ -383,11 +383,15 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             {selectedExecutionMode !== "remote" &&
               selectedAgent &&
               selectedAgent !== "inherit" &&
-              selectedAgent !== "default" && (
+              (selectedAgent !== "default" || selectedExecutionMode === "inherit") && (
                 <Alert
                   type="warning"
                   showIcon
-                  message="This workspace has an existing custom agent pool override."
+                  message={
+                    selectedAgent === "default"
+                      ? "This workspace explicitly uses the default executor."
+                      : "This workspace has an existing custom agent pool override."
+                  }
                   description={`It remains configured. To inherit the ${inheritedLabel.toLowerCase()} pool, select Agent (custom), then select ${inheritedLabel} as the execution mode and save.`}
                 />
               )}
