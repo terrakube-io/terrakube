@@ -92,39 +92,56 @@ public class RepoWebhookSyncScheduler {
 
         try {
             for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-                Trigger trigger = TriggerBuilder.newTrigger()
-                        .forJob(jobDetail)
-                        .withIdentity(jobKey.getName(), jobKey.getGroup())
-                        .startNow()
-                        .build();
-                try {
-                    scheduler.scheduleJob(jobDetail, trigger);
-                    log.info("Scheduled repo webhook sync job {} for {}", jobKey, normalizedRepositoryUrl);
+                if (scheduleOrJoin(jobDetail, normalizedRepositoryUrl, attempt == MAX_ATTEMPTS)) {
                     return;
-                } catch (JobPersistenceException e) {
-                    // ObjectAlreadyExistsException: another caller already scheduled the sync for
-                    // this exact URL. Quartz's own scheduleJob() pre-check that throws it is a
-                    // SELECT-then-INSERT that isn't atomic under real concurrent transactions, so
-                    // the loser of that race can instead see a raw unique-constraint violation on
-                    // the job store's primary key. jobKeyFor() is deterministic and this job is
-                    // only ever scheduled from here, so both mean the job exists already.
-                    log.debug("Repo webhook sync job {} already exists", jobKey, e);
-                    try {
-                        if (joinExistingSync(jobKey, normalizedRepositoryUrl, attempt == MAX_ATTEMPTS)) {
-                            return;
-                        }
-                    } catch (JobPersistenceException joinFailure) {
-                        // The job store reads without a lock: while another caller is still storing
-                        // the job and its trigger, or a run is removing them, reading the trigger can
-                        // fail. Like a job that ended, this settles on the next attempt.
-                        log.debug("Could not read repo webhook sync job {} yet", jobKey, joinFailure);
-                    }
                 }
             }
             log.warn("Could not schedule or join repo webhook sync for {} after {} attempts",
                     normalizedRepositoryUrl, MAX_ATTEMPTS);
         } catch (SchedulerException e) {
             throw new IllegalStateException("Failed to schedule repo webhook sync for " + normalizedRepositoryUrl, e);
+        }
+    }
+
+    /**
+     * Creates the sync job, or makes sure the one that exists runs after the
+     * caller's change. Returns false when neither worked yet, so the caller
+     * tries again.
+     */
+    private boolean scheduleOrJoin(JobDetail jobDetail, String normalizedRepositoryUrl, boolean lastAttempt)
+            throws SchedulerException {
+        JobKey jobKey = jobDetail.getKey();
+        Trigger trigger = TriggerBuilder.newTrigger()
+                .forJob(jobDetail)
+                .withIdentity(jobKey.getName(), jobKey.getGroup())
+                .startNow()
+                .build();
+        try {
+            scheduler.scheduleJob(jobDetail, trigger);
+            log.info("Scheduled repo webhook sync job {} for {}", jobKey, normalizedRepositoryUrl);
+            return true;
+        } catch (JobPersistenceException e) {
+            // ObjectAlreadyExistsException: another caller already scheduled the sync for
+            // this exact URL. Quartz's own scheduleJob() pre-check that throws it is a
+            // SELECT-then-INSERT that isn't atomic under real concurrent transactions, so
+            // the loser of that race can instead see a raw unique-constraint violation on
+            // the job store's primary key. jobKeyFor() is deterministic and this job is
+            // only ever scheduled from here, so both mean the job exists already.
+            log.debug("Repo webhook sync job {} already exists", jobKey, e);
+        }
+        return tryJoinExistingSync(jobKey, normalizedRepositoryUrl, lastAttempt);
+    }
+
+    private boolean tryJoinExistingSync(JobKey jobKey, String normalizedRepositoryUrl, boolean lastAttempt)
+            throws SchedulerException {
+        try {
+            return joinExistingSync(jobKey, normalizedRepositoryUrl, lastAttempt);
+        } catch (JobPersistenceException e) {
+            // The job store reads without a lock: while another caller is still storing the job
+            // and its trigger, or a run is removing them, reading the trigger can fail. Like a job
+            // that ended, this settles on the next attempt.
+            log.debug("Could not read repo webhook sync job {} yet", jobKey, e);
+            return false;
         }
     }
 

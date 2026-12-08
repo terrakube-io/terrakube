@@ -77,7 +77,7 @@ class RepoWebhookOrphanSweepJobTest {
     }
 
     @Test
-    void oneFailedRequestDoesNotStopTheSweep() throws Exception {
+    void oneFailedRequestDoesNotStopTheSweep() {
         String other = "https://github.com/acme/other";
         when(repoWebhookRepository.findAllRepositoryUrls()).thenReturn(List.of(UNUSED, other));
         doThrow(new IllegalStateException("scheduler down")).when(repoWebhookSyncScheduler).scheduleSync(UNUSED, null);

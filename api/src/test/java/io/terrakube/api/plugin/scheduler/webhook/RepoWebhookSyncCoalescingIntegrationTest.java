@@ -1,7 +1,9 @@
 package io.terrakube.api.plugin.scheduler.webhook;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -189,7 +191,7 @@ class RepoWebhookSyncCoalescingIntegrationTest {
                     firstRunStarted.countDown();
                     try {
                         releaseFirstRun.await(10, TimeUnit.SECONDS);
-                    } catch (InterruptedException e) {
+                    } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                     }
                 }
@@ -234,10 +236,9 @@ class RepoWebhookSyncCoalescingIntegrationTest {
             assertThat(twoRuns.await(10, TimeUnit.SECONDS))
                     .as("a sync requested while the job runs should run the job again after it")
                     .isTrue();
-            TimeUnit.MILLISECONDS.sleep(500);
-            assertThat(executionCount.get())
-                    .as("the requests made during the run should coalesce onto one more run")
-                    .isEqualTo(2);
+            // No third run may follow: the requests made during the run coalesce onto one more run.
+            await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5))
+                    .until(() -> executionCount.get() == 2);
             assertThat(scheduler.checkExists(jobKey)).isFalse();
         } finally {
             releaseFirstRun.countDown();
