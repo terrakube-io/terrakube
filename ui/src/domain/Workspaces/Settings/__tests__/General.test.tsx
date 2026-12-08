@@ -216,6 +216,31 @@ describe("WorkspaceGeneral execution settings", () => {
     }
   );
 
+  it.each([null, { type: "agent", id: "agent-previous" }])(
+    "preserves an inherited pool after a local round trip (stored agent: %s)",
+    async (agent) => {
+      const ws = workspace(REPO, {
+        project: { data: { type: "project", id: "proj-1" } },
+        agent: { data: agent },
+      });
+      ws.attributes.executionMode = "remote";
+      ws.attributes.inheritExecutionMode = false;
+      ws.attributes.inheritAgent = true;
+      renderGeneral(ws);
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Local \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+      await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+      const operation = (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0];
+      expect(operation.data.attributes).toEqual(
+        expect.objectContaining({ executionMode: "remote", inheritExecutionMode: false, inheritAgent: true })
+      );
+      expect(operation.data.relationships.agent.data).toEqual(agent);
+    }
+  );
+
   it("preserves an existing pool when switching from local to custom agent execution", async () => {
     const ws = workspace(REPO, { agent: { data: { type: "agent", id: "agent-1" } } });
     ws.attributes.executionMode = "local";

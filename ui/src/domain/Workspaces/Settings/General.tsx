@@ -335,7 +335,12 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                       : form.getFieldValue("executorAgent");
                     form.setFieldValue(
                       "executorAgent",
-                      !resetAgentOverride && event.target.value === "remote" && agent === "inherit" ? "default" : agent
+                      !resetAgentOverride &&
+                        selectedExecutionMode === "inherit" &&
+                        event.target.value === "remote" &&
+                        agent === "inherit"
+                        ? "default"
+                        : agent
                     );
                     setResetAgentOverride(false);
                   }
