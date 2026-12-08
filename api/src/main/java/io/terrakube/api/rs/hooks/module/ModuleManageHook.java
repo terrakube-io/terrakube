@@ -151,7 +151,12 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
     private void scheduleWebhookSync(String source) {
         String normalizedUrl = RepoUrlNormalizer.normalize(source);
         if (normalizedUrl != null && !normalizedUrl.isBlank()) {
-            repoWebhookSyncScheduler.scheduleSync(normalizedUrl, null);
+            try {
+                repoWebhookSyncScheduler.scheduleSync(normalizedUrl, null);
+            } catch (RuntimeException e) {
+                // POSTCOMMIT: the module change is saved, so a failed sync request must not fail the request.
+                log.error("Could not schedule the repository webhook sync for {}", normalizedUrl, e);
+            }
         }
     }
 

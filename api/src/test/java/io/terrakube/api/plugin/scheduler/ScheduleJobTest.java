@@ -1105,10 +1105,12 @@ public class ScheduleJobTest {
         doReturn(1).when(workspaceRepository).markDeletedAndRename(any(), anyString());
         doReturn(job).when(jobRepository).save(any());
         doNothing().when(softDeleteService).disableWorkspaceSchedules(any());
+        doNothing().when(softDeleteService).syncSharedWebhookOfDeletedWorkspace(any());
 
         Assert.assertTrue(subject().runExecution(job));
 
         verify(softDeleteService, times(1)).disableWorkspaceSchedules(job.getWorkspace());
+        verify(softDeleteService).syncSharedWebhookOfDeletedWorkspace(job.getWorkspace());
         verify(workspaceRepository).markDeletedAndRename(eq(job.getWorkspace().getId()), anyString());
         Assertions.assertEquals(JobStatus.completed, job.getStatus());
         Assertions.assertEquals(true, job.getWorkspace().isDeleted());
