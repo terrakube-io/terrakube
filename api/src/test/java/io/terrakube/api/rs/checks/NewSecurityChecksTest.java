@@ -1114,8 +1114,10 @@ class NewSecurityChecksTest {
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("project").getAnnotationsByType(LifeCycleHookBinding.class).length > 0
                         ? Boolean.TRUE : null);
-        org.junit.jupiter.api.Assertions.assertNotNull(
-                Workspace.class.getDeclaredField("deleted").getAnnotation(LifeCycleHookBinding.class));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                Arrays.stream(Workspace.class.getDeclaredField("deleted")
+                        .getAnnotationsByType(LifeCycleHookBinding.class))
+                        .anyMatch(binding -> binding.hook() == WorkspaceManageHook.class));
 
         WorkspaceRepository wsRepo = mock(WorkspaceRepository.class);
         WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, wsRepo,
