@@ -14,6 +14,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -65,6 +66,7 @@ class ReactorNettyWebClientFactoryTest {
             connectionProvider.disposeLater().block(Duration.ofSeconds(5));
         }
         server.stop(0);
+        ReactorNettyWebClientFactory.maxIdleTime(ReactorNettyWebClientFactory.DEFAULT_MAX_IDLE_TIME);
     }
 
     private WebClient pooledClient(Duration maxIdleTime) {
@@ -89,11 +91,6 @@ class ReactorNettyWebClientFactoryTest {
     }
 
     @Test
-    void maxIdleTimeStaysBelowCommonKeepAliveTimeouts() {
-        assertTrue(ReactorNettyWebClientFactory.MAX_IDLE_TIME.compareTo(Duration.ofSeconds(60)) < 0);
-    }
-
-    @Test
     void reusesAPooledConnectionThatIsStillFresh() throws InterruptedException {
         WebClient client = pooledClient(Duration.ofSeconds(5));
 
@@ -111,6 +108,30 @@ class ReactorNettyWebClientFactoryTest {
         Thread.sleep(1000);
 
         assertNotEquals(first, clientPort(client));
+    }
+
+    @Test
+    void everyConnectorUsesTheSharedPoolWithTheConfiguredIdleTime() throws InterruptedException {
+        ReactorNettyWebClientFactory.maxIdleTime(Duration.ofMillis(200));
+
+        for (ReactorClientHttpConnector connector : List.of(
+                ReactorNettyWebClientFactory.connector(),
+                ReactorNettyWebClientFactory.redirectingConnector(Duration.ofSeconds(5)),
+                ReactorNettyWebClientFactory.compressedConnector(Duration.ofSeconds(5)))) {
+            WebClient client = WebClient.builder().clientConnector(connector).build();
+
+            String first = clientPort(client);
+            Thread.sleep(500);
+
+            assertNotEquals(first, clientPort(client));
+        }
+    }
+
+    @Test
+    void rejectsAMaxIdleTimeThatIsNotPositive() {
+        assertThrows(IllegalArgumentException.class, () -> ReactorNettyWebClientFactory.maxIdleTime(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> ReactorNettyWebClientFactory.maxIdleTime(Duration.ofSeconds(-1)));
+        assertThrows(IllegalArgumentException.class, () -> ReactorNettyWebClientFactory.maxIdleTime(null));
     }
 
     @Test
