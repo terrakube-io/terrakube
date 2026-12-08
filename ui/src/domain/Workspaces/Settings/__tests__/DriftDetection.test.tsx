@@ -105,6 +105,11 @@ describe("WorkspaceDriftDetection", () => {
 
     expect(screen.getByText("Drift detection auto-paused")).toBeInTheDocument();
     expect(screen.getByText(/5 consecutive failed runs/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /View last failed check/i })).toHaveAttribute(
+      "href",
+      "/organizations/org-456/workspaces/ws-123/runs"
+    );
+    expect(screen.getByRole("button", { name: "Resume drift detection" })).not.toHaveClass("ant-btn-primary");
 
     fireEvent.click(screen.getByRole("button", { name: /Check for drift now/i }));
 
@@ -112,5 +117,70 @@ describe("WorkspaceDriftDetection", () => {
       expect(triggerDriftCheck).toHaveBeenCalledWith("org-456", "ws-123");
       expect(mockNavigate).toHaveBeenCalledWith("/organizations/org-456/workspaces/ws-123/runs/99");
     });
+  });
+
+  it("requires confirmation before enabling unattended auto-remediation when approval is off", async () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            driftDetectionEnabled: true,
+            requireApproveToApply: false,
+          })}
+          manageWorkspace={true}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole("button", { name: "Save drift settings" })).toBeDisabled();
+
+    const switches = screen.getAllByRole("switch");
+    fireEvent.click(switches[1]);
+
+    expect(await screen.findByText("Unattended production apply")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save drift settings" }));
+
+    expect(await screen.findAllByText("Enable unattended auto-remediation?")).not.toHaveLength(0);
+    expect(axiosInstance.patch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable auto-remediation" }));
+
+    await waitFor(() => {
+      expect(axiosInstance.patch).toHaveBeenCalledWith(
+        "organization/org-456/workspace/ws-123",
+        expect.objectContaining({
+          data: expect.objectContaining({
+            attributes: expect.objectContaining({ driftAutoRemediate: true }),
+          }),
+        }),
+        expect.anything()
+      );
+    });
+  });
+
+  it("populates custom cron from quick presets and warns before auto-pause", async () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            driftDetectionEnabled: true,
+            driftScheduleMode: "CUSTOM",
+            driftCron: "0 0 3 * * ?",
+            driftConsecutiveFailures: 2,
+            driftJobId: 42,
+          })}
+          manageWorkspace={true}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Recent drift check failures")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /View latest run/i })).toHaveAttribute(
+      "href",
+      "/organizations/org-456/workspaces/ws-123/runs/42"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Every 6 hours" }));
+    expect(screen.getByDisplayValue("0 0 */6 * * ?")).toBeInTheDocument();
   });
 });

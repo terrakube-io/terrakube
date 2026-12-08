@@ -73,10 +73,14 @@ describe("attentionBadge", () => {
     expect(attentionBadge({ ...base, waitingApprovalCount: 1, attentionCount: 1 })?.tone).toBe("danger");
   });
 
-  it("is amber when the only issue is policy", () => {
+  it("is amber when the only issue is policy or drift", () => {
     expect(attentionBadge({ ...base, nonCompliantCount: 2, attentionCount: 2 })).toEqual({
       tone: "warning",
       text: "2 non-compliant",
+    });
+    expect(attentionBadge({ ...base, driftedCount: 2 })).toEqual({
+      tone: "warning",
+      text: "2 drifted",
     });
   });
 

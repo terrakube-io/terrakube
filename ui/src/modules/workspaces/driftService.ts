@@ -19,6 +19,15 @@ export function formatDriftCounts(add?: number | null, change?: number | null, d
   return `+${add} ~${change} -${destroy}`;
 }
 
+export function formatDriftCountsAccessible(
+  add?: number | null,
+  change?: number | null,
+  destroy?: number | null
+): string | null {
+  if (add == null || change == null || destroy == null) return null;
+  return `${add} to add, ${change} to change, ${destroy} to destroy`;
+}
+
 export async function triggerDriftCheck(
   organizationId: string,
   workspaceId: string

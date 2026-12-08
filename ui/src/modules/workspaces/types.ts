@@ -58,6 +58,7 @@ export type WorkspacePageResponse = {
   pageInfo: WorkspacePageInfo;
   statusCounts: Record<string, number>;
   policyCounts: Record<string, number>;
+  driftCounts?: Record<string, number>;
 };
 
 export type WorkspacePageRequest = {

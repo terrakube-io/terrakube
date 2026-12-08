@@ -21,11 +21,12 @@ export function healthSegments(summary: ProjectSummaryModel): HealthSegment[] {
 
 export type AttentionBadge = { tone: "danger" | "warning"; text: string } | null;
 
-// Red when runs failed or wait for a person, amber when the only issue is policy, nothing when all is well.
+// Red when runs failed or wait for a person, amber when the only issue is policy or drift, nothing when all is well.
 export function attentionBadge(summary: ProjectSummaryModel): AttentionBadge {
   const runIssues = summary.failedCount + summary.waitingApprovalCount;
   if (runIssues > 0) return { tone: "danger", text: `${summary.attentionCount} need attention` };
   if (summary.nonCompliantCount > 0) return { tone: "warning", text: `${summary.nonCompliantCount} non-compliant` };
+  if ((summary.driftedCount ?? 0) > 0) return { tone: "warning", text: `${summary.driftedCount} drifted` };
   return null;
 }
 

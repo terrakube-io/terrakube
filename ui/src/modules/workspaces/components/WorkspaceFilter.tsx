@@ -22,6 +22,7 @@ type Props = {
   policyCounts?: Record<string, number>;
   driftStatus?: string;
   onDriftStatusChange?: (status: string) => void;
+  driftCounts?: Record<string, number>;
   search: string;
   onSearchChange: (search: string) => void;
   tagFilters: WorkspaceTagFilter[];
@@ -47,6 +48,7 @@ export default function WorkspaceFilter({
   policyCounts,
   driftStatus,
   onDriftStatusChange,
+  driftCounts,
   search,
   onSearchChange,
   tagFilters,
@@ -201,11 +203,11 @@ export default function WorkspaceFilter({
   };
 
   const driftOptions = [
-    { value: DriftStatusFilter.All, label: "All drift states" },
-    { value: DriftStatusFilter.Drifted, label: "Drifted" },
-    { value: DriftStatusFilter.Clean, label: "Clean" },
-    { value: DriftStatusFilter.Enabled, label: "Drift enabled" },
-    { value: DriftStatusFilter.AutoPaused, label: "Drift auto-paused" },
+    { value: DriftStatusFilter.All, label: `All drift states (${driftCounts?.All ?? 0})` },
+    { value: DriftStatusFilter.Drifted, label: `Drifted (${driftCounts?.drifted ?? 0})` },
+    { value: DriftStatusFilter.Clean, label: `Clean (${driftCounts?.clean ?? 0})` },
+    { value: DriftStatusFilter.Enabled, label: `Drift enabled (${driftCounts?.enabled ?? 0})` },
+    { value: DriftStatusFilter.AutoPaused, label: `Drift auto-paused (${driftCounts?.auto_paused ?? 0})` },
   ];
 
   const policyOptions = [
@@ -272,7 +274,7 @@ export default function WorkspaceFilter({
             value={driftStatus || DriftStatusFilter.All}
             onChange={(val) => onDriftStatusChange(val)}
             options={driftOptions}
-            className="workspace-policy-select"
+            className="workspace-drift-select"
             data-testid="workspace-drift-filter-select"
           />
         )}

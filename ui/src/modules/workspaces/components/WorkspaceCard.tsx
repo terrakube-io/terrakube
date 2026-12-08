@@ -1,6 +1,12 @@
-import { ClockCircleOutlined, DollarOutlined, FolderOutlined, SwapOutlined } from "@ant-design/icons";
+import {
+  ClockCircleOutlined,
+  DollarOutlined,
+  FolderOutlined,
+  PauseCircleOutlined,
+  SwapOutlined,
+} from "@ant-design/icons";
 import { Card, Space, Tag, Tooltip, Typography, Flex } from "antd";
-import { formatDriftCounts } from "@/modules/workspaces/driftService";
+import { formatDriftCounts, formatDriftCountsAccessible } from "@/modules/workspaces/driftService";
 import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { IconContext } from "react-icons";
 import { BiTerminal } from "react-icons/bi";
@@ -45,15 +51,27 @@ export default function WorkspaceCard({ item, tags, organizationId }: Props) {
       <div className="workspace-card-statuses">
         <WorkspaceStatusTag status={item.lastStatus} />
         <PolicyStatusTag status={item.policyComplianceStatus} organizationId={orgId} workspaceId={item.id} clickable />
-        {item.driftStatus === "drifted" && (
-          <Tag color="warning" icon={<SwapOutlined />}>
-            Drifted
-            {formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)
-              ? ` (${formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)})`
-              : ""}
+        {item.driftStatus === "drifted" &&
+          (() => {
+            const driftCountsText = formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy);
+            const driftCountsAccessible = formatDriftCountsAccessible(
+              item.driftAdd,
+              item.driftChange,
+              item.driftDestroy
+            );
+            return (
+              <Tooltip title={driftCountsAccessible ?? undefined}>
+                <Tag color="warning" icon={<SwapOutlined />}>
+                  Drifted{driftCountsText ? ` (${driftCountsText})` : ""}
+                </Tag>
+              </Tooltip>
+            );
+          })()}
+        {item.driftAutoPaused && (
+          <Tag color="error" icon={<PauseCircleOutlined />}>
+            Drift paused
           </Tag>
         )}
-        {item.driftAutoPaused && <Tag color="error">Drift paused</Tag>}
       </div>
       <div className="workspace-card-meta">
         <Space>

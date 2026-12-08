@@ -15,7 +15,7 @@ import { describeWorkspace } from "./projectStatus";
 import DisabledReason from "./DisabledReason";
 import { SourceMix } from "./SourceMix";
 import { projectWorkspacesLink, statusForHealth } from "./projectLinks";
-import { formatDriftCounts } from "@/modules/workspaces/driftService";
+import { formatDriftCounts, formatDriftCountsAccessible } from "@/modules/workspaces/driftService";
 import ProjectDelivery from "./ProjectDelivery";
 
 type Props = {
@@ -58,6 +58,10 @@ function StatusLine({
     workspace.driftStatus === "drifted"
       ? formatDriftCounts(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
       : null;
+  const driftAccessible =
+    workspace.driftStatus === "drifted"
+      ? formatDriftCountsAccessible(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
+      : null;
   const label = isDriftedOnly ? `Drifted${driftSummary ? ` (${driftSummary})` : ""}` : baseLabel;
   // A policy violation is the one amber state that is not a clock: nothing is waiting, a rule is broken.
   const badge = isDriftedOnly
@@ -79,13 +83,31 @@ function StatusLine({
         </Link>
         <Tooltip title={workspace.lastJobDate ? new Date(workspace.lastJobDate).toLocaleString() : "No runs yet"}>
           <Typography.Text type="secondary" className="overview-row-sub">
-            {label}
+            {isDriftedOnly ? "Drifted" : baseLabel}
+            {driftSummary && (
+              <>
+                {" "}
+                (
+                <Tooltip title={driftAccessible ?? undefined}>
+                  <span title={driftAccessible ?? undefined}>{driftSummary}</span>
+                </Tooltip>
+                )
+              </>
+            )}
             {workspace.lastJobDate ? ` · ${shortAgo(workspace.lastJobDate)}` : ""}
           </Typography.Text>
         </Tooltip>
       </span>
       {/* The status leads to the runs, which is where a failure, pending approval, or drift plan is read. */}
-      <Link to={targetUrl} onClick={remember} aria-label={`${label}, open the runs of ${workspace.name}`}>
+      <Link
+        to={targetUrl}
+        onClick={remember}
+        aria-label={
+          isDriftedOnly && workspace.driftJobId != null
+            ? `View drift plan for ${workspace.name}`
+            : `${label}, open the runs of ${workspace.name}`
+        }
+      >
         {isDriftedOnly && workspace.driftJobId != null ? "View plan" : "Open"}
       </Link>
     </li>

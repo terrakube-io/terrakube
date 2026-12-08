@@ -409,7 +409,10 @@ export const EditNotificationConfiguration = ({
           </Form.Item>
         </SettingsSection>
 
-        <SettingsSection title="Templates" description="Leave empty to notify for runs of every template.">
+        <SettingsSection
+          title="Templates"
+          description="Applies to run-outcome triggers below. Leave empty to notify for runs of every template."
+        >
           <Form.Item>
             <Select
               mode="multiple"
@@ -425,7 +428,9 @@ export const EditNotificationConfiguration = ({
 
         <SettingsSection
           title="Trigger on"
-          description={`Run outcomes that send this notification. ${selectedStatuses.length} of ${TOTAL_STATUS_COUNT} selected.`}
+          description={`Run outcomes and drift events that send this notification. ${
+            selectedStatuses.length + (driftDetectedSelected ? 1 : 0)
+          } of ${TOTAL_STATUS_COUNT + 1} selected.`}
         >
           <Flex vertical gap={12} className="notification-trigger-groups">
             {JOB_STATUS_GROUPS.map((group) => {
