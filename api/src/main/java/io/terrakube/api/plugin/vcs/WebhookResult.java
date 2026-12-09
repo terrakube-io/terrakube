@@ -31,7 +31,7 @@ public class WebhookResult {
     private String commentBody;
     private String commentCommand;
     private String commentId;
-    /** Provider id of the comment author, for providers whose permission API takes an id (GitLab). */
+    /** Provider id of the comment author, for providers whose permission API takes an id (GitLab, Bitbucket). */
     private String commentAuthorId;
     private boolean isPrComment;
     private String prFilesUrl;

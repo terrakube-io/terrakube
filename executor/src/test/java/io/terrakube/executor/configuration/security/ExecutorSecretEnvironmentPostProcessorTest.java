@@ -1,6 +1,6 @@
 package io.terrakube.executor.configuration.security;
 
-import io.terrakube.executor.configuration.RedisProperties;
+import io.terrakube.executor.configuration.RedisEnvironmentPostProcessor;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.gcp.GcpTerraformStateProperties;
@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
@@ -18,6 +19,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -79,8 +81,11 @@ class ExecutorSecretEnvironmentPostProcessorTest {
         assertEquals("{\"client_email\": \"sa@test.iam.gserviceaccount.com\"}", environment.getProperty("GcpTerraformStateCredentials"));
 
         // 4. Verify Spring Boot @ConfigurationProperties binding works seamlessly
-        RedisProperties redisProperties = Binder.get(environment)
-                .bind("io.terrakube.executor.redis", RedisProperties.class)
+        environment.getPropertySources().addLast(
+                new MapPropertySource("redisEndpoint", Map.of("io.terrakube.executor.redis.port", "6379")));
+        new RedisEnvironmentPostProcessor(Supplier::get).postProcessEnvironment(environment, new SpringApplication());
+        DataRedisProperties redisProperties = Binder.get(environment)
+                .bind("spring.data.redis", DataRedisProperties.class)
                 .get();
         assertEquals("redis-top-secret-999", redisProperties.getPassword());
 

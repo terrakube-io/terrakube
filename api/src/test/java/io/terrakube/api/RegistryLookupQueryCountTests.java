@@ -1,5 +1,9 @@
 package io.terrakube.api;
 
+import io.terrakube.api.plugin.announcement.PublicAnnouncementCacheService;
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshPoller;
+import io.terrakube.api.plugin.token.login.CliAuthSessionCleanupTask;
+import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsPollingService;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.repository.ProviderImplementationRepository;
@@ -19,7 +23,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -36,10 +43,23 @@ import static org.mockito.Mockito.when;
 
 // The registry asks the API for every provider version with its platforms, and for every module version, on each
 // `terraform init`. The number of statements must not grow with the number of versions.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "spring.quartz.auto-startup=false")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class RegistryLookupQueryCountTests extends ServerApplicationTests {
 
     private static final String ORGANIZATION_ID = "f5365c9e-bc11-4781-b649-45a281ccdd4a";
     private static final String ORGANIZATION_NAME = "gcp";
+
+    // Hibernate statistics are SessionFactory-wide, so background SQL must not affect the counts.
+    @MockitoBean
+    private PublicAnnouncementCacheService publicAnnouncementCacheService;
+    @MockitoBean
+    private ModuleRefreshPoller moduleRefreshPoller;
+    @MockitoBean
+    private CliAuthSessionCleanupTask cliAuthSessionCleanupTask;
+    @MockitoBean
+    private AzDevOpsPollingService azDevOpsPollingService;
 
     // Same shape as the registry's SEARCH_PROVIDER_VERSIONS and SEARCH_ORGANIZATION_MODULE_VERSION queries.
     private static final String PROVIDER_VERSIONS = """

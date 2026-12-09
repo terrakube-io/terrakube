@@ -89,6 +89,8 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "kid", "03446895-220d-47e1-9564-4eeaa3691b42");
         ReflectionTestUtils.setField(dynamicCredentialsService, "dynamicCredentialTtl", 60);
         ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", true);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", false);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", false);
         ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", true);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
     }
@@ -145,6 +147,73 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertTrue(result.containsKey("TERRAKUBE_GCP_CREDENTIALS_FILE"));
         assertTrue(result.containsKey("TERRAKUBE_GCP_CREDENTIALS_CONFIG_FILE"));
         assertTrue(result.get("TERRAKUBE_GCP_CREDENTIALS_FILE").contains("access_token"));
+    }
+
+    // GHSA-46v9-49r4-cgrj: the subject joins names with ':', so "prod:run_phase:apply" would get the subject of
+    // prod's apply phase. A name with ':' in the subject gets no token from any provider.
+    @Test
+    void aWorkspaceNameWithAColonGetsNoTokenFromAnyProvider() {
+        Job job = createMockJob();
+        job.getWorkspace().setName("prod:run_phase:apply");
+
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null), "workspace");
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAzure(job, new HashMap<>(), null), "workspace");
+        HashMap<String, String> gcpEnv = new HashMap<>();
+        gcpEnv.put("WORKLOAD_IDENTITY_AUDIENCE_GCP", "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/p");
+        gcpEnv.put("WORKLOAD_IDENTITY_SERVICE_ACCOUNT_EMAIL", "sa@project.iam.gserviceaccount.com");
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsGcp(job, gcpEnv, null), "workspace");
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsVault(job, new HashMap<>(), null), "workspace");
+    }
+
+    @Test
+    void anOrganizationNameWithAColonGetsNoToken() {
+        Job job = createMockJob();
+        job.getOrganization().setName("acme:project:core");
+
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null), "organization");
+    }
+
+    @Test
+    void aProjectNameWithAColonIsRefusedOnlyWhenTheProjectIsInTheSubject() throws IOException {
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("core:workspace:prod");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> outsideSubject = dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null);
+        assertFalse(outsideSubject.get("TERRAKUBE_AWS_CREDENTIALS_FILE").isEmpty(),
+                "the project name is only a claim here, so the token is issued");
+
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null), "project");
+    }
+
+    // Session tags replace characters AWS does not allow with '_', so "prod#eu" would be tagged like a workspace
+    // named "prod_eu" and get the permissions a shared role scopes to that tag.
+    @Test
+    void aNameThatWouldChangeAsASessionTagGetsNoTaggedToken() {
+        Job job = createMockJob();
+        job.getWorkspace().setName("prod#eu");
+
+        HashMap<String, String> untagged = dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null);
+        assertFalse(untagged.get("TERRAKUBE_AWS_CREDENTIALS_FILE").isEmpty(), "without session tags the name is only in the subject");
+
+        HashMap<String, String> tagged = awsEnv();
+        tagged.put("ENABLE_AWS_SESSION_TAGS", "true");
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, tagged, null), "workspace");
+    }
+
+    private static HashMap<String, String> awsEnv() {
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AWS", "sts.amazonaws.com");
+        env.put("WORKLOAD_IDENTITY_ROLE_AWS", "arn:aws:iam::123456789012:role/test-role");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE", "false");
+        return env;
+    }
+
+    private static void assertRefused(org.junit.jupiter.api.function.Executable call, String kind) {
+        var error = assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class, call);
+        assertTrue(error.getMessage().contains("the " + kind + " name"), error.getMessage());
     }
 
     private Job createMockJob() {
@@ -301,9 +370,36 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     }
 
     @Test
-    void testSanitizeTagNeutralizesForbiddenCharacters() {
-        String sanitized = ReflectionTestUtils.invokeMethod(dynamicCredentialsService, "sanitizeTag", "my*org#name");
-        assertEquals("my_org_name", sanitized);
+    void aSessionTagMustBeANonBlankNameOfAllowedCharacters() throws IOException {
+        HashMap<String, String> tagged = awsEnv();
+        tagged.put("ENABLE_AWS_SESSION_TAGS", "true");
+        for (String refused : new String[] { "", "   ", "prod#eu", "prod,eu", "my*org", "x".repeat(257) }) {
+            Job job = createMockJob();
+            job.getWorkspace().setName(refused);
+            assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, tagged, null), "workspace");
+        }
+        for (String accepted : new String[] { "prod eu_1./=+@-", "x".repeat(256) }) {
+            Job job = createMockJob();
+            job.getWorkspace().setName(accepted);
+            String token = dynamicCredentialsService.generateDynamicCredentialsAws(job, tagged, null)
+                    .get("TERRAKUBE_AWS_CREDENTIALS_FILE");
+            JsonNode principalTags = decodeJwtClaims(token).get("https://aws.amazon.com/tags").get("principal_tags");
+            assertEquals(accepted, principalTags.get("terrakube:workspace").get(0).asText(), "the tag is the name itself");
+        }
+    }
+
+    // AWS allows ':' in a tag value, but a project name with ':' is refused as a tag even when the project is not part
+    // of the subject, so names are held to one rule.
+    @Test
+    void aProjectNameWithAColonGetsNoTaggedToken() {
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("team:a");
+        job.getWorkspace().setProject(project);
+        HashMap<String, String> tagged = awsEnv();
+        tagged.put("ENABLE_AWS_SESSION_TAGS", "true");
+
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, tagged, null), "project");
     }
 
     @Test
@@ -836,6 +932,153 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
         ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
         assertNull(dynamicCredentialsService.runPhase(applyJob, flow(FlowType.customScripts, 400)));
+    }
+
+    @Test
+    void testSubjectOmitsProjectByDefault() throws IOException {
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must omit project when projectInSubjectEnabled is false");
+        assertEquals("my-project", claims.get("terrakube_project_name").asText());
+    }
+
+    @Test
+    void testSubjectIncludesProjectWhenEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must include project when projectInSubjectEnabled is true and project is set");
+    }
+
+    @Test
+    void testSubjectOmitsProjectWhenEnabledButWorkspaceHasNoProject() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        job.getWorkspace().setProject(null);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must fall back to org:workspace when workspace has no project");
+    }
+
+    @Test
+    void testSubjectIncludesProjectAndRunPhaseWhenBothEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AWS", "sts.amazonaws.com");
+        env.put("WORKLOAD_IDENTITY_ROLE_AWS", "arn:aws:iam::123456789012:role/apply-role");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE", "true");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAws(job, env, "apply")
+                .get("TERRAKUBE_AWS_CREDENTIALS_FILE");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project:workspace:%s:run_phase:apply",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText());
+    }
+
+    @Test
+    void testProjectOnlySubjectUsesOrgAndProjectWhenEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project", job.getOrganization().getName()),
+                claims.get("sub").asText(),
+                "Subject must contain only organization and project when projectOnlySubjectEnabled is true");
+    }
+
+    @Test
+    void testProjectOnlySubjectOmitsWorkspaceAndRunPhaseEvenWhenBothEnabled() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        Job job = createMockJob();
+        Project project = new Project();
+        project.setName("my-project");
+        job.getWorkspace().setProject(project);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AWS", "sts.amazonaws.com");
+        env.put("WORKLOAD_IDENTITY_ROLE_AWS", "arn:aws:iam::123456789012:role/apply-role");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE", "true");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAws(job, env, "apply")
+                .get("TERRAKUBE_AWS_CREDENTIALS_FILE");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:project:my-project", job.getOrganization().getName()),
+                claims.get("sub").asText(),
+                "Subject must omit workspace and run_phase when projectOnlySubjectEnabled is true");
+    }
+
+    @Test
+    void testProjectOnlySubjectFallsBackToWorkspaceWhenNoProject() throws IOException {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        Job job = createMockJob();
+        job.getWorkspace().setProject(null);
+
+        HashMap<String, String> env = new HashMap<>();
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "api://AzureADTokenExchange");
+
+        String token = dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null).get("ARM_OIDC_TOKEN");
+        JsonNode claims = decodeJwtClaims(token);
+
+        assertEquals(
+                String.format("organization:%s:workspace:%s",
+                        job.getOrganization().getName(), job.getWorkspace().getName()),
+                claims.get("sub").asText(),
+                "Subject must fall back to org:workspace when workspace has no project");
     }
 
     private static Flow flow(FlowType type, int step) {

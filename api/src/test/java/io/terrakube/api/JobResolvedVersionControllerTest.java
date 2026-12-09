@@ -50,9 +50,9 @@ class JobResolvedVersionControllerTest extends ServerApplicationTests {
         });
     }
 
-    // What JobVersionPinner sends in production: the executor service token, with no workspace or job claim.
+    // What JobVersionPinner sends in production: the executor service token of the job it pins.
     private String executorToken() {
-        return generateExecutorToken();
+        return generateExecutorToken(jobId);
     }
 
     // The token a step runner gets, which user scripts can read. It is only accepted while its step is active.
@@ -156,6 +156,31 @@ class JobResolvedVersionControllerTest extends ServerApplicationTests {
     @Test
     void anOrdinaryUserCannotPinIt() {
         pin(generatePAT("TERRAKUBE_DEVELOPERS"), ORG_ID, "1.16.5").statusCode(HttpStatus.FORBIDDEN.value());
+        assertNull(stored());
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: the executor service token pins the job it names and no other
+    @Test
+    void theExecutorTokenOfAnotherJobCannotPinIt() {
+        Job other = new Job();
+        other.setOrganization(organizationRepository.findById(UUID.fromString(ORG_ID)).orElseThrow());
+        other.setWorkspace(workspaceRepository.findById(UUID.fromString(WORKSPACE_ID)).orElseThrow());
+        other.setStatus(JobStatus.running);
+        int otherJobId = jobRepository.save(other).getId();
+        try {
+            pin(generateExecutorToken(otherJobId), ORG_ID, "1.16.5").statusCode(HttpStatus.FORBIDDEN.value());
+            assertNull(stored());
+        } finally {
+            jobRepository.findById(otherJobId).ifPresent(job -> {
+                job.setDeleted(true);
+                jobRepository.save(job);
+            });
+        }
+    }
+
+    @Test
+    void anExecutorTokenThatNamesNoJobCannotPinAnything() {
+        pin(generateExecutorToken(), ORG_ID, "1.16.5").statusCode(HttpStatus.FORBIDDEN.value());
         assertNull(stored());
     }
 

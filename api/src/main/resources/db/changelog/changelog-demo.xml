@@ -21,4 +21,6 @@
     <include file="/db/changelog/demo-data/simple-governance.xml" />
     <include file="/db/changelog/demo-data/simple-finops.xml" />
     <include file="/db/changelog/demo-data/run-trigger-scenarios.xml" />
+    <include file="/db/changelog/demo-data/demo-update-github-org.xml" />
+    <include file="/db/changelog/demo-data/simple-announcements.xml" />
 </databaseChangeLog>

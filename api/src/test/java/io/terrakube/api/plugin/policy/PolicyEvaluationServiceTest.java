@@ -107,12 +107,8 @@ class PolicyEvaluationServiceTest {
         assertEquals(5, saved.getPassedRules());
         assertEquals(0, saved.getHardMandatoryViolations());
 
-        ArgumentCaptor<Workspace> wsCaptor = ArgumentCaptor.forClass(Workspace.class);
-        verify(workspaceRepository).save(wsCaptor.capture());
-        assertEquals(PolicyComplianceStatus.COMPLIANT, wsCaptor.getValue().getPolicyComplianceStatus());
-        // The counts that tell hard from soft in the project list are reset to zero by a clean evaluation.
-        assertEquals(0, wsCaptor.getValue().getPolicyHardViolations());
-        assertEquals(0, wsCaptor.getValue().getPolicySoftViolations());
+        verify(workspaceRepository).updatePolicyCompliance(workspace.getId(), 0, 0,
+                PolicyComplianceStatus.COMPLIANT);
     }
 
     @Test
@@ -186,11 +182,8 @@ class PolicyEvaluationServiceTest {
         assertEquals("policy-evaluations/200/violations.json", uriCaptor.getValue());
         assertTrue(contentCaptor.getValue().contains("tag_check"));
 
-        ArgumentCaptor<Workspace> wsCaptor = ArgumentCaptor.forClass(Workspace.class);
-        verify(workspaceRepository).save(wsCaptor.capture());
-        assertEquals(PolicyComplianceStatus.NON_COMPLIANT, wsCaptor.getValue().getPolicyComplianceStatus());
-        assertEquals(1, wsCaptor.getValue().getPolicyHardViolations());
-        assertEquals(0, wsCaptor.getValue().getPolicySoftViolations());
+        verify(workspaceRepository).updatePolicyCompliance(workspace.getId(), 1, 0,
+                PolicyComplianceStatus.NON_COMPLIANT);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PolicySet>> policySetsCaptor = ArgumentCaptor.forClass(List.class);
@@ -325,6 +318,40 @@ class PolicyEvaluationServiceTest {
         assertEquals(attachedPolicySetId, notifiedPolicySets.get(0).getId());
     }
 
+    // GHSA-jh8m-j8wq-fx4j: the context of one job never records an evaluation on a step of another job
+    @Test
+    void anEvaluationThatNamesAStepOfAnotherJobIsRecordedOnTheJobsOwnStep() {
+        Job job = new Job();
+        job.setId(300);
+        Workspace workspace = new Workspace();
+        workspace.setId(UUID.randomUUID());
+        job.setWorkspace(workspace);
+        Step ownStep = new Step();
+        ownStep.setId(UUID.randomUUID());
+        ownStep.setName("terraformPlan");
+        ownStep.setJob(job);
+
+        Job victim = new Job();
+        victim.setId(301);
+        Step foreignStep = new Step();
+        foreignStep.setId(UUID.randomUUID());
+        foreignStep.setName("terraformPlan");
+        foreignStep.setJob(victim);
+
+        when(jobRepository.findById(300)).thenReturn(Optional.of(job));
+        when(stepRepository.findById(foreignStep.getId())).thenReturn(Optional.of(foreignStep));
+        when(stepRepository.findByJobId(300)).thenReturn(List.of(ownStep));
+        when(policyEvaluationRepository.findByJobAndStep(job, ownStep)).thenReturn(Optional.empty());
+
+        policyEvaluationService.processPolicyEvaluationContext(300, "{\"policyEvaluation\":{\"stepId\":\""
+                + foreignStep.getId() + "\",\"status\":\"PASSED\",\"passedRules\":1,\"warningRules\":0,"
+                + "\"softMandatoryViolations\":0,\"hardMandatoryViolations\":0}}");
+
+        ArgumentCaptor<PolicyEvaluation> saved = ArgumentCaptor.forClass(PolicyEvaluation.class);
+        verify(policyEvaluationRepository).save(saved.capture());
+        assertEquals(ownStep.getId(), saved.getValue().getStep().getId());
+    }
+
     @Test
     void processesEvaluationWithStepIdInPayload() {
         Job job = new Job();
@@ -337,6 +364,7 @@ class PolicyEvaluationServiceTest {
         Step step = new Step();
         step.setId(explicitStepId);
         step.setName("customStep");
+        step.setJob(job);
 
         when(jobRepository.findById(300)).thenReturn(Optional.of(job));
         when(stepRepository.findById(explicitStepId)).thenReturn(Optional.of(step));

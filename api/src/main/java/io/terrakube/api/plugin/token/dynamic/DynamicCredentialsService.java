@@ -36,6 +36,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -70,6 +71,11 @@ public class DynamicCredentialsService {
 
     private static final int VAULT_MAX_ATTEMPTS = 2;
 
+    // The characters AWS allows in a session tag value, minus ':', and AWS's 256-character limit.
+    private static final int MAX_SESSION_TAG_VALUE_LENGTH = 256;
+    private static final Pattern SESSION_TAG_VALUE =
+            Pattern.compile("[A-Za-z0-9 _./=+@-]{1," + MAX_SESSION_TAG_VALUE_LENGTH + "}");
+
     @Autowired
     ObjectMapper objectMapper;
 
@@ -79,6 +85,14 @@ public class DynamicCredentialsService {
     // Global kill switch (default true); see io.terrakube.dynamic.credentials.run-phase.enabled.
     @Value("${io.terrakube.dynamic.credentials.run-phase.enabled:true}")
     boolean runPhaseEnabled = true;
+
+    // Opt-in flag (default false); see io.terrakube.dynamic.credentials.project-in-subject.enabled.
+    @Value("${io.terrakube.dynamic.credentials.project-in-subject.enabled:false}")
+    boolean projectInSubjectEnabled = false;
+
+    // Opt-in flag (default false); see io.terrakube.dynamic.credentials.project-only-subject.enabled.
+    @Value("${io.terrakube.dynamic.credentials.project-only-subject.enabled:false}")
+    boolean projectOnlySubjectEnabled = false;
 
     static final String RUN_PHASE_PLAN = "plan";
     static final String RUN_PHASE_APPLY = "apply";
@@ -120,9 +134,28 @@ public class DynamicCredentialsService {
         return runPhaseEnabled ? runPhase : null;
     }
 
-    private static String buildSubject(String organizationName, String workspaceName, String effectiveRunPhase,
-            boolean includeRunPhaseInSubject) {
-        String subject = String.format("organization:%s:workspace:%s", organizationName, workspaceName);
+    /**
+     * The subject joins names with ':' (organization:<org>:workspace:<ws>:run_phase:<phase>), so a name containing
+     * ':' could produce the subject of another workspace, for example a workspace named "prod:run_phase:apply" that
+     * gets the subject of prod's apply phase (GHSA-46v9-49r4-cgrj). Such a name gets no credentials at all.
+     */
+    private static void requireSubjectSafeName(String kind, String name) {
+        if (name != null && name.indexOf(':') >= 0) {
+            throw new DynamicCredentialsException(String.format(
+                    "Dynamic credentials: the %s name '%s' contains ':', which would make the token subject ambiguous. "
+                            + "Rename the %s to use dynamic credentials.", kind, name, kind));
+        }
+    }
+
+    private static String buildSubject(String organizationName, String projectName, String workspaceName,
+            String effectiveRunPhase, boolean includeRunPhaseInSubject, boolean projectOnlySubject) {
+        boolean hasProject = projectName != null && !projectName.isBlank();
+        if (projectOnlySubject && hasProject) {
+            return String.format("organization:%s:project:%s", organizationName, projectName);
+        }
+        String subject = hasProject
+                ? String.format("organization:%s:project:%s:workspace:%s", organizationName, projectName, workspaceName)
+                : String.format("organization:%s:workspace:%s", organizationName, workspaceName);
         if (effectiveRunPhase != null && includeRunPhaseInSubject) {
             return subject + ":run_phase:" + effectiveRunPhase;
         }
@@ -301,13 +334,20 @@ public class DynamicCredentialsService {
             log.error("DynamicCredentialPrivateKeyPath not set, to generate Dynamic Credentials the value is need it");
             return "";
         }
+        String organizationName = job.getOrganization().getName();
+        String workspaceName = job.getWorkspace().getName();
+        var project = job.getWorkspace().getProject();
+        String projectName = ((projectInSubjectEnabled || projectOnlySubjectEnabled) && project != null)
+                ? project.getName()
+                : null;
+        requireSubjectSafeName("organization", organizationName);
+        requireSubjectSafeName("project", projectName);
+        requireSubjectSafeName("workspace", workspaceName);
         try {
-            String organizationName = job.getOrganization().getName();
-            String workspaceName = job.getWorkspace().getName();
-            var project = job.getWorkspace().getProject();
             Instant now = Instant.now();
             var builder = Jwts.builder()
-                    .subject(buildSubject(organizationName, workspaceName, effectiveRunPhase, includeRunPhaseInSubject))
+                    .subject(buildSubject(organizationName, projectName, workspaceName, effectiveRunPhase,
+                            includeRunPhaseInSubject, projectOnlySubjectEnabled))
                     .setAudience(tokenAudience)
                     .id(UUID.randomUUID().toString())
                     .header().add("kid", kid).and()
@@ -410,11 +450,11 @@ public class DynamicCredentialsService {
 
     private Map<String, Object> buildAwsSessionTags(Job job, String runPhase) {
         Map<String, List<String>> principalTags = new LinkedHashMap<>();
-        principalTags.put("terrakube:org",       List.of(sanitizeTag(job.getOrganization().getName())));
-        principalTags.put("terrakube:workspace", List.of(sanitizeTag(job.getWorkspace().getName())));
+        principalTags.put("terrakube:org",       List.of(requireTagValue("organization", job.getOrganization().getName())));
+        principalTags.put("terrakube:workspace", List.of(requireTagValue("workspace", job.getWorkspace().getName())));
         var project = job.getWorkspace().getProject();
         if (project != null) {
-            principalTags.put("terrakube:project", List.of(sanitizeTag(project.getName())));
+            principalTags.put("terrakube:project", List.of(requireTagValue("project", project.getName())));
         }
         if (runPhase != null) {
             principalTags.put("terrakube:run_phase", List.of(runPhase));
@@ -424,12 +464,20 @@ public class DynamicCredentialsService {
                 "transitive_tag_keys", new ArrayList<>(principalTags.keySet()));
     }
 
-    private String sanitizeTag(String value) {
-        if (value == null) {
-            return "";
+    /**
+     * A session tag is what an IAM policy scopes by, so it must be the name itself: a name AWS would not accept as a
+     * tag value is refused, never rewritten. Rewriting it would let two names share one tag, as "prod#eu" and
+     * "prod,eu" would both become "prod_eu" and get each other's permissions (GHSA-46v9-49r4-cgrj). AWS also allows
+     * ':' in a tag value, but a name containing ':' never gets credentials (see requireSubjectSafeName).
+     */
+    private static String requireTagValue(String kind, String name) {
+        if (name == null || name.isBlank() || !SESSION_TAG_VALUE.matcher(name).matches()) {
+            throw new DynamicCredentialsException(String.format(
+                    "Dynamic credentials: the %s name '%s' cannot be an AWS session tag: it must be 1 to %d characters "
+                            + "of letters, digits, spaces and _ . / = + @ -, and not only spaces. Rename the %s or turn "
+                            + "off ENABLE_AWS_SESSION_TAGS.", kind, name, MAX_SESSION_TAG_VALUE_LENGTH, kind));
         }
-        String sanitized = value.replaceAll("[^A-Za-z0-9 _.:/=+@-]", "_");
-        return sanitized.length() > 256 ? sanitized.substring(0, 256) : sanitized;
+        return name;
     }
 
     private PrivateKey getPrivateKey() throws Exception {

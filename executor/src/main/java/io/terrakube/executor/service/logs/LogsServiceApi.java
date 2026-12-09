@@ -10,10 +10,12 @@ import org.springframework.scheduling.annotation.Scheduled;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.organization.job.Log;
 import io.terrakube.client.model.organization.job.LogsRequest;
+import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -124,10 +126,17 @@ public class LogsServiceApi implements ProcessLogs {
                 return;
             }
 
+            // A batch holds the lines of one job (takeBatch), and is sent with the token of that job.
+            Integer jobId = batch.get(0).line().getJobId();
+            if (jobId == null) {
+                log.error("Dropping {} log lines that name no job: the API cannot take them", batch.size());
+                dropped.increment(batch.size());
+                continue;
+            }
             LogsRequest logsRequest = new LogsRequest();
             logsRequest.setData(batch.stream().map(Queued::line).toList());
             try {
-                terrakubeClient.appendLogs(logsRequest);
+                ApiRequestScope.runForJob(null, String.valueOf(jobId), () -> terrakubeClient.appendLogs(logsRequest));
             } catch (Exception sendLogsException) {
                 if (sendLogsException instanceof FeignException feign && feign.status() == 413) {
                     // The API will never take this request. Sending it again would only block the lines
@@ -152,6 +161,10 @@ public class LogsServiceApi implements ProcessLogs {
             while ((next = logQueue.peekFirst()) != null) {
                 // A batch always takes at least one line, however large, so a line can never get stuck.
                 if (!batch.isEmpty() && bytes + next.bytes() > maxBytes) {
+                    break;
+                }
+                // One job per request: the API takes the lines of the job that the request's token names.
+                if (!batch.isEmpty() && !Objects.equals(batch.get(0).line().getJobId(), next.line().getJobId())) {
                     break;
                 }
                 Queued taken = logQueue.pollFirst();

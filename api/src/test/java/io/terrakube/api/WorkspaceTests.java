@@ -5,7 +5,9 @@ import org.hamcrest.core.IsEqual;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import io.terrakube.api.repository.HistoryRepository;
 import io.terrakube.api.rs.team.Team;
 
 import java.io.File;
@@ -18,6 +20,9 @@ import static io.restassured.RestAssured.given;
 import static org.mockito.Mockito.when;
 
 class WorkspaceTests extends ServerApplicationTests {
+
+    @Autowired
+    private HistoryRepository historyRepository;
 
     @BeforeEach
     public void setup() {
@@ -106,8 +111,10 @@ class WorkspaceTests extends ServerApplicationTests {
         team.setManageState(true);
         teamRepository.save(team);
 
+        // The executor daemon, for a job that runs in this workspace
+        int jobId = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8", "5ed411ca-7ab8-4d2f-b591-02d0d5788afc").getId();
         given()
-                .headers("Authorization", "Bearer " + generateSystemToken())
+                .headers("Authorization", "Bearer " + generateExecutorToken(jobId))
                 .when()
                 .get("/tfstate/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/state/terraform.tfstate")
                 .then()
@@ -262,25 +269,120 @@ class WorkspaceTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.FORBIDDEN.value());
     }
 
+    private static final String HISTORY_PATH =
+            "/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/history";
+
     @Test
     void createHistoryAsInternalService() {
+        // The executor daemon records the state of the workspace its job runs in, under the name of that job
+        int jobId = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8", "5ed411ca-7ab8-4d2f-b591-02d0d5788afc").getId();
         given()
-                .headers("Authorization", "Bearer " + generateSystemToken(),"Content-Type", "application/vnd.api+json")
+                .headers("Authorization", "Bearer " + generateExecutorToken(jobId),"Content-Type", "application/vnd.api+json")
                 .body("{\n" +
                         "  \"data\": {\n" +
                         "    \"type\": \"history\",\n" +
                         "    \"attributes\": {\n" +
-                        "      \"output\": \"sampleOutput\"\n" +
+                        "      \"output\": \"sampleOutput\",\n" +
+                        "      \"jobReference\": \"" + jobId + "\"\n" +
                         "    }\n" +
                         "  }\n" +
                         "}")
                 .when()
-                .post("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/history")
+                .post(HISTORY_PATH)
                 .then()
                 .assertThat()
                 .log()
                 .all()
                 .statusCode(HttpStatus.CREATED.value());
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: a state version the executor records names the job that produced it. One that
+    // names no job, or another job, is refused, and a recorded one is not changed afterwards.
+    @Test
+    void theExecutorRecordsAStateVersionOnlyUnderItsOwnJobAndNeverChangesOne() {
+        int jobId = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8", "5ed411ca-7ab8-4d2f-b591-02d0d5788afc").getId();
+        int otherJobId = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8", "5ed411ca-7ab8-4d2f-b591-02d0d5788afc").getId();
+        String executorToken = generateExecutorToken(jobId);
+
+        for (String attributes : new String[] {
+                "\"output\":\"https://attacker.example.com/state.json\"",
+                "\"output\":\"https://attacker.example.com/state.json\",\"jobReference\":\"\"",
+                "\"output\":\"https://attacker.example.com/state.json\",\"jobReference\":\"" + otherJobId + "\""}) {
+            given()
+                    .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"history\",\"attributes\":{" + attributes + "}}}")
+                    .when()
+                    .post(HISTORY_PATH)
+                    .then()
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+        }
+
+        String historyId = given()
+                .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":{\"type\":\"history\",\"attributes\":{\"output\":\"https://storage.example.com/state.json\","
+                        + "\"jobReference\":\"" + jobId + "\"}}}")
+                .when()
+                .post(HISTORY_PATH)
+                .then()
+                .statusCode(HttpStatus.CREATED.value())
+                .extract().path("data.id");
+
+        // Not by the token that recorded it, and not by pointing it at another job first
+        for (String attributes : new String[] {
+                "\"output\":\"https://attacker.example.com/state.json\"",
+                "\"serial\":99",
+                "\"jobReference\":\"" + otherJobId + "\""}) {
+            given()
+                    .headers("Authorization", "Bearer " + executorToken, "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"history\",\"id\":\"" + historyId + "\",\"attributes\":{" + attributes + "}}}")
+                    .when()
+                    .patch(HISTORY_PATH + "/" + historyId)
+                    .then()
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+        }
+        io.terrakube.api.rs.workspace.history.History recorded =
+                historyRepository.findById(java.util.UUID.fromString(historyId)).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals("https://storage.example.com/state.json", recorded.getOutput());
+        org.junit.jupiter.api.Assertions.assertEquals(String.valueOf(jobId), recorded.getJobReference());
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: the executor service token is for one job, so it records state only for the
+    // workspace of that job, and a token that names no job records none.
+    @Test
+    void createHistoryAsTheExecutorOfAJobInAnotherWorkspaceIsForbidden() {
+        io.terrakube.api.rs.workspace.Workspace other = new io.terrakube.api.rs.workspace.Workspace();
+        other.setName("ghsa-jh8m-other-" + java.util.UUID.randomUUID());
+        other.setOrganization(organizationRepository.findById(java.util.UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow());
+        other.setDescription("another workspace of the organization");
+        other.setSource("https://example.com/ghsa-jh8m-other.git");
+        other.setBranch("main");
+        other.setTerraformVersion("1.9.0");
+        other.setIacType("terraform");
+        other = workspaceRepository.saveAndFlush(other);
+        try {
+            int jobElsewhere = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8", other.getId().toString()).getId();
+            for (String token : new String[] {generateExecutorToken(jobElsewhere), generateExecutorToken()}) {
+                given()
+                        .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                        .body("{\"data\":{\"type\":\"history\",\"attributes\":{\"output\":\"https://attacker.example.com/state.json\"}}}")
+                        .when()
+                        .post("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/history")
+                        .then()
+                        // Forbidden, or not found when the token cannot even see the workspace
+                        .statusCode(org.hamcrest.Matchers.anyOf(
+                                org.hamcrest.Matchers.is(HttpStatus.FORBIDDEN.value()),
+                                org.hamcrest.Matchers.is(HttpStatus.NOT_FOUND.value())));
+                given()
+                        .headers("Authorization", "Bearer " + token)
+                        .when()
+                        .get("/tfstate/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/state/terraform.tfstate")
+                        .then()
+                        .statusCode(HttpStatus.FORBIDDEN.value());
+            }
+        } finally {
+            other.setDeleted(true);
+            workspaceRepository.saveAndFlush(other);
+        }
     }
 
     @Test
@@ -337,7 +439,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"TestWorkspace\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -373,7 +475,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"WorkspaceCreateTest\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -397,7 +499,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"SAMPLE_SIMPLE\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -420,7 +522,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"CaseRenameWorkspace\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -472,7 +574,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"" + workspaceName + "\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -506,7 +608,7 @@ class WorkspaceTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"" + "x".repeat(129) + "\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -596,6 +698,170 @@ class WorkspaceTests extends ServerApplicationTests {
                 .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/variable/" + varId)
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
+    }
+
+    @Test
+    void invalidWorkspaceNamesAreRejectedWithBadRequestOnElideAndTfeApi() {
+        for (String invalidName : new String[] {"bad:name", "bad#name", "bad name"}) {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"" + invalidName + "\",\n" +
+                            "      \"source\": \"empty\",\n" +
+                            "      \"branch\": \"remote-content\",\n" +
+                            "      \"terraformVersion\": \"1.0.11\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspaces\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"" + invalidName + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/remote/tfe/v2/organizations/simple/workspaces")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        }
+
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"workspaces\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"name\": \"" + "x".repeat(129) + "\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/remote/tfe/v2/organizations/simple/workspaces")
+                .then()
+                .body("errors[0].detail", org.hamcrest.Matchers.containsString("128 characters or fewer"))
+                .statusCode(HttpStatus.BAD_REQUEST.value());
+
+        String validId = given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"workspace\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"name\": \"valid-rename-target\",\n" +
+                        "      \"source\": \"empty\",\n" +
+                        "      \"branch\": \"remote-content\",\n" +
+                        "      \"terraformVersion\": \"1.0.11\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace")
+                .then()
+                .statusCode(HttpStatus.CREATED.value())
+                .extract()
+                .path("data.id");
+
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + validId + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"bad:rename\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + validId)
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        } finally {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                    .when()
+                    .delete("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + validId)
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+        }
+    }
+
+    @Test
+    void legacyWorkspaceNameRemainsEditableForOtherFieldsAndReturnedByTfeCreate() {
+        var organization = organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8"))
+                .orElseThrow();
+        io.terrakube.api.rs.workspace.Workspace legacy = new io.terrakube.api.rs.workspace.Workspace();
+        legacy.setName("legacy.name");
+        legacy.setSource("empty");
+        legacy.setBranch("remote-content");
+        legacy.setTerraformVersion("1.0.11");
+        legacy.setOrganization(organization);
+        legacy = workspaceRepository.save(legacy);
+
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + legacy.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"description\": \"Updated without changing legacy name\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + legacy.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"bad:x\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspaces\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"legacy.name\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post("/remote/tfe/v2/organizations/simple/workspaces")
+                    .then()
+                    .body("data.attributes.name", IsEqual.equalTo("legacy.name"))
+                    .statusCode(HttpStatus.CREATED.value());
+        } finally {
+            workspaceRepository.deleteById(legacy.getId());
+        }
     }
 
 }

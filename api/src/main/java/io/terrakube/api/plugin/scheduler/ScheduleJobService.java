@@ -17,16 +17,19 @@ import org.quartz.SimpleScheduleBuilder;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryProperties;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
-import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
-import io.terrakube.api.rs.workspace.Workspace;
 
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,14 +47,14 @@ public class ScheduleJobService {
 
     StepRepository stepRepository;
 
-    WorkspaceRepository workspaceRepository;
-
     JobRepository jobRepository;
 
     // Pick which FIFO query wakeQueueHead uses; the same flags gate ScheduleJob's admission check.
     ReconciliationProperties reconciliationProperties;
 
     DispatchRetryProperties dispatchRetryProperties;
+
+    PlatformTransactionManager transactionManager;
 
     public void createJobTrigger(String cronExpression, String triggerId) throws ParseException, SchedulerException {
 
@@ -99,12 +102,37 @@ public class ScheduleJobService {
 
         log.info("Create Job Context {}", jobDetail.getKey());
 
-        Workspace workspace = job.getWorkspace();
-        if (workspace != null) {
-            workspaceRepository.save(workspace);
-        }
         scheduler.scheduleJob(jobDetail, trigger);
         scheduler.triggerJob(jobDetail.getKey());
+    }
+
+    public void createJobContextAfterCommit(Job job) throws ParseException, SchedulerException {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            createJobContext(job);
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Cannot schedule a job after commit without transaction synchronization");
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+                    transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                    transaction.executeWithoutResult(status -> {
+                        try {
+                            createJobContext(job);
+                        } catch (ParseException | SchedulerException exception) {
+                            throw new IllegalStateException("Could not schedule job " + job.getId(), exception);
+                        }
+                    });
+                } catch (RuntimeException exception) {
+                    log.error("Job {} committed but its Quartz context could not be created; reconciliation can retry",
+                            job.getId(), exception);
+                }
+            }
+        });
     }
 
     /**

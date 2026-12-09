@@ -596,7 +596,7 @@ Compile provider using `go build -v -o <path-to-go-bin>/terraform-provider-terra
 2. **Backend API**:
    Verify cumulative policy resolution and scheduler non-transactional safety:
    ```bash
-   mvn test -Dtest="PolicyResolutionServiceTest,ScheduleJobTest,PolicyEvaluationServiceTest" -pl api
+   mvn test -Dtest="PolicyResolutionServiceTest,ScheduleJobTest,PolicyEvaluationServiceTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
    ```
 3. **Fleet Terraform Testing**:
    Run `terraform plan` and `terraform apply` in `terrakube-governance` to provision workspaces, policy sets, and attachments.

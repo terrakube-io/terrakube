@@ -8,6 +8,7 @@ import projectService, { ProjectIndexCounts } from "./projectService";
 import useApiRequest from "@/modules/api/useApiRequest";
 import { ProjectSummaryModel } from "@/domain/types";
 import { ORGANIZATION_NAME } from "../../config/actionTypes";
+import { projectNameRules } from "../../config/validation";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import { PermissionErrorMessage } from "@/components/feedback/PermissionErrorMessage";
 import { HealthLegend, ProjectHealthBar } from "./ProjectHealthBar";
@@ -242,7 +243,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
       } else if (err?.response?.status === 409) {
         message.error("A project with this name already exists");
       } else {
-        message.error(err?.message ?? "An error occurred");
+        message.error(err?.response?.data?.errors?.[0]?.detail ?? err?.message ?? "An error occurred");
       }
     } finally {
       setSubmitting(false);
@@ -562,15 +563,8 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
         okText="Create"
       >
         <Form form={form} layout="vertical">
-          <Form.Item
-            name="name"
-            label="Name"
-            rules={[
-              { required: true, message: "Name is required" },
-              { max: 256, message: "Project name must be 256 characters or fewer" },
-            ]}
-          >
-            <Input />
+          <Form.Item name="name" label="Name" rules={projectNameRules}>
+            <Input maxLength={256} />
           </Form.Item>
           <Form.Item
             name="description"

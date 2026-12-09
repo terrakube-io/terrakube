@@ -6,6 +6,7 @@ import java.io.StringReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.net.URLEncoder;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -20,17 +21,23 @@ import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
+import io.terrakube.api.plugin.vcs.PullRequestApproval;
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.plugin.vcs.WebhookServiceBase;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -47,6 +54,8 @@ import reactor.core.publisher.Mono;
 public class GitLabWebhookService extends WebhookServiceBase {
 
     private static final String FIELD_TARGET_BRANCH = "target_branch";
+    private static final int COMMIT_STATUS_ATTEMPTS = 3;
+    private static final Duration COMMIT_STATUS_RETRY_DELAY = Duration.ofSeconds(1);
 
     private ObjectMapper objectMapper;
     private String apiBaseUrl;
@@ -54,6 +63,15 @@ public class GitLabWebhookService extends WebhookServiceBase {
     private String uiUrl;
     private int pagesize = 25;
     private int timeout = 30;
+    private final RestClient restClient;
+
+    // RestTemplate's HttpURLConnection failed a same-protocol redirect of a POST/PUT ("cannot retry
+    // due to redirection") with a ResourceAccessException. A redirect stays an error, so a moved
+    // GitLab API never leaves a hook unsaved without a trace.
+    private static final RestClient.ResponseSpec.ErrorHandler REDIRECT_IS_AN_ERROR = (request, response) -> {
+        throw new ResourceAccessException("GitLab answered " + request.getMethod() + " with redirect status "
+                + response.getStatusCode().value() + "; the hook was not saved");
+    };
 
     public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.apiBaseUrl()}") String apiBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
         this.objectMapper = objectMapper;
@@ -62,6 +80,14 @@ public class GitLabWebhookService extends WebhookServiceBase {
         this.uiUrl = uiUrl;
         this.pagesize = pageSize;
         this.timeout = timeout;
+        // Hook create/update only (POST/PUT). noRedirects never follows a redirect, whatever the
+        // method; a 3xx comes back as a response and REDIRECT_IS_AN_ERROR fails the call. A timeout
+        // of 0 or less would mean "wait forever" to HttpURLConnection, so it gets the standard read
+        // timeout instead.
+        Duration readTimeout = timeout > 0 ? Duration.ofSeconds(timeout) : RestClientFactory.DEFAULT_READ_TIMEOUT;
+        this.restClient = RestClientFactory.builder(
+                RestClientFactory.noRedirects(RestClientFactory.DEFAULT_CONNECT_TIMEOUT, readTimeout))
+                .build();
     }
 
     public WebhookResult processWebhook(String jsonPayload, Map<String, String> headers, String token, Workspace workspace) {
@@ -145,7 +171,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
     }
 
     private WebhookResult handleMergeRequestEvent(WebhookResult result, String jsonPayload, Workspace workspace) throws IOException, InterruptedException {
-        String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         try {
             GitlabMergeRequestModel mrModel = objectMapper.readValue(jsonPayload, GitlabMergeRequestModel.class);
             JsonNode rootNode = objectMapper.readTree(jsonPayload);
@@ -171,13 +196,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                         result.setCommit(mrModel.getObjectAttributes().getLastCommit().getId());
                     }
 
-                    result.setFileChanges(
-                            getFileChanges(
-                                mrModel.getObjectAttributes().getIid().toString(),
-                                getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl()),
-                                workspace.getVcs().getAccessToken(),
-                                workspace.getVcs().getApiUrl()
-                            ));
+                    result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                            mrModel.getObjectAttributes().getIid().toString()));
 
                     log.info("Processing merge request event: {} - {} ({})",
                             mrModel.getObjectAttributes().getAction(),
@@ -253,14 +273,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 result.setCommit(mrNode.path("last_commit").path("id").asText());
             }
 
-            String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
-            result.setFileChanges(getFileChanges(
-                    String.valueOf(mrNode.path("iid").asInt()),
-                    projectId,
-                    workspace.getVcs().getAccessToken(),
-                    workspace.getVcs().getApiUrl()
-            ));
+            result.setFileChanges(fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+                    String.valueOf(mrNode.path("iid").asInt())));
 
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
@@ -451,7 +465,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
         String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         String token = workspace.getVcs().getAccessToken();
         String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId());
-        RestTemplate restTemplate = new RestTemplate();
 
         // Create the headers
         HttpHeaders headers = new HttpHeaders();
@@ -469,15 +482,17 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 + "\",\"push_events\":\"true\", \"merge_requests_events\": \"true\", \"releases_events\": true" + noteEvents + ", \"enable_ssl_verification\":\"false\",\"token\":\"" + secret + "\"}";
 
         log.info(body);
-        // Create the entity
-        HttpEntity<String> entity = new HttpEntity<>(body, headers);
-        String projectId = "";
+        String projectId;
         try {
             log.info("Search gitlab project id using {}, {}", ownerAndRepo, workspace.getVcs().getApiUrl());
             projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
-        } catch (InterruptedException | IOException e) {
+        } catch (IOException e) {
+            log.error(e.getMessage());
+            throw new IllegalStateException("Could not resolve the GitLab project of " + workspace.getSource(), e);
+        } catch (InterruptedException e) {
             log.error(e.getMessage());
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted resolving the GitLab project of " + workspace.getSource(), e);
         }
 
 
@@ -485,8 +500,13 @@ public class GitLabWebhookService extends WebhookServiceBase {
         if (remoteHookId == null) {
             URI gitlabUri = UriComponentsBuilder.fromUriString(workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks").build(true).toUri();
             // Make the request using the GitLab API only when the entity is saved
-            response = restTemplate.exchange(
-                    gitlabUri, HttpMethod.POST, entity, String.class);
+            response = restClient.post()
+                    .uri(gitlabUri)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .body(body)
+                    .retrieve()
+                    .onStatus(HttpStatusCode::is3xxRedirection, REDIRECT_IS_AN_ERROR)
+                    .toEntity(String.class);
 
             // Extract the id from the response
             if (response.getStatusCode().value() == 201) {
@@ -502,8 +522,13 @@ public class GitLabWebhookService extends WebhookServiceBase {
             }
         } else {
             URI gitlabUri = UriComponentsBuilder.fromUriString(workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhook.getRemoteHookId()).build(true).toUri();
-            response = restTemplate.exchange(
-                    gitlabUri, HttpMethod.PUT, entity, String.class);
+            response = restClient.put()
+                    .uri(gitlabUri)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .body(body)
+                    .retrieve()
+                    .onStatus(HttpStatusCode::is3xxRedirection, REDIRECT_IS_AN_ERROR)
+                    .toEntity(String.class);
             log.info("GitLab Hook updating Status {} for workspace {}/{} with id {}", response.getStatusCode(), workspace.getOrganization().getName(), workspace.getName(), remoteHookId);
         }
 
@@ -618,7 +643,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     throw e;
                 }
                 log.error("Failed to retrieve project ID. Error: {}", e.getMessage());
-                hasMorePages.set(false);
+                throw new IOException("Failed to retrieve the GitLab project id of " + ownerAndRepo, e);
             }
         }
         
@@ -631,23 +656,38 @@ public class GitLabWebhookService extends WebhookServiceBase {
         return projectId.get();
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
             String projectId = getGitlabProjectId(ownerAndRepo, workspace.getVcs().getAccessToken(), workspace.getVcs().getApiUrl());
+            if (projectId == null || projectId.isBlank()) {
+                log.warn("Unable to resolve GitLab project ID for {}; keeping remote hook {}",
+                        ownerAndRepo, webhookRemoteId);
+                return false;
+            }
             String apiUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/hooks/" + webhookRemoteId;
 
-            ResponseEntity<String> response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
-            if (response.getStatusCode().value() == 204) {
-                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
-            } else {
-                log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}", webhookRemoteId, ownerAndRepo, response.getBody());
+            ResponseEntity<String> response;
+            try {
+                response = callGitlabApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+            } catch (HttpClientErrorException.NotFound _) {
+                log.info("Webhook {} on repository {} no longer exists on GitLab", webhookRemoteId, ownerAndRepo);
+                return true;
             }
+            if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                log.info("Webhook with remote hook id {} on repository {} deleted successfully", webhookRemoteId, ownerAndRepo);
+                return true;
+            }
+            log.warn("Failed to delete webhook with remote hook id {} on repository {}, message {}",
+                    webhookRemoteId, ownerAndRepo, response != null ? response.getBody() : "no response");
+            return false;
         } catch (IOException e) {
             log.error("Failed to delete webhook IOException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), e.getMessage());
+            return false;
         } catch (InterruptedException ex) {
             log.error("Failed to delete webhook InterruptedException with remote hook id {} on repository {}: {}", webhookRemoteId, workspace.getSource(), ex.getMessage());
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -680,6 +720,199 @@ public class GitLabWebhookService extends WebhookServiceBase {
             log.error("Could not read the access level of user {} on workspace {}: {}", userId, workspace.getName(),
                     e.getMessage());
             return Optional.empty();
+        }
+    }
+
+    /**
+     * Whether a merge request is approved under the project's approval rules (merge request approvals
+     * API: {@code approved} with no {@code approvals_left}), with the head commit read after the
+     * approvals. Reading the head second means a head that matches the comment's commit was also the
+     * head when the approvals were read. It also needs an approval from someone other than the merge
+     * request's author, even when no rule requires one, since GitLab lets authors approve their own
+     * merge requests unless a rule prevents it. Empty when GitLab could not be asked, so a caller that
+     * gates on it can refuse.
+     *
+     * <p>The approvals API does not say which commit each approval was given on, and without "Reset
+     * approvals on push" (GitLab Premium) an approval survives a push. So an approval only counts when its
+     * "approved this merge request" system note is newer than the merge request version of the current head,
+     * whose time GitLab sets when the push is processed (unlike a commit date, which the author chooses).
+     */
+    public Optional<PullRequestApproval> getMergeRequestApproval(Workspace workspace, int mergeRequestIid) {
+        if (mergeRequestIid <= 0) {
+            return Optional.empty();
+        }
+        try {
+            String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
+            String token = workspace.getVcs().getAccessToken();
+            String projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
+            String mergeRequestUrl = workspace.getVcs().getApiUrl() + "/projects/" + projectId + "/merge_requests/"
+                    + mergeRequestIid;
+            // The token goes with these requests: they must stay on the connection's API origin and path.
+            String approvalsUrl = mergeRequestUrl + "/approvals";
+            String notesUrl = mergeRequestUrl + "/notes?sort=desc&order_by=created_at&per_page=100";
+            String versionsUrl = mergeRequestUrl + "/versions";
+            if (!VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), mergeRequestUrl)
+                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), approvalsUrl)
+                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), notesUrl)
+                    || !VcsApiUrlValidator.isAllowedForVcs(workspace.getVcs(), versionsUrl)) {
+                log.warn("Blocked GitLab merge request approvals request outside the configured VCS API URL");
+                return Optional.empty();
+            }
+
+            ResponseEntity<String> approvalsResponse = callGitlabApi(token, null, approvalsUrl, HttpMethod.GET);
+            if (approvalsResponse == null || !approvalsResponse.getStatusCode().is2xxSuccessful()) {
+                log.error("Could not read the approvals of merge request !{} on workspace {}", mergeRequestIid,
+                        workspace.getName());
+                return Optional.empty();
+            }
+            JsonNode approvals = objectMapper.readTree(approvalsResponse.getBody());
+            if (!approvals.path("approved").isBoolean()) {
+                log.error("Merge request !{} on workspace {} returned no approval state", mergeRequestIid,
+                        workspace.getName());
+                return Optional.empty();
+            }
+            Optional<Map<Long, Instant>> approvedAt = latestApprovalTimes(token, notesUrl);
+            if (approvedAt.isEmpty()) {
+                log.error("Could not read the approval notes of merge request !{} on workspace {}", mergeRequestIid,
+                        workspace.getName());
+                return Optional.empty();
+            }
+
+            ResponseEntity<String> mergeRequestResponse = callGitlabApi(token, null, mergeRequestUrl, HttpMethod.GET);
+            if (mergeRequestResponse == null || !mergeRequestResponse.getStatusCode().is2xxSuccessful()) {
+                log.error("Could not read merge request !{} on workspace {}", mergeRequestIid, workspace.getName());
+                return Optional.empty();
+            }
+            JsonNode mergeRequest = objectMapper.readTree(mergeRequestResponse.getBody());
+            String headSha = mergeRequest.path("sha").asText(null);
+            JsonNode authorId = mergeRequest.path("author").path("id");
+            if (!authorId.canConvertToLong()) {
+                log.error("Merge request !{} on workspace {} returned no author", mergeRequestIid, workspace.getName());
+                return Optional.empty();
+            }
+
+            Optional<Instant> headPushedAt = headPushedAt(token, versionsUrl, headSha);
+            if (headPushedAt.isEmpty()) {
+                log.error("Could not tell when the head of merge request !{} on workspace {} was pushed",
+                        mergeRequestIid, workspace.getName());
+                return Optional.empty();
+            }
+
+            boolean approvedByRules = approvals.path("approved").asBoolean()
+                    && approvals.path("approvals_left").asInt(0) == 0;
+            // The author's own approval does not count: without approval rules GitLab lets authors approve.
+            // An approver without a user id (a deleted user, for example) cannot be told apart from the
+            // author, so it does not count either.
+            long otherApprovers = 0;
+            long currentApprovals = 0;
+            for (JsonNode approver : approvals.path("approved_by")) {
+                JsonNode approverId = approver.path("user").path("id");
+                if (approverId.canConvertToLong() && approverId.asLong() != authorId.asLong()) {
+                    otherApprovers++;
+                    // Only an approval given after the current head was pushed: without "Reset approvals on push"
+                    // an approval of an earlier commit is still listed.
+                    Instant at = approvedAt.get().get(approverId.asLong());
+                    if (at != null && at.isAfter(headPushedAt.get())) {
+                        currentApprovals++;
+                    }
+                }
+            }
+            // As many approvals given after the push as the merge request requires, so a stale approval cannot
+            // make up the count. Stricter than GitLab when its rules let authors approve, never looser.
+            int required = Math.max(1, approvals.path("approvals_required").asInt(0));
+            boolean approved = approvedByRules && currentApprovals >= required;
+            String decision;
+            if (approved) {
+                decision = "approved";
+            } else if (!approvedByRules) {
+                int approvalsLeft = approvals.path("approvals_left").asInt(0);
+                decision = approvalsLeft > 0 ? approvalsLeft + " approval(s) left" : "not approved";
+            } else if (approvals.path("approved_by").isEmpty()) {
+                decision = "no approvals";
+            } else if (otherApprovers == 0) {
+                decision = "only approved by its author";
+            } else if (currentApprovals == 0) {
+                decision = PullRequestApproval.APPROVED_BEFORE_LATEST_PUSH;
+            } else {
+                decision = PullRequestApproval.freshApprovals(currentApprovals, required);
+            }
+            return Optional.of(new PullRequestApproval(approved, decision, headSha,
+                    mergeRequest.path("state").asText(null)));
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Could not read the approvals of merge request !{} on workspace {}: {}", mergeRequestIid,
+                    workspace.getName(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * When each user last approved the merge request, from its "approved this merge request" system notes
+     * (newest first, one page of 100). An approval older than that page is not found, so it does not count.
+     */
+    private Optional<Map<Long, Instant>> latestApprovalTimes(String token, String notesUrl) throws Exception {
+        ResponseEntity<String> response = callGitlabApi(token, null, notesUrl, HttpMethod.GET);
+        if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+            return Optional.empty();
+        }
+        JsonNode notes = objectMapper.readTree(response.getBody());
+        if (!notes.isArray()) {
+            return Optional.empty();
+        }
+        Map<Long, Instant> approvedAt = new HashMap<>();
+        for (JsonNode note : notes) {
+            JsonNode userId = note.path("author").path("id");
+            if (note.path("system").asBoolean(false)
+                    && APPROVAL_NOTE.equals(note.path("body").asText())
+                    && userId.canConvertToLong()) {
+                Instant at = parseInstant(note.path("created_at").asText(null));
+                if (at != null) {
+                    approvedAt.merge(userId.asLong(), at, (a, b) -> a.isAfter(b) ? a : b);
+                }
+            }
+        }
+        return Optional.of(approvedAt);
+    }
+
+    /** The system note GitLab adds when someone approves a merge request. */
+    static final String APPROVAL_NOTE = "approved this merge request";
+
+    /**
+     * When GitLab created the merge request version of {@code headSha}: the time the push was processed.
+     * Empty when it cannot be read or no version has that head.
+     */
+    private Optional<Instant> headPushedAt(String token, String versionsUrl, String headSha) throws Exception {
+        if (headSha == null || headSha.isBlank()) {
+            return Optional.empty();
+        }
+        ResponseEntity<String> response = callGitlabApi(token, null, versionsUrl, HttpMethod.GET);
+        if (response == null || !response.getStatusCode().is2xxSuccessful()) {
+            return Optional.empty();
+        }
+        JsonNode versions = objectMapper.readTree(response.getBody());
+        Instant pushedAt = null;
+        for (JsonNode version : versions) {
+            if (headSha.equals(version.path("head_commit_sha").asText())) {
+                Instant at = parseInstant(version.path("created_at").asText(null));
+                // The same head can come back after a force push: the latest version is the one that counts.
+                if (at != null && (pushedAt == null || at.isAfter(pushedAt))) {
+                    pushedAt = at;
+                }
+            }
+        }
+        return Optional.ofNullable(pushedAt);
+    }
+
+    private static Instant parseInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.OffsetDateTime.parse(value).toInstant();
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
         }
     }
 
@@ -802,48 +1035,72 @@ public class GitLabWebhookService extends WebhookServiceBase {
     }
 
     public void sendCommitStatus(Job job, String customContext, GitlabCommitStatus commitStatus, String description) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                postCommitStatus(job, customContext, commitStatus, description);
+                return;
+            } catch (InterruptedException e) {
+                log.error("Error sending commit status to GitLab", e);
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception e) {
+                if (attempt >= COMMIT_STATUS_ATTEMPTS || !isRetryable(e)) {
+                    log.error("Error sending commit status to GitLab", e);
+                    return;
+                }
+                log.warn("Sending commit status to GitLab for job {} failed on attempt {}, retrying: {}", job.getId(), attempt, e.getMessage());
+                try {
+                    Thread.sleep(COMMIT_STATUS_RETRY_DELAY.toMillis());
+                } catch (InterruptedException interruptedException) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    // A failed project lookup or a dropped connection is worth another try; a 4xx answers the same again.
+    private static boolean isRetryable(Exception e) {
+        if (e instanceof WebClientResponseException responseException) {
+            return responseException.getStatusCode().is5xxServerError();
+        }
+        return e instanceof WebClientRequestException || e instanceof IOException;
+    }
+
+    private void postCommitStatus(Job job, String customContext, GitlabCommitStatus commitStatus, String description) throws IOException, InterruptedException {
         Workspace workspace = job.getWorkspace();
         String jobUrl = String.format("%s/organizations/%s/workspaces/%s/runs/%s", uiUrl,
                 workspace.getOrganization().getId(), workspace.getId(), job.getId());
         String ownerAndRepos = extractOwnerAndRepoGitlab(workspace.getSource());
 
-        try {
-            String projectId = getGitlabProjectId(ownerAndRepos, job.getWorkspace().getVcs().getAccessToken(), job.getWorkspace().getVcs().getApiUrl());
+        String projectId = getGitlabProjectId(ownerAndRepos, job.getWorkspace().getVcs().getAccessToken(), job.getWorkspace().getVcs().getApiUrl());
 
-            // Create WebClient instance
-            WebClient webClient = webClientBuilder
-                    .clone()
-                    .baseUrl(job.getWorkspace().getVcs().getApiUrl())
-                    .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .defaultHeader(HttpHeaders.ACCEPT, "application/json")
-                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + job.getWorkspace().getVcs().getAccessToken())
-                    .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
-                    .build();
+        // Create WebClient instance
+        WebClient webClient = webClientBuilder
+                .clone()
+                .baseUrl(job.getWorkspace().getVcs().getApiUrl())
+                .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+                .defaultHeader(HttpHeaders.ACCEPT, "application/json")
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + job.getWorkspace().getVcs().getAccessToken())
+                .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
+                .build();
 
-            // Create request body
-            Map<String, Object> requestBody = new HashMap<>();
-            requestBody.put("state", commitStatus.toString());
-            requestBody.put("name", customContext);
-            requestBody.put("target_url", jobUrl);
-            requestBody.put("description", description != null ? description : "");
+        // Create request body
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("state", commitStatus.toString());
+        requestBody.put("name", customContext);
+        requestBody.put("target_url", jobUrl);
+        requestBody.put("description", description != null ? description : "");
 
-            // Send POST request
-            String response = webClient.post()
-                    .uri("/projects/{id}/statuses/{sha}", projectId, job.getCommitId())
-                    .bodyValue(requestBody)
-                    .retrieve()
-                    .bodyToMono(String.class)
-                    .block(Duration.ofSeconds(timeout));
+        // Send POST request
+        String response = webClient.post()
+                .uri("/projects/{id}/statuses/{sha}", projectId, job.getCommitId())
+                .bodyValue(requestBody)
+                .retrieve()
+                .bodyToMono(String.class)
+                .block(Duration.ofSeconds(timeout));
 
-            log.info("Commit status sent to GitLab: {}", response);
-
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                log.error("Error sending commit status to GitLab", e);
-                Thread.currentThread().interrupt();
-            }
-            log.error("Error sending commit status to GitLab", e);
-        }
+        log.info("Commit status sent to GitLab: {}", response);
     }
 
     public void sendCommitStatus(Job job, JobStatus jobStatus, String runSummary) {

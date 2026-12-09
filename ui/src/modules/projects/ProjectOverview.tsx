@@ -2,15 +2,9 @@ import { Alert, Button, Card, Select, Skeleton, Tooltip, Typography } from "antd
 import { projectOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
 import { useEffect, useState } from "react";
 import { ClockCircleOutlined, CloseCircleOutlined, SafetyOutlined } from "@ant-design/icons";
-import {
-  Action,
-  ActionCard,
-  HealthRing,
-  StatusBadge,
-  Tone,
-  badgeForStatusTone,
-} from "@/components/display/OverviewCards/OverviewCards";
+import { Action, ActionCard, HealthRing, StatusBadge, Tone } from "@/components/display/OverviewCards/OverviewCards";
 import { RingSegment } from "@/components/display/OverviewCards/overviewModel";
+import { badgeForStatusTone } from "@/components/display/OverviewCards/statusBadge";
 import { Link, useNavigate } from "react-router-dom";
 import { EmptyState } from "@/components/feedback/EmptyState";
 import { ProjectSummaryModel } from "@/domain/types";

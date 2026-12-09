@@ -16,6 +16,7 @@ import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.WebhookEventRepository;
 import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -46,6 +47,7 @@ public class WebhookService {
     BitBucketWebhookService bitBucketWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     JobRepository jobRepository;
+    JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     ObjectMapper objectMapper;
     WorkspaceRepository workspaceRepository;
@@ -189,7 +191,8 @@ public class WebhookService {
                 return;
             }
             // The job auto-approves, so its approval step does not stop anyone: check the author first.
-            Optional<String> refusal = prApplyAuthorizationService.refusalReason(workspace, webhookResult);
+            Optional<String> refusal = prApplyAuthorizationService.refusalReason(workspace, webhookResult,
+                    WebhookEventMatcher.strictestPrApplyRequirement(webhook, webhookEventRepository));
             if (refusal.isPresent()) {
                 prCommentService.postApplyNotAuthorizedNotice(workspace, prNumber, refusal.get());
                 prCommentService.acknowledgeRefusal(workspace, webhookResult.getCommentId(), webhookResult.getPrNumber());
@@ -203,14 +206,13 @@ public class WebhookService {
             log.info("PR comment apply for workspace {}, using default template {}", workspace.getName(), templateId);
             // Before the lock below, so a refused command does not leave the workspace locked.
             enforceBranchPolicy(workspace, webhookResult, templateId);
-            workspace.setLocked(true);
-            workspace.setLockDescription(buildPrApplyLockDescription(prNumber));
-            workspaceRepository.save(workspace);
-            Job savedJob = createAndScheduleJob(templateId, webhookResult, workspace);
-            savedJob.setPrNumber(prNumber);
-            savedJob.setAutoApply(true);
-            savedJob.setCommandCommentId(webhookResult.getCommentId());
-            jobRepository.save(savedJob);
+            Job job = buildJob(templateId, webhookResult, workspace);
+            job.setPrNumber(prNumber);
+            job.setAutoApply(true);
+            job.setCommandCommentId(webhookResult.getCommentId());
+            Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                    () -> jobCreationWriter.createPrApply(job, buildPrApplyLockDescription(prNumber)));
+            scheduleJobService.createJobContextAfterCommit(savedJob);
             sendCommitStatus(savedJob);
         }
     }
@@ -245,6 +247,15 @@ public class WebhookService {
     }
 
     private Job createAndScheduleJob(String templateId, WebhookResult webhookResult, Workspace workspace) throws Exception {
+        Job job = buildJob(templateId, webhookResult, workspace);
+        // @PrePersist auditing runs during save, inside the outer webhook transaction.
+        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.create(job));
+        scheduleJobService.createJobContextAfterCommit(savedJob);
+        return savedJob;
+    }
+
+    private Job buildJob(String templateId, WebhookResult webhookResult, Workspace workspace) {
         enforceBranchPolicy(workspace, webhookResult, templateId);
         Job job = new Job();
         job.setTemplateReference(templateId);
@@ -259,11 +270,7 @@ public class WebhookService {
         job.setUpdatedDate(triggerDate);
         job.setVia(webhookResult.getVia() != null ? webhookResult.getVia() : JobVia.UI.getValue());
         job.setCommitId(webhookResult.getCommit());
-        // @PrePersist auditing runs during save, inside the outer webhook transaction.
-        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
-                () -> jobRepository.save(job));
-        scheduleJobService.createJobContext(savedJob);
-        return savedJob;
+        return job;
     }
 
     /**
@@ -441,7 +448,8 @@ public class WebhookService {
         return vcsType == io.terrakube.api.rs.vcs.VcsType.GITHUB
                 || vcsType == io.terrakube.api.rs.vcs.VcsType.GITLAB
                 || vcsType == io.terrakube.api.rs.vcs.VcsType.AZURE_SP_MI
-                || vcsType == io.terrakube.api.rs.vcs.VcsType.AZURE_DEVOPS;
+                || vcsType == io.terrakube.api.rs.vcs.VcsType.AZURE_DEVOPS
+                || vcsType == io.terrakube.api.rs.vcs.VcsType.BITBUCKET;
     }
 
     private void sendCommitStatus(Job job) {

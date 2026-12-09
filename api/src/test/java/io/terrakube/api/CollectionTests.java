@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
@@ -20,17 +21,43 @@ import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
 import io.terrakube.api.plugin.scheduler.ScheduleJob;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutionException;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
+import io.terrakube.api.repository.ReferenceRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.team.Team;
+import io.terrakube.api.rs.workspace.Workspace;
 
 public class CollectionTests extends ServerApplicationTests {
 
+    private Job unrelatedActiveJob;
+    private Job priorityJob;
+    private Workspace priorityWorkspace;
+
+    @Autowired
+    private ReferenceRepository referenceRepository;
+
+    @AfterEach
+    void removePriorityFixtures() {
+        if (priorityJob != null) {
+            jobRepository.deleteById(priorityJob.getId());
+            priorityJob = null;
+        }
+        if (priorityWorkspace != null) {
+            referenceRepository.findByWorkspace(priorityWorkspace).ifPresent(referenceRepository::deleteAll);
+            workspaceRepository.deleteById(priorityWorkspace.getId());
+            priorityWorkspace = null;
+        }
+        if (unrelatedActiveJob != null) {
+            jobRepository.deleteById(unrelatedActiveJob.getId());
+            unrelatedActiveJob = null;
+        }
+    }
 
     @BeforeEach
     public void setup() {
@@ -238,6 +265,19 @@ public class CollectionTests extends ServerApplicationTests {
     @Test
     void testCollectionPriorityAsOrgMember() throws JobExecutionException {
 
+        unrelatedActiveJob = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8",
+                "5ed411ca-7ab8-4d2f-b591-02d0d5788afc");
+        Workspace sample = workspaceRepository.findById(
+                UUID.fromString("5ed411ca-7ab8-4d2f-b591-02d0d5788afc")).orElseThrow();
+        priorityWorkspace = new Workspace();
+        priorityWorkspace.setName("collection-priority-" + UUID.randomUUID());
+        priorityWorkspace.setOrganization(sample.getOrganization());
+        priorityWorkspace.setSource(sample.getSource());
+        priorityWorkspace.setBranch(sample.getBranch());
+        priorityWorkspace.setTerraformVersion(sample.getTerraformVersion());
+        priorityWorkspace = workspaceRepository.save(priorityWorkspace);
+        String workspaceId = priorityWorkspace.getId().toString();
+
         String EXECUTOR_ENDPOINT="http://localhost:" + wireMockServer.port() + "/fake/executor";
 
         wireMockServer.resetAll();
@@ -390,7 +430,7 @@ public class CollectionTests extends ServerApplicationTests {
                         "      \"workspace\": {\n" +
                         "        \"data\": {\n" +
                         "          \"type\": \"workspace\",\n" +
-                        "          \"id\": \"5ed411ca-7ab8-4d2f-b591-02d0d5788afc\"\n" +
+                        "          \"id\": \""+workspaceId+"\"\n" +
                         "        }\n" +
                         "      }\n" +
                         "    }\n" +
@@ -417,7 +457,7 @@ public class CollectionTests extends ServerApplicationTests {
                         "      \"workspace\": {\n" +
                         "        \"data\": {\n" +
                         "          \"type\": \"workspace\",\n" +
-                        "          \"id\": \"5ed411ca-7ab8-4d2f-b591-02d0d5788afc\"\n" +
+                        "          \"id\": \""+workspaceId+"\"\n" +
                         "        }\n" +
                         "      }\n" +
                         "    }\n" +
@@ -479,18 +519,21 @@ public class CollectionTests extends ServerApplicationTests {
                         "  }\n" +
                         "}")
                 .when()
-                .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/relationships/agent")
+                .patch("/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/"+workspaceId+"/relationships/agent")
                 .then()
                 .assertThat()
                 .log()
                 .all()
                 .statusCode(HttpStatus.NO_CONTENT.value());
 
+        jobRepository.deleteById(unrelatedActiveJob.getId());
+        unrelatedActiveJob = null;
+
         Job job = new Job();
         job.setPlanChanges(true);
         job.setRefresh(true);
         job.setRefreshOnly(false);
-        job.setWorkspace(workspaceRepository.findById(UUID.fromString("5ed411ca-7ab8-4d2f-b591-02d0d5788afc")).get());
+        job.setWorkspace(priorityWorkspace);
         job.setOrganization(organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).get());
         job.setStatus(JobStatus.pending);
         job.setAutoApply(true);
@@ -498,6 +541,7 @@ public class CollectionTests extends ServerApplicationTests {
         job.setVia("CLI");
         job.setTemplateReference("42201234-a5e2-4c62-b2fc-9729ca6b4515");
         job = jobRepository.save(job);
+        priorityJob = job;
 
         JobDetail jobDetail = JobBuilder.newJob(ScheduleJob.class)
                 .withIdentity("myJob", "group1")

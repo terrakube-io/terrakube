@@ -45,6 +45,18 @@ applications on the same ports.
 Rebuild the Dev Container only after changing `.devcontainer/`, its Dockerfile,
 features, or trusted CA files.
 
+If you pull changes that add or update the shared `common` module (`terrakube-common`)
+in an existing Dev Container and VS Code reports a missing required Java project
+(`964`), install the module locally and refresh the Java workspace without rebuilding:
+
+```sh
+mvn -pl common -am install -B --file pom.xml -Dmaven.test.skip=true
+```
+
+You can also run the `install-common` VS Code task (or start the **Terrakube Postgresql**
+compound). Afterwards, run **Java: Clean Java Language Server Workspace** (`Reload and delete`)
+from the Command Palette so Eclipse JDT LS imports `terrakube-common`.
+
 ### Single-domain mode
 
 To run the stack with the UI, API, registry and Dex all on
@@ -67,7 +79,7 @@ Run the checks relevant to the change from the repository root:
 
 ```sh
 # Backend or shared changes
-mvn -B verify -Dspring-boot.build-image.skip=true
+mvn -B -T 1C verify -Dspring-boot.build-image.skip=true
 
 # UI changes
 cd ui
@@ -100,7 +112,7 @@ mkdir -p .devcontainer/tls
 mkcert -cert-file .devcontainer/tls/cert.pem -key-file .devcontainer/tls/key.pem \
   localhost terrakube.localhost terrakube-api.localhost \
   terrakube-registry.localhost terrakube-executor.localhost \
-  terrakube-dex.localhost
+  terrakube-dex.localhost aws-emulator.localhost
 cp "$(mkcert -CAROOT)/rootCA.pem" .devcontainer/tls/rootCA.pem
 ```
 
@@ -124,3 +136,27 @@ The Dev Container no longer pins `linux/amd64`. Docker pulls arm64 images on
 Apple Silicon and amd64 images elsewhere. The optional SQL Server command-line
 tools remain amd64-only and are skipped on arm64; they are not required for the
 default PostgreSQL/MinIO workflow.
+
+## AWS Emulator
+
+The Dev Container includes the official [AWS Emulator](https://github.com/aws/aws-emulator)
+(`aws-emulator`) to test Terraform AWS deployments locally without an AWS account:
+
+- **Endpoint**: <https://aws-emulator.localhost> (proxied through Traefik using the trusted `mkcert` certificate; also bound on the host at `https://127.0.0.1:9297`)
+- **Health check**: <https://aws-emulator.localhost/__admin/health>
+- **Authentication**: Started with `--auth off` inside `terrakube-network`, so workspaces can use static dummy credentials:
+  - `AWS_ENDPOINT_URL=https://aws-emulator.localhost`
+  - `AWS_ACCESS_KEY_ID=test`
+  - `AWS_SECRET_ACCESS_KEY=test`
+  - `AWS_DEFAULT_REGION=us-east-1`
+- **Terraform `hashicorp/aws` provider settings**:
+  ```hcl
+  provider "aws" {
+    region                      = "us-east-1"
+    s3_use_path_style           = true
+    skip_credentials_validation = true
+    skip_metadata_api_check     = true
+    skip_requesting_account_id  = true
+  }
+  ```
+- **Persistence**: Emulated AWS resources are stored strictly in memory and reset whenever the `aws-emulator` container restarts.

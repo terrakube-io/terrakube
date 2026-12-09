@@ -373,4 +373,50 @@ public class AzDevOpsWebhookServiceTest {
             assertThat(page.nextSkip()).isZero();
         }
     }
+
+    @Nested
+    class DeleteWebhookContract {
+
+        @Test
+        void returnsTrueOn2xxAnd404AndFalseOnServerErrors() {
+            var server = new com.github.tomakehurst.wiremock.WireMockServer(
+                    com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().dynamicPort());
+            server.start();
+            try {
+                AzDevOpsWebhookService localSubject = new AzDevOpsWebhookService(
+                        new ObjectMapper(), null, new WebhookProperties());
+                localSubject.setWebhookRestClient(io.terrakube.api.plugin.http.RestClientFactory.builder(
+                        new org.springframework.http.client.HttpComponentsClientHttpRequestFactory()).build());
+                Vcs vcs = new Vcs();
+                vcs.setVcsType(io.terrakube.api.rs.vcs.VcsType.AZURE_DEVOPS);
+                vcs.setAccessToken("pat-token");
+                Workspace workspace = new Workspace();
+                workspace.setSource(server.baseUrl() + "/myorg/myproj/_git/myrepo");
+                workspace.setVcs(vcs);
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo(
+                                "/myorg/_apis/hooks/subscriptions/sub-ok?api-version=7.1"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
+                assertThat(localSubject.deleteWebhook(workspace, "sub-ok")).isTrue();
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo(
+                                "/myorg/_apis/hooks/subscriptions/sub-404?api-version=7.1"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(404)));
+                assertThat(localSubject.deleteWebhook(workspace, "sub-404")).isTrue();
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo(
+                                "/myorg/_apis/hooks/subscriptions/sub-500?api-version=7.1"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(500)));
+                assertThat(localSubject.deleteWebhook(workspace, "sub-500")).isFalse();
+
+                vcs.setAccessToken("");
+                assertThat(localSubject.deleteWebhook(workspace, "sub-ok")).isFalse();
+            } finally {
+                server.stop();
+            }
+        }
+    }
 }

@@ -41,7 +41,7 @@ class StepLogTransactionBoundaryIntegrationTest extends ServerApplicationTests {
     void stepLogStorageReadRunsWithoutAnActiveTransaction() {
         Workspace workspace = new Workspace();
         workspace.setName(UUID.randomUUID().toString());
-        workspace.setSource("https://github.com/AzBuilder/terrakube-docker-compose.git");
+        workspace.setSource("https://github.com/terrakube-io/terrakube-docker-compose.git");
         workspace.setBranch("main");
         workspace.setTerraformVersion("1.5.0");
         workspace.setOrganization(organizationRepository.getReferenceById(
@@ -71,6 +71,7 @@ class StepLogTransactionBoundaryIntegrationTest extends ServerApplicationTests {
                 .header("alg", "none")
                 .claim("iss", "TerrakubeInternal")
                 .claim("sub", "TerrakubeInternal (EXECUTOR)")
+                .claim("jobId", String.valueOf(job.getId()))
                 .build();
         org.springframework.security.core.Authentication auth = new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt);
 

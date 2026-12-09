@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.scheduler.module;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.ssh.TerrakubeSshdSessionFactory;
 import io.terrakube.api.plugin.vcs.TokenService;
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 import io.terrakube.api.rs.ssh.Ssh;
@@ -142,6 +143,11 @@ public class ModuleRefreshWorker {
                 .setRemote(source)
                 .setTimeout(GIT_TIMEOUT_SECONDS);
         if (vcs != null) {
+            if (!VcsApiUrlValidator.isAllowedGitSource(vcs, source)) {
+                throw new IllegalArgumentException(
+                        "The module source must be a repository URL on the VCS connection's host ("
+                                + String.join(", ", VcsApiUrlValidator.allowedGitHosts(vcs)) + ").");
+            }
             log.info("vcs using {}", vcs.getVcsType().toString());
             lsRemote.setCredentialsProvider(getCredentialsProvider(source, vcs));
         }

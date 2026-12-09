@@ -72,10 +72,12 @@ export type OrganizationAttributes = {
   description?: string;
   name: string;
   executionMode?: string;
+  default_project_id?: string | null;
   icon?: string;
   projectLandingTab?: string;
   managedInCodeRepository?: string;
   managedInCodeMode?: string;
+  prApplyMinRequirement?: PrApplyRequirement;
   workspaceCount?: number;
   workspaceStatusCounts?: Record<string, number>;
 };
@@ -587,6 +589,10 @@ export type ProjectModel = {
   // Defaults for new workspaces, and the organization default the execution mode falls back to.
   defaultTerraformVersion?: string;
   defaultExecutionMode?: string;
+  inheritAgent?: boolean;
+  defaultAgentId?: string;
+  organizationAgentId?: string;
+  organizationAgentName?: string;
   defaultTemplate?: string;
   organizationExecutionMode?: string;
   /** The team that owns the project, by name. */
@@ -645,6 +651,10 @@ export type WorkspaceAttributes = {
   deleted: boolean;
   description?: string;
   executionMode: string;
+  inheritExecutionMode?: boolean;
+  inheritAgent?: boolean;
+  effectiveExecutionMode?: string;
+  effectiveAgentId?: string | null;
   folder?: string;
   iacType: string;
   lockDescription?: string;
@@ -654,6 +664,7 @@ export type WorkspaceAttributes = {
   source: string;
   terraformVersion: string;
   globalRemoteState?: boolean;
+  projectRemoteState?: boolean;
   sharedIds?: string;
   policyComplianceStatus?: "COMPLIANT" | "NON_COMPLIANT" | "EXEMPTED" | "UNKNOWN";
   currentMonthlyCost?: number | string | null;
@@ -667,6 +678,7 @@ export type WorkspaceAttributes = {
   driftLastChecked?: string | null;
   /** The run of the last drift check, so its plan can be opened. */
   driftJobId?: number | null;
+  lastJobDate?: string;
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;
   requireApproveToApply?: boolean;
@@ -705,7 +717,11 @@ export type WebhookEventAttributes = {
   event: WebhookEventType;
   prWorkflowEnabled: boolean;
   prApplyEnabled: boolean;
+  prApplyRequirement?: PrApplyRequirement;
 };
+
+/** Who may apply from a "terrakube apply" pull request comment, from the least to the most strict. */
+export type PrApplyRequirement = "WRITE" | "APPROVED";
 
 // Agent
 export type Agent = {

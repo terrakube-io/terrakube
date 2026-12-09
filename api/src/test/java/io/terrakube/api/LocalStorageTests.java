@@ -161,8 +161,10 @@ public class LocalStorageTests extends ServerApplicationTests {
                 Charset.defaultCharset().toString()
         );
 
+        // The executor daemon, for a job that runs in this workspace
+        int jobId = newRunningJob("d9b58bd3-f3fc-4056-a026-1163297e80a8", "5ed411ca-7ab8-4d2f-b591-02d0d5788afc").getId();
         given()
-                .headers("Authorization", "Bearer " + generateSystemToken())
+                .headers("Authorization", "Bearer " + generateExecutorToken(jobId))
                 .when()
                 .get("/tfstate/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc/jobId/2/step/2/terraform.tfstate")
                 .then()

@@ -4,7 +4,9 @@ import io.terrakube.executor.service.mode.TerraformJob;
 
 public final class JobContextHolder {
 
-    private static final InheritableThreadLocal<TerraformJob> CURRENT_JOB = new InheritableThreadLocal<>();
+    // Not inherited: a thread that is created while one job runs must not keep presenting that job to the
+    // API (ApiRequestScope) after the next one has started.
+    private static final ThreadLocal<TerraformJob> CURRENT_JOB = new ThreadLocal<>();
 
     private JobContextHolder() {
     }

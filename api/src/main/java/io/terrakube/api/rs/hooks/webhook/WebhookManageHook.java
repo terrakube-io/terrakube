@@ -2,13 +2,15 @@ package io.terrakube.api.rs.hooks.webhook;
 
 import java.util.Optional;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.client.HttpClientErrorException;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -38,7 +40,13 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
     AzDevOpsWebhookService azDevOpsWebhookService;
 
     @Autowired
+    BitBucketWebhookService bitBucketWebhookService;
+
+    @Autowired
     RepoWebhookSyncScheduler repoWebhookSyncScheduler;
+
+    @Autowired
+    WebhookProperties webhookProperties;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Webhook elideEntity, RequestScope requestScope,
@@ -49,22 +57,35 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                 switch (phase) {
                     case PRECOMMIT:
                         try {
+                            if (operation == Operation.CREATE && isWebhookV1Disabled()
+                                    && isSharedWebhookProvider(elideEntity) && !elideEntity.isMigratedV2()) {
+                                log.info("Webhook v1 is disabled; forcing migratedV2=true for new webhook on workspace {}",
+                                        elideEntity.getWorkspace().getId());
+                                elideEntity.setMigratedV2(true);
+                            }
                             if (isMigratedV2Shared(elideEntity)) {
-                                // Delete the old per-workspace hook, if any — this is
-                                // workspace-specific cleanup, not the shared-repo setup
-                                // that used to race, so it stays inline here.
+                                // Best-effort cleanup of the old per-workspace hook; only clear
+                                // remoteHookId when deletion is confirmed so transient errors do
+                                // not block saving or orphan remote hooks.
                                 if (elideEntity.getRemoteHookId() != null && !elideEntity.getRemoteHookId().isEmpty()) {
-                                    deleteWorkspaceHook(elideEntity);
-                                    elideEntity.setRemoteHookId(null);
+                                    if (deleteWorkspaceHook(elideEntity)) {
+                                        elideEntity.setRemoteHookId(null);
+                                    }
                                 }
+                            } else if (operation == Operation.UPDATE && isWebhookV1Disabled()
+                                    && isSharedWebhookProvider(elideEntity)) {
+                                throw new WebhookManagementException(HttpStatus.BAD_REQUEST.value(),
+                                        "Webhook v1 is disabled; migrate this webhook to the shared v2 webhook first");
                             } else {
                                 webhookService.createOrUpdateWorkspaceWebhook(elideEntity);
                             }
+                        } catch (WebhookManagementException e) {
+                            throw e;
                         } catch (HttpClientErrorException e) {
-                            throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
+                            throw new WebhookManagementException(HttpStatus.FAILED_DEPENDENCY.value(),
                                     buildPermissionErrorMessage(elideEntity, e));
                         } catch (Exception e) {
-                            throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
+                            throw new WebhookManagementException(HttpStatus.FAILED_DEPENDENCY.value(),
                                     "Failed to create/update webhook: " + e.getMessage());
                         }
                         break;
@@ -105,7 +126,7 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
                                 webhookService.deleteWorkspaceWebhook(elideEntity);
                             }
                         } catch (Exception e) {
-                            throw new WebhookManagementException(HttpStatus.SC_FAILED_DEPENDENCY,
+                            throw new WebhookManagementException(HttpStatus.FAILED_DEPENDENCY.value(),
                                     "Failed to delete webhook: " + e.getMessage());
                         }
                         break;
@@ -119,32 +140,48 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
         }
     }
 
+    private boolean isWebhookV1Disabled() {
+        return webhookProperties != null && webhookProperties.getV1().isDisabled();
+    }
+
     private boolean isMigratedV2Shared(Webhook elideEntity) {
         return elideEntity.isMigratedV2() && isSharedWebhookProvider(elideEntity);
     }
 
-    // GitHub, GitLab and Azure DevOps (AZURE_SP_MI / AZURE_DEVOPS) participate in the shared,
+    // GitHub, GitLab, Azure DevOps (AZURE_SP_MI / AZURE_DEVOPS), and Bitbucket participate in the shared,
     // repository-level (v2) webhook flow reconciled asynchronously by
     // RepoWebhookSyncJob.
-    private boolean isSharedWebhookProvider(Webhook elideEntity) {
+    static boolean isSharedWebhookProvider(Webhook elideEntity) {
         VcsType vcsType = vcsType(elideEntity);
-        return vcsType == VcsType.GITHUB || vcsType == VcsType.GITLAB || vcsType == VcsType.AZURE_SP_MI || vcsType == VcsType.AZURE_DEVOPS;
+        return vcsType == VcsType.GITHUB
+                || vcsType == VcsType.GITLAB
+                || vcsType == VcsType.AZURE_SP_MI
+                || vcsType == VcsType.AZURE_DEVOPS
+                || vcsType == VcsType.BITBUCKET;
     }
 
-    private VcsType vcsType(Webhook elideEntity) {
-        return elideEntity.getWorkspace().getVcs() != null
+    private static VcsType vcsType(Webhook elideEntity) {
+        return elideEntity.getWorkspace() != null && elideEntity.getWorkspace().getVcs() != null
                 ? elideEntity.getWorkspace().getVcs().getVcsType()
                 : null;
     }
 
-    private void deleteWorkspaceHook(Webhook elideEntity) {
+    private boolean deleteWorkspaceHook(Webhook elideEntity) {
         VcsType type = vcsType(elideEntity);
-        if (type == VcsType.GITLAB) {
-            gitLabWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
-        } else if (type == VcsType.AZURE_SP_MI || type == VcsType.AZURE_DEVOPS) {
-            azDevOpsWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
-        } else {
-            gitHubWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+        try {
+            if (type == VcsType.GITLAB) {
+                return gitLabWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            } else if (type == VcsType.AZURE_SP_MI || type == VcsType.AZURE_DEVOPS) {
+                return azDevOpsWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            } else if (type == VcsType.BITBUCKET) {
+                return bitBucketWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            } else {
+                return gitHubWebhookService.deleteWebhook(elideEntity.getWorkspace(), elideEntity.getRemoteHookId());
+            }
+        } catch (Exception e) {
+            log.warn("Failed to delete legacy v1 hook {} for workspace {}; keeping remoteHookId for retry: {}",
+                    elideEntity.getRemoteHookId(), elideEntity.getWorkspace().getId(), e.getMessage());
+            return false;
         }
     }
 
@@ -161,7 +198,7 @@ public class WebhookManageHook implements LifeCycleHook<Webhook> {
 
     private String buildPermissionErrorMessage(Webhook webhook, HttpClientErrorException e) {
         int statusCode = e.getStatusCode().value();
-        if (statusCode == HttpStatus.SC_FORBIDDEN || statusCode == HttpStatus.SC_UNAUTHORIZED) {
+        if (statusCode == HttpStatus.FORBIDDEN.value() || statusCode == HttpStatus.UNAUTHORIZED.value()) {
             boolean hasPrWorkflow = webhook.getEvents() != null && webhook.getEvents().stream()
                     .anyMatch(WebhookEvent::isPrWorkflowEnabled);
             String required = hasPrWorkflow

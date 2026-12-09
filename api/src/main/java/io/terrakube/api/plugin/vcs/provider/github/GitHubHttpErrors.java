@@ -32,7 +32,7 @@ final class GitHubHttpErrors {
             return new VcsTokenAcquisitionException(
                     "Could not reach GitHub to obtain an access token (network error). Will retry.", e, true);
         }
-        // Anything else unexpected from RestTemplate: fail open as retryable so a one-off client
+        // Anything else unexpected from the HTTP client: fail open as retryable so a one-off client
         // oddity doesn't instantly terminal-fail the job - the caller's own dispatch-retry budget
         // still bounds how long this can be retried before it becomes terminal.
         return new VcsTokenAcquisitionException(

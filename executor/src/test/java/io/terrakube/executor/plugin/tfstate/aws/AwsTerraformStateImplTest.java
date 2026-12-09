@@ -712,6 +712,43 @@ class AwsTerraformStateImplTest {
     }
 
     @Test
+    void aMissingBundleFollowedByAnInterruptedBackoffIsAnOutageNotMissing(@TempDir Path tempDir) {
+        recordedArtifacts("https://s3.amazonaws.com/test-bucket/" + ARTIFACT_KEY, "abc123");
+        when(s3Client.getObject(any(GetObjectRequest.class), any(ResponseTransformer.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            throw NoSuchKeyException.builder().message("no such key").build();
+        });
+
+        try {
+            assertThrows(io.terrakube.executor.plugin.tfstate.TerraformStateUnavailableException.class,
+                    () -> awsTerraformState.downloadArtifacts("org1", "ws1", "job1", new File(tempDir.toFile(), "x")));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        verify(s3Client, times(1)).getObject(any(GetObjectRequest.class), any(ResponseTransformer.class));
+    }
+
+    @Test
+    void aMissingPlanJsonFollowedByAnInterruptedBackoffIsAnOutageNotMissing(@TempDir Path tempDir) {
+        when(terrakubeClient.getJobById("org1", "job1").getData().getAttributes().getTerraformPlan())
+                .thenReturn("https://s3.amazonaws.com/test-bucket/tfstate/org1/ws1/job1/step1/terraformLibrary.tfPlan");
+        when(s3Client.getObject(any(GetObjectRequest.class), any(ResponseTransformer.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            throw NoSuchKeyException.builder().message("Not found").build();
+        });
+
+        try {
+            assertThrows(io.terrakube.executor.plugin.tfstate.TerraformStateUnavailableException.class,
+                    () -> awsTerraformState.downloadTerraformPlanJson("org1", "ws1", "job1", "step1", tempDir.toFile()));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        verify(s3Client, times(1)).getObject(any(GetObjectRequest.class), any(ResponseTransformer.class));
+    }
+
+    @Test
     void deletingArtifactsRemovesTheRecordedBundleAndNeverFailsTheCaller() {
         recordedArtifacts("https://s3.amazonaws.com/test-bucket/" + ARTIFACT_KEY, "abc123");
 

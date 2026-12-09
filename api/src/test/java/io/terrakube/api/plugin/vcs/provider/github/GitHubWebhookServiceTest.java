@@ -42,12 +42,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.rs.Organization;
@@ -284,7 +285,7 @@ public class GitHubWebhookServiceTest {
     class PrCommentJson {
 
         WireMockServer wireMockServer;
-        GitHubWebhookService subjectWithRestTemplate;
+        GitHubWebhookService subjectWithRestClient;
         Job job;
 
         @BeforeEach
@@ -293,9 +294,9 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService);
-            subjectWithRestTemplate.setWebhookRestTemplate(
-                    new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestClient.setWebhookRestClient(
+                    RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
             Vcs vcs = new Vcs();
             vcs.setApiUrl("http://localhost:" + wireMockServer.port());
@@ -321,7 +322,7 @@ public class GitHubWebhookServiceTest {
                             .withHeader("Content-Type", "application/json")
                             .withBody("{\"id\":12345}")));
 
-            assertEquals("12345", subjectWithRestTemplate.postPrComment(job, markdown));
+            assertEquals("12345", subjectWithRestClient.postPrComment(job, markdown));
 
             assertCommentBody(markdown);
         }
@@ -332,7 +333,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.stubFor(patch(urlPathMatching("/repos/owner/repo/issues/comments/12345"))
                     .willReturn(aResponse().withStatus(200)));
 
-            assertTrue(subjectWithRestTemplate.updatePrComment(job, "12345", markdown));
+            assertTrue(subjectWithRestClient.updatePrComment(job, "12345", markdown));
 
             assertCommentBody(markdown);
         }
@@ -346,7 +347,7 @@ public class GitHubWebhookServiceTest {
             Workspace workspace = job.getWorkspace();
 
             WebhookResult result = new WebhookResult();
-            assertTrue(subjectWithRestTemplate.resolvePrDetails(workspace.getVcs(), workspace.getSource(),
+            assertTrue(subjectWithRestClient.resolvePrDetails(workspace.getVcs(), workspace.getSource(),
                     workspace.getVcs().getApiUrl() + path, result));
             assertEquals("feature", result.getBranch());
             assertEquals("main", result.getBaseBranch());
@@ -362,7 +363,7 @@ public class GitHubWebhookServiceTest {
                     .willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("[]")));
             Workspace workspace = job.getWorkspace();
 
-            assertTrue(subjectWithRestTemplate.fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
+            assertTrue(subjectWithRestClient.fetchPrFileChanges(workspace.getVcs(), workspace.getSource(),
                     workspace.getVcs().getApiUrl() + path).isEmpty());
 
             String contentType = wireMockServer.getAllServeEvents().getFirst().getRequest()
@@ -395,7 +396,7 @@ public class GitHubWebhookServiceTest {
 
         WireMockServer wireMockServer;
         TokenService tokenService;
-        GitHubWebhookService subjectWithRestTemplate;
+        GitHubWebhookService subjectWithRestClient;
 
         @BeforeEach
         void setUp() throws Exception {
@@ -403,8 +404,8 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService);
-            subjectWithRestTemplate.setWebhookRestTemplate(new RestTemplate());
+            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestClient.setWebhookRestClient(RestClientFactory.builder(new SimpleClientHttpRequestFactory()).build());
 
             wireMockServer.stubFor(post(urlPathMatching("/repos/owner/repo/statuses/.*"))
                     .willReturn(aResponse().withStatus(201)));
@@ -431,7 +432,7 @@ public class GitHubWebhookServiceTest {
             job.setCommitId("abc123");
             job.setStatus(JobStatus.completed);
 
-            subjectWithRestTemplate.sendCommitStatus(job, JobStatus.completed, null);
+            subjectWithRestClient.sendCommitStatus(job, JobStatus.completed, null);
 
             wireMockServer.verify(1, postRequestedFor(urlPathMatching("/repos/owner/repo/statuses/.*")));
             wireMockServer.verify(0, postRequestedFor(urlPathMatching(".*/pulls/.*/statuses.*")));
@@ -444,7 +445,7 @@ public class GitHubWebhookServiceTest {
         static final String HOOKS = "/repos/owner/repo/hooks";
 
         WireMockServer wireMockServer;
-        GitHubWebhookService subjectWithRestTemplate;
+        GitHubWebhookService subjectWithRestClient;
         RepoWebhook repoWebhook;
 
         @BeforeEach
@@ -453,9 +454,9 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService);
-            subjectWithRestTemplate.setWebhookRestTemplate(
-                    new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestClient.setWebhookRestClient(
+                    RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
             Vcs vcs = new Vcs();
             vcs.setApiUrl("http://localhost:" + wireMockServer.port());
@@ -472,7 +473,7 @@ public class GitHubWebhookServiceTest {
         }
 
         private String sync() {
-            return subjectWithRestTemplate.createOrUpdateRepoWebhook(repoWebhook, EnumSet.of(WebhookEventType.PUSH), false, false);
+            return subjectWithRestClient.createOrUpdateRepoWebhook(repoWebhook, EnumSet.of(WebhookEventType.PUSH), false, false);
         }
 
         @Test
@@ -481,7 +482,7 @@ public class GitHubWebhookServiceTest {
             when(failing.getAccessToken(any(String[].class), any()))
                     .thenThrow(new io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException("no token", null, false));
             GitHubWebhookService noToken = new GitHubWebhookService(new ObjectMapper(), failing);
-            noToken.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+            noToken.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
             repoWebhook.setRemoteHookId("111");
 
             org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
@@ -580,7 +581,7 @@ public class GitHubWebhookServiceTest {
                     .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
                             .withBody("{\"id\":333}")));
 
-            subjectWithRestTemplate.createOrUpdateRepoWebhook(repoWebhook, EnumSet.of(WebhookEventType.PUSH), true, true);
+            subjectWithRestClient.createOrUpdateRepoWebhook(repoWebhook, EnumSet.of(WebhookEventType.PUSH), true, true);
 
             var request = wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst();
             assertThat(new ObjectMapper().readTree(request.getBodyAsString()).path("events").toString())
@@ -593,7 +594,7 @@ public class GitHubWebhookServiceTest {
                     .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
                             .withBody("{\"id\":333}")));
 
-            subjectWithRestTemplate.createOrUpdateRepoWebhook(repoWebhook, EnumSet.noneOf(WebhookEventType.class),
+            subjectWithRestClient.createOrUpdateRepoWebhook(repoWebhook, EnumSet.noneOf(WebhookEventType.class),
                     false, true);
 
             var request = wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst();
@@ -684,6 +685,186 @@ public class GitHubWebhookServiceTest {
                 "alice acme", "alice.acme", "alice[bot]x"})
         void rejectsAnythingThatCouldChangeThePath(String login) {
             assertFalse(GitHubWebhookService.GITHUB_LOGIN.matcher(login).matches(), login);
+        }
+    }
+
+    @Nested
+    class PullRequestReviewDecision {
+
+        WireMockServer wireMockServer;
+        GitHubWebhookService reviewSubject;
+        Vcs vcs;
+
+        @BeforeEach
+        void setUp() throws Exception {
+            wireMockServer = new WireMockServer(options().dynamicPort());
+            wireMockServer.start();
+            TokenService tokenService = mock(TokenService.class);
+            when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
+            reviewSubject = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            reviewSubject.setWebhookRestClient(
+                    RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
+            vcs = new Vcs();
+            vcs.setApiUrl("http://localhost:" + wireMockServer.port());
+        }
+
+        @AfterEach
+        void tearDown() {
+            wireMockServer.stop();
+        }
+
+        private void stubGraphql(String body) {
+            wireMockServer.stubFor(post(urlEqualTo("/graphql")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody(body)));
+        }
+
+        @Test
+        void readsTheReviewDecisionAndHeadOfThePullRequest() throws Exception {
+            stubGraphql("{\"data\":{\"repository\":{\"pullRequest\":"
+                    + "{\"reviewDecision\":\"APPROVED\",\"headRefOid\":\"abc123\",\"state\":\"OPEN\"}}}}");
+
+            var approval = reviewSubject.getPullRequestApproval(vcs, "https://github.com/owner/repo", 12);
+
+            assertTrue(approval.isPresent());
+            assertTrue(approval.get().approved());
+            assertEquals("APPROVED", approval.get().decision());
+            assertEquals("abc123", approval.get().headSha());
+            assertTrue(approval.get().open());
+            var request = new ObjectMapper().readTree(
+                    wireMockServer.findAll(postRequestedFor(urlEqualTo("/graphql"))).getFirst().getBodyAsString());
+            assertEquals("owner", request.path("variables").path("owner").asText());
+            assertEquals("repo", request.path("variables").path("name").asText());
+            assertEquals(12, request.path("variables").path("number").asInt());
+        }
+
+        @Test
+        void readsTheStateOfAClosedPullRequest() {
+            stubGraphql("{\"data\":{\"repository\":{\"pullRequest\":"
+                    + "{\"reviewDecision\":\"APPROVED\",\"headRefOid\":\"abc123\",\"state\":\"CLOSED\"}}}}");
+
+            var approval = reviewSubject.getPullRequestApproval(vcs, "https://github.com/owner/repo", 12);
+
+            assertTrue(approval.isPresent());
+            assertEquals("CLOSED", approval.get().state());
+            assertFalse(approval.get().open());
+        }
+
+        @Test
+        void aNullDecisionIsNotApproved() {
+            stubGraphql("{\"data\":{\"repository\":{\"pullRequest\":"
+                    + "{\"reviewDecision\":null,\"headRefOid\":\"abc123\"}}}}");
+
+            var approval = reviewSubject.getPullRequestApproval(vcs, "https://github.com/owner/repo", 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("no review required", approval.get().decision());
+        }
+
+        @Test
+        void reviewRequiredIsNotApproved() {
+            stubGraphql("{\"data\":{\"repository\":{\"pullRequest\":"
+                    + "{\"reviewDecision\":\"REVIEW_REQUIRED\",\"headRefOid\":\"abc123\"}}}}");
+
+            var approval = reviewSubject.getPullRequestApproval(vcs, "https://github.com/owner/repo", 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+        }
+
+        @Test
+        void isEmptyWhenGraphqlReturnsErrors() {
+            stubGraphql("{\"data\":{\"repository\":{\"pullRequest\":null}},"
+                    + "\"errors\":[{\"type\":\"FORBIDDEN\",\"message\":\"Resource not accessible by integration\"}]}");
+
+            assertTrue(reviewSubject.getPullRequestApproval(vcs, "https://github.com/owner/repo", 12)
+                    .isEmpty());
+        }
+
+        @Test
+        void isEmptyWhenGitHubRefuses() {
+            wireMockServer.stubFor(post(urlEqualTo("/graphql")).willReturn(aResponse().withStatus(401)));
+
+            assertTrue(reviewSubject.getPullRequestApproval(vcs, "https://github.com/owner/repo", 12)
+                    .isEmpty());
+        }
+
+        @ParameterizedTest
+        @MethodSource("graphqlUrls")
+        void derivesTheGraphqlEndpointFromTheRestApiUrl(String apiUrl, String expected) {
+            assertEquals(expected, GitHubWebhookService.graphqlUrl(apiUrl));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"https://api.github.com", "https://ghe.example.com/api/v3/"})
+        void allowsTheGraphqlEndpointOfTheConfiguredOrigin(String apiUrl) {
+            assertTrue(GitHubWebhookService.isAllowedGraphqlUrl(apiUrl, GitHubWebhookService.graphqlUrl(apiUrl)));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"https://api.github.com?x=1", "https://api.github.com/#frag",
+                "https://user@api.github.com", "https://api.github.com/../evil", "not a url"})
+        void blocksAGraphqlUrlThatIsNotAPlainEndpoint(String apiUrl) {
+            assertFalse(GitHubWebhookService.isAllowedGraphqlUrl(apiUrl, GitHubWebhookService.graphqlUrl(apiUrl)));
+        }
+
+        @Test
+        void blocksAGraphqlUrlOnAnotherOrigin() {
+            assertFalse(GitHubWebhookService.isAllowedGraphqlUrl("https://api.github.com", "https://evil.example/graphql"));
+        }
+
+        static Stream<Arguments> graphqlUrls() {
+            return Stream.of(
+                    Arguments.of("https://api.github.com", "https://api.github.com/graphql"),
+                    Arguments.of("https://api.github.com/", "https://api.github.com/graphql"),
+                    Arguments.of("https://ghe.example.com/api/v3", "https://ghe.example.com/api/graphql"),
+                    Arguments.of("https://ghe.example.com/api/v3/", "https://ghe.example.com/api/graphql"));
+        }
+    }
+
+    @Nested
+    class DeleteWebhookContract {
+
+        @Test
+        void returnsTrueOn2xxAnd404AndFalseWhenTokenMissing() throws Exception {
+            var server = new WireMockServer(options().dynamicPort());
+            server.start();
+            try {
+                TokenService tokenService = mock(TokenService.class);
+                when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("gh-token");
+                GitHubWebhookService localSubject = new GitHubWebhookService(new ObjectMapper(), tokenService);
+                localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
+
+                Vcs vcs = new Vcs();
+                vcs.setApiUrl(server.baseUrl());
+                vcs.setAccessToken("gh-token");
+                Workspace workspace = new Workspace();
+                workspace.setSource(server.baseUrl() + "/owner/repo");
+                workspace.setVcs(vcs);
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/1000"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
+                assertTrue(localSubject.deleteWebhook(workspace, "1000"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/4040"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(404)));
+                assertTrue(localSubject.deleteWebhook(workspace, "4040"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/5000"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(500)));
+                assertThrows(org.springframework.web.client.HttpServerErrorException.InternalServerError.class,
+                        () -> localSubject.deleteWebhook(workspace, "5000"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/repos/owner/repo/hooks/3040"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(304)));
+                assertFalse(localSubject.deleteWebhook(workspace, "3040"));
+            } finally {
+                server.stop();
+            }
         }
     }
 }

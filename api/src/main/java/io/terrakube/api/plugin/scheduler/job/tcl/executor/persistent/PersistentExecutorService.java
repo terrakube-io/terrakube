@@ -183,8 +183,9 @@ public class PersistentExecutorService {
     }
 
     private String getExecutorUrl(Job job) throws URISyntaxException {
-        ExecutorTarget target = job.getWorkspace().getAgent() != null
-                ? new ExecutorTarget(job.getWorkspace().getAgent().getUrl() + "/api/v1/terraform-rs", false)
+        var agent = io.terrakube.api.plugin.execution.ExecutionSettings.agent(job.getWorkspace());
+        ExecutorTarget target = agent != null
+                ? new ExecutorTarget(agent.getUrl() + "/api/v1/terraform-rs", false)
                 : defaultExecutor(job);
         log.info("Job {} Executor agent url: {}", job.getId(), target.url());
         if (!target.trusted()) {

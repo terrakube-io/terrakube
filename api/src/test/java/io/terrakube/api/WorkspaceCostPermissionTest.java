@@ -73,7 +73,7 @@ class WorkspaceCostPermissionTest extends ServerApplicationTests {
                                 "type": "workspace",
                                 "attributes": {
                                   "name": "%s",
-                                  "source": "https://github.com/AzBuilder/terraform-sample-repository.git",
+                                  "source": "https://github.com/terrakube-io/terraform-sample-repository.git",
                                   "branch": "main",
                                   "terraformVersion": "1.5.7",
                                   %s
@@ -117,7 +117,7 @@ class WorkspaceCostPermissionTest extends ServerApplicationTests {
                             "type": "workspace",
                             "attributes": {
                               "name": "%s",
-                              "source": "https://github.com/AzBuilder/terraform-sample-repository.git",
+                              "source": "https://github.com/terrakube-io/terraform-sample-repository.git",
                               "branch": "main",
                               "terraformVersion": "1.5.7"
                             }
