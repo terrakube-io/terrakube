@@ -16,6 +16,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.importer.tfcloud.ImportedSensitiveVariable;
 import io.terrakube.api.plugin.importer.tfcloud.VarsetSummary;
 import io.terrakube.api.plugin.importer.tfcloud.VariableResponse.VariableData;
@@ -51,8 +52,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 @ExtendWith(MockitoExtension.class)
 class WorkspaceServiceTest {
@@ -107,13 +109,15 @@ class WorkspaceServiceTest {
 
     @Test
     void shouldFetchAllWorkspaceVarsetsAcrossPages() {
-        RestTemplate restTemplate = new RestTemplate();
-        ReflectionTestUtils.setField(workspaceService, "restTemplate", restTemplate);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder restClientBuilder = RestClientFactory.builder(new SimpleClientHttpRequestFactory());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restClientBuilder).build();
+        ReflectionTestUtils.setField(workspaceService, "restClient", restClientBuilder.build());
 
         server.expect(requestTo("https://app.terraform.io/api/v2/workspaces/ws-123/varsets?page%5Bsize%5D=50&page%5Bnumber%5D=1"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", "Bearer token"))
+                .andExpect(header("Accept", RestClientFactory.ACCEPT_FOR_JSON_OBJECT))
+                .andExpect(header("Content-Type", "application/vnd.api+json"))
                 .andRespond(withSuccess(
                         """
                         {
@@ -181,9 +185,9 @@ class WorkspaceServiceTest {
 
     @Test
     void shouldSkipWorkspaceVarsetsWithNullAttributes() {
-        RestTemplate restTemplate = new RestTemplate();
-        ReflectionTestUtils.setField(workspaceService, "restTemplate", restTemplate);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder restClientBuilder = RestClientFactory.builder(new SimpleClientHttpRequestFactory());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restClientBuilder).build();
+        ReflectionTestUtils.setField(workspaceService, "restClient", restClientBuilder.build());
 
         server.expect(requestTo("https://app.terraform.io/api/v2/workspaces/ws-123/varsets?page%5Bsize%5D=50&page%5Bnumber%5D=1"))
                 .andExpect(method(HttpMethod.GET))
@@ -418,10 +422,28 @@ class WorkspaceServiceTest {
     }
 
     @Test
+    void shouldDownloadStateWithTheApiToken() throws Exception {
+        RestClient.Builder restClientBuilder = RestClientFactory.builder(new SimpleClientHttpRequestFactory());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restClientBuilder).build();
+        ReflectionTestUtils.setField(workspaceService, "restClient", restClientBuilder.build());
+
+        server.expect(requestTo("https://archivist.terraform.io/v1/object/state-abc"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Bearer token"))
+                .andExpect(header("Accept", RestClientFactory.ACCEPT_FOR_RESOURCE))
+                .andRespond(withSuccess("{\"version\":4}", MediaType.APPLICATION_JSON));
+
+        var state = workspaceService.downloadState("token", "https://archivist.terraform.io/v1/object/state-abc");
+
+        assertThat(state.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("{\"version\":4}");
+        server.verify();
+    }
+
+    @Test
     void shouldReturnSensitiveVariablePreviewsOnly() {
-        RestTemplate restTemplate = new RestTemplate();
-        ReflectionTestUtils.setField(workspaceService, "restTemplate", restTemplate);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder restClientBuilder = RestClientFactory.builder(new SimpleClientHttpRequestFactory());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restClientBuilder).build();
+        ReflectionTestUtils.setField(workspaceService, "restClient", restClientBuilder.build());
 
         server.expect(requestTo("https://app.terraform.io/api/v2/workspaces/ws-123/vars"))
                 .andExpect(method(HttpMethod.GET))
@@ -473,9 +495,9 @@ class WorkspaceServiceTest {
 
     @Test
     void shouldRetryWorkspaceVariableRequestsWhenTerraformCloudRateLimits() {
-        RestTemplate restTemplate = new RestTemplate();
-        ReflectionTestUtils.setField(workspaceService, "restTemplate", restTemplate);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder restClientBuilder = RestClientFactory.builder(new SimpleClientHttpRequestFactory());
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restClientBuilder).build();
+        ReflectionTestUtils.setField(workspaceService, "restClient", restClientBuilder.build());
 
         server.expect(requestTo("https://app.terraform.io/api/v2/workspaces/ws-123/vars"))
                 .andExpect(method(HttpMethod.GET))

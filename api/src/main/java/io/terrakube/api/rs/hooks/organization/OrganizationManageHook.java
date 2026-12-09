@@ -3,7 +3,7 @@ package io.terrakube.api.rs.hooks.organization;
 import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.project.Project;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
@@ -102,18 +102,18 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
         try {
             projectUuid = UUID.fromString(defaultProjectId);
         } catch (IllegalArgumentException e) {
-            throw new OrganizationManagementException(HttpStatus.SC_BAD_REQUEST, "The provided default project id is not valid.");
+            throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), "The provided default project id is not valid.");
         }
 
         Optional<Project> projectOpt = projectRepository.findById(projectUuid);
         if (projectOpt.isEmpty() || projectOpt.get().getOrganization() == null || !projectOpt.get().getOrganization().getId().equals(organization.getId())) {
-            throw new OrganizationManagementException(HttpStatus.SC_BAD_REQUEST, "The provided default project id is not valid for this organization.");
+            throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), "The provided default project id is not valid for this organization.");
         }
     }
 
     private void validateOrganizationName(Organization organization) {
         ResourceNameValidator.validateOrganizationName(organization.getName()).ifPresent(error -> {
-            throw new OrganizationManagementException(HttpStatus.SC_BAD_REQUEST, error);
+            throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), error);
         });
     }
 
@@ -125,7 +125,7 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                 ? organizationRepository.existsByNameIgnoreCase(organization.getName())
                 : organizationRepository.existsByNameIgnoreCaseAndIdNot(organization.getName(), organization.getId());
         if (conflict) {
-            throw new OrganizationManagementException(HttpStatus.SC_CONFLICT,
+            throw new OrganizationManagementException(HttpStatus.CONFLICT.value(),
                     "An organization named " + organization.getName() + " already exists.");
         }
     }

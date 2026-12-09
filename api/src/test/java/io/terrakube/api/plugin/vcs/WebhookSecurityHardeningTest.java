@@ -13,9 +13,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import javax.crypto.Mac;
@@ -50,7 +50,8 @@ class WebhookSecurityHardeningTest {
     private WireMockServer vcsServer;
     private WireMockServer attackerServer;
     private ObjectMapper objectMapper;
-    private RestTemplate hardenedRestTemplate;
+    private RestClient hardenedRestClient;
+    private HttpComponentsClientHttpRequestFactory hardenedRequestFactory;
 
     @BeforeEach
     void setUp() {
@@ -61,13 +62,16 @@ class WebhookSecurityHardeningTest {
         attackerServer.stubFor(WireMock.any(urlPathMatching(".*"))
                 .willReturn(aResponse().withStatus(200).withBody("[]")));
         objectMapper = new ObjectMapper();
-        hardenedRestTemplate = new WebhookHttpClientConfig().webhookRestTemplate(5, 10, 2, 4);
+        WebhookHttpClientConfig webhookConfig = new WebhookHttpClientConfig();
+        hardenedRequestFactory = webhookConfig.webhookRequestFactory(5, 10, 2, 4);
+        hardenedRestClient = webhookConfig.webhookRestClient(hardenedRequestFactory);
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         vcsServer.stop();
         attackerServer.stop();
+        hardenedRequestFactory.destroy();
     }
 
     private String vcsBaseUrl() {
@@ -93,7 +97,7 @@ class WebhookSecurityHardeningTest {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1/files?per_page=100"))
                 .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
@@ -137,7 +141,7 @@ class WebhookSecurityHardeningTest {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1"))
                 .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
@@ -185,7 +189,7 @@ class WebhookSecurityHardeningTest {
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("secret-github-token");
 
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1/files?per_page=100"))
                 .willReturn(aResponse()
@@ -210,7 +214,7 @@ class WebhookSecurityHardeningTest {
     void githubV2HelpersBlockAttackerUrls() {
         TokenService tokenService = mock(TokenService.class);
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         Vcs vcs = new Vcs();
         vcs.setVcsType(VcsType.GITHUB);
@@ -233,7 +237,7 @@ class WebhookSecurityHardeningTest {
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
 
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim-org/victim-repo/pulls/7/files?per_page=100"))
                 .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
@@ -418,7 +422,7 @@ class WebhookSecurityHardeningTest {
     }
 
     @Test
-    void webhookRestTemplateBlocksCrossOriginRedirectAndAllowsSameOriginRedirect() {
+    void webhookRestClientBlocksCrossOriginRedirectAndAllowsSameOriginRedirect() {
         vcsServer.stubFor(get(urlEqualTo("/cross-origin"))
                 .willReturn(aResponse().withStatus(302).withHeader("Location", attackerBaseUrl() + "/steal")));
         vcsServer.stubFor(get(urlEqualTo("/same-origin"))
@@ -428,16 +432,20 @@ class WebhookSecurityHardeningTest {
 
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "Bearer secret-token");
-        ResponseEntity<String> blocked = hardenedRestTemplate.exchange(
-                vcsBaseUrl() + "/cross-origin", HttpMethod.GET, new org.springframework.http.HttpEntity<>(headers),
-                String.class);
+        ResponseEntity<String> blocked = hardenedRestClient.get()
+                .uri(vcsBaseUrl() + "/cross-origin")
+                .headers(requestHeaders -> requestHeaders.putAll(headers))
+                .retrieve()
+                .toEntity(String.class);
 
         assertEquals(302, blocked.getStatusCode().value());
         assertThat(attackerServer.getAllServeEvents()).isEmpty();
 
-        ResponseEntity<String> allowed = hardenedRestTemplate.exchange(
-                vcsBaseUrl() + "/same-origin", HttpMethod.GET, new org.springframework.http.HttpEntity<>(headers),
-                String.class);
+        ResponseEntity<String> allowed = hardenedRestClient.get()
+                .uri(vcsBaseUrl() + "/same-origin")
+                .headers(requestHeaders -> requestHeaders.putAll(headers))
+                .retrieve()
+                .toEntity(String.class);
 
         assertEquals(200, allowed.getStatusCode().value());
         assertEquals("ok", allowed.getBody());
@@ -447,7 +455,7 @@ class WebhookSecurityHardeningTest {
     void githubV1FailsClosedWhenWorkspaceSourceIsMissing() throws Exception {
         TokenService tokenService = mock(TokenService.class);
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         UUID workspaceId = UUID.randomUUID();
         String secret = Base64.getEncoder().encodeToString(workspaceId.toString().getBytes(StandardCharsets.UTF_8));
@@ -485,7 +493,7 @@ class WebhookSecurityHardeningTest {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
         GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
-        gitHubService.setWebhookRestTemplate(hardenedRestTemplate);
+        gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1/files?per_page=100"))
                 .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
