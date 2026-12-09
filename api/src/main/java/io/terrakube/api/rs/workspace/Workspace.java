@@ -56,7 +56,6 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceAgentAssignmentHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
-@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)
 // Elide silently truncates un-paged collections to 500 rows, and clients cannot opt into page[...] because the
 // read permission above is evaluated in memory (Elide rejects it with "Cannot paginate workspace"). Raise the
@@ -211,20 +210,24 @@ public class Workspace extends GenericAuditFields {
     private Integer driftJobId;
 
     // Opt-in drift detection configuration (writable by workspace managers; auto-remediate restricted to full org managers).
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     @Column(name = "drift_detection_enabled", nullable = false)
     private boolean driftDetectionEnabled = false;
 
     @NotNull
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     @Column(name = "drift_schedule_mode", nullable = false)
     @Enumerated(EnumType.STRING)
     private DriftScheduleMode driftScheduleMode = DriftScheduleMode.NIGHTLY_BATCH;
 
     @Size(max = 128)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     @Column(name = "drift_cron")
     private String driftCron;
 
     @NotNull
     @Size(max = 64)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     @Column(name = "drift_timezone", nullable = false)
     private String driftTimezone = "UTC";
 
