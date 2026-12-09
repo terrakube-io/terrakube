@@ -5,7 +5,12 @@ import { ImportOutlined, PlusOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WorkspaceFilter from "@/modules/workspaces/components/WorkspaceFilter";
 import EstimatedSpendRollupCard from "@/modules/workspaces/components/EstimatedSpendRollupCard";
-import { WorkspaceListItem, WorkspacePageInfo, WorkspacePageRequest } from "@/modules/workspaces/types";
+import {
+  WorkspaceCostSummary,
+  WorkspaceListItem,
+  WorkspacePageInfo,
+  WorkspacePageRequest,
+} from "@/modules/workspaces/types";
 import { JobStatus } from "@/domain/types";
 import { Link, useParams } from "react-router-dom";
 import { LinkButton } from "@/components/navigation/LinkButton";
@@ -52,6 +57,8 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const [pageInfo, setPageInfo] = useState<WorkspacePageInfo>({ hasNextPage: false, totalRecords: 0 });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>({});
+  const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
+  const costSummarySequence = useRef(0);
   const [debouncedSearch, setDebouncedSearch] = useState(filterState.search);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInformation>();
@@ -157,6 +164,24 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       requestSequence.current += 1;
     };
   }, [fetchPage]);
+
+  const fetchCostSummary = useCallback(async () => {
+    if (!id || !workspaceService.getCostSummary) return;
+    const sequence = ++costSummarySequence.current;
+    const response = await workspaceService.getCostSummary(id, filterState.projectId);
+    if (sequence !== costSummarySequence.current) return;
+    if (!response?.isError && response?.data) {
+      setCostSummary(response.data);
+    }
+  }, [id, filterState.projectId]);
+
+  useEffect(() => {
+    setCostSummary(null);
+    fetchCostSummary();
+    return () => {
+      costSummarySequence.current += 1;
+    };
+  }, [fetchCostSummary]);
 
   useEffect(() => {
     if (!id) return;
@@ -271,7 +296,14 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
         )}
         <EstimatedSpendRollupCard
           workspaces={workspaces}
-          title="Estimated Monthly Spend (Current Page)"
+          summary={costSummary}
+          title={
+            costSummary
+              ? filterState.projectId
+                ? "Estimated Project Monthly Spend"
+                : "Estimated Organization Monthly Spend"
+              : "Estimated Monthly Spend (Current Page)"
+          }
           showProjectBreakdown
           costSortActive={sortOption.startsWith("cost_")}
         />
