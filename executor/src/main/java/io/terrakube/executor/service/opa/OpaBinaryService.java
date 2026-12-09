@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.opa;
 
+import io.terrakube.executor.plugin.tfstate.BinaryCacheFileSupport;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.service.common.BinaryPlatformUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -13,8 +14,11 @@ import org.springframework.stereotype.Service;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URL;
+import java.nio.file.Path;
 import java.time.Duration;
-import java.util.regex.Pattern;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Slf4j
 @Service
@@ -27,6 +31,9 @@ public class OpaBinaryService {
     private final TerraformState terraformState;
     private final RedisTemplate<String, Object> redisTemplate;
     private final String defaultOpaVersion;
+    // In-process lock per <version>/<os>_<arch>: policy sets are evaluated in parallel and must not
+    // download or stage the same binary at the same time (#4075). Keys come from validated versions only.
+    private final ConcurrentHashMap<String, ReentrantLock> binaryLocks = new ConcurrentHashMap<>();
 
     @Autowired
     public OpaBinaryService(
@@ -78,32 +85,45 @@ public class OpaBinaryService {
             return localBinary;
         }
 
-        // Ensure parent directory exists
+        ReentrantLock lock = binaryLocks.computeIfAbsent(
+                effectiveVersion + "/" + os + "_" + arch, key -> new ReentrantLock());
+        boolean downloadedFromUpstream = false;
+        lock.lock();
         try {
-            FileUtils.forceMkdirParent(localBinary);
-        } catch (IOException e) {
-            log.warn("Failed to create directory for OPA binary: {}", e.getMessage());
-        }
-
-        // 2. Cloud Storage Cache
-        log.info("Attempting to download OPA binary version {} ({}_{}) from cloud storage", effectiveVersion, os, arch);
-        if (terraformState.downloadOpaBinary(effectiveVersion, os, arch, localBinary)) {
-            if (localBinary.setExecutable(true, true)) {
-                log.info("Restored OPA binary version {} from cloud storage", effectiveVersion);
+            // Another thread may have finished while this one waited for the lock
+            if (localBinary.exists() && localBinary.canExecute()) {
+                log.info("Found cached OPA binary locally: {}", localBinary.getAbsolutePath());
                 return localBinary;
             }
+
+            // Ensure parent directory exists
+            try {
+                FileUtils.forceMkdirParent(localBinary);
+            } catch (IOException e) {
+                log.warn("Failed to create directory for OPA binary: {}", e.getMessage());
+            }
+
+            // 2. Cloud Storage Cache
+            log.info("Attempting to download OPA binary version {} ({}_{}) from cloud storage", effectiveVersion, os, arch);
+            if (terraformState.downloadOpaBinary(effectiveVersion, os, arch, localBinary)) {
+                if (localBinary.setExecutable(true, true)) {
+                    log.info("Restored OPA binary version {} from cloud storage", effectiveVersion);
+                    return localBinary;
+                }
+            }
+
+            // 3. Upstream Download (staged in a temp file and moved into place atomically)
+            log.info("Downloading OPA binary version {} ({}_{}) from upstream", effectiveVersion, os, arch);
+            downloadUpstreamOpaBinary(effectiveVersion, os, arch, localBinary);
+            downloadedFromUpstream = true;
+        } finally {
+            lock.unlock();
         }
 
-        // 3. Upstream Download & Advisory Redis Lock
-        log.info("Downloading OPA binary version {} ({}_{}) from upstream", effectiveVersion, os, arch);
-        downloadUpstreamOpaBinary(effectiveVersion, os, arch, localBinary);
-
-        if (!localBinary.setExecutable(true, true)) {
-            log.warn("Failed to mark OPA binary as executable: {}", localBinary.getAbsolutePath());
+        if (downloadedFromUpstream) {
+            // Advisory upload to cloud storage, outside the local lock so other threads can start evaluating
+            uploadOpaBinaryWithLock(effectiveVersion, os, arch, localBinary);
         }
-
-        // Advisory upload to cloud storage
-        uploadOpaBinaryWithLock(effectiveVersion, os, arch, localBinary);
 
         return localBinary;
     }
@@ -115,7 +135,7 @@ public class OpaBinaryService {
 
         try {
             log.info("Downloading OPA from {}", primaryUrl);
-            FileUtils.copyURLToFile(URI.create(primaryUrl).toURL(), targetFile, 30000, 60000);
+            downloadAndPublish(primaryUrl, targetFile);
             return;
         } catch (Exception e) {
             log.warn("Failed to download OPA from primary URL ({}): {}. Trying fallback URL.", primaryUrl, e.getMessage());
@@ -123,11 +143,34 @@ public class OpaBinaryService {
 
         try {
             log.info("Downloading OPA from fallback {}", fallbackUrl);
-            FileUtils.copyURLToFile(URI.create(fallbackUrl).toURL(), targetFile, 30000, 60000);
+            downloadAndPublish(fallbackUrl, targetFile);
         } catch (Exception e) {
             log.error("Failed to download OPA from fallback URL ({}): {}", fallbackUrl, e.getMessage(), e);
             throw new IllegalStateException("Failed to download OPA binary for version " + version, e);
         }
+    }
+
+    /**
+     * Download to a sibling temp file, mark it executable and atomically move it to {@code targetFile}, so a
+     * partially written binary is never visible (or executed) at the final path.
+     */
+    private void downloadAndPublish(String url, File targetFile) throws IOException {
+        Path tempFile = null;
+        try {
+            tempFile = BinaryCacheFileSupport.prepareTempTarget(targetFile);
+            downloadToFile(URI.create(url).toURL(), tempFile.toFile());
+            BinaryCacheFileSupport.finalizeDownloadedBinary(tempFile, targetFile, "OPA");
+            if (!targetFile.canExecute()) {
+                throw new IOException("Downloaded OPA binary is not executable: " + targetFile.getAbsolutePath());
+            }
+        } finally {
+            BinaryCacheFileSupport.deleteQuietly(tempFile);
+        }
+    }
+
+    // Package-private so tests can replace the network call
+    void downloadToFile(URL url, File destination) throws IOException {
+        FileUtils.copyURLToFile(url, destination, 30000, 60000);
     }
 
     private void uploadOpaBinaryWithLock(String version, String os, String arch, File binaryFile) {
