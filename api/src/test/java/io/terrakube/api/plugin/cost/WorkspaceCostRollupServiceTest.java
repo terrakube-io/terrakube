@@ -1,0 +1,268 @@
+package io.terrakube.api.plugin.cost;
+
+import io.terrakube.api.plugin.security.groups.GroupService;
+import io.terrakube.api.plugin.security.rbac.RbacService;
+import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.user.AuthenticatedUser;
+import io.terrakube.api.repository.OrganizationRepository;
+import io.terrakube.api.repository.ProjectRepository;
+import io.terrakube.api.repository.TeamRepository;
+import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.project.Project;
+import io.terrakube.api.rs.project.access.ProjectAccess;
+import io.terrakube.api.rs.team.Team;
+import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.rs.workspace.access.Access;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class WorkspaceCostRollupServiceTest {
+
+    private OrganizationRepository organizationRepository;
+    private ProjectRepository projectRepository;
+    private WorkspaceRepository workspaceRepository;
+    private TeamRepository teamRepository;
+    private AuthenticatedUser authenticatedUser;
+    private GroupService groupService;
+    private RbacService rbacService;
+    private WorkspaceCostRollupService service;
+
+    private UUID orgId;
+    private Organization org;
+    private Project prodProject;
+    private Project devProject;
+
+    @BeforeEach
+    void setUp() {
+        organizationRepository = mock(OrganizationRepository.class);
+        projectRepository = mock(ProjectRepository.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
+        teamRepository = mock(TeamRepository.class);
+        authenticatedUser = mock(AuthenticatedUser.class);
+        groupService = mock(GroupService.class);
+        rbacService = mock(RbacService.class);
+
+        service = new WorkspaceCostRollupService(
+                organizationRepository,
+                projectRepository,
+                workspaceRepository,
+                teamRepository,
+                authenticatedUser,
+                groupService,
+                rbacService
+        );
+
+        orgId = UUID.randomUUID();
+        org = new Organization();
+        org.setId(orgId);
+        org.setName("finops-org");
+        when(organizationRepository.findById(orgId)).thenReturn(Optional.of(org));
+
+        prodProject = new Project();
+        prodProject.setId(UUID.randomUUID());
+        prodProject.setName("Production");
+        prodProject.setOrganization(org);
+
+        devProject = new Project();
+        devProject.setId(UUID.randomUUID());
+        devProject.setName("Development");
+        devProject.setOrganization(org);
+
+        when(projectRepository.findById(prodProject.getId())).thenReturn(Optional.of(prodProject));
+        when(projectRepository.findById(devProject.getId())).thenReturn(Optional.of(devProject));
+    }
+
+    @Test
+    void aggregatesAllVisibleWorkspacesAcrossCurrenciesAndProjects() {
+        Authentication auth = userAuth("finops-admins");
+        when(authenticatedUser.isSuperUser(any())).thenReturn(false);
+        when(groupService.getEffectiveGroups(any())).thenReturn(Set.of("finops-admins"));
+
+        Team adminTeam = new Team();
+        adminTeam.setName("finops-admins");
+        when(teamRepository.findAllByOrganizationIdAndNameIn(eq(orgId), any())).thenReturn(List.of(adminTeam));
+        when(rbacService.canManageWorkspace(adminTeam)).thenReturn(true);
+
+        Workspace ws1 = workspace("ws-1", prodProject, new BigDecimal("1200.50"), "USD", false);
+        Workspace ws2 = workspace("ws-2", prodProject, new BigDecimal("300.25"), "USD", false);
+        Workspace ws3 = workspace("ws-3", devProject, new BigDecimal("210.00"), "EUR", false);
+        Workspace ws4 = workspace("ws-4", null, new BigDecimal("50.00"), "USD", false);
+        Workspace wsUnpriced = workspace("ws-5", devProject, null, null, false);
+        Workspace wsDeleted = workspace("ws-deleted", prodProject, new BigDecimal("9999.00"), "USD", true);
+
+        when(workspaceRepository.findAllByOrganization(org))
+                .thenReturn(List.of(ws1, ws2, ws3, ws4, wsUnpriced, wsDeleted));
+
+        WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), null, auth);
+
+        assertThat(response.organizationId()).isEqualTo(orgId.toString());
+        assertThat(response.projectId()).isNull();
+        assertThat(response.totalWorkspaces()).isEqualTo(5);
+        assertThat(response.pricedWorkspaces()).isEqualTo(4);
+        assertThat(response.estimated()).isTrue();
+
+        assertThat(response.currencyTotals()).hasSize(2);
+        assertThat(response.currencyTotals().get(0).currency()).isEqualTo("USD");
+        assertThat(response.currencyTotals().get(0).totalMonthlyCost()).isEqualByComparingTo("1550.75");
+        assertThat(response.currencyTotals().get(0).pricedCount()).isEqualTo(3);
+        assertThat(response.currencyTotals().get(1).currency()).isEqualTo("EUR");
+        assertThat(response.currencyTotals().get(1).totalMonthlyCost()).isEqualByComparingTo("210.00");
+        assertThat(response.currencyTotals().get(1).pricedCount()).isEqualTo(1);
+
+        assertThat(response.projectTotals()).hasSize(3);
+        assertThat(response.projectTotals().get(0).projectName()).isEqualTo("Production");
+        assertThat(response.projectTotals().get(0).pricedCount()).isEqualTo(2);
+        assertThat(response.projectTotals().get(1).projectName()).isEqualTo("Development");
+        assertThat(response.projectTotals().get(2).projectName()).isEqualTo("Unassigned");
+        assertThat(response.projectTotals().get(2).projectId()).isNull();
+    }
+
+    @Test
+    void enforcesRbacSoUserOnlyAggregatesWorkspacesTheyCanView() {
+        Authentication auth = userAuth("dev-readers");
+        when(authenticatedUser.isSuperUser(any())).thenReturn(false);
+        when(groupService.getEffectiveGroups(any())).thenReturn(Set.of("dev-readers"));
+
+        Team readOnlyTeam = new Team();
+        readOnlyTeam.setName("dev-readers");
+        when(teamRepository.findAllByOrganizationIdAndNameIn(eq(orgId), any())).thenReturn(List.of(readOnlyTeam));
+        when(rbacService.canManageWorkspace(readOnlyTeam)).thenReturn(false);
+        when(groupService.isMemberWithProjectAccess(any(), eq(org))).thenReturn(true);
+
+        ProjectAccess pa = new ProjectAccess();
+        pa.setName("dev-readers");
+        devProject.setProjectAccess(List.of(pa));
+
+        Access wsAccess = new Access();
+        wsAccess.setName("dev-readers");
+
+        Workspace hiddenProd = workspace("prod-secret", prodProject, new BigDecimal("8000.00"), "USD", false);
+        Workspace visibleProd = workspace("prod-shared", prodProject, new BigDecimal("100.00"), "USD", false);
+        visibleProd.setAccess(List.of(wsAccess));
+        Workspace visibleDev = workspace("dev-1", devProject, new BigDecimal("40.00"), "USD", false);
+        Workspace unassigned = workspace("unassigned", null, new BigDecimal("10.00"), "USD", false);
+
+        when(workspaceRepository.findAllByOrganization(org))
+                .thenReturn(List.of(hiddenProd, visibleProd, visibleDev, unassigned));
+
+        WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), null, auth);
+
+        assertThat(response.totalWorkspaces()).isEqualTo(3);
+        assertThat(response.pricedWorkspaces()).isEqualTo(3);
+        assertThat(response.currencyTotals()).singleElement().satisfies(ct -> {
+            assertThat(ct.currency()).isEqualTo("USD");
+            assertThat(ct.totalMonthlyCost()).isEqualByComparingTo("150.00");
+        });
+    }
+
+    @Test
+    void filtersByProjectIdAndRejectsCrossOrgProject() {
+        Authentication auth = userAuth("platform");
+        when(authenticatedUser.isSuperUser(any())).thenReturn(true);
+
+        Workspace prodWs = workspace("prod-1", prodProject, new BigDecimal("500.00"), "USD", false);
+        when(workspaceRepository.findAllByProject_Id(prodProject.getId())).thenReturn(List.of(prodWs));
+
+        WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), prodProject.getId().toString(), auth);
+        assertThat(response.projectId()).isEqualTo(prodProject.getId().toString());
+        assertThat(response.totalWorkspaces()).isEqualTo(1);
+        assertThat(response.currencyTotals().get(0).totalMonthlyCost()).isEqualByComparingTo("500.00");
+
+        Organization otherOrg = new Organization();
+        otherOrg.setId(UUID.randomUUID());
+        Project foreignProject = new Project();
+        foreignProject.setId(UUID.randomUUID());
+        foreignProject.setOrganization(otherOrg);
+        when(projectRepository.findById(foreignProject.getId())).thenReturn(Optional.of(foreignProject));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.getCostSummary(orgId.toString(), foreignProject.getId().toString(), auth));
+        assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void failsClosedForMissingAuthInternalTokensAndUnauthorizedUsers() {
+        ResponseStatusException unauth = assertThrows(ResponseStatusException.class,
+                () -> service.getCostSummary(orgId.toString(), null, null));
+        assertThat(unauth.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        Jwt executorJwt = Jwt.withTokenValue("tok")
+                .header("alg", "none")
+                .claim("iss", InternalTokenClassifier.INTERNAL_ISSUER)
+                .claim("sub", InternalTokenClassifier.SUBJECT_EXECUTOR)
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60))
+                .build();
+        ResponseStatusException internalEx = assertThrows(ResponseStatusException.class,
+                () -> service.getCostSummary(orgId.toString(), null, new JwtAuthenticationToken(executorJwt)));
+        assertThat(internalEx.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        Authentication outsider = userAuth("other-group");
+        when(authenticatedUser.isSuperUser(any())).thenReturn(false);
+        when(groupService.getEffectiveGroups(any())).thenReturn(Set.of("other-group"));
+        when(teamRepository.findAllByOrganizationIdAndNameIn(eq(orgId), any())).thenReturn(List.of());
+        when(groupService.isMemberWithProjectAccess(any(), eq(org))).thenReturn(false);
+        when(groupService.isMemberWithLimitedAccessV2(any(), eq(org))).thenReturn(false);
+
+        ResponseStatusException forbidden = assertThrows(ResponseStatusException.class,
+                () -> service.getCostSummary(orgId.toString(), null, outsider));
+        assertThat(forbidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void rejectsInvalidUuidsWithBadRequest() {
+        Authentication auth = userAuth("admins");
+        ResponseStatusException badOrg = assertThrows(ResponseStatusException.class,
+                () -> service.getCostSummary("not-a-uuid", null, auth));
+        assertThat(badOrg.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        ResponseStatusException badProj = assertThrows(ResponseStatusException.class,
+                () -> service.getCostSummary(orgId.toString(), "bad-project", auth));
+        assertThat(badProj.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    private Authentication userAuth(String group) {
+        Jwt jwt = Jwt.withTokenValue("user-jwt")
+                .header("alg", "none")
+                .claim("iss", "https://dex.example.com")
+                .claim("sub", "user-1")
+                .claim("groups", List.of(group))
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60))
+                .build();
+        return new JwtAuthenticationToken(jwt);
+    }
+
+    private Workspace workspace(String name, Project project, BigDecimal cost, String currency, boolean deleted) {
+        Workspace ws = new Workspace();
+        ws.setId(UUID.randomUUID());
+        ws.setName(name);
+        ws.setOrganization(org);
+        ws.setProject(project);
+        ws.setCurrentMonthlyCost(cost);
+        ws.setCostCurrency(currency);
+        ws.setDeleted(deleted);
+        return ws;
+    }
+}
