@@ -4,6 +4,7 @@ import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -110,8 +111,10 @@ public class WorkspaceJobStatusService {
         if (driftCheckService == null) {
             return;
         }
-        if (changed.getStatus() == JobStatus.failed
-                && io.terrakube.api.rs.job.JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())) {
+        if (changed.getStatus() == JobStatus.failed) {
+            if (changed.getDriftResult() != null || !JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())) {
+                return;
+            }
             try {
                 driftCheckService.recordFailure(changed.getId());
             } catch (RuntimeException e) {
@@ -119,8 +122,13 @@ public class WorkspaceJobStatusService {
             }
             return;
         }
-        if (changed.getDriftResult() != null
-                || (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges)) {
+        if (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
+            return;
+        }
+        boolean allowBackfill = changed.getDriftResult() != null
+                && JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())
+                && changed.getPlanAdd() != null;
+        if (changed.getDriftResult() != null && !allowBackfill) {
             return;
         }
         try {

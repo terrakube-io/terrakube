@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
 import java.util.Date;
+import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,20 +34,21 @@ public class DriftCheckService {
 
     public static final String DRIFTED = "drifted";
     public static final String CLEAN = "clean";
+    public static final int DEFAULT_AUTO_PAUSE_THRESHOLD = 5;
 
     private final JobRepository jobRepository;
     private final WorkspaceRepository workspaceRepository;
     private final int autoPauseThreshold;
 
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
-        this(jobRepository, workspaceRepository, 5);
+        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD);
     }
 
     @Autowired
     public DriftCheckService(
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
-            @Value("${io.terrakube.workspace.drift.autoPauseThreshold:5}") int autoPauseThreshold) {
+            @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;
@@ -55,7 +57,7 @@ public class DriftCheckService {
     @Transactional
     public void record(int jobId) {
         Job job = jobRepository.findById(jobId).orElse(null);
-        if (job == null || job.getDriftResult() != null) {
+        if (job == null) {
             return;
         }
         if (job.getStatus() != JobStatus.completed && job.getStatus() != JobStatus.noChanges) {
@@ -81,6 +83,14 @@ public class DriftCheckService {
         boolean hasCounts = job.getPlanAdd() != null && job.getPlanChange() != null && job.getPlanDestroy() != null;
         if (!hasCounts && !isWorkspaceDrift) {
             return;
+        }
+
+        if (job.getDriftResult() != null) {
+            // Allow late counts arriving via spool recovery to backfill a fallback check on the same job.
+            if (!(isWorkspaceDrift && hasCounts && Objects.equals(workspace.getDriftJobId(), job.getId())
+                    && workspace.getDriftAdd() == null)) {
+                return;
+            }
         }
 
         boolean drifted = hasCounts
@@ -117,15 +127,26 @@ public class DriftCheckService {
     @Transactional
     public void recordFailure(int jobId) {
         Job job = jobRepository.findById(jobId).orElse(null);
-        if (job == null || job.getStatus() != JobStatus.failed
+        if (job == null || job.getStatus() != JobStatus.failed || job.getDriftResult() != null
                 || !JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())) {
+            return;
+        }
+        if (!TclService.isDriftCheckFlow(job.getTcl()) || job.isRefreshOnly()) {
             return;
         }
         Workspace workspace = job.getWorkspace();
         if (workspace == null) {
             return;
         }
-        workspaceRepository.recordDriftCheckFailure(workspace.getId(), autoPauseThreshold);
+        if (jobRepository.markDriftResultIfUnset(job.getId(), "failed") == 0) {
+            return;
+        }
+        int updated = workspaceRepository.recordDriftCheckFailure(workspace.getId(), autoPauseThreshold, job.getId());
+        if (updated == 0) {
+            log.info("Drift check failure of job {} on workspace {} ignored: a newer check is already recorded",
+                    job.getId(), workspace.getName());
+            return;
+        }
         log.warn("Recorded workspace drift check failure for workspace {} (job {}); auto-pause threshold={}",
                 workspace.getName(), job.getId(), autoPauseThreshold);
     }

@@ -309,4 +309,82 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
         assertThat(workspace().getDriftJobId()).isEqualTo(run.job().getId());
         assertThat(workspace().getDriftFirstSeen()).isNotNull();
     }
+
+    @Test
+    void refreshingAFailedDriftJobTwiceIncrementsFailureCountOnlyOnce() {
+        Run failedDrift = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+
+        finishes(failedDrift, JobStatus.failed);
+        finishes(failedDrift, JobStatus.failed);
+
+        assertThat(workspace().getDriftConsecutiveFailures()).isEqualTo(1);
+        assertThat(workspace().isDriftAutoPaused()).isFalse();
+        assertThat(stored(failedDrift).getDriftResult()).isEqualTo("failed");
+    }
+
+    @Test
+    void fiveFailedDriftChecksAutoPauseAndASuccessfulCheckResetsCounters() {
+        for (int i = 1; i <= 5; i++) {
+            Run failedDrift = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+            finishes(failedDrift, JobStatus.failed);
+        }
+
+        assertThat(workspace().getDriftConsecutiveFailures()).isEqualTo(5);
+        assertThat(workspace().isDriftAutoPaused()).isTrue();
+
+        Run recovery = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        executorSendsTheFinalPlan(recovery, NO_CHANGE);
+        finishes(recovery, JobStatus.noChanges);
+
+        assertThat(workspace().getDriftConsecutiveFailures()).isZero();
+        assertThat(workspace().isDriftAutoPaused()).isFalse();
+        assertThat(workspace().getDriftStatus()).isEqualTo("clean");
+    }
+
+    @Test
+    void failedRemediationApplyAndStaleFailureDoNotIncrementDriftFailures() {
+        Run newerSuccess = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        executorSendsTheFinalPlan(newerSuccess, NO_CHANGE);
+        finishes(newerSuccess, JobStatus.noChanges);
+        assertThat(workspace().getDriftConsecutiveFailures()).isZero();
+
+        Run staleFailedPlan = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        // Simulate an older run ID compared to driftJobId
+        jdbcTemplate.update("update workspace set drift_job_id = ? where id = ?", staleFailedPlan.job().getId() + 50, WORKSPACE_ID);
+        finishes(staleFailedPlan, JobStatus.failed);
+        assertThat(workspace().getDriftConsecutiveFailures()).isZero();
+
+        Run failedApply = run(JobVia.WORKSPACE_DRIFT.getValue(), planAndApply);
+        finishes(failedApply, JobStatus.failed);
+        assertThat(workspace().getDriftConsecutiveFailures()).isZero();
+    }
+
+    @Test
+    void externalUserCannotCreateAJobWithReservedWorkspaceDriftVia() {
+        io.terrakube.api.rs.team.Team team = teamRepository.findById(UUID.fromString("58529721-425e-44d7-8b0d-1d515043c2f7")).orElseThrow();
+        boolean prevPlan = team.isPlanJob();
+        String prevRole = team.getRole();
+        team.setPlanJob(true);
+        team.setRole("plan");
+        teamRepository.save(team);
+        try {
+            String payload = "{\"data\":{\"type\":\"job\",\"attributes\":{\"templateReference\":\""
+                    + planOnly.getId() + "\",\"via\":\"WorkspaceDrift\"},\"relationships\":{\"workspace\":{\"data\":{\"type\":\"workspace\",\"id\":\""
+                    + WORKSPACE_ID + "\"}}}}}";
+            int status = given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                            "Content-Type", "application/vnd.api+json")
+                    .body(payload)
+                    .when()
+                    .post("/api/v1/organization/" + ORGANIZATION_ID + "/job")
+                    .then()
+                    .extract().statusCode();
+
+            assertThat(status).isEqualTo(HttpStatus.FORBIDDEN.value());
+        } finally {
+            team.setPlanJob(prevPlan);
+            team.setRole(prevRole);
+            teamRepository.save(team);
+        }
+    }
 }

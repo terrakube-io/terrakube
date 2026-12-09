@@ -29,10 +29,5 @@
             <column name="drift_change" type="int"/>
             <column name="drift_destroy" type="int"/>
         </addColumn>
-        <createIndex tableName="workspace" indexName="idx_workspace_drift_enabled">
-            <column name="drift_detection_enabled"/>
-            <column name="drift_auto_paused"/>
-            <column name="deleted"/>
-        </createIndex>
     </changeSet>
 </databaseChangeLog>
