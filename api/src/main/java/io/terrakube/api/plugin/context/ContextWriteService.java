@@ -15,11 +15,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * The read-apply-write behind {@code /context/v1} writes. It runs under the job's
@@ -127,6 +129,17 @@ public class ContextWriteService {
      * the request and is not an error.
      */
     public ReplaceResult replace(int jobId, ObjectNode incoming, Set<String> keptKeys) throws IOException {
+        Predicate<String> predicate = keptKeys != null ? keptKeys::contains : key -> false;
+        return replace(jobId, incoming, predicate);
+    }
+
+    /**
+     * As {@link #replace(int, ObjectNode)}, for a writer that may not change keys matching
+     * {@code isKeptKey}: each matching entry keeps the value that is stored, or stays absent,
+     * whatever the incoming document says.
+     */
+    public ReplaceResult replace(int jobId, ObjectNode incoming, Predicate<String> isKeptKey) throws IOException {
+        Predicate<String> keptPredicate = isKeptKey != null ? isKeptKey : key -> false;
         String token = contextWriteLock.acquire(jobId);
         try {
             checkWritable(jobId);
@@ -137,18 +150,67 @@ public class ContextWriteService {
                 stored = objectMapper.createObjectNode();
             }
             ContextPatchApplier.protectRevisions(stored, incoming);
-            for (String key : keptKeys) {
-                if (stored.has(key)) {
-                    incoming.set(key, stored.get(key));
-                } else {
-                    incoming.remove(key);
+
+            List<String> keysToRemove = new ArrayList<>();
+            incoming.fieldNames().forEachRemaining(key -> {
+                if (keptPredicate.test(key)) {
+                    keysToRemove.add(key);
                 }
+            });
+            keysToRemove.forEach(incoming::remove);
+
+            stored.properties().forEach(entry -> {
+                if (keptPredicate.test(entry.getKey())) {
+                    incoming.set(entry.getKey(), entry.getValue().deepCopy());
+                }
+            });
+
+            if (keptPredicate.test("infracost/")) {
+                protectStepScopedInfracost(stored, incoming);
             }
+
             boolean policyChanged = !Objects.equals(stored.get(POLICY_KEY), incoming.get(POLICY_KEY));
             return new ReplaceResult(save(jobId, incoming), policyChanged);
         } finally {
             contextWriteLock.release(jobId, token);
         }
+    }
+
+    private static void protectStepScopedInfracost(ObjectNode stored, ObjectNode incoming) {
+        if (incoming.get("infracost") instanceof ObjectNode incomingInfracost) {
+            List<String> forgedChildren = new ArrayList<>();
+            incomingInfracost.properties().forEach(entry -> {
+                if (isStepScopedInfracostChild(entry.getKey(), entry.getValue())) {
+                    forgedChildren.add(entry.getKey());
+                }
+            });
+            forgedChildren.forEach(incomingInfracost::remove);
+            if (incomingInfracost.isEmpty() && !(stored.get("infracost") instanceof ObjectNode)) {
+                incoming.remove("infracost");
+            }
+        }
+        if (stored.get("infracost") instanceof ObjectNode storedInfracost) {
+            List<Map.Entry<String, JsonNode>> storedStepEntries = new ArrayList<>();
+            storedInfracost.properties().forEach(entry -> {
+                if (isStepScopedInfracostChild(entry.getKey(), entry.getValue())) {
+                    storedStepEntries.add(entry);
+                }
+            });
+            if (!storedStepEntries.isEmpty()) {
+                ObjectNode targetInfracost = incoming.get("infracost") instanceof ObjectNode existing
+                        ? existing
+                        : incoming.putObject("infracost");
+                for (Map.Entry<String, JsonNode> entry : storedStepEntries) {
+                    targetInfracost.set(entry.getKey(), entry.getValue().deepCopy());
+                }
+            }
+        }
+    }
+
+    private static boolean isStepScopedInfracostChild(String key, JsonNode value) {
+        return value != null && value.isObject()
+                && !"summary".equals(key)
+                && !"metadata".equals(key);
     }
 
     // No row lock, so this check is not serialized with status changes: a write can land just after
