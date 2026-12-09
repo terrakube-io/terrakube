@@ -36,6 +36,10 @@ public class JobRunRights {
     private final RbacService rbacService;
     private final MembershipService membershipService;
 
+    public boolean isInternalService(User user) {
+        return user != null && authenticatedUser.isServiceAccountInternal(user);
+    }
+
     public boolean canDestroy(User user, Workspace workspace) {
         return allowed(user, workspace, rbacService::canDestroyJob, rbacService::canDestroyJob,
                 rbacService::canDestroyJob);

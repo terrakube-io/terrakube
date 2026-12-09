@@ -292,10 +292,64 @@ class DriftCheckServiceTest {
         Job job = check(15, 0, 0, 0);
         job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
         job.setStatus(JobStatus.failed);
+        when(jobRepository.markDriftResultIfUnset(15, "failed")).thenReturn(1);
+        when(workspaceRepository.recordDriftCheckFailure(workspace.getId(), 5, 15)).thenReturn(1);
 
         service.recordFailure(15);
 
-        verify(workspaceRepository).recordDriftCheckFailure(workspace.getId(), 5);
+        verify(jobRepository).markDriftResultIfUnset(15, "failed");
+        verify(workspaceRepository).recordDriftCheckFailure(workspace.getId(), 5, 15);
+    }
+
+    @Test
+    void aRepeatedFailureCallForTheSameJobIsCountedOnce() {
+        Job job = check(15, 0, 0, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        job.setStatus(JobStatus.failed);
+        when(jobRepository.markDriftResultIfUnset(15, "failed")).thenReturn(1).thenReturn(0);
+        when(workspaceRepository.recordDriftCheckFailure(workspace.getId(), 5, 15)).thenReturn(1);
+
+        service.recordFailure(15);
+        job.setDriftResult("failed");
+        service.recordFailure(15);
+
+        verify(workspaceRepository).recordDriftCheckFailure(workspace.getId(), 5, 15);
+    }
+
+    @Test
+    void aFailedRemediationApplyOrRefreshOnlyWorkspaceDriftRunDoesNotCountAsFailure() {
+        Job applyJob = check(18, 0, 0, 0);
+        applyJob.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        applyJob.setStatus(JobStatus.failed);
+        applyJob.setTcl(flow("terraformPlan", "terraformApply"));
+
+        service.recordFailure(18);
+
+        Job refreshJob = check(19, 0, 0, 0);
+        refreshJob.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        refreshJob.setStatus(JobStatus.failed);
+        refreshJob.setRefreshOnly(true);
+
+        service.recordFailure(19);
+
+        verify(jobRepository, never()).markDriftResultIfUnset(any(Integer.class), any());
+        verify(workspaceRepository, never()).recordDriftCheckFailure(any(), any(Integer.class), any(Integer.class));
+    }
+
+    @Test
+    void spoolRecoveryPlanCountsBackfillAFallbackWorkspaceDriftCheck() {
+        workspace.setDriftStatus("drifted");
+        workspace.setDriftJobId(20);
+        workspace.setDriftAdd(null);
+
+        Job job = check(20, 1, 2, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        job.setDriftResult("drift");
+
+        service.record(20);
+
+        verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("drifted"), any(Date.class), any(Date.class),
+                eq(20), eq(1), eq(2), eq(0));
     }
 
     @Test
@@ -306,6 +360,6 @@ class DriftCheckServiceTest {
 
         service.recordFailure(16);
 
-        verify(workspaceRepository, never()).recordDriftCheckFailure(any(), any(Integer.class));
+        verify(workspaceRepository, never()).recordDriftCheckFailure(any(), any(Integer.class), any(Integer.class));
     }
 }

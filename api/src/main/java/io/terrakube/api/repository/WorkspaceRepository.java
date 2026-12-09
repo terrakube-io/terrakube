@@ -75,22 +75,16 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
     /**
      * Increments the consecutive failure counter for automated workspace drift checks and auto-pauses
-     * drift detection once the failure threshold is reached.
+     * drift detection once the failure threshold is reached, ignoring stale runs older than {@code driftJobId}.
      */
     @Transactional
     @Modifying
     @Query("update workspace w set w.driftConsecutiveFailures = w.driftConsecutiveFailures + 1, "
             + "w.driftAutoPaused = case when w.driftConsecutiveFailures + 1 >= :threshold then true else w.driftAutoPaused end "
-            + "where w.id = :id")
-    int recordDriftCheckFailure(@Param("id") UUID id, @Param("threshold") int autoPauseThreshold);
-
-    /**
-     * Returns a page of workspaces opted into nightly batch drift detection that are not auto-paused or deleted.
-     */
-    @Query("select w from workspace w where w.driftDetectionEnabled = true "
-            + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
-            + "and w.driftAutoPaused = false and w.deleted = false order by w.id")
-    Page<Workspace> findNightlyDriftCandidates(Pageable pageable);
+            + "where w.id = :id and (w.driftJobId is null or w.driftJobId < :jobId)")
+    int recordDriftCheckFailure(@Param("id") UUID id,
+                                @Param("threshold") int autoPauseThreshold,
+                                @Param("jobId") int jobId);
 
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")
