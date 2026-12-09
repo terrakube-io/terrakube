@@ -30,6 +30,7 @@ import org.quartz.SchedulerException;
 import org.quartz.Trigger;
 import org.quartz.TriggerKey;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -239,6 +240,24 @@ class RepoWebhookSyncSchedulerTest {
         }
 
         verify(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+        // Not in a transaction of its own: on PostgreSQL a lost insert race would abort it, and the
+        // follow-up and the retries in that transaction would fail too.
+        ArgumentCaptor<TransactionDefinition> definition = ArgumentCaptor.forClass(TransactionDefinition.class);
+        verify(transactionManager).getTransaction(definition.capture());
+        assertThat(definition.getValue().getPropagationBehavior())
+                .isEqualTo(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+    }
+
+    @Test
+    void givesUpWithoutThrowingWhenTheJobCannotBeJoined() throws SchedulerException {
+        when(scheduler.scheduleJob(any(JobDetail.class), any(Trigger.class)))
+                .thenThrow(new ObjectAlreadyExistsException("already scheduled"));
+        when(scheduler.getTriggersOfJob(JOB_KEY))
+                .thenThrow(new JobPersistenceException("Couldn't obtain triggers for job"));
+
+        assertThatCode(() -> subject.scheduleSync(URL, "ws-1")).doesNotThrowAnyException();
+
+        verify(scheduler, times(3)).getTriggersOfJob(JOB_KEY);
     }
 
     private static Trigger trigger(Date previousFireTime) {

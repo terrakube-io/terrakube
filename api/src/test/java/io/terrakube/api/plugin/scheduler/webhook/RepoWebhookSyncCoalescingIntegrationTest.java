@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
 import org.quartz.impl.matchers.KeyMatcher;
 import org.quartz.listeners.JobListenerSupport;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +30,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -92,6 +96,9 @@ class RepoWebhookSyncCoalescingIntegrationTest {
 
     @Autowired
     private Scheduler scheduler;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Test
     void concurrentSchedulesForSameUrlCoalesceIntoOneExecution() throws Exception {
@@ -171,7 +178,47 @@ class RepoWebhookSyncCoalescingIntegrationTest {
     void sameUrlRequestedWhileTheSyncRunsRunsItAgain() throws Exception {
         // The running job may already have read the workspaces, so a request that comes in
         // now must not be dropped: it would leave, for example, an orphaned repo_webhook row.
-        String repositoryUrl = "https://github.com/owner/rerun-test-" + System.nanoTime();
+        assertRequestsDuringARunAddOneMoreRun("rerun-test", repoWebhookSyncScheduler::scheduleSync);
+    }
+
+    @Test
+    void syncsRequestedAfterCommitWhileTheSyncRunsRunItAgain() throws Exception {
+        // The same through the after-commit path, each caller in a transaction of its own as from an
+        // Elide hook. The job store must not write in a transaction the callers' races could abort.
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        assertRequestsDuringARunAddOneMoreRun("after-commit-rerun-test",
+                (repositoryUrl, workspaceId) -> transaction.executeWithoutResult(
+                        status -> repoWebhookSyncScheduler.scheduleSyncAfterCommit(repositoryUrl, workspaceId)));
+    }
+
+    @Test
+    void syncRequestedInATransactionIsStoredOnceItCommits() throws Exception {
+        String repositoryUrl = "https://github.com/owner/after-commit-test-" + System.nanoTime();
+        JobKey jobKey = RepoWebhookSyncScheduler.jobKeyFor(repositoryUrl);
+
+        scheduler.standby();
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                repoWebhookSyncScheduler.scheduleSyncAfterCommit(repositoryUrl, "ws-1");
+                assertThat(checkExists(jobKey)).as("stored before the commit").isFalse();
+            });
+            assertThat(scheduler.checkExists(jobKey)).as("stored after the commit").isTrue();
+        } finally {
+            scheduler.start();
+        }
+    }
+
+    private boolean checkExists(JobKey jobKey) {
+        try {
+            return scheduler.checkExists(jobKey);
+        } catch (SchedulerException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void assertRequestsDuringARunAddOneMoreRun(String name, BiConsumer<String, String> request)
+            throws Exception {
+        String repositoryUrl = "https://github.com/owner/" + name + "-" + System.nanoTime();
         JobKey jobKey = RepoWebhookSyncScheduler.jobKeyFor(repositoryUrl);
 
         CountDownLatch firstRunStarted = new CountDownLatch(1);
@@ -221,7 +268,7 @@ class RepoWebhookSyncCoalescingIntegrationTest {
                 pool.submit(() -> {
                     try {
                         start.await();
-                        repoWebhookSyncScheduler.scheduleSync(repositoryUrl, "ws-during-" + workspaceIndex);
+                        request.accept(repositoryUrl, "ws-during-" + workspaceIndex);
                     } catch (Throwable t) {
                         failure.set(t);
                     }

@@ -91,22 +91,37 @@ public class RepoWebhookSyncScheduler {
                 .build();
 
         try {
-            for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-                if (scheduleOrJoin(jobDetail, normalizedRepositoryUrl, attempt == MAX_ATTEMPTS)) {
-                    return;
-                }
-            }
-            log.warn("Could not schedule or join repo webhook sync for {} after {} attempts",
-                    normalizedRepositoryUrl, MAX_ATTEMPTS);
+            scheduleWithRetries(jobDetail, normalizedRepositoryUrl);
         } catch (SchedulerException e) {
             throw new IllegalStateException("Failed to schedule repo webhook sync for " + normalizedRepositoryUrl, e);
         }
     }
 
+    private void scheduleWithRetries(JobDetail jobDetail, String normalizedRepositoryUrl) throws SchedulerException {
+        JobPersistenceException lastFailure = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                if (scheduleOrJoin(jobDetail, normalizedRepositoryUrl, attempt == MAX_ATTEMPTS)) {
+                    return;
+                }
+            } catch (JobPersistenceException e) {
+                // The job store reads without a lock: while another caller is still storing the job
+                // and its trigger, or a run is removing them, reading the trigger can fail. Like a job
+                // that ended, this settles on the next attempt.
+                lastFailure = e;
+                log.debug("Could not join repo webhook sync job {} yet", jobDetail.getKey(), e);
+            }
+        }
+        // The last attempt either schedules or throws, so lastFailure is its cause.
+        log.warn("Could not schedule or join repo webhook sync for {} after {} attempts",
+                normalizedRepositoryUrl, MAX_ATTEMPTS, lastFailure);
+    }
+
     /**
      * Creates the sync job, or makes sure the one that exists runs after the
      * caller's change. Returns false when neither worked yet, so the caller
-     * tries again.
+     * tries again, and throws JobPersistenceException when the existing job
+     * could not be read or joined.
      */
     private boolean scheduleOrJoin(JobDetail jobDetail, String normalizedRepositoryUrl, boolean lastAttempt)
             throws SchedulerException {
@@ -129,20 +144,7 @@ public class RepoWebhookSyncScheduler {
             // only ever scheduled from here, so both mean the job exists already.
             log.debug("Repo webhook sync job {} already exists", jobKey, e);
         }
-        return tryJoinExistingSync(jobKey, normalizedRepositoryUrl, lastAttempt);
-    }
-
-    private boolean tryJoinExistingSync(JobKey jobKey, String normalizedRepositoryUrl, boolean lastAttempt)
-            throws SchedulerException {
-        try {
-            return joinExistingSync(jobKey, normalizedRepositoryUrl, lastAttempt);
-        } catch (JobPersistenceException e) {
-            // The job store reads without a lock: while another caller is still storing the job
-            // and its trigger, or a run is removing them, reading the trigger can fail. Like a job
-            // that ended, this settles on the next attempt.
-            log.debug("Could not read repo webhook sync job {} yet", jobKey, e);
-            return false;
-        }
+        return joinExistingSync(jobKey, normalizedRepositoryUrl, lastAttempt);
     }
 
     /**
@@ -160,10 +162,14 @@ public class RepoWebhookSyncScheduler {
             @Override
             public void afterCommit() {
                 try {
-                    // The committed transaction's connection is still bound here, so the job
-                    // store needs a transaction of its own to persist the trigger.
+                    // The committed transaction's connection is still bound here, and the job store
+                    // (JobStoreCMT) writes through whatever transaction is bound. Suspend it and run
+                    // without one, like every other caller of scheduleSync: each Quartz write then
+                    // commits on its own. In one shared transaction, the unique violation that loses a
+                    // concurrent insert race would abort it on PostgreSQL, and the follow-up and the
+                    // retries in the same transaction would all fail with 25P02.
                     TransactionTemplate transaction = new TransactionTemplate(transactionManager);
-                    transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                    transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
                     transaction.executeWithoutResult(status -> scheduleSync(normalizedRepositoryUrl, workspaceId));
                 } catch (RuntimeException e) {
                     log.error("Could not schedule repo webhook sync for {} after commit", normalizedRepositoryUrl, e);
