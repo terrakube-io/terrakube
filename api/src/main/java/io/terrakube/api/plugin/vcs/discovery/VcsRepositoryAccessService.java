@@ -40,18 +40,32 @@ public class VcsRepositoryAccessService {
 
     @Transactional
     public boolean hasViewPermission(Authentication authentication, String vcsId) {
+        return hasPermission(authentication, vcsId, true);
+    }
+
+    /** Connecting a VCS through OAuth is for the people who manage VCS connections in its organization. */
+    @Transactional
+    public boolean hasManagePermission(Authentication authentication, String vcsId) {
+        return hasPermission(authentication, vcsId, false);
+    }
+
+    private boolean hasPermission(Authentication authentication, String vcsId, boolean workspaceManagersToo) {
         if (!(authentication instanceof JwtAuthenticationToken jwt)) {
             return false;
         }
 
-        InternalTokenType tokenType = InternalTokenClassifier.classify(jwt.getTokenAttributes());
-        if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            return true;
-        } else if (tokenType != InternalTokenType.NOT_INTERNAL) {
+        // Listing the repositories of a connection is for the people who manage it, never for an internal token
+        if (InternalTokenClassifier.classify(jwt.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
 
-        Vcs vcs = vcsRepository.findById(UUID.fromString(vcsId)).orElse(null);
+        UUID id;
+        try {
+            id = UUID.fromString(vcsId);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        Vcs vcs = vcsRepository.findById(id).orElse(null);
         if (vcs == null || vcs.getOrganization() == null) {
             return false;
         }
@@ -65,7 +79,7 @@ public class VcsRepositoryAccessService {
         List<Team> teams = teamRepository.findAllByOrganizationIdAndNameIn(vcs.getOrganization().getId(),
                 groupNames);
         for (Team team : teams) {
-            if (rbacService.canManageVcs(team) || rbacService.canManageWorkspace(team)) {
+            if (rbacService.canManageVcs(team) || (workspaceManagersToo && rbacService.canManageWorkspace(team))) {
                 return true;
             }
         }

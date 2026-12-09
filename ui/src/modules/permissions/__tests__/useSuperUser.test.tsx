@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import getUserFromStorage from "@/config/authUser";
 import { axiosAuxiliary } from "@/config/axiosConfig";
 import { resetSuperUserCache, useSuperUser } from "../useSuperUser";
@@ -14,6 +14,17 @@ jest.mock("@/config/apiUrls", () => ({
 const mockGetUser = getUserFromStorage as jest.Mock;
 const mockAuxGet = axiosAuxiliary.get as jest.Mock;
 
+// Tests settle the request inside act, so React has applied the result before they assert, however slow the runner.
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
 describe("useSuperUser", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -22,10 +33,13 @@ describe("useSuperUser", () => {
 
   it("caches positive superuser result for the same access token", async () => {
     mockGetUser.mockReturnValue({ access_token: "token-1" });
-    mockAuxGet.mockResolvedValueOnce({ data: { superUser: true } });
+    const request = deferred<object>();
+    mockAuxGet.mockReturnValueOnce(request.promise);
 
     const first = renderHook(() => useSuperUser());
-    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    expect(first.result.current.loading).toBe(true);
+    await act(async () => request.resolve({ data: { superUser: true } }));
+    expect(first.result.current.loading).toBe(false);
     expect(first.result.current.isSuperUser).toBe(true);
     expect(mockAuxGet).toHaveBeenCalledTimes(1);
     expect(mockAuxGet).toHaveBeenCalledWith("https://api.example.com/access-token/v1/teams/current-teams", {
@@ -40,33 +54,44 @@ describe("useSuperUser", () => {
 
   it("does not cache false on transient errors so subsequent mounts retry", async () => {
     mockGetUser.mockReturnValue({ access_token: "token-1" });
-    mockAuxGet.mockRejectedValueOnce(new Error("503 Service Unavailable"));
+    const failing = deferred<object>();
+    mockAuxGet.mockReturnValueOnce(failing.promise);
 
     const first = renderHook(() => useSuperUser());
-    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    expect(first.result.current.loading).toBe(true);
+    await act(async () => failing.reject(new Error("503 Service Unavailable")));
+    expect(first.result.current.loading).toBe(false);
     expect(first.result.current.isSuperUser).toBe(false);
     expect(mockAuxGet).toHaveBeenCalledTimes(1);
 
-    mockAuxGet.mockResolvedValueOnce({ data: { superUser: true } });
+    const retry = deferred<object>();
+    mockAuxGet.mockReturnValueOnce(retry.promise);
     const second = renderHook(() => useSuperUser());
-    await waitFor(() => expect(second.result.current.loading).toBe(false));
+    expect(second.result.current.loading).toBe(true);
+    await act(async () => retry.resolve({ data: { superUser: true } }));
+    expect(second.result.current.loading).toBe(false);
     expect(second.result.current.isSuperUser).toBe(true);
     expect(mockAuxGet).toHaveBeenCalledTimes(2);
   });
 
   it("re-queries when the access token changes", async () => {
     mockGetUser.mockReturnValue({ access_token: "token-a" });
-    mockAuxGet.mockResolvedValueOnce({ data: { superUser: false } });
+    const firstRequest = deferred<object>();
+    mockAuxGet.mockReturnValueOnce(firstRequest.promise);
 
     const first = renderHook(() => useSuperUser());
-    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    await act(async () => firstRequest.resolve({ data: { superUser: false } }));
+    expect(first.result.current.loading).toBe(false);
     expect(first.result.current.isSuperUser).toBe(false);
 
     mockGetUser.mockReturnValue({ access_token: "token-b" });
-    mockAuxGet.mockResolvedValueOnce({ data: { superUser: true } });
+    const secondRequest = deferred<object>();
+    mockAuxGet.mockReturnValueOnce(secondRequest.promise);
 
     const second = renderHook(() => useSuperUser());
-    await waitFor(() => expect(second.result.current.loading).toBe(false));
+    expect(second.result.current.loading).toBe(true);
+    await act(async () => secondRequest.resolve({ data: { superUser: true } }));
+    expect(second.result.current.loading).toBe(false);
     expect(second.result.current.isSuperUser).toBe(true);
     expect(mockAuxGet).toHaveBeenCalledTimes(2);
   });

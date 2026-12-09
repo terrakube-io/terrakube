@@ -71,6 +71,7 @@ class StepLogTransactionBoundaryIntegrationTest extends ServerApplicationTests {
                 .header("alg", "none")
                 .claim("iss", "TerrakubeInternal")
                 .claim("sub", "TerrakubeInternal (EXECUTOR)")
+                .claim("jobId", String.valueOf(job.getId()))
                 .build();
         org.springframework.security.core.Authentication auth = new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt);
 

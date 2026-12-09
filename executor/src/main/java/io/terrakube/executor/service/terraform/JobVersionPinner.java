@@ -74,7 +74,7 @@ public class JobVersionPinner {
                     HttpRequest request = HttpRequest.newBuilder(URI.create(
                                     terrakubeApiUrl + "/version/v1/organization/" + organizationId + "/job/" + jobId))
                             .timeout(Duration.ofMillis(TIMEOUT_MS))
-                            .header("Authorization", "Bearer " + workspaceSecurity.generateAccessToken(1))
+                            .header("Authorization", "Bearer " + workspaceSecurity.generateServiceToken(1, organizationId, jobId, null))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(body))
                             .build();

@@ -11,6 +11,7 @@ import io.terrakube.registry.service.inspect.ModuleInspectorService;
 import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import io.terrakube.registry.service.module.ModuleDownloadTicketService;
 import io.terrakube.registry.service.module.ModuleService;
+import io.terrakube.registry.service.search.RegistryPathValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,6 +82,9 @@ public class ModuleWebServiceImpl {
             log.warn("Unauthorized access to module versions for {}/{}/{}", organization, module, provider);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
+        if (!RegistryPathValidator.isValidIdentifiers(organization, module, provider)) {
+            return ResponseEntity.notFound().build();
+        }
 
         VersionsDTO versionsDTO = new VersionsDTO();
         List<VersionDTO> versionDTOList = new ArrayList<>();
@@ -106,6 +110,10 @@ public class ModuleWebServiceImpl {
         if (moduleAuthorizationService == null || !moduleAuthorizationService.isAuthorized(authentication, organization)) {
             log.warn("Unauthorized access to module download path for {}/{}/{}/{}", organization, module, provider, version);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (!RegistryPathValidator.isValidIdentifiers(organization, module, provider)
+                || !RegistryPathValidator.isValidVersion(version)) {
+            return ResponseEntity.notFound().build();
         }
 
         if (moduleService.isVersionRemoved(organization, module, provider, version)) {
@@ -155,6 +163,10 @@ public class ModuleWebServiceImpl {
             log.warn("Unauthorized access to module details for {}/{}/{}/{}", organization, module, provider, version);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
+        if (!RegistryPathValidator.isValidIdentifiers(organization, module, provider)
+                || !RegistryPathValidator.isValidVersion(version)) {
+            return ResponseEntity.notFound().build();
+        }
 
         if (moduleService.isVersionRemoved(organization, module, provider, version)) {
             return ResponseEntity.notFound().build();
@@ -187,6 +199,10 @@ public class ModuleWebServiceImpl {
                         organizationName, moduleName, providerName, version);
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             }
+        }
+        if (!RegistryPathValidator.isValidIdentifiers(organizationName, moduleName, providerName)
+                || !RegistryPathValidator.isValidVersion(version)) {
+            return ResponseEntity.notFound().build();
         }
 
         if (moduleService.isVersionRemoved(organizationName, moduleName, providerName, version)) {

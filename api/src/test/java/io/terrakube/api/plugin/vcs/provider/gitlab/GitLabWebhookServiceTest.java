@@ -16,7 +16,9 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -24,6 +26,7 @@ import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
@@ -296,6 +299,34 @@ public class GitLabWebhookServiceTest {
         }
     }
 
+    @Test
+    public void getGitlabProjectIdFailsWhenGitLabCannotBeReached() {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(anyUrl()).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            assertThrows(java.io.IOException.class,
+                    () -> newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void getGitlabProjectIdReturnsEmptyWhenTheProjectIsNotListed() throws Exception {
+        WireMockServer server = new WireMockServer(options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+
+            assertEquals("", newService().getGitlabProjectId("owner/repo", "token", server.baseUrl()));
+        } finally {
+            server.stop();
+        }
+    }
+
     @org.junit.jupiter.api.Nested
     class CreateOrUpdateRepoWebhook {
 
@@ -413,6 +444,335 @@ public class GitLabWebhookServiceTest {
     }
 
     @org.junit.jupiter.api.Nested
+    class MergeRequestApproval {
+
+        static final String MR = "/projects/42/merge_requests/12";
+
+        WireMockServer wireMockServer;
+        GitLabWebhookService subject;
+        io.terrakube.api.rs.workspace.Workspace workspace;
+
+        @org.junit.jupiter.api.BeforeEach
+        void setUp() throws Exception {
+            wireMockServer = new WireMockServer(options().dynamicPort());
+            wireMockServer.start();
+            subject = spy(newService());
+            subject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
+            doReturn("42").when(subject).getGitlabProjectId(anyString(), anyString(), anyString());
+
+            Vcs vcs = new Vcs();
+            vcs.setApiUrl("http://localhost:" + wireMockServer.port());
+            vcs.setAccessToken("token");
+            workspace = new io.terrakube.api.rs.workspace.Workspace();
+            workspace.setName("network");
+            workspace.setSource("https://gitlab.com/group/repo");
+            workspace.setVcs(vcs);
+            stubNotes(approvalNote(1, AFTER_PUSH), approvalNote(7, AFTER_PUSH), approvalNote(8, AFTER_PUSH));
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void tearDown() {
+            wireMockServer.stop();
+        }
+
+        private void stubApprovals(String body) {
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/approvals")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody(body)));
+        }
+
+        static final String PUSHED = "2026-12-06T10:00:00.000Z";
+        static final String BEFORE_PUSH = "2026-12-06T09:00:00.000Z";
+        static final String AFTER_PUSH = "2026-12-06T11:00:00.000Z";
+
+        /** The head, and the merge request version GitLab created for it when it was pushed. */
+        private void stubHead(String sha) {
+            wireMockServer.stubFor(get(urlEqualTo(MR)).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("{\"iid\":12,\"sha\":\"" + sha + "\",\"state\":\"opened\",\"author\":{\"id\":7}}")));
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("[{\"head_commit_sha\":\"" + sha + "\",\"created_at\":\"" + PUSHED + "\"},"
+                            + "{\"head_commit_sha\":\"older\",\"created_at\":\"2026-12-05T10:00:00.000Z\"}]")));
+        }
+
+        private static String approvalNote(int userId, String at) {
+            return "{\"system\":true,\"body\":\"approved this merge request\",\"author\":{\"id\":" + userId
+                    + "},\"created_at\":\"" + at + "\"}";
+        }
+
+        private void stubNotes(String... notes) {
+            wireMockServer.stubFor(get(urlPathEqualTo(MR + "/notes")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[" + String.join(",", notes) + "]")));
+        }
+
+        @Test
+        void approvedWithNoApprovalsLeftIsApproved() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertTrue(approval.get().approved());
+            assertEquals("abc123", approval.get().headSha());
+            assertTrue(approval.get().open());
+        }
+
+        @Test
+        void approvalsLeftIsNotApproved() {
+            stubApprovals("{\"approved\":false,\"approvals_left\":1,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("1 approval(s) left", approval.get().decision());
+        }
+
+        @Test
+        void noApprovalIsNotApprovedEvenWhenNoRuleRequiresOne() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[]}");
+            stubHead("abc123");
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("no approvals", approval.get().decision());
+        }
+
+        @Test
+        void theAuthorsOwnApprovalDoesNotCount() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":7}}]}");
+            stubHead("abc123");
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("only approved by its author", approval.get().decision());
+        }
+
+        @Test
+        void anotherApprovalCountsNextToTheAuthors() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,"
+                    + "\"approved_by\":[{\"user\":{\"id\":7}},{\"user\":{\"id\":8}}]}");
+            stubHead("abc123");
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void anApproverWithoutAUserIdDoesNotCount() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,"
+                    + "\"approved_by\":[{\"user\":{\"id\":7}},{\"user\":{\"username\":\"ghost\"}}]}");
+            stubHead("abc123");
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+        }
+
+        @Test
+        void isEmptyWhenTheMergeRequestHasNoAuthor() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            wireMockServer.stubFor(get(urlEqualTo(MR)).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("{\"iid\":12,\"sha\":\"abc123\"}")));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void isEmptyWithoutCallingGitLabWhenTheUrlLeavesTheApiPath() throws Exception {
+            doReturn("../../evil").when(subject).getGitlabProjectId(anyString(), anyString(), anyString());
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+            wireMockServer.verify(0, getRequestedFor(urlPathMatching(".*")));
+        }
+
+        @Test
+        void anApprovalOfAnEarlierPushDoesNotCount() {
+            // Without "Reset approvals on push" (GitLab Premium) the approval is still listed after the push.
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(1, BEFORE_PUSH));
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("approved before the latest push", approval.get().decision());
+            assertTrue(approval.get().approvedBeforeLatestPush());
+        }
+
+        @Test
+        void freshApprovalsMustMeetTheRequiredCount() {
+            // C (1) and D (8) approved commit 1; after the push only D approved again. GitLab still counts C.
+            stubApprovals("{\"approved\":true,\"approvals_required\":2,\"approvals_left\":0,"
+                    + "\"approved_by\":[{\"user\":{\"id\":1}},{\"user\":{\"id\":8}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(8, AFTER_PUSH), approvalNote(1, BEFORE_PUSH), approvalNote(8, BEFORE_PUSH));
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("only 1 of 2 approvals given after the latest push", approval.get().decision());
+            assertTrue(approval.get().approvedBeforeLatestPush());
+        }
+
+        @Test
+        void freshApprovalsThatMeetTheRequiredCountAreApproved() {
+            stubApprovals("{\"approved\":true,\"approvals_required\":2,\"approvals_left\":0,"
+                    + "\"approved_by\":[{\"user\":{\"id\":1}},{\"user\":{\"id\":8}}]}");
+            stubHead("abc123");
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void anApprovalGivenAgainAfterThePushCounts() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(1, AFTER_PUSH), approvalNote(1, BEFORE_PUSH));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void aUserNoteThatQuotesTheApprovalTextDoesNotCount() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes("{\"system\":false,\"body\":\"approved this merge request\",\"author\":{\"id\":1},"
+                    + "\"created_at\":\"" + AFTER_PUSH + "\"}");
+
+            assertFalse(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void isEmptyWhenTheHeadIsNotAMergeRequestVersion() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody("[]")));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void anApproverWithoutAnApprovalNoteDoesNotCount() {
+            // Listed in approved_by, but its approval note is not among the newest notes, or missing.
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            stubNotes(approvalNote(8, AFTER_PUSH));
+
+            var approval = subject.getMergeRequestApproval(workspace, 12);
+
+            assertTrue(approval.isPresent());
+            assertFalse(approval.get().approved());
+            assertEquals("approved before the latest push", approval.get().decision());
+        }
+
+        @Test
+        void isEmptyWhenTheVersionsCannotBeRead() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(500)));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void theNewestVersionOfTheHeadCountsAfterAForcePushBackToIt() {
+            // abc123 was pushed at 08:00, force-pushed away, then pushed back at PUSHED (10:00). An approval at 09:00
+            // was given before the head came back, so it does not count.
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/versions")).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("[{\"head_commit_sha\":\"abc123\",\"created_at\":\"" + PUSHED + "\"},"
+                            + "{\"head_commit_sha\":\"other\",\"created_at\":\"2026-12-06T08:30:00.000Z\"},"
+                            + "{\"head_commit_sha\":\"abc123\",\"created_at\":\"2026-12-06T08:00:00.000Z\"}]")));
+            stubNotes(approvalNote(1, BEFORE_PUSH));
+
+            assertFalse(subject.getMergeRequestApproval(workspace, 12).get().approved());
+        }
+
+        @Test
+        void isEmptyWhenTheNotesCannotBeRead() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            stubHead("abc123");
+            wireMockServer.stubFor(get(urlPathEqualTo(MR + "/notes")).willReturn(aResponse().withStatus(500)));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void isEmptyWhenTheApprovalsCannotBeRead() {
+            wireMockServer.stubFor(get(urlEqualTo(MR + "/approvals")).willReturn(aResponse().withStatus(403)));
+            stubHead("abc123");
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+
+        @Test
+        void isEmptyWhenTheHeadCannotBeRead() {
+            stubApprovals("{\"approved\":true,\"approvals_left\":0,\"approved_by\":[{\"user\":{\"id\":1}}]}");
+            wireMockServer.stubFor(get(urlEqualTo(MR)).willReturn(aResponse().withStatus(500)));
+
+            assertTrue(subject.getMergeRequestApproval(workspace, 12).isEmpty());
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
+    class DeleteWebhookContract {
+
+        @Test
+        void returnsTrueOn2xxAnd404AndFalseWhenProjectLookupFails() throws Exception {
+            WireMockServer server = new WireMockServer(options().dynamicPort());
+            server.start();
+            try {
+                GitLabWebhookService localSubject = newService();
+                localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
+                Vcs vcs = new Vcs();
+                vcs.setApiUrl(server.baseUrl() + "/api/v4");
+                vcs.setAccessToken("gl-token");
+                io.terrakube.api.rs.workspace.Workspace workspace = new io.terrakube.api.rs.workspace.Workspace();
+                workspace.setSource(server.baseUrl() + "/owner/repo");
+                workspace.setVcs(vcs);
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/api/v4/projects"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("[{\"id\":42,\"path_with_namespace\":\"owner/repo\"}]")));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/7"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
+                assertTrue(localSubject.deleteWebhook(workspace, "7"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/404"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(404)));
+                assertTrue(localSubject.deleteWebhook(workspace, "404"));
+
+                server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo("/api/v4/projects"))
+                        .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                                .withStatus(200)
+                                .withHeader("Content-Type", "application/json")
+                                .withBody("[]")));
+                assertFalse(localSubject.deleteWebhook(workspace, "7"));
+            } finally {
+                server.stop();
+            }
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
     class CreateOrUpdateWebhook {
 
         static final String HOOKS = "/projects/42/hooks";
@@ -497,13 +857,114 @@ public class GitLabWebhookServiceTest {
         }
 
         @Test
-        void doesNotFollowARedirectOnCreate() {
+        void aRedirectOnCreateIsNotFollowedAndFailsTheCall() {
             wireMockServer.stubFor(post(urlEqualTo(HOOKS))
                     .willReturn(aResponse().withStatus(302).withHeader("Location", "/elsewhere")));
 
-            assertNull(subject.createOrUpdateWebhook(workspace, webhook));
+            ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                    () -> subject.createOrUpdateWebhook(workspace, webhook));
 
+            assertEquals("GitLab answered POST with redirect status 302; the hook was not saved", e.getMessage());
             wireMockServer.verify(0, anyRequestedFor(urlEqualTo("/elsewhere")));
+        }
+
+        @Test
+        void aRedirectOnUpdateIsNotFollowedAndFailsTheCall() {
+            webhook.setRemoteHookId("111");
+            wireMockServer.stubFor(put(urlEqualTo(HOOKS + "/111"))
+                    .willReturn(aResponse().withStatus(301).withHeader("Location", "/elsewhere")));
+
+            ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                    () -> subject.createOrUpdateWebhook(workspace, webhook));
+
+            assertEquals("GitLab answered PUT with redirect status 301; the hook was not saved", e.getMessage());
+            wireMockServer.verify(0, anyRequestedFor(urlEqualTo("/elsewhere")));
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
+    class SendCommitStatus {
+
+        static final String STATUSES = "/projects/42/statuses/abc123";
+        static final String PROJECTS = "[{\"id\":42,\"path_with_namespace\":\"owner/repo\"}]";
+
+        WireMockServer server;
+        Job job;
+
+        @org.junit.jupiter.api.BeforeEach
+        void setUp() {
+            server = new WireMockServer(options().dynamicPort());
+            server.start();
+
+            Vcs vcs = new Vcs();
+            vcs.setApiUrl(server.baseUrl());
+            vcs.setAccessToken("token");
+            Organization organization = new Organization();
+            organization.setId(UUID.randomUUID());
+            Workspace workspace = new Workspace();
+            workspace.setId(UUID.randomUUID());
+            workspace.setOrganization(organization);
+            workspace.setSource("https://gitlab.example.com/owner/repo.git");
+            workspace.setVcs(vcs);
+            job = new Job();
+            job.setId(100);
+            job.setCommitId("abc123");
+            job.setWorkspace(workspace);
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void tearDown() {
+            server.stop();
+        }
+
+        private void send() {
+            newService().sendCommitStatus(job, "Terrakube - org - workspace", GitlabCommitStatus.success, "Apply finished");
+        }
+
+        @Test
+        void retriesTheStatusAfterTheConnectionIsReset() {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).inScenario("reset").whenScenarioStateIs(STARTED)
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)).willSetStateTo("recovered"));
+            server.stubFor(post(urlEqualTo(STATUSES)).inScenario("reset").whenScenarioStateIs("recovered")
+                    .willReturn(aResponse().withStatus(201)));
+
+            send();
+
+            server.verify(2, postRequestedFor(urlEqualTo(STATUSES)));
+        }
+
+        @Test
+        void retriesWhenTheProjectLookupIsReset() {
+            server.stubFor(get(urlPathEqualTo("/projects")).inScenario("lookup").whenScenarioStateIs(STARTED)
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)).willSetStateTo("recovered"));
+            server.stubFor(get(urlPathEqualTo("/projects")).inScenario("lookup").whenScenarioStateIs("recovered")
+                    .willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).willReturn(aResponse().withStatus(201)));
+
+            send();
+
+            server.verify(1, postRequestedFor(urlEqualTo(STATUSES)));
+        }
+
+        @Test
+        void doesNotRetryWhenGitLabRejectsTheStatus() {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).willReturn(aResponse().withStatus(400)));
+
+            send();
+
+            server.verify(1, postRequestedFor(urlEqualTo(STATUSES)));
+        }
+
+        @Test
+        void givesUpAfterThreeAttempts() {
+            server.stubFor(get(urlPathEqualTo("/projects")).willReturn(okJson(PROJECTS)));
+            server.stubFor(post(urlEqualTo(STATUSES)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            send();
+
+            server.verify(3, postRequestedFor(urlEqualTo(STATUSES)));
         }
     }
 }

@@ -37,14 +37,26 @@ const projectsResponse = (items: Array<{ id: string; name: string }> = []) => ({
   },
 });
 
-const renderPage = () =>
-  render(
+const renderPage = (agentLoadFails = false, manageExecutionPermission = true) => {
+  const getOtherResources = get.getMockImplementation();
+  get.mockImplementation((url: string) =>
+    url.endsWith("/agent")
+      ? agentLoadFails
+        ? Promise.reject(new Error("Agent access denied"))
+        : Promise.resolve({ data: { data: [] } })
+      : getOtherResources?.(url)
+  );
+  return render(
     <MemoryRouter initialEntries={["/organizations/org-1/settings/general"]}>
       <Routes>
-        <Route path="/organizations/:orgid/settings/general" element={<GeneralSettings managePermission />} />
+        <Route
+          path="/organizations/:orgid/settings/general"
+          element={<GeneralSettings managePermission manageExecutionPermission={manageExecutionPermission} />}
+        />
       </Routes>
     </MemoryRouter>
   );
+};
 
 const save = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Update organization" }));
@@ -81,6 +93,35 @@ describe("organization General settings, managed in code", () => {
 
     await waitFor(() => expect(patch).toHaveBeenCalled());
     expect(sentAttributes().managedInCodeMode).toBe("warn");
+  });
+
+  it("saves the default agent with the organization settings", async () => {
+    get.mockResolvedValue(organization());
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Save execution settings" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1].data.relationships.defaultAgent).toEqual({ data: null });
+  });
+
+  it("keeps execution settings read-only without the dedicated permission", async () => {
+    get.mockResolvedValue(organization());
+    renderPage(false, false);
+
+    expect(await screen.findByRole("button", { name: "Save execution settings" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Default agent pool" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Agent/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Update organization" })).toBeEnabled();
+  });
+
+  it("keeps general settings available but prevents pool changes when agent loading fails", async () => {
+    get.mockResolvedValue(organization());
+    renderPage(true);
+
+    expect(await screen.findByText(/Agent pools could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update organization" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save execution settings" })).toBeDisabled();
   });
 
   it("clears the repository and the mode together when the repository is blank, never sending an empty mode", async () => {

@@ -1,6 +1,12 @@
 package io.terrakube.api.plugin.vcs.provider.github;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.security.KeyFactory;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
@@ -11,6 +17,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import io.terrakube.api.plugin.scheduler.ScheduleGitHubAppTokenService;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.http.RestClientFactory;
@@ -41,6 +49,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -61,9 +70,8 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     @Autowired
     ScheduleGitHubAppTokenService scheduleGitHubAppTokenService;
 
-    private static final int DEFAULT_PROXY_PORT = 80;
-
-    private final RestClient restClient = createRestClientWithProxy();
+    private final java.net.http.HttpClient httpClient = createHttpClient();
+    private final RestClient restClient = createRestClient(httpClient);
 
     public GitHubToken getAccessToken(String clientId, String clientSecret, String tempCode, String callback,
                                       String endpoint) throws TokenException {
@@ -81,14 +89,20 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
 
         log.info("Calling GitHub API");
 
-        GitHubToken gitHubToken = client.post().uri(uriBuilder -> uriBuilder.path("/login/oauth/access_token")
-                        .queryParam("client_id", clientId)
-                        .queryParam("client_secret", clientSecret)
-                        .queryParam("code", tempCode)
-                        .build())
-                .retrieve().bodyToMono(GitHubToken.class).block(Duration.ofSeconds(30));
+        GitHubToken gitHubToken;
+        try {
+            gitHubToken = client.post().uri(uriBuilder -> uriBuilder.path("/login/oauth/access_token")
+                            .queryParam("client_id", clientId)
+                            .queryParam("client_secret", clientSecret)
+                            .queryParam("code", tempCode)
+                            .build())
+                    .retrieve().bodyToMono(GitHubToken.class).block(Duration.ofSeconds(30));
+        } catch (WebClientResponseException e) {
+            throw new TokenException(String.valueOf(e.getStatusCode().value()), "Unable to get GitHub Token");
+        }
 
-        if (gitHubToken != null)
+        // GitHub answers a bad or used code with 200 and an "error" field instead of a token.
+        if (gitHubToken != null && gitHubToken.getAccess_token() != null && !gitHubToken.getAccess_token().isBlank())
             return gitHubToken;
         else {
             throw new TokenException("500", "Unable to get GitHub Token");
@@ -291,49 +305,101 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
         return restClient;
     }
 
-    private static RestClient createRestClientWithProxy() {
+    // Exposed for tests: the client every GitHub App call goes through.
+    java.net.http.HttpClient httpClient() {
+        return httpClient;
+    }
+
+    // shutdownNow rather than close: close waits for calls in flight, up to the 30s read timeout.
+    @PreDestroy
+    void closeHttpClient() {
+        httpClient.shutdownNow();
+    }
+
+    private static java.net.http.HttpClient createHttpClient() {
+        // java.net.http.HttpClient never follows redirects unless told to; that stays so.
+        if (isSet("http.proxyHost") || isSet("https.proxyHost")) {
+            log.info("GitHub RestClient proxy: http {}:{}, https {}:{}, nonProxyHosts {}",
+                    System.getProperty("http.proxyHost"), System.getProperty("http.proxyPort"),
+                    System.getProperty("https.proxyHost"), System.getProperty("https.proxyPort"),
+                    System.getProperty("http.nonProxyHosts"));
+        } else {
+            log.info("No proxy setup");
+        }
+        return java.net.http.HttpClient.newBuilder()
+                .connectTimeout(RestClientFactory.DEFAULT_CONNECT_TIMEOUT)
+                .proxy(new GitHubProxySelector())
+                .build();
+    }
+
+    private static RestClient createRestClient(java.net.http.HttpClient httpClient) {
         // JdkClientHttpRequestFactory (java.net.http.HttpClient) is used instead of the
         // legacy SimpleClientHttpRequestFactory (java.net.HttpURLConnection): the latter
         // was observed to intermittently return an empty error body even when the server
         // sent one (e.g. GitHub's actual "'Expiration time' claim..." message came back
         // as "[no body]"), which made failures from this client impossible to diagnose.
-        // java.net.http.HttpClient never follows redirects unless told to; that stays so.
-        java.net.http.HttpClient.Builder httpClient = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(RestClientFactory.DEFAULT_CONNECT_TIMEOUT);
-        InetSocketAddress proxyAddress = proxyAddressFromSystemProperties();
-        if (proxyAddress != null) {
-            log.info("RestClient proxy host: {} port: {}", proxyAddress.getHostString(), proxyAddress.getPort());
-            httpClient.proxy(java.net.ProxySelector.of(proxyAddress));
-        } else {
-            log.info("No proxy setup");
-        }
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient.build());
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(RestClientFactory.DEFAULT_READ_TIMEOUT);
         return RestClientFactory.builder(requestFactory).build();
     }
 
-    // -Dhttp.proxyHost / -Dhttp.proxyPort, read once when the bean is built. A bad value must not
-    // throw here: that would stop the whole API from starting, where the per-call lookup this
-    // replaces only made GitHub App calls fail. A missing, non-numeric or out-of-range port falls back
-    // to 80, the default the JDK's own proxy selector uses for http.proxyPort, so GitHub calls still
-    // go through the configured proxy host. A blank host means no proxy, as for the JDK.
-    static InetSocketAddress proxyAddressFromSystemProperties() {
-        String proxyHost = System.getProperty("http.proxyHost");
-        if (proxyHost == null || proxyHost.isBlank()) {
-            return null;
-        }
-        String proxyPortValue = System.getProperty("http.proxyPort");
-        int proxyPort = DEFAULT_PROXY_PORT;
-        try {
-            int parsed = Integer.parseInt(proxyPortValue == null ? "" : proxyPortValue.trim());
-            if (parsed > 0 && parsed <= 65535) {
-                proxyPort = parsed;
-            } else {
-                log.warn("http.proxyPort '{}' is out of range, using port {}", proxyPortValue, DEFAULT_PROXY_PORT);
+    // Set the way the JDK's proxy selector reads it: an empty value counts as unset.
+    private static boolean isSet(String property) {
+        String value = System.getProperty(property);
+        return value != null && !value.isEmpty();
+    }
+
+    /**
+     * The JDK's default proxy selector (https.proxyHost/Port, http.proxyHost/Port,
+     * http.nonProxyHosts), plus two rules the per-call client had. An https URL with no
+     * https.proxyHost set goes through http.proxyHost unless http.nonProxyHosts excludes its host.
+     * A proxy port the JDK rejects as out of range becomes the JDK's own default for an unset one
+     * (80 for http.proxyPort, 443 for https.proxyPort) instead of failing every call. The default selector reads the properties on every request and returns an
+     * unresolved proxy address, so the proxy's name is resolved when each connection is opened.
+     */
+    static final class GitHubProxySelector extends ProxySelector {
+
+        @Override
+        public List<Proxy> select(URI uri) {
+            ProxySelector system = ProxySelector.getDefault();
+            if (system == null) {
+                return List.of(Proxy.NO_PROXY);
             }
-        } catch (NumberFormatException _) {
-            log.warn("http.proxyPort '{}' is missing or not a number, using port {}", proxyPortValue, DEFAULT_PROXY_PORT);
+            boolean https = "https".equalsIgnoreCase(uri.getScheme());
+            if (!https || uri.getHost() == null || isSet("https.proxyHost")) {
+                return selectOrDefaultPort(system, uri, https ? "https" : "http");
+            }
+            try {
+                return selectOrDefaultPort(system,
+                        new URI("http", null, uri.getHost(), uri.getPort(), "/", null, null), "http");
+            } catch (URISyntaxException _) {
+                return system.select(uri);
+            }
         }
-        return new InetSocketAddress(proxyHost, proxyPort);
+
+        // DefaultProxySelector applies http.nonProxyHosts before it reads the port, so it only
+        // throws here when the request would go through the proxy.
+        private static List<Proxy> selectOrDefaultPort(ProxySelector system, URI uri, String prefix) {
+            try {
+                return system.select(uri);
+            } catch (IllegalArgumentException e) {
+                String host = System.getProperty(prefix + ".proxyHost");
+                if (host == null || host.isEmpty()) {
+                    throw e;
+                }
+                int defaultPort = "https".equals(prefix) ? 443 : 80;
+                log.warn("{}.proxyPort '{}' is out of range, using port {}", prefix,
+                        System.getProperty(prefix + ".proxyPort"), defaultPort);
+                return List.of(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, defaultPort)));
+            }
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+            ProxySelector system = ProxySelector.getDefault();
+            if (system != null) {
+                system.connectFailed(uri, address, failure);
+            }
+        }
     }
 }

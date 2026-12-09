@@ -33,6 +33,7 @@ import io.terrakube.api.repository.WorkspaceTagRepository;
 import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.collection.Reference;
 import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.rs.validation.ResourceNameValidator;
 import io.terrakube.api.rs.workspace.history.History;
 import io.terrakube.api.rs.workspace.parameters.Category;
 import io.terrakube.api.rs.workspace.parameters.Variable;
@@ -360,6 +361,11 @@ public class WorkspaceService {
 
         // Create the workspace
         log.info("Importing Workspace: {}", workspaceImportRequest.getName());
+        var nameError = ResourceNameValidator.validateWorkspaceName(workspaceImportRequest.getName());
+        if (nameError.isPresent()) {
+            log.warn("Invalid workspace name '{}' in TFC import: {}", workspaceImportRequest.getName(), nameError.get());
+            return "<li>There was an error creating the workspace: " + escapeHtml(nameError.get()) + "</li>";
+        }
         Workspace workspace = createWorkspaceFromRequest(workspaceImportRequest);
         // The importer saves through the repository, so the Elide workspace hook never runs. Apply the same
         // case-insensitive rule here, so an import can't add "Payments" next to an existing "payments".

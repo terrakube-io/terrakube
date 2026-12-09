@@ -121,7 +121,7 @@ public class SoftDeleteService {
             log.info("Disable Workspace: {}", workspace.getId().toString());
             disableWorkspaceSchedules(workspace);
             workspace.setDeleted(true);
-            workspaceRepository.save(workspace);
+            workspaceRepository.markDeleted(workspace.getId());
         }
 
     }

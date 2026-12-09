@@ -138,23 +138,25 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
     }
 
     @Override
-    public String generateAccessToken(String workspaceId) {
-        log.debug("Generate Dex Authentication Private Token");
-        return generateAccessToken(60, null, workspaceId, null, null);
-    }
-
-    @Override
-    public String generateAccessToken(int minutes) {
-        return generateAccessToken(minutes, null, null, null, null);
-    }
-
-    @Override
-    public String generateAccessToken(int minutes, String workspaceId) {
-        return generateAccessToken(minutes, null, workspaceId, null, null);
+    public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
+        if (jobId == null || jobId.isBlank()) {
+            throw new IllegalArgumentException("An executor service token is always for one job: jobId is required");
+        }
+        // No workspaceId: that claim is what makes a token a runner token. The API reads the workspace from the job.
+        return sign(minutes, organizationId, null, jobId, stepId);
     }
 
     @Override
     public String generateAccessToken(int minutes, String organizationId, String workspaceId, String jobId, String stepId) {
+        // Without a workspace this would not be a runner token but the executor's own, and it is handed to
+        // the code of a job.
+        if (workspaceId == null || workspaceId.isBlank()) {
+            throw new IllegalArgumentException("A runner token is always for one workspace: workspaceId is required");
+        }
+        return sign(minutes, organizationId, workspaceId, jobId, stepId);
+    }
+
+    private String sign(int minutes, String organizationId, String workspaceId, String jobId, String stepId) {
         SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64URL.decode(this.internalSecret));
 
         var builder = Jwts.builder()
@@ -188,16 +190,6 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
                 .setExpiration(Date.from(Instant.now().plus(minutes, ChronoUnit.MINUTES)))
                 .signWith(key)
                 .compact();
-    }
-
-    @Override
-    public void addTerraformCredentials(String workspaceId) {
-        addTerraformCredentials(null, workspaceId, null, null);
-    }
-
-    @Override
-    public void addTerraformCredentials(String organizationId, String workspaceId, String jobId, String stepId) {
-        addTerraformCredentials(organizationId, null, workspaceId, jobId, stepId);
     }
 
     @Override

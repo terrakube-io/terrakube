@@ -67,6 +67,7 @@ export const include = {
 const WORKSPACE_FIELDS =
   "fields[workspace]=allowRemoteApply,branch,costCurrency,costUpdatedAt,createdBy,createdDate,currentMonthlyCost," +
   "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
+  "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
   "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
   "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
   "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion," +
@@ -130,6 +131,11 @@ const SCHEDULES_REQUEST: WorkspacePageRequest = {
 };
 
 /** The workspace page request for a tab; an open run loads its own data, so the Runs tab skips the job list then. */
+/** Whether `next` asks for a collection `loaded` did not carry. */
+export function addsCollection(next: WorkspacePageRequest, loaded: WorkspacePageRequest): boolean {
+  return (next.jobs && !loaded.jobs) || (next.variables && !loaded.variables) || (next.schedule && !loaded.schedule);
+}
+
 export function workspacePageRequest(tab: string, runOpen: boolean): WorkspacePageRequest {
   switch (tab) {
     case "1":
@@ -223,7 +229,6 @@ export async function setupWorkspaceIncludes(
         break;
       }
       case include.HISTORY: {
-        console.log(element);
         const historyVia = element.attributes?.via;
         const isNonUi = historyVia && historyVia !== JobVia.Ui && historyVia !== "UI";
         history.push({
@@ -440,8 +445,6 @@ export function parseState(state: any) {
         }
       }
     }
-  } else {
-    console.log("State has no outputs");
   }
 
   // parse root module resources
@@ -457,8 +460,6 @@ export function parseState(state: any) {
         depends_on: value.depends_on,
       });
     }
-  } else {
-    console.log("State has no resources");
   }
 
   // parse child module resources
@@ -481,8 +482,6 @@ export function parseState(state: any) {
         resources = parseChildModules(resources, moduleVal.child_modules);
       }
     });
-  } else {
-    console.log("State has no child modules resources");
   }
 
   return { resources: resources, outputs: outputs };
@@ -524,11 +523,8 @@ export function parseOldState(state: any) {
         }
       }
     }
-  } else {
-    console.log("State has no outputs");
   }
 
-  console.log("Parsing resources and modules fallback method");
   if (state?.resources != null && state?.resources.length > 0) {
     state?.resources.forEach((value: any) => {
       const moduleName = value.module != null ? value.module : "root_module";
@@ -549,8 +545,6 @@ export function parseOldState(state: any) {
         });
       }
     });
-  } else {
-    console.log("State has no resources/modules");
   }
 
   return { resources: resources, outputs: outputs };

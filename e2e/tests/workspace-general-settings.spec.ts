@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("workspace general settings save changes and show the workspace's own agent", async ({ page }) => {
+test("workspace general settings expose execution modes and save changes", async ({ page }) => {
   await page.goto("/organizations");
   await page.getByRole("link", { name: "Open organization simple", exact: true }).click();
   // Opening an organization lands on its overview; the workspace list is one click away.
@@ -20,9 +20,9 @@ test("workspace general settings save changes and show the workspace's own agent
   await page.goto(`${workspacePath}/settings/general`);
   await expect(page.getByRole("heading", { name: "General settings" })).toBeVisible();
 
-  // The agent select shows the workspace's agent (or "default"), not another field's value.
-  await expect(page.locator(".ant-form-item").filter({ hasText: "Executor agent" })).toContainText("default");
-  await expect(page.getByRole("radio", { name: /^Remote/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Organization default|Project default/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Agent \(custom\)/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Local \(custom\)/ })).toBeVisible();
 
   const description = page.getByLabel("Description");
   const original = await description.inputValue();

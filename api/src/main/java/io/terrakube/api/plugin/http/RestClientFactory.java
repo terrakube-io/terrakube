@@ -8,6 +8,7 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
@@ -53,6 +54,9 @@ public final class RestClientFactory {
     public static final String ACCEPT_FOR_JSON_OBJECT = "application/json, application/yaml, application/xml, "
             + "text/xml, application/*+json, application/*+xml";
 
+    private static final Set<HttpMethod> BODY_METHODS =
+            Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE);
+
     private RestClientFactory() {
     }
 
@@ -72,11 +76,16 @@ public final class RestClientFactory {
      * did. Without that header HttpURLConnection sends a bodyless POST/PUT/DELETE with chunked
      * transfer encoding, which some servers reject (411). Call it after the caller's headers are set;
      * a Content-Length the caller set is kept. The header is only added when there is no body, so it
-     * never replaces the length a message converter computes for a real one.
+     * never replaces the length a message converter computes for a real one, and only for methods that
+     * can carry a body: GET, HEAD, OPTIONS and TRACE requests get none.
      */
-    public static RestClient.RequestBodySpec bodyOrEmpty(RestClient.RequestBodySpec request, Object body) {
+    public static RestClient.RequestBodySpec bodyOrEmpty(RestClient.RequestBodySpec request, HttpMethod method,
+            Object body) {
         if (body != null) {
             return request.body(body);
+        }
+        if (!BODY_METHODS.contains(method)) {
+            return request;
         }
         return request.headers(headers -> {
             if (headers.getContentLength() < 0) {
@@ -133,14 +142,24 @@ public final class RestClientFactory {
                         .useSystemProperties()
                         .setMaxConnPerRoute(SYSTEM_CLIENT_MAX_CONNECTIONS_PER_ROUTE)
                         .setMaxConnTotal(SYSTEM_CLIENT_MAX_CONNECTIONS_TOTAL)
-                        .setDefaultConnectionConfig(ConnectionConfig.custom()
-                                .setConnectTimeout(Timeout.of(connectTimeout))
-                                .build())
+                        .setDefaultConnectionConfig(connectionConfig(connectTimeout, readTimeout))
                         .build())
                 .build());
         factory.setConnectionRequestTimeout(SYSTEM_CLIENT_CONNECTION_REQUEST_TIMEOUT);
         factory.setReadTimeout(readTimeout);
         return factory;
+    }
+
+    /**
+     * Apache HttpClient connection settings: the connect timeout, which also bounds the TLS
+     * handshake, and a socket timeout as the default for reads on a connection outside a request
+     * that sets its own response timeout, so no read on a pooled connection is ever unbounded.
+     */
+    public static ConnectionConfig connectionConfig(Duration connectTimeout, Duration socketTimeout) {
+        return ConnectionConfig.custom()
+                .setConnectTimeout(Timeout.of(connectTimeout))
+                .setSocketTimeout(Timeout.of(socketTimeout))
+                .build();
     }
 
     // RestTemplate read the status line and the first body byte before extracting the response, so
@@ -199,7 +218,11 @@ public final class RestClientFactory {
             try {
                 return new ResponseWithReadHead(response);
             } catch (IOException | RuntimeException ex) {
-                response.close();
+                try {
+                    response.close();
+                } catch (RuntimeException closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
                 throw ex;
             }
         }
@@ -247,6 +270,9 @@ public final class RestClientFactory {
         }
 
         private static InputStream peekFirstByte(InputStream body) throws IOException {
+            if (body == null) {
+                return null;
+            }
             PushbackInputStream pushback = new PushbackInputStream(body, 1);
             int first = pushback.read();
             if (first != -1) {

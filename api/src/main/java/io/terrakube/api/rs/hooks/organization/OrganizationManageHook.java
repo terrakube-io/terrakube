@@ -15,6 +15,7 @@ import io.terrakube.api.plugin.manage.OrganizationManageService;
 import io.terrakube.api.plugin.softdelete.SoftDeleteService;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.validation.ResourceNameValidator;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +40,9 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
             switch (operation) {
                 case CREATE:
                     switch (transactionPhase) {
+                        case PREFLUSH:
+                            validateOrganizationName(organization);
+                            break;
                         case PRECOMMIT:
                             validateOrganizationNameConflict(organization);
                             break;
@@ -57,7 +61,11 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                 case UPDATE:
                     if (optional.isPresent()) {
                         String fieldName = optional.get().getFieldName();
-                        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PRECOMMIT) {
+                        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
+                            if ("name".equals(fieldName)) {
+                                validateOrganizationName(organization);
+                            }
+                        } else if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PRECOMMIT) {
                             if ("name".equals(fieldName)) {
                                 validateOrganizationNameConflict(organization);
                             } else if ("disabled".equals(fieldName) && organization.isDisabled()) {
@@ -101,6 +109,12 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
         if (projectOpt.isEmpty() || projectOpt.get().getOrganization() == null || !projectOpt.get().getOrganization().getId().equals(organization.getId())) {
             throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), "The provided default project id is not valid for this organization.");
         }
+    }
+
+    private void validateOrganizationName(Organization organization) {
+        ResourceNameValidator.validateOrganizationName(organization.getName()).ifPresent(error -> {
+            throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), error);
+        });
     }
 
     private void validateOrganizationNameConflict(Organization organization) {

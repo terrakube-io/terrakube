@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-execution-inheritance" author="terrakube">
+        <addColumn tableName="organization">
+            <column name="default_agent_id" type="varchar(36)">
+                <constraints foreignKeyName="fk_org_default_agent" references="agent(id)"/>
+            </column>
+        </addColumn>
+        <addColumn tableName="project">
+            <column name="inherit_agent" type="boolean" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+            <column name="default_agent_id" type="varchar(36)">
+                <constraints foreignKeyName="fk_project_default_agent" references="agent(id)"/>
+            </column>
+        </addColumn>
+        <addColumn tableName="workspace">
+            <column name="inherit_execution_mode" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="inherit_agent" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

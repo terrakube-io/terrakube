@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
@@ -35,6 +36,7 @@ class WebhookServiceBaseApiRequestTest {
     private WireMockServer server;
     private TestableWebhookService service;
     private Counter timeoutCounter;
+    private HttpComponentsClientHttpRequestFactory requestFactory;
 
     @BeforeEach
     void setUp() {
@@ -43,13 +45,15 @@ class WebhookServiceBaseApiRequestTest {
         WebhookHttpClientConfig config = new WebhookHttpClientConfig();
         timeoutCounter = config.webhookTimeoutCounter(new SimpleMeterRegistry());
         service = new TestableWebhookService();
-        service.setWebhookRestClient(config.webhookRestClient(1, 1, 1, 4));
+        requestFactory = config.webhookRequestFactory(1, 1, 1, 4);
+        service.setWebhookRestClient(config.webhookRestClient(requestFactory));
         ReflectionTestUtils.setField(service, "webhookTimeoutCounter", timeoutCounter);
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         server.stop();
+        requestFactory.destroy();
     }
 
     private String url(String path) {

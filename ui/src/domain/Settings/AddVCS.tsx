@@ -22,7 +22,7 @@ import {
   getApiOrigin,
   getCallbackUrl,
   getClientIdName,
-  getConnectUrl,
+  startVcsConnect,
   getDocsUrl,
   getSecretIdName,
   getVcsType,
@@ -387,17 +387,24 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
           "Content-Type": "application/vnd.api+json",
         },
       })
-      .then((response) => {
+      .then(async (response) => {
         if (response.status == 201) {
           if (usesOAuthFlow(getVcsType(vcsType), connectionType)) {
-            window.location.replace(
-              getConnectUrl(
-                getVcsType(vcsType),
-                response.data.data.attributes.clientId,
-                callbackUrl,
-                response.data.data.attributes.endpoint
-              )
-            );
+            try {
+              window.location.replace(
+                await startVcsConnect(
+                  response.data.data.id,
+                  getVcsType(vcsType),
+                  response.data.data.attributes.clientId,
+                  callbackUrl,
+                  response.data.data.attributes.endpoint
+                )
+              );
+            } catch (error) {
+              message.error(
+                `VCS provider added, but connecting failed: ${getErrorMessage(error)}. Use Connect in the list.`
+              );
+            }
           } else {
             message.success("VCS provider added");
           }

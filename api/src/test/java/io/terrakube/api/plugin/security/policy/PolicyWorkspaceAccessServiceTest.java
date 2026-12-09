@@ -1,9 +1,13 @@
 package io.terrakube.api.plugin.security.policy;
 
 import io.terrakube.api.plugin.security.rbac.RbacService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.token.team.TeamTokenService;
+import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.TeamRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.team.Team;
@@ -31,6 +35,7 @@ class PolicyWorkspaceAccessServiceTest {
     private WorkspaceRepository workspaceRepository;
     private RbacService rbacService;
     private TeamTokenService teamTokenService;
+    private JobRepository jobRepository;
     private PolicyWorkspaceAccessService accessService;
 
     private UUID orgId;
@@ -43,16 +48,30 @@ class PolicyWorkspaceAccessServiceTest {
         rbacService = Mockito.mock(RbacService.class);
         teamTokenService = Mockito.mock(TeamTokenService.class);
 
+        orgId = UUID.randomUUID();
+        wsId = UUID.randomUUID();
+
+        // Job 42 runs in the workspace of these tests
+        Organization organization = new Organization();
+        organization.setId(orgId);
+        Workspace jobWorkspace = new Workspace();
+        jobWorkspace.setId(wsId);
+        jobWorkspace.setOrganization(organization);
+        Job job = new Job();
+        job.setId(42);
+        job.setOrganization(organization);
+        job.setWorkspace(jobWorkspace);
+        jobRepository = Mockito.mock(JobRepository.class);
+        when(jobRepository.findById(42)).thenReturn(Optional.of(job));
+
         accessService = new PolicyWorkspaceAccessService(
                 teamRepository,
                 workspaceRepository,
                 rbacService,
                 teamTokenService,
+                new ExecutorServiceScope(jobRepository),
                 "TERRAKUBE_ADMIN"
         );
-
-        orgId = UUID.randomUUID();
-        wsId = UUID.randomUUID();
     }
 
     @Test
@@ -60,15 +79,43 @@ class PolicyWorkspaceAccessServiceTest {
         assertFalse(accessService.hasPolicyEvaluationPermission(null, orgId.toString(), wsId.toString()));
     }
 
+    // GHSA-jh8m-j8wq-fx4j: the executor service token is for the workspace of the job it names
     @Test
-    void testExecutorServiceTokenReturnsTrue() {
+    void testExecutorServiceTokenOfAJobInTheWorkspaceReturnsTrue() {
+        JwtAuthenticationToken jwt = Mockito.mock(JwtAuthenticationToken.class);
+        when(jwt.getTokenAttributes()).thenReturn(Map.of(
+                "iss", "TerrakubeInternal",
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42"
+        ));
+
+        assertTrue(accessService.hasPolicyEvaluationPermission(jwt, orgId.toString(), wsId.toString()));
+        // The workspace and the organization are both read from one lookup of the job
+        Mockito.verify(jobRepository, Mockito.times(1)).findById(42);
+    }
+
+    @Test
+    void testExecutorServiceTokenOfAJobInAnotherWorkspaceReturnsFalse() {
+        JwtAuthenticationToken jwt = Mockito.mock(JwtAuthenticationToken.class);
+        when(jwt.getTokenAttributes()).thenReturn(Map.of(
+                "iss", "TerrakubeInternal",
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42"
+        ));
+
+        assertFalse(accessService.hasPolicyEvaluationPermission(jwt, orgId.toString(), UUID.randomUUID().toString()));
+        assertFalse(accessService.hasPolicyEvaluationPermission(jwt, UUID.randomUUID().toString(), wsId.toString()));
+    }
+
+    @Test
+    void testExecutorServiceTokenWithoutAJobReturnsFalse() {
         JwtAuthenticationToken jwt = Mockito.mock(JwtAuthenticationToken.class);
         when(jwt.getTokenAttributes()).thenReturn(Map.of(
                 "iss", "TerrakubeInternal",
                 "sub", "TerrakubeInternal (EXECUTOR)"
         ));
 
-        assertTrue(accessService.hasPolicyEvaluationPermission(jwt, orgId.toString(), wsId.toString()));
+        assertFalse(accessService.hasPolicyEvaluationPermission(jwt, orgId.toString(), wsId.toString()));
     }
 
     @Test

@@ -78,7 +78,7 @@ class JobPlanArtifactsPermissionTest extends ServerApplicationTests {
 
     @Test
     void theExecutorRecordsAndLaterClearsThem() {
-        int recorded = patch(generateExecutorToken(),
+        int recorded = patch(generateExecutorToken(job.getId()),
                 "{\"terraformPlanArtifacts\":\"" + LOCATION + "\",\"terraformPlanArtifactsChecksum\":\"abc123\"}");
 
         assertThat(recorded).isEqualTo(HttpStatus.NO_CONTENT.value());
@@ -86,7 +86,7 @@ class JobPlanArtifactsPermissionTest extends ServerApplicationTests {
         assertThat(stored.getTerraformPlanArtifacts()).isEqualTo(LOCATION);
         assertThat(stored.getTerraformPlanArtifactsChecksum()).isEqualTo("abc123");
 
-        int cleared = patch(generateExecutorToken(), "{\"terraformPlanArtifacts\":\"\",\"terraformPlanArtifactsChecksum\":\"\"}");
+        int cleared = patch(generateExecutorToken(job.getId()), "{\"terraformPlanArtifacts\":\"\",\"terraformPlanArtifactsChecksum\":\"\"}");
 
         assertThat(cleared).isEqualTo(HttpStatus.NO_CONTENT.value());
         assertThat(jobRepository.findById(job.getId()).orElseThrow().getTerraformPlanArtifacts()).isEmpty();
@@ -94,7 +94,7 @@ class JobPlanArtifactsPermissionTest extends ServerApplicationTests {
 
     @Test
     void theArtifactFieldsAreReadableByTheTeamThatCanSeeTheJob() {
-        patch(generateExecutorToken(), "{\"terraformPlanArtifacts\":\"" + LOCATION + "\"}");
+        patch(generateExecutorToken(job.getId()), "{\"terraformPlanArtifacts\":\"" + LOCATION + "\"}");
 
         String stored = given()
                 .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
@@ -112,7 +112,7 @@ class JobPlanArtifactsPermissionTest extends ServerApplicationTests {
         job.setTerraformPlanArtifacts(LOCATION);
         job = jobRepository.saveAndFlush(job);
 
-        int status = patch(generateExecutorToken(), "{\"status\":\"completed\"}");
+        int status = patch(generateExecutorToken(job.getId()), "{\"status\":\"completed\"}");
 
         assertThat(status).isEqualTo(HttpStatus.NO_CONTENT.value());
         org.mockito.Mockito.verify(storageTypeService, org.mockito.Mockito.timeout(5000))
@@ -128,7 +128,7 @@ class JobPlanArtifactsPermissionTest extends ServerApplicationTests {
 
         // Any status that is not final. "approved" cannot be used: a job can only be approved while it
         // waits for approval, and this one is pending.
-        int status = patch(generateExecutorToken(), "{\"status\":\"running\"}");
+        int status = patch(generateExecutorToken(job.getId()), "{\"status\":\"running\"}");
 
         assertThat(status).isEqualTo(HttpStatus.NO_CONTENT.value());
         org.mockito.Mockito.verify(storageTypeService, org.mockito.Mockito.never())

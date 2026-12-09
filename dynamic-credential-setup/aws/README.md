@@ -61,7 +61,7 @@ resource "aws_s3_object" "example" {
 
 The AWS web identity token issued by Terrakube can also carry AWS session tags. This lets you scope IAM roles with `aws:PrincipalTag` (attribute-based access control) instead of creating one role per workspace.
 
-Session tags are opt-in. They are only added when the workspace sets the `ENABLE_AWS_SESSION_TAGS` environment variable to `true`. This is required because emitting session tags needs `sts:TagSession` in the role trust policy; without it `AssumeRoleWithWebIdentity` fails. Leaving the variable unset keeps the token unchanged, so existing workspaces are not affected.
+Session tags are opt-in. They are only added when the workspace sets the `ENABLE_AWS_SESSION_TAGS` environment variable to `true`. This is required because emitting session tags needs `sts:TagSession` in the role trust policy; without it `AssumeRoleWithWebIdentity` fails. Leaving the variable unset keeps the token unchanged, so existing workspaces are not affected. Each tag value must be the name itself, so Terrakube never rewrites a name to fit: rewriting would let `prod#eu` and `prod,eu` share the tag `prod_eu`. An organization, workspace or project name gets a tagged token only if it is 1 to 256 characters of letters, digits, spaces and `_ . / = + @ -`, and not only spaces; otherwise Terrakube issues no token. AWS also allows `:` in tag values, but a name containing `:` never gets dynamic credentials, because `:` separates the parts of the token subject.
 
 The following tags are sent as transitive principal tags:
 
@@ -112,6 +112,8 @@ Once the tags are set, you can reference them in permission policies. For exampl
   ]
 }
 ```
+
+The subject joins names with `:`, so Terrakube issues no credentials when an organization or workspace name contains `:`. The same applies to a project name when the project is part of the subject. Otherwise a workspace named `prod:run_phase:apply` would get the subject of the `prod` workspace's apply phase. Such a job fails with an error that names the field to rename.
 
 To share one role across every workspace of an organization, you can relax the subject to `"StringLike": { "...:sub": "organization:my-org:workspace:*" }`. Then any workspace in the organization, including one created later, can assume the role, and only the `terrakube:workspace` tag in the permission policy separates them. Use it only when every policy attached to the role is scoped by that tag.
 

@@ -2,17 +2,19 @@ package io.terrakube.api.plugin.vcs;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Duration;
 
-import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.DefaultRedirectStrategy;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.HttpRequest;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.util.Timeout;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,24 +34,29 @@ public class WebhookHttpClientConfig {
     // behavior of WebhookServiceBase.makeApiRequest) opens a brand-new TCP+TLS connection for every
     // GitHub/GitLab/Azure DevOps API call, with no cap on how many can be open at once. This pools
     // and reuses connections instead, and caps concurrent connections per target host
-    // (setDefaultMaxPerRoute) at the workspace-fanout concurrency (Task 3's
+    // (setMaxConnPerRoute) at the workspace-fanout concurrency (Task 3's
     // io.terrakube.webhook.workspace-fanout.concurrency) - that's the actual ceiling on how many of
     // these calls run at once for a single delivery, so the connection pool shouldn't allow more
-    // concurrency than the caller can ever produce. setMaxTotal is looser (5x) to allow for
+    // concurrency than the caller can ever produce. setMaxConnTotal is looser (5x) to allow for
     // multiple different target hosts (self-hosted GitHub Enterprise, GitLab, Azure DevOps, and any
     // number of distinct repos) without being unbounded.
-    @Bean("webhookRestClient")
-    public RestClient webhookRestClient(
+    //
+    // The request factory is a bean of its own so Spring calls its destroy() on shutdown, which
+    // closes the client and its pool. Proxy and TLS settings come from system properties
+    // (-Dhttps.proxyHost, -Dhttp.nonProxyHosts, ...), as they did for the per-call client.
+    @Bean(name = "webhookRequestFactory", destroyMethod = "destroy")
+    public HttpComponentsClientHttpRequestFactory webhookRequestFactory(
             @Value("${io.terrakube.webhook.dispatch.http.connectTimeoutSeconds:5}") long connectTimeoutSeconds,
             @Value("${io.terrakube.webhook.dispatch.http.responseTimeoutSeconds:30}") long responseTimeoutSeconds,
             @Value("${io.terrakube.webhook.dispatch.http.connectionRequestTimeoutSeconds:2}") long connectionRequestTimeoutSeconds,
             @Value("${io.terrakube.webhook.workspace-fanout.concurrency:4}") int maxConnectionsPerRoute) {
-        PoolingHttpClientConnectionManager connectionManager = new PoolingHttpClientConnectionManager();
-        connectionManager.setMaxTotal(maxConnectionsPerRoute * 5);
-        connectionManager.setDefaultMaxPerRoute(maxConnectionsPerRoute);
-        connectionManager.setDefaultConnectionConfig(ConnectionConfig.custom()
-                .setConnectTimeout(Timeout.ofSeconds(connectTimeoutSeconds))
-                .build());
+        PoolingHttpClientConnectionManager connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+                .useSystemProperties()
+                .setMaxConnTotal(maxConnectionsPerRoute * 5)
+                .setMaxConnPerRoute(maxConnectionsPerRoute)
+                .setDefaultConnectionConfig(RestClientFactory.connectionConfig(
+                        Duration.ofSeconds(connectTimeoutSeconds), Duration.ofSeconds(responseTimeoutSeconds)))
+                .build();
 
         RequestConfig requestConfig = RequestConfig.custom()
                 .setResponseTimeout(Timeout.ofSeconds(responseTimeoutSeconds))
@@ -57,12 +64,19 @@ public class WebhookHttpClientConfig {
                 .build();
 
         CloseableHttpClient httpClient = HttpClients.custom()
+                .useSystemProperties()
                 .setConnectionManager(connectionManager)
                 .setDefaultRequestConfig(requestConfig)
                 .setRedirectStrategy(new SameOriginRedirectStrategy())
                 .build();
 
-        return RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory(httpClient)).build();
+        return new HttpComponentsClientHttpRequestFactory(httpClient);
+    }
+
+    @Bean("webhookRestClient")
+    public RestClient webhookRestClient(
+            @Qualifier("webhookRequestFactory") HttpComponentsClientHttpRequestFactory webhookRequestFactory) {
+        return RestClientFactory.builder(webhookRequestFactory).build();
     }
 
     /**
