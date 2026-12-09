@@ -10,33 +10,50 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its running build. Pushes to main each get their own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Picks the test jobs the change needs (scripts/ci/backend-test-plan.py): a pull request that
+  # touches only the UI or the docs runs none. No check is required on main, so the skipped jobs
+  # don't block merging.
+  plan:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      # A pull request checks out its merge commit, whose first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Check single-domain route table
+        run: python3 scripts/check-route-table.py
+      - name: Pick test jobs
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python3 scripts/ci/backend-test-plan.py HEAD^1 HEAD
+          else
+            python3 scripts/ci/backend-test-plan.py all
+          fi
+
   # The test suite is CPU-bound, so it is split across runners: the api tests in shards picked by
   # scripts/ci/test-shard.py, and the other modules in one job. build-jammy then merges their
   # coverage and runs the Sonar analysis.
   test:
     name: test (${{ matrix.name }})
+    needs: plan
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
+    if: ${{ needs.plan.outputs.run == 'true' }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: api 1/4
-            shard: 1
-            cache: api
-          - name: api 2/4
-            shard: 2
-            cache: api
-          - name: api 3/4
-            shard: 3
-            cache: api
-          - name: api 4/4
-            shard: 4
-            cache: api
-          - name: common, registry, executor
-            shard: 0
-            cache: modules
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up JDK 25
@@ -58,11 +75,12 @@ jobs:
       - name: Run tests
         env:
           SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           if [ "$SHARD" = 0 ]; then
             mvn -B -T 1C verify -pl common,registry,executor -Dspring-boot.build-image.skip=true -Dmaven.test.redirectTestOutputToFile=true -Dterrakube.test.forkCount=2
           else
-            python3 scripts/ci/test-shard.py api "$SHARD" 4 > "$RUNNER_TEMP/api-tests.txt"
+            python3 scripts/ci/test-shard.py api "$SHARD" "$SHARDS" > "$RUNNER_TEMP/api-tests.txt"
             mvn -B verify -pl api -am -Dspring-boot.build-image.skip=true -Dmaven.test.redirectTestOutputToFile=true -Dterrakube.test.forkCount=2 -Dsurefire.includesFile="$RUNNER_TEMP/api-tests.txt"
           fi
       - name: Collect coverage and test reports
@@ -87,10 +105,10 @@ jobs:
           path: results/
           retention-days: 7
 
+  # Runs only when every planned test job passed; skipped with them when the change needs none.
   build-jammy:
     needs: test
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,8 +126,6 @@ jobs:
           path: ~/.m2/repository
           key: ${{ runner.os }}-maven-analysis-${{ hashFiles('**/pom.xml') }}
           restore-keys: ${{ runner.os }}-maven-analysis-
-      - name: Check single-domain route table
-        run: python3 scripts/check-route-table.py
       - name: Download coverage and test reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
