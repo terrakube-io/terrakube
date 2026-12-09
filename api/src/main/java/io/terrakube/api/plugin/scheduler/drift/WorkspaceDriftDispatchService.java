@@ -58,7 +58,7 @@ public class WorkspaceDriftDispatchService {
     public Optional<Job> dispatchAutoRemediateIfEligible(Workspace workspace, int driftJobId) {
         if (workspace == null || workspace.isDeleted() || workspace.isLocked()
                 || !workspace.isDriftAutoRemediate()
-                || Boolean.TRUE.equals(workspace.getDriftAutoPaused())
+                || workspace.isDriftAutoPaused()
                 || workspace.getExecutionMode() == ExecutionMode.local) {
             return Optional.empty();
         }

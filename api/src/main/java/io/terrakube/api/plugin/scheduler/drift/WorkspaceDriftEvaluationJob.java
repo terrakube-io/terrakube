@@ -140,7 +140,7 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
 
     private boolean isEligibleForCheck(Workspace workspace) {
         if (workspace.isDeleted() || workspace.isLocked()
-                || Boolean.TRUE.equals(workspace.getDriftAutoPaused())
+                || workspace.isDriftAutoPaused()
                 || workspace.getExecutionMode() == ExecutionMode.local
                 || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
             return false;

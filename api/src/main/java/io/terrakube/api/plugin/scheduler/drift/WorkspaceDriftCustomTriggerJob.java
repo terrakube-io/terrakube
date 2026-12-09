@@ -53,7 +53,7 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
         if (workspace == null || workspace.isDeleted() || workspace.isLocked()
                 || !workspace.isDriftDetectionEnabled()
                 || workspace.getDriftScheduleMode() != DriftScheduleMode.CUSTOM
-                || Boolean.TRUE.equals(workspace.getDriftAutoPaused())
+                || workspace.isDriftAutoPaused()
                 || workspace.getExecutionMode() == ExecutionMode.local
                 || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
             log.debug("Skipping custom drift check for workspace {}: ineligible or disabled", workspaceIdRaw);

@@ -6,7 +6,6 @@ import com.yahoo.elide.core.security.RequestScope;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceDriftScheduleHook;
-import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,7 +15,6 @@ import org.mockito.Mockito;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -41,28 +39,6 @@ class WorkspaceDriftScheduleHookTest {
         workspace.setDriftScheduleMode(DriftScheduleMode.CUSTOM);
         workspace.setDriftCron("0 0 3 * * ?");
         workspace.setDriftTimezone("America/New_York");
-    }
-
-    @Test
-    void rejectsInvalidCronOrTimezoneOnPrecommit() {
-        workspace.setDriftCron("not-a-cron");
-        assertThatThrownBy(() -> hook.execute(
-                LifeCycleHookBinding.Operation.UPDATE,
-                LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
-                workspace,
-                Mockito.mock(RequestScope.class),
-                Optional.empty()))
-                .isInstanceOf(WorkspaceManagementException.class);
-
-        workspace.setDriftCron("0 0 3 * * ?");
-        workspace.setDriftTimezone("Mars/Olympus_Mons");
-        assertThatThrownBy(() -> hook.execute(
-                LifeCycleHookBinding.Operation.UPDATE,
-                LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
-                workspace,
-                Mockito.mock(RequestScope.class),
-                Optional.empty()))
-                .isInstanceOf(WorkspaceManagementException.class);
     }
 
     @Test
