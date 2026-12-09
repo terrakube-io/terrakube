@@ -149,21 +149,13 @@ jobs:
             -t ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest \
             --push .
 
-      - name: Cache Maven packages
-        if: matrix.type != 'ui'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('pom.xml') }}
-          restore-keys: |
-            ${{ runner.os }}-m2
-
       - name: Set up JDK 25
         if: matrix.type != 'ui'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25'
           distribution: 'liberica'
+          cache: maven
 
       - name: Update POM version
         if: matrix.type != 'ui'
@@ -171,7 +163,7 @@ jobs:
 
       - name: Build component image with Maven
         if: matrix.type == 'maven' || matrix.type == 'executor'
-        run: mvn -pl "${{ matrix.module }}" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+        run: mvn -pl "${{ matrix.module }}" -am package -B --file pom.xml -Dmaven.test.skip=true
 
       - name: Tag and push component image
         if: matrix.type == 'maven'

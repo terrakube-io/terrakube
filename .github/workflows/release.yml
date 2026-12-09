@@ -19,19 +19,12 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Cache Maven packages
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.m2
-        key: ${{ runner.os }}-m2-${{ hashFiles('pom.xml') }}
-        restore-keys: |
-          ${{ runner.os }}-m2
-
     - name: Set up JDK 25
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: '25'
         distribution: 'liberica'
+        cache: maven
 
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
@@ -66,9 +59,9 @@ jobs:
     - name: Build Image with Maven
       run: |
         if [ "${{ matrix.os }}" == "alpaquita" ]; then
-          mvn -pl "api,registry,executor" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
+          mvn -pl "api,registry,executor" -am package -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
         else
-          mvn -pl "api,registry,executor" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+          mvn -pl "api,registry,executor" -am package -B --file pom.xml -Dmaven.test.skip=true
         fi
       env:
         USER_NAME: ${{ secrets.USER_NAME }}
