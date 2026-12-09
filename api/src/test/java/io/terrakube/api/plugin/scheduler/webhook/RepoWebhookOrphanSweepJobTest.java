@@ -22,8 +22,6 @@ import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.RepoWebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
-import io.terrakube.api.rs.module.Module;
-import io.terrakube.api.rs.workspace.Workspace;
 
 @ExtendWith(MockitoExtension.class)
 class RepoWebhookOrphanSweepJobTest {
@@ -49,7 +47,7 @@ class RepoWebhookOrphanSweepJobTest {
     void setUp() {
         subject = new RepoWebhookOrphanSweepJob(repoWebhookRepository, workspaceRepository, moduleRepository,
                 moduleRefreshProperties, repoWebhookSyncScheduler);
-        when(workspaceRepository.findAllWithMigratedWebhook()).thenReturn(List.of(workspace("https://github.com/Acme/Used.git")));
+        when(workspaceRepository.findSourcesWithMigratedWebhook()).thenReturn(List.of("https://github.com/Acme/Used.git"));
     }
 
     @Test
@@ -66,8 +64,8 @@ class RepoWebhookOrphanSweepJobTest {
     @Test
     void keepsTheRepoWebhookOfAModuleWhenModuleWebhooksAreEnabled() throws Exception {
         moduleRefreshProperties.getWebhook().setEnabled(true);
-        when(moduleRepository.findAllWithVcsTypeIn(ModuleRefreshTransactions.WEBHOOK_VCS_TYPES))
-                .thenReturn(List.of(module(MODULE + ".git")));
+        when(moduleRepository.findSourcesWithVcsTypeIn(ModuleRefreshTransactions.WEBHOOK_VCS_TYPES))
+                .thenReturn(List.of(MODULE + ".git"));
         when(repoWebhookRepository.findAllRepositoryUrls()).thenReturn(List.of(USED, MODULE, UNUSED));
 
         subject.execute(null);
@@ -94,17 +92,5 @@ class RepoWebhookOrphanSweepJobTest {
         subject.execute(null);
 
         verify(repoWebhookSyncScheduler, never()).scheduleSync(anyString(), any());
-    }
-
-    private static Workspace workspace(String source) {
-        Workspace workspace = new Workspace();
-        workspace.setSource(source);
-        return workspace;
-    }
-
-    private static Module module(String source) {
-        Module module = new Module();
-        module.setSource(source);
-        return module;
     }
 }

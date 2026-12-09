@@ -52,11 +52,10 @@ public class RepoWebhookOrphanSweepJob implements Job {
     @Override
     public void execute(JobExecutionContext context) throws JobExecutionException {
         Set<String> inUse = new HashSet<>();
-        workspaceRepository.findAllWithMigratedWebhook()
-                .forEach(workspace -> addNormalized(inUse, workspace.getSource()));
+        workspaceRepository.findSourcesWithMigratedWebhook().forEach(source -> addNormalized(inUse, source));
         if (moduleRefreshProperties.getWebhook().isEnabled()) {
-            moduleRepository.findAllWithVcsTypeIn(ModuleRefreshTransactions.WEBHOOK_VCS_TYPES)
-                    .forEach(module -> addNormalized(inUse, module.getSource()));
+            moduleRepository.findSourcesWithVcsTypeIn(ModuleRefreshTransactions.WEBHOOK_VCS_TYPES)
+                    .forEach(source -> addNormalized(inUse, source));
         }
 
         int requested = 0;
