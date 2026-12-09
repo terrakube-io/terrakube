@@ -1470,4 +1470,21 @@ describe("DetailsJob Infracost estimation panel", () => {
     render(<DetailsJob jobId="1" />);
     expect((await screen.findAllByText("$188.25/mo")).length).toBeGreaterThanOrEqual(2);
   });
+
+  it("extracts nested data.infracost[stepId] produced by ContextPatchApplier", async () => {
+    const { extractInfracostFromContext } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const nestedPayload = {
+      infracost: {
+        "step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 40 },
+        "step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 275.5 },
+      },
+    };
+
+    expect(extractInfracostFromContext(nestedPayload, [step1, step2])?.totalMonthlyCost).toBe(275.5);
+    expect(extractInfracostFromContext(nestedPayload)?.totalMonthlyCost).toBe(275.5);
+  });
 });

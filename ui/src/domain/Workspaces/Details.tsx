@@ -10,7 +10,9 @@ import {
   ArrowRightOutlined,
   BranchesOutlined,
   ClockCircleOutlined,
+  DollarOutlined,
   FolderOutlined,
+  InfoCircleOutlined,
   LockOutlined,
   ProfileOutlined,
   ProjectOutlined,
@@ -18,7 +20,22 @@ import {
   UnlockOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Alert, Avatar, Button, Col, Empty, message, Row, Space, Table, Tabs, Tag, Typography, Modal } from "antd";
+import {
+  Alert,
+  Avatar,
+  Button,
+  Col,
+  Empty,
+  message,
+  Row,
+  Space,
+  Table,
+  Tabs,
+  Tag,
+  Tooltip,
+  Typography,
+  Modal,
+} from "antd";
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useJobStatusSubscription, usePolling } from "../../hooks";
@@ -77,6 +94,7 @@ import {
 } from "./workspaceDataUtils";
 import VcsLogo from "@/components/display/VcsLogo";
 import { formatDateTime, formatDuration, relativeTime } from "@/modules/utils/dates";
+import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { computeWorkspaceMetrics, FINISHED_JOB_STATUSES } from "./workspaceMetrics";
 import { selectCurrentRun } from "./currentRun";
 import { CurrentRunApproval } from "./components/CurrentRunApproval";
@@ -846,6 +864,27 @@ export const WorkspaceDetails = ({
                       <span>None</span>
                     )}
                   </li>
+                  {workspace.attributes.currentMonthlyCost != null && (
+                    <li data-testid="workspace-rail-cost">
+                      <DollarOutlined aria-hidden />
+                      <span className="workspace-rail-label">Est. monthly cost:</span>
+                      <strong>
+                        {formatMonthlyCost(workspace.attributes.currentMonthlyCost, workspace.attributes.costCurrency)}
+                      </strong>
+                      {workspace.attributes.costUpdatedAt && (
+                        <time
+                          className="workspace-rail-heading-note"
+                          dateTime={workspace.attributes.costUpdatedAt}
+                          title={formatDateTime(workspace.attributes.costUpdatedAt)}
+                        >
+                          ({relativeTime(workspace.attributes.costUpdatedAt) ?? workspace.attributes.costUpdatedAt})
+                        </time>
+                      )}
+                      <Tooltip title={COST_ESTIMATION_DISCLAIMER}>
+                        <InfoCircleOutlined aria-label="Cost estimation disclaimer" />
+                      </Tooltip>
+                    </li>
+                  )}
                 </ul>
                 {metrics && (
                   <section className="workspace-rail-section" aria-labelledby="workspace-rail-metrics">

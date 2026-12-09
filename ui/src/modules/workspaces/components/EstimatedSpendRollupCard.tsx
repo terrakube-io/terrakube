@@ -1,7 +1,7 @@
 import { InfoCircleOutlined } from "@ant-design/icons";
 import { Tag, Tooltip, Typography } from "antd";
 import { useMemo } from "react";
-import { WorkspaceListItem } from "@/modules/workspaces/types";
+import { WorkspaceCostSummary, WorkspaceListItem } from "@/modules/workspaces/types";
 import {
   aggregateSpendByCurrency,
   COST_ESTIMATION_DISCLAIMER,
@@ -11,6 +11,7 @@ import "./EstimatedSpendRollupCard.css";
 
 type Props = {
   workspaces: WorkspaceListItem[];
+  summary?: WorkspaceCostSummary | null;
   title?: string;
   showProjectBreakdown?: boolean;
   costSortActive?: boolean;
@@ -18,11 +19,32 @@ type Props = {
 
 export default function EstimatedSpendRollupCard({
   workspaces,
+  summary,
   title = "Estimated Monthly Spend",
   showProjectBreakdown = false,
   costSortActive = false,
 }: Props) {
-  const aggregation = useMemo(() => aggregateSpendByCurrency(workspaces), [workspaces]);
+  const clientAggregation = useMemo(() => aggregateSpendByCurrency(workspaces), [workspaces]);
+
+  const aggregation = useMemo(() => {
+    if (!summary) {
+      return {
+        ...clientAggregation,
+        fromServer: false,
+      };
+    }
+    return {
+      currencyTotals: summary.currencyTotals,
+      totalPricedCount: summary.pricedWorkspaces,
+      totalWorkspaces: summary.totalWorkspaces,
+      projectTotals: summary.projectTotals.map((project) => ({
+        projectId: project.projectId ?? "__unassigned__",
+        projectName: project.projectName,
+        currencyTotals: project.currencyTotals,
+      })),
+      fromServer: true,
+    };
+  }, [summary, clientAggregation]);
 
   if (aggregation.totalPricedCount === 0) {
     if (!costSortActive) {
@@ -56,7 +78,9 @@ export default function EstimatedSpendRollupCard({
         </span>
         <Typography.Text className="estimated-spend-rollup-meta">
           {costSortActive
-            ? `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} priced on this page · Pre-deployment on-demand estimate`
+            ? aggregation.fromServer
+              ? `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`
+              : `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} priced on this page · Pre-deployment on-demand estimate`
             : `${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`}
         </Typography.Text>
       </div>

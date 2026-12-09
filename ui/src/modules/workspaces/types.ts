@@ -53,6 +53,29 @@ export type WorkspacePageResponse = {
   policyCounts: Record<string, number>;
 };
 
+export type WorkspaceCostCurrencyTotal = {
+  currency: string;
+  totalMonthlyCost: number;
+  pricedCount: number;
+};
+
+export type WorkspaceCostProjectTotal = {
+  projectId: string | null;
+  projectName: string;
+  pricedCount: number;
+  currencyTotals: WorkspaceCostCurrencyTotal[];
+};
+
+export type WorkspaceCostSummary = {
+  organizationId: string;
+  projectId: string | null;
+  totalWorkspaces: number;
+  pricedWorkspaces: number;
+  estimated: boolean;
+  currencyTotals: WorkspaceCostCurrencyTotal[];
+  projectTotals: WorkspaceCostProjectTotal[];
+};
+
 export type WorkspacePageRequest = {
   organizationId: string;
   first: number;

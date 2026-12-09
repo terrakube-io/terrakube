@@ -1,8 +1,10 @@
+import { apiUrl } from "@/config/apiUrls";
 import { axiosAuxiliary } from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import { ApiResponse } from "@/modules/api/types";
 import {
   ListWorkspacesResponse,
+  WorkspaceCostSummary,
   WorkspaceListItem,
   WorkspacePageRequest,
   WorkspacePageResponse,
@@ -458,9 +460,40 @@ async function removeWorkspaceFromProject(orgId: string, workspaceId: string): P
   );
 }
 
+async function getCostSummary(
+  organizationId: string,
+  projectId?: string | null
+): Promise<ApiResponse<WorkspaceCostSummary>> {
+  try {
+    const response = await axiosAuxiliary.get<WorkspaceCostSummary>(
+      apiUrl(`/cost/v1/organization/${organizationId}/cost-summary`),
+      {
+        params: projectId ? { projectId } : undefined,
+        auxClass: "cost-summary",
+      }
+    );
+    return {
+      isError: false,
+      responseCode: response.status,
+      data: response.data,
+    };
+  } catch (err: any) {
+    return {
+      isError: true,
+      responseCode: err?.response?.status ?? 500,
+      error: {
+        status: String(err?.response?.status ?? 500),
+        message: err?.message ?? "Failed to load cost summary",
+      },
+      data: undefined,
+    };
+  }
+}
+
 const methods = {
   listWorkspaces,
   listWorkspacePage,
+  getCostSummary,
   clearTagFilterCache,
   assignWorkspaceToProject,
   removeWorkspaceFromProject,

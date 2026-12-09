@@ -10,7 +10,11 @@ import { WorkspaceListItem } from "@/modules/workspaces/types";
 import { formatDateTimeWithZone } from "@/modules/utils/dates";
 
 jest.mock("@/hooks", () => ({ usePolling: jest.fn() }));
-jest.mock("@/modules/workspaces/workspaceService", () => ({ listWorkspacePage: jest.fn(), listWorkspaces: jest.fn() }));
+jest.mock("@/modules/workspaces/workspaceService", () => ({
+  listWorkspacePage: jest.fn(),
+  listWorkspaces: jest.fn(),
+  getCostSummary: jest.fn().mockResolvedValue({ isError: false, responseCode: 200, data: undefined }),
+}));
 let mockFilterProps: any;
 jest.mock("@/modules/workspaces/components/WorkspaceFilter", () => ({
   __esModule: true,
@@ -82,6 +86,11 @@ describe("ProjectWorkspaces", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     listWorkspacePage.mockResolvedValue(page([workspace()]));
+    (workspaceService.getCostSummary as jest.Mock).mockResolvedValue({
+      isError: false,
+      responseCode: 200,
+      data: undefined,
+    });
   });
 
   it("asks the server for one page of this project and never loads the whole organization", async () => {
@@ -129,10 +138,24 @@ describe("ProjectWorkspaces", () => {
 
   it("displays estimated monthly cost, rollup card, and supports sorting by cost", async () => {
     listWorkspacePage.mockResolvedValue(page([workspace({ currentMonthlyCost: 125.4, costCurrency: "USD" })]));
+    (workspaceService.getCostSummary as jest.Mock).mockResolvedValueOnce({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organizationId: "org-1",
+        projectId: "proj-1",
+        totalWorkspaces: 8,
+        pricedWorkspaces: 4,
+        estimated: true,
+        currencyTotals: [{ currency: "USD", totalMonthlyCost: 640.0, pricedCount: 4 }],
+        projectTotals: [],
+      },
+    });
     renderTab();
 
-    expect(await screen.findByText("Estimated Project Monthly Spend (Current Page)")).toBeInTheDocument();
-    expect(screen.getAllByText("$125.40/mo").length).toBeGreaterThanOrEqual(2);
+    expect(await screen.findByText("Estimated Project Monthly Spend")).toBeInTheDocument();
+    expect(screen.getByText("$640.00/mo")).toBeInTheDocument();
+    expect(screen.getByText("$125.40/mo")).toBeInTheDocument();
 
     await userEvent.click(screen.getByText("Est. Monthly Cost"));
     await waitFor(() => expect(lastRequest().sort).toBe("cost_desc"));

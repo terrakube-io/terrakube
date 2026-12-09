@@ -452,6 +452,28 @@ describe("WorkspaceDetails", () => {
     expect(await screen.findByText("3 to add, 1 to change, 0 to destroy")).toBeInTheDocument();
   });
 
+  it("displays the last-applied monthly cost estimate and disclaimer in the overview sidebar", async () => {
+    await renderOverviewWithRuns([{ id: "1", status: "completed" }], {
+      currentMonthlyCost: "145.75",
+      costCurrency: "USD",
+      costUpdatedAt: "2026-11-21T12:00:00Z",
+    });
+
+    const costFact = await screen.findByTestId("workspace-rail-cost");
+    expect(costFact).toHaveTextContent("Est. monthly cost:");
+    expect(costFact).toHaveTextContent("$145.75/mo");
+    expect(costFact.querySelector('[aria-label="Cost estimation disclaimer"]')).toBeInTheDocument();
+  });
+
+  it("omits the monthly cost estimate in the overview sidebar when absent", async () => {
+    await renderOverviewWithRuns([{ id: "1", status: "completed" }], {
+      currentMonthlyCost: null,
+    });
+
+    await screen.findByText("Latest run");
+    expect(screen.queryByTestId("workspace-rail-cost")).not.toBeInTheDocument();
+  });
+
   describe("the way back, from where the workspace was opened", () => {
     const payments = { id: "p-1", name: "payments" };
     const link = (name: string) => screen.getAllByRole("link", { name }).find((element) => element.closest("nav"));
