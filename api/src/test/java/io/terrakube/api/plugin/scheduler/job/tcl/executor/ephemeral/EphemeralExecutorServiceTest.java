@@ -690,4 +690,29 @@ public class EphemeralExecutorServiceTest {
         PodSpec podSpec = job.getValue().getSpec().getTemplate().getSpec();
         assertEquals("workspace-custom-sa", podSpec.getServiceAccountName());
     }
+
+    @Test
+    public void propagatesOperatorInfracostConfigMapWithoutExposingApiKeyAsPlainEnvVar() throws ExecutionException {
+        config.setEmptyDirSecret(true);
+        ExecutorContext ctx = context();
+        ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "terrakube-infracost-config");
+        ctx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS",
+                "ExecutorInfracostDefaultVersion=0.10.50;ExecutorInfracostEnableDashboard=false");
+        ctx.getEnvironmentVariables().put("INFRACOST_API_KEY", "ico-workspace-secret");
+
+        subject().send(job(), ctx);
+
+        verify(namespaced, times(1)).resource(job.capture());
+        Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
+
+        assertTrue(container.getEnvFrom().stream()
+                .anyMatch(src -> src.getConfigMapRef() != null
+                        && "terrakube-infracost-config".equals(src.getConfigMapRef().getName())));
+
+        Map<String, String> env = envVarsToMap(container.getEnv());
+        assertEquals("0.10.50", env.get("ExecutorInfracostDefaultVersion"));
+        assertEquals("false", env.get("ExecutorInfracostEnableDashboard"));
+        assertFalse(env.containsKey("INFRACOST_API_KEY"),
+                "Workspace INFRACOST_API_KEY must stay encrypted inside EphemeralJobData, never as plain pod env var");
+    }
 }
