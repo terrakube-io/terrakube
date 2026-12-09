@@ -10,18 +10,14 @@ import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.hc.core5.http.HttpStatus;
-import org.quartz.CronExpression;
 import org.quartz.SchedulerException;
 
 import java.text.ParseException;
-import java.time.DateTimeException;
-import java.time.ZoneId;
 import java.util.Optional;
 
 /**
- * Validates per-workspace drift detection schedule settings during {@code PRECOMMIT} and
- * synchronizes Quartz custom drift triggers (plus auto-pause reset) during {@code POSTCOMMIT}.
+ * Synchronizes Quartz custom drift triggers and auto-pause failure resets during {@code POSTCOMMIT}.
+ * Configuration validation runs in {@link WorkspaceDriftConfigValidationHook} during {@code PRECOMMIT}.
  */
 @Slf4j
 @AllArgsConstructor
@@ -40,35 +36,8 @@ public class WorkspaceDriftScheduleHook implements LifeCycleHook<Workspace> {
         if (workspace == null) {
             return;
         }
-        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PRECOMMIT) {
-            if (operation == LifeCycleHookBinding.Operation.CREATE
-                    || operation == LifeCycleHookBinding.Operation.UPDATE) {
-                validateDriftConfig(workspace);
-            }
-            return;
-        }
-
         if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
             syncDriftSchedule(operation, workspace, changeSpec);
-        }
-    }
-
-    private void validateDriftConfig(Workspace workspace) {
-        if (workspace.getDriftTimezone() != null && !workspace.getDriftTimezone().isBlank()) {
-            try {
-                ZoneId.of(workspace.getDriftTimezone());
-            } catch (DateTimeException e) {
-                throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
-                        "Invalid driftTimezone: " + workspace.getDriftTimezone());
-            }
-        }
-        if (workspace.isDriftDetectionEnabled()
-                && workspace.getDriftScheduleMode() == DriftScheduleMode.CUSTOM) {
-            String cron = workspace.getDriftCron();
-            if (cron == null || cron.isBlank() || !CronExpression.isValidExpression(cron)) {
-                throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
-                        "A valid Quartz cron expression is required when driftScheduleMode is CUSTOM");
-            }
         }
     }
 
@@ -90,7 +59,7 @@ public class WorkspaceDriftScheduleHook implements LifeCycleHook<Workspace> {
                 scheduleJobService.deleteWorkspaceDriftTrigger(workspaceId);
                 boolean isDeleteChange = changeSpec.isPresent() && "deleted".equals(changeSpec.get().getFieldName());
                 if (!isDeleteChange && workspace.isDriftDetectionEnabled()
-                        && Boolean.TRUE.equals(workspace.getDriftAutoPaused())) {
+                        && workspace.isDriftAutoPaused()) {
                     workspaceRepository.resetDriftFailures(workspace.getId());
                 }
             }
