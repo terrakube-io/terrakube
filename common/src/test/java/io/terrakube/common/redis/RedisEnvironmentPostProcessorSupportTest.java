@@ -42,6 +42,8 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer;
+import redis.clients.jedis.DefaultJedisClientConfig;
+import software.amazon.awssdk.regions.Region;
 
 /**
  * Proves that the operator-facing {@code <prefix>.*} properties produce the same Jedis connection factory
@@ -592,6 +594,77 @@ class RedisEnvironmentPostProcessorSupportTest {
     @Test
     void orderIsTheOneTheSubclassChose() {
         assertThat(new TestPostProcessor(true).getOrder()).isEqualTo(Ordered.LOWEST_PRECEDENCE - 7);
+    }
+
+    @Test
+    void awsIamAuthConfiguresDynamicCredentialsProviderAndForcesSsl() {
+        runner.withPropertyValues(
+                        PREFIX + ".aws-iam-auth=true",
+                        PREFIX + ".username=terrakube-iam-user",
+                        PREFIX + ".password=ignored-static-password",
+                        PREFIX + ".aws-cache-name=terrakube-redis-rg",
+                        PREFIX + ".aws-region=us-east-1",
+                        PREFIX + ".aws-serverless=true",
+                        PREFIX + ".ssl=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    JedisConnectionFactory factory = context.getBean(JedisConnectionFactory.class);
+                    assertThat(factory.isUseSsl()).isTrue();
+                    assertThat(factory.getStandaloneConfiguration().getUsername()).isEqualTo("terrakube-iam-user");
+                    assertThat(factory.getStandaloneConfiguration().getPassword()).isEqualTo(RedisPassword.none());
+
+                    ElastiCacheAwsIamCredentialsProvider provider =
+                            context.getBean(ElastiCacheAwsIamCredentialsProvider.class);
+                    assertThat(provider.getUsername()).isEqualTo("terrakube-iam-user");
+                    assertThat(provider.getCacheName()).isEqualTo("terrakube-redis-rg");
+                    assertThat(provider.getRegion()).isEqualTo(Region.US_EAST_1);
+                    assertThat(provider.isServerless()).isTrue();
+
+                    DefaultJedisClientConfig.Builder configBuilder = DefaultJedisClientConfig.builder();
+                    factory.getClientConfiguration().getClientConfigCustomizer().orElseThrow()
+                            .customize(configBuilder);
+                    assertThat(configBuilder.build().getCredentialsProvider()).isSameAs(provider);
+                });
+    }
+
+    @Test
+    void awsIamAuthWorksInClusterMode() {
+        runner.withPropertyValues(
+                        PREFIX + ".cluster.nodes=clustercfg.my-rg.use1.cache.amazonaws.com:6379",
+                        PREFIX + ".aws-iam-auth=true",
+                        PREFIX + ".username=terrakube-iam-user",
+                        PREFIX + ".aws-cache-name=my-rg",
+                        PREFIX + ".aws-region=us-east-1")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    JedisConnectionFactory factory = context.getBean(JedisConnectionFactory.class);
+                    assertThat(factory.getClusterConfiguration()).isNotNull();
+                    assertThat(factory.isUseSsl()).isTrue();
+                    assertThat(factory.getClientConfiguration().getClientConfigCustomizer()).isPresent();
+                });
+    }
+
+    @Test
+    void awsIamAuthRequiresUsernameAndCacheName() {
+        runner.withPropertyValues(
+                        PREFIX + ".aws-iam-auth=true",
+                        PREFIX + ".aws-cache-name=terrakube-rg")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasMessageContaining("TerrakubeRedisUsername"));
+
+        runner.withPropertyValues(
+                        PREFIX + ".aws-iam-auth=true",
+                        PREFIX + ".username=terrakube-iam-user")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasMessageContaining("TerrakubeRedisAwsCacheName"));
+    }
+
+    @Test
+    void awsIamAuthDisabledDoesNotCreateCredentialsProviderBean() {
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(ElastiCacheAwsIamCredentialsProvider.class);
+        });
     }
 
     private static StandardEnvironment environmentWith(Map<String, Object> properties) {
