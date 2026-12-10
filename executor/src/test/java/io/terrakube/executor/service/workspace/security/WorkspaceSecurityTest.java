@@ -5,6 +5,7 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
+import io.terrakube.executor.configuration.ModuleMirrorProperties;
 import io.terrakube.executor.configuration.ProviderMirrorProperties;
 import io.terrakube.executor.configuration.security.InternalSecretLoader;
 import org.apache.commons.io.FileUtils;
@@ -18,6 +19,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -214,5 +216,49 @@ class WorkspaceSecurityTest {
         assertTrue(terraformrcFile.exists());
         workspaceSecurity.cleanTerraformCredentials();
         assertFalse(terraformrcFile.exists());
+    }
+
+    private WorkspaceSecurityImpl moduleMirrorSecurity(List<String> hosts) {
+        ProviderMirrorProperties providers = new ProviderMirrorProperties();
+        providers.setEnabled(true);
+        ModuleMirrorProperties modules = new ModuleMirrorProperties();
+        modules.setEnabled(true);
+        modules.setHosts(hosts);
+        return new WorkspaceSecurityImpl(new RestClientProperties(), "registry.example.com", "https://api.example.com", "",
+                new InternalSecretLoader(SECRET, null), providers, modules);
+    }
+
+    @Test
+    void writesNoModuleHostBlockUnlessEnabled() throws Exception {
+        mirrorSecurity("registry.example.com", "", true, "")
+                .addTerraformCredentials("org-1", "acme", "ws-1", "job-1", "step-1");
+        String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
+        assertFalse(content.contains("host \""), content);
+        assertFalse(content.contains("registry.terraform.io"), content);
+    }
+
+    @Test
+    void moduleMirrorPointsEachHostsModulesAtTheRegistryWithTheJobToken() throws Exception {
+        moduleMirrorSecurity(List.of("registry.terraform.io", " registry.opentofu.org "))
+                .addTerraformCredentials("org-1", "a b", "ws-1", "job-1", "step-1");
+        String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
+        assertTrue(content.contains("host \"registry.terraform.io\" {"), content);
+        assertTrue(content.contains("\"modules.v1\" = \"https://registry.example.com/terraform/modules/mirror/v1/a%20b/registry.terraform.io/\""), content);
+        assertTrue(content.contains("\"modules.v1\" = \"https://registry.example.com/terraform/modules/mirror/v1/a%20b/registry.opentofu.org/\""), content);
+        assertTrue(content.contains("credentials \"registry.terraform.io\""), content);
+        assertTrue(content.contains("credentials \"registry.opentofu.org\""), content);
+        assertFalse(content.contains("providers.v1"), content);
+        // Providers of the redirected hosts come from the mirror only; other hosts may still install directly.
+        assertTrue(content.contains("include = [\"registry.terraform.io/*/*\", \"registry.opentofu.org/*/*\"]"), content);
+        assertTrue(content.contains("exclude = [\"registry.terraform.io/*/*\", \"registry.opentofu.org/*/*\"]"), content);
+    }
+
+    @Test
+    void invalidModuleMirrorHostsAreSkipped() throws Exception {
+        moduleMirrorSecurity(List.of("bad\"host", "registry.terraform.io"))
+                .addTerraformCredentials("org-1", "acme", "ws-1", "job-1", "step-1");
+        String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
+        assertFalse(content.contains("bad"), content);
+        assertTrue(content.contains("host \"registry.terraform.io\" {"), content);
     }
 }

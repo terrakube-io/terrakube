@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
+import io.terrakube.executor.configuration.ModuleMirrorProperties;
 import io.terrakube.executor.configuration.ProviderMirrorProperties;
 
 import io.terrakube.executor.configuration.security.InternalSecretLoader;
@@ -25,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.List;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -49,6 +52,9 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
     private final boolean providerMirrorEnabled;
     private final boolean providerMirrorOnly;
     private final String providerMirrorRegistryUrl;
+    private final boolean moduleMirrorEnabled;
+    private final List<String> moduleMirrorHosts;
+    private static final Pattern REGISTRY_HOST = Pattern.compile("[a-z0-9][a-z0-9.-]{0,252}");
 
     @Autowired
     public WorkspaceSecurityImpl(
@@ -57,7 +63,8 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
             @Value("${io.terrakube.api.url}") String apiUrl,
             @Value("${io.terrakube.public-url:}") String publicUrl,
             InternalSecretLoader secretLoader,
-            ProviderMirrorProperties providerMirror) {
+            ProviderMirrorProperties providerMirror,
+            ModuleMirrorProperties moduleMirror) {
         this.clientProperties = restClientProperties;
         this.registryDomain = resolveRegistryDomain(registryDomain, publicUrl);
         this.apiUrl = apiUrl;
@@ -65,6 +72,22 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
         this.providerMirrorEnabled = providerMirror.isEnabled();
         this.providerMirrorOnly = providerMirror.isOnly();
         this.providerMirrorRegistryUrl = resolveMirrorRegistryUrl(providerMirror.getRegistryUrl(), registryDomain, publicUrl);
+        this.moduleMirrorEnabled = moduleMirror.isEnabled();
+        this.moduleMirrorHosts = moduleMirror.getHosts().stream().map(String::trim).filter(host -> !host.isEmpty()).toList();
+        if (moduleMirrorEnabled && !providerMirrorEnabled) {
+            log.warn("The module mirror is enabled without the provider mirror: providers of {} cannot be installed "
+                    + "while their host block is written", moduleMirrorHosts);
+        }
+    }
+
+    public WorkspaceSecurityImpl(
+            RestClientProperties restClientProperties,
+            String registryDomain,
+            String apiUrl,
+            String publicUrl,
+            InternalSecretLoader secretLoader,
+            ProviderMirrorProperties providerMirror) {
+        this(restClientProperties, registryDomain, apiUrl, publicUrl, secretLoader, providerMirror, new ModuleMirrorProperties());
     }
 
     public WorkspaceSecurityImpl(
@@ -115,15 +138,65 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
         }
         // The name is free text, so encode it: nothing in it can then close the HCL string or start an interpolation.
         String encoded = URLEncoder.encode(organizationName, StandardCharsets.UTF_8).replace("+", "%20");
+        // With the module mirror, the redirected hosts' discovery is replaced, so their providers must come from the
+        // mirror, and only from it. Other hosts must not reach the mirror at all: once the direct method lists a
+        // version, the CLI installs it from the first method, and a mirror without it fails the install.
+        List<String> mirroredHosts = moduleMirrorEnabled && !providerMirrorOnly
+                ? validModuleMirrorHosts().stream().map(host -> "\"" + host + "/*/*\"").toList()
+                : List.of();
         StringBuilder block = new StringBuilder("provider_installation {\n")
                 .append("  network_mirror {\n")
                 .append("    url = \"").append(providerMirrorRegistryUrl)
-                .append("/terraform/providers/mirror/v1/").append(encoded).append("/\"\n")
-                .append("  }\n");
+                .append("/terraform/providers/mirror/v1/").append(encoded).append("/\"\n");
+        if (!mirroredHosts.isEmpty()) {
+            block.append("    include = [").append(String.join(", ", mirroredHosts)).append("]\n");
+        }
+        block.append("  }\n");
         if (!providerMirrorOnly) {
-            block.append("  direct {\n  }\n");
+            if (mirroredHosts.isEmpty()) {
+                block.append("  direct {\n  }\n");
+            } else {
+                block.append("  direct {\n    exclude = [").append(String.join(", ", mirroredHosts)).append("]\n  }\n");
+            }
         }
         return block.append("}\n").toString();
+    }
+
+    /**
+     * Host blocks that point the modules.v1 service of each public registry host at the registry's module
+     * pull-through, with the job token as that host's credentials. A host block replaces the host's service
+     * discovery, so the token is only ever sent to the registry. Empty when the module mirror is off or cannot be built.
+     */
+    String moduleMirrorBlock(String organizationName, String token) {
+        if (!moduleMirrorEnabled) {
+            return "";
+        }
+        if (organizationName == null || organizationName.isBlank() || providerMirrorRegistryUrl.isEmpty()) {
+            log.warn("Module mirror is enabled but the organization name or the registry URL is unknown: modules are installed from their origin");
+            return "";
+        }
+        String encoded = URLEncoder.encode(organizationName, StandardCharsets.UTF_8).replace("+", "%20");
+        StringBuilder block = new StringBuilder();
+        for (String host : validModuleMirrorHosts()) {
+            block.append("host \"").append(host).append("\" {\n")
+                    .append("  services = {\n")
+                    .append("    \"modules.v1\" = \"").append(providerMirrorRegistryUrl)
+                    .append("/terraform/modules/mirror/v1/").append(encoded).append("/").append(host).append("/\"\n")
+                    .append("  }\n")
+                    .append("}\n")
+                    .append(String.format(CREDENTIALS_CONTENT, host, token)).append("\n");
+        }
+        return block.toString();
+    }
+
+    private List<String> validModuleMirrorHosts() {
+        return moduleMirrorHosts.stream().filter(host -> {
+            boolean valid = REGISTRY_HOST.matcher(host).matches();
+            if (!valid) {
+                log.warn("Skipping invalid module mirror host {}", host);
+            }
+            return valid;
+        }).toList();
     }
 
     /** TerrakubeRegistryDomain, or the single-domain public URL's host when it is unset. */
@@ -224,6 +297,10 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
                 String mirrorBlock = providerInstallationBlock(organizationName);
                 if (!mirrorBlock.isEmpty()) {
                     FileUtils.writeStringToFile(credentialFile, "\n" + mirrorBlock, Charset.defaultCharset(), true);
+                }
+                String moduleBlock = moduleMirrorBlock(organizationName, token);
+                if (!moduleBlock.isEmpty()) {
+                    FileUtils.writeStringToFile(credentialFile, "\n" + moduleBlock, Charset.defaultCharset(), true);
                 }
 
             }
