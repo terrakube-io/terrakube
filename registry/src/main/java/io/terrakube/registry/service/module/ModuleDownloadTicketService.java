@@ -52,6 +52,26 @@ public class ModuleDownloadTicketService {
         return validate(ticket, mirrorPath(organization, hostname, namespace, type, version, platform));
     }
 
+    /**
+     * Ticket for one module pull-through archive. Its signed string has eight parts starting with
+     * {@code module-mirror/}: a module ticket has five, a provider mirror ticket starts with {@code mirror/}, and no
+     * part can contain a slash, so none of them validates as another.
+     */
+    public String generateModuleMirrorTicket(String organization, String hostname, String namespace, String name,
+            String provider, String version) {
+        return generate(moduleMirrorPath(organization, hostname, namespace, name, provider, version));
+    }
+
+    public boolean validateModuleMirrorTicket(String ticket, String organization, String hostname, String namespace,
+            String name, String provider, String version) {
+        return validate(ticket, moduleMirrorPath(organization, hostname, namespace, name, provider, version));
+    }
+
+    private static String moduleMirrorPath(String organization, String hostname, String namespace, String name,
+            String provider, String version) {
+        return String.join("/", "module-mirror", organization, hostname, namespace, name, provider, version);
+    }
+
     private static String mirrorPath(String organization, String hostname, String namespace, String type,
             String version, String platform) {
         return String.join("/", "mirror", organization, hostname, namespace, type, version, platform);

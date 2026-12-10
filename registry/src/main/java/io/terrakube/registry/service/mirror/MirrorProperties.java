@@ -19,7 +19,13 @@ public class MirrorProperties {
     /** Fetch missing provider archives from an allowlisted upstream registry and keep them in storage. */
     private boolean pullThroughEnabled = false;
 
-    /** Upstream registries pull-through may use, matched on the exact provider hostname. */
+    /**
+     * Serve the module registry of the upstreams under /terraform/modules/mirror/v1, fetching and storing each module
+     * version on first use. See docs/ops/registry-module-mirror.md.
+     */
+    private boolean modulesEnabled = false;
+
+    /** Upstream registries pull-through may use, matched on the exact provider or module hostname. */
     private List<URI> upstreams = new ArrayList<>(List.of(
             URI.create("https://registry.terraform.io"), URI.create("https://registry.opentofu.org")));
 

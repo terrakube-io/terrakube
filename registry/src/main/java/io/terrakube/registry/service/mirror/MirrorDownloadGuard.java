@@ -1,5 +1,6 @@
 package io.terrakube.registry.service.mirror;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -43,6 +44,7 @@ public class MirrorDownloadGuard {
     static final int MAX_REDIRECTS = 5;
     private static final long METADATA_MAX_BYTES = 16L * 1024 * 1024;
     private static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     /** Resolves a host to all its addresses. Replaced in tests. */
     interface Resolver {
@@ -153,6 +155,37 @@ public class MirrorDownloadGuard {
         }
         requireOk(response, uri);
         return Optional.of(new String(response.body(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Where a module registry's download endpoint says the module source is: the {@code X-Terraform-Get} header
+     * of a 204 or 200, else the {@code location} field of a 200 JSON body (registry.opentofu.org answers that way).
+     * Empty on 404.
+     */
+    public Optional<String> getModuleLocation(URI uri) {
+        HttpResponse<byte[]> response = send(uri, BodySubscribers::ofByteArray, METADATA_MAX_BYTES);
+        if (response.statusCode() == 404) {
+            return Optional.empty();
+        }
+        if (response.statusCode() != 200 && response.statusCode() != 204) {
+            throw new MirrorUpstreamException("Upstream " + uri.getHost() + " answered " + response.statusCode());
+        }
+        Optional<String> header = response.headers().firstValue("X-Terraform-Get").filter(value -> !value.isBlank());
+        if (header.isPresent()) {
+            return header;
+        }
+        byte[] body = response.body();
+        if (body != null && body.length > 0) {
+            try {
+                String location = OBJECT_MAPPER.readTree(body).path("location").asText("");
+                if (!location.isBlank()) {
+                    return Optional.of(location);
+                }
+            } catch (IOException e) {
+                throw new MirrorUpstreamException("Invalid module download answer from " + uri.getHost(), e);
+            }
+        }
+        throw new MirrorUpstreamException("Module download answer from " + uri.getHost() + " has no location");
     }
 
     /** Streams the body into the file, failing once it is larger than maxBytes. */

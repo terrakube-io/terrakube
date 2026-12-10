@@ -4,8 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import io.terrakube.registry.service.module.ModuleDownloadTicketService;
@@ -23,7 +21,6 @@ import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
@@ -52,7 +49,6 @@ public class ProviderMirrorService {
     private static final Pattern VERSION = Pattern.compile("[0-9A-Za-z][0-9A-Za-z.+-]{0,63}");
     private static final Pattern PLATFORM = Pattern.compile("[a-z0-9]+_[a-z0-9]+");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
-    private static final long METADATA_CACHE_MAX_CHARS = 64L * 1024 * 1024;
 
     private final StorageService storageService;
     private final MirrorDownloadGuard guard;
@@ -60,24 +56,19 @@ public class ProviderMirrorService {
     private final ModuleDownloadTicketService ticketService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     /** Upstream metadata documents by URL: discovery, version lists, download details of one platform, SHA256SUMS. */
-    private final Cache<URI, String> metadata;
+    private final UpstreamMetadata metadata;
     private final Map<String, CompletableFuture<Boolean>> inflight = new ConcurrentHashMap<>();
     /** Bounds the archive downloads (temp files, upstream bandwidth) one replica runs at once. */
     private final Semaphore fetchPermits;
     long fetchPermitWaitMillis = 10_000;
 
     public ProviderMirrorService(StorageService storageService, MirrorDownloadGuard guard, MirrorProperties properties,
-            ModuleDownloadTicketService ticketService) {
+            ModuleDownloadTicketService ticketService, UpstreamMetadata metadata) {
         this.storageService = storageService;
         this.guard = guard;
         this.properties = properties;
         this.ticketService = ticketService;
-        this.metadata = Caffeine.newBuilder()
-                .expireAfterWrite(Duration.ofSeconds(properties.getMetadataCacheTtlSeconds()))
-                // Weighed by characters: one document may be up to 16 MB, so a count bound could hold gigabytes.
-                .maximumWeight(METADATA_CACHE_MAX_CHARS)
-                .weigher((URI uri, String body) -> body.length())
-                .build();
+        this.metadata = metadata;
         this.fetchPermits = new Semaphore(properties.getMaxConcurrentFetches());
     }
 
@@ -167,13 +158,7 @@ public class ProviderMirrorService {
     }
 
     private URI providersBase(URI upstream) {
-        JsonNode discovery = cachedJson(upstream.resolve("/.well-known/terraform.json"))
-                .orElseThrow(() -> new MirrorUpstreamException("No service discovery on " + upstream.getHost()));
-        String providers = discovery.path("providers.v1").asText("");
-        if (providers.isBlank()) {
-            throw new MirrorUpstreamException(upstream.getHost() + " has no providers.v1 service");
-        }
-        return upstream.resolve(providers.endsWith("/") ? providers : providers + "/");
+        return metadata.serviceBase(upstream, "providers.v1");
     }
 
     private Optional<JsonNode> upstreamVersions(URI base, String namespace, String type) {
@@ -339,13 +324,7 @@ public class ProviderMirrorService {
     }
 
     private Optional<String> cachedString(URI uri) {
-        String cached = metadata.getIfPresent(uri);
-        if (cached != null) {
-            return Optional.of(cached);
-        }
-        Optional<String> body = guard.getString(uri);
-        body.ifPresent(value -> metadata.put(uri, value));
-        return body;
+        return metadata.get(uri);
     }
 
     private Optional<String> readString(String key) {

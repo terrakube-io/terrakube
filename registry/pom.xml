@@ -27,6 +27,7 @@
         <!--groovy.version>3.0.8</groovy.version-->
         <aws-sdk.version>2.60.0</aws-sdk.version>
         <zt-zip.version>1.18.3</zt-zip.version>
+        <commons-compress.version>1.28.0</commons-compress.version>
         <gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
         </sonar.coverage.jacoco.xmlReportPaths>
@@ -145,6 +146,11 @@
             <groupId>org.zeroturnaround</groupId>
             <artifactId>zt-zip</artifactId>
             <version>${zt-zip.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>${commons-compress.version}</version>
         </dependency>
         <dependency>
             <groupId>com.azure</groupId>

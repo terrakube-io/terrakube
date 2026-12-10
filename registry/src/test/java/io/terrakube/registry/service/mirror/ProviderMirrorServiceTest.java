@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -93,7 +94,7 @@ class ProviderMirrorServiceTest {
 
     private ProviderMirrorService service() {
         MirrorDownloadGuard guard = new MirrorDownloadGuard(MirrorDownloadGuardTest.localhostIsPublic(), true, Duration.ofSeconds(10));
-        return new ProviderMirrorService(storage, guard, properties, ticketService);
+        return new ProviderMirrorService(storage, guard, properties, ticketService, new UpstreamMetadata(guard, storage, properties));
     }
 
     private static String sha256(byte[] data) throws Exception {
@@ -157,7 +158,8 @@ class ProviderMirrorServiceTest {
 
         assertThatThrownBy(() -> service().archiveKey("localhost", "hashicorp", "random", "3.6.0", "linux_amd64"))
                 .isInstanceOf(MirrorUpstreamException.class).hasMessageContaining("Checksum mismatch");
-        verify(storage, never()).writeObject(anyString(), any(), anyString());
+        // Upstream metadata may be kept under mirror-metadata/; no archive is.
+        verify(storage, never()).writeObject(startsWith("mirror/"), any(), anyString());
     }
 
     @Test
@@ -168,7 +170,8 @@ class ProviderMirrorServiceTest {
 
         assertThatThrownBy(() -> service().archiveKey("localhost", "hashicorp", "random", "3.6.0", "linux_amd64"))
                 .isInstanceOf(MirrorUpstreamException.class).hasMessageContaining("SHA256SUMS has no matching entry");
-        verify(storage, never()).writeObject(anyString(), any(), anyString());
+        // Upstream metadata may be kept under mirror-metadata/; no archive is.
+        verify(storage, never()).writeObject(startsWith("mirror/"), any(), anyString());
         upstream.verify(0, getRequestedFor(urlEqualTo(ARCHIVE_PATH)));
     }
 
@@ -179,7 +182,8 @@ class ProviderMirrorServiceTest {
 
         assertThatThrownBy(() -> service().archiveKey("localhost", "hashicorp", "random", "3.6.0", "linux_amd64"))
                 .isInstanceOf(MirrorUpstreamException.class).hasMessageContaining("SHA256SUMS has no matching entry");
-        verify(storage, never()).writeObject(anyString(), any(), anyString());
+        // Upstream metadata may be kept under mirror-metadata/; no archive is.
+        verify(storage, never()).writeObject(startsWith("mirror/"), any(), anyString());
     }
 
     @Test
@@ -189,7 +193,8 @@ class ProviderMirrorServiceTest {
 
         assertThatThrownBy(() -> service().archiveKey("localhost", "hashicorp", "random", "3.6.0", "linux_amd64"))
                 .isInstanceOf(MirrorUpstreamException.class).hasMessageContaining("larger than");
-        verify(storage, never()).writeObject(anyString(), any(), anyString());
+        // Upstream metadata may be kept under mirror-metadata/; no archive is.
+        verify(storage, never()).writeObject(startsWith("mirror/"), any(), anyString());
     }
 
     @Test
