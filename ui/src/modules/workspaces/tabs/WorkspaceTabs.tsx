@@ -1,0 +1,151 @@
+import { Tabs } from "antd";
+import { Suspense, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { matchRoutes, useLocation, useNavigate, useParams, useRoutes, type RouteObject } from "react-router-dom";
+import ErrorBoundary from "@/components/feedback/ErrorBoundary/ErrorBoundary";
+import LoadingFallback from "@/components/feedback/LoadingFallback";
+import { pageKey } from "@/domain/Home/pageKey";
+import { WorkspaceTabContext } from "./WorkspaceTabContext";
+import { initialWorkspaceTabs, writeWorkspaceTabs, type StoredTabs } from "./workspaceTabsStore";
+import "./WorkspaceTabs.css";
+
+type Props = {
+  /** The pages of an organization's Workspaces section, relative to `/organizations/:orgid/workspaces`. */
+  routes: RouteObject[];
+  setWorkspaceManageState: Dispatch<SetStateAction<boolean>>;
+};
+
+type PaneProps = {
+  tabKey: string;
+  path: string;
+  basePath: string;
+  active: boolean;
+  crumbSlot: HTMLElement | null;
+  routes: RouteObject[];
+  onTitle: (tabKey: string, title: string) => void;
+  onManageState: (tabKey: string, manageState: boolean) => void;
+};
+
+/** One tab: the section's pages rendered at the tab's own URL, so it keeps loading while another tab is shown. */
+function WorkspaceTabPane({ tabKey, path, basePath, active, crumbSlot, routes, onTitle, onManageState }: PaneProps) {
+  const tab = useMemo(
+    () => ({
+      active,
+      crumbSlot,
+      setTitle: (title: string) => onTitle(tabKey, title),
+      setManageState: (manageState: boolean) => onManageState(tabKey, manageState),
+    }),
+    [active, crumbSlot, tabKey, onTitle, onManageState]
+  );
+  const element = useRoutes(routes, path);
+  // Same rule as the app's pages: another workspace in this tab starts fresh, another tab of the same workspace does not.
+  const matches = matchRoutes(routes, path, basePath) ?? [];
+  const key = pageKey(
+    matches.map((match) => ({ id: match.route.path ?? "", params: match.params, handle: match.route.handle }))
+  );
+
+  return (
+    <WorkspaceTabContext.Provider value={tab}>
+      <ErrorBoundary key={key} resetKey={path}>
+        <Suspense fallback={<LoadingFallback />}>{element}</Suspense>
+      </ErrorBoundary>
+    </WorkspaceTabContext.Provider>
+  );
+}
+
+/**
+ * Tabs for an organization's Workspaces section, like browser tabs: each one keeps its page mounted, and a new
+ * one opens on the workspace list. The tab on screen follows the browser URL, so links, the sidebar and the
+ * back button move it, and switching tabs puts the URL of the chosen tab back in the address bar.
+ */
+export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props) {
+  const { orgid } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const basePath = `/organizations/${orgid}/workspaces`;
+  const url = location.pathname + location.search;
+  const [state, setState] = useState<StoredTabs>(() => initialWorkspaceTabs(orgid!, url, () => crypto.randomUUID()));
+  const [manageStates, setManageStates] = useState<Record<string, boolean>>({});
+  const [crumbSlot, setCrumbSlot] = useState<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setState((current) => {
+      const active = current.tabs.find((tab) => tab.key === current.activeKey);
+      if (!active || active.path === url) return current;
+      return { ...current, tabs: current.tabs.map((tab) => (tab === active ? { ...tab, path: url } : tab)) };
+    });
+  }, [url]);
+
+  useEffect(() => writeWorkspaceTabs(orgid!, state), [orgid, state]);
+
+  // The sidebar shows what the person can do in the workspace on screen, not in the one that last reloaded.
+  useEffect(() => {
+    setWorkspaceManageState(manageStates[state.activeKey] ?? false);
+  }, [manageStates, state.activeKey, setWorkspaceManageState]);
+
+  const onTitle = useCallback(
+    (tabKey: string, title: string) =>
+      setState((current) =>
+        current.tabs.some((tab) => tab.key === tabKey && tab.title !== title)
+          ? { ...current, tabs: current.tabs.map((tab) => (tab.key === tabKey ? { ...tab, title } : tab)) }
+          : current
+      ),
+    []
+  );
+  const onManageState = useCallback(
+    (tabKey: string, manageState: boolean) =>
+      setManageStates((current) => (current[tabKey] === manageState ? current : { ...current, [tabKey]: manageState })),
+    []
+  );
+
+  const show = (tabKey: string, tabs = state.tabs) => {
+    const tab = tabs.find((item) => item.key === tabKey)!;
+    setState({ tabs, activeKey: tabKey });
+    if (tab.path !== url) navigate(tab.path);
+  };
+
+  const open = () => {
+    const key = crypto.randomUUID();
+    show(key, [...state.tabs, { key, path: basePath }]);
+  };
+
+  const close = (tabKey: string) => {
+    const index = state.tabs.findIndex((tab) => tab.key === tabKey);
+    const tabs = state.tabs.filter((tab) => tab.key !== tabKey);
+    if (tabKey === state.activeKey) {
+      show((tabs[index] ?? tabs[index - 1]).key, tabs);
+    } else {
+      setState({ ...state, tabs });
+    }
+  };
+
+  return (
+    <div className="workspace-tabs">
+      <div ref={setCrumbSlot} className="workspace-tabs-crumbs" />
+      <Tabs
+        type="editable-card"
+        className="workspace-tabs-bar"
+        size="small"
+        activeKey={state.activeKey}
+        onChange={(tabKey) => show(tabKey)}
+        onEdit={(tabKey, action) => (action === "add" ? open() : close(tabKey as string))}
+        items={state.tabs.map((tab) => ({
+          key: tab.key,
+          label: tab.title ?? "Workspaces",
+          closable: state.tabs.length > 1,
+          children: (
+            <WorkspaceTabPane
+              tabKey={tab.key}
+              path={tab.path}
+              basePath={basePath}
+              active={tab.key === state.activeKey}
+              crumbSlot={crumbSlot}
+              routes={routes}
+              onTitle={onTitle}
+              onManageState={onManageState}
+            />
+          ),
+        }))}
+      />
+    </div>
+  );
+}
