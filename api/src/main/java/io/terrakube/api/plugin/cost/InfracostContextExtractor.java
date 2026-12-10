@@ -98,15 +98,25 @@ public class InfracostContextExtractor {
         if (root == null || !root.isObject()) {
             return null;
         }
+        JsonNode infracostContainer = root.get(CONTEXT_KEY_PREFIX);
         if (steps != null && !steps.isEmpty()) {
             List<Step> descendingSteps = steps.stream()
                     .filter(s -> s != null && s.getId() != null)
                     .sorted(Comparator.comparingInt(Step::getStepNumber).reversed())
                     .toList();
             for (Step step : descendingSteps) {
-                JsonNode stepNode = root.get(STEP_KEY_PREFIX + step.getId());
-                if (stepNode != null && stepNode.isObject()) {
-                    return stepNode;
+                String stepId = step.getId().toString();
+                // ContextPatchApplier stores "infracost/<stepId>" nested under root["infracost"][stepId].
+                if (infracostContainer != null && infracostContainer.isObject()) {
+                    JsonNode nestedStepNode = infracostContainer.get(stepId);
+                    if (nestedStepNode != null && nestedStepNode.isObject()) {
+                        return nestedStepNode;
+                    }
+                }
+                // Fallback for legacy full-document writes using a flat "infracost/<stepId>" key.
+                JsonNode flatStepNode = root.get(STEP_KEY_PREFIX + stepId);
+                if (flatStepNode != null && flatStepNode.isObject()) {
+                    return flatStepNode;
                 }
             }
         }
@@ -121,8 +131,34 @@ public class InfracostContextExtractor {
         if (matchedPrefixed != null) {
             return matchedPrefixed;
         }
-        JsonNode legacyNode = root.get(CONTEXT_KEY_PREFIX);
-        return (legacyNode != null && legacyNode.isObject()) ? legacyNode : null;
+        if (infracostContainer != null && infracostContainer.isObject()) {
+            if (!looksLikeInfracostPayload(infracostContainer)) {
+                JsonNode nestedMatched = null;
+                Iterator<Map.Entry<String, JsonNode>> nestedFields = infracostContainer.fields();
+                while (nestedFields.hasNext()) {
+                    Map.Entry<String, JsonNode> entry = nestedFields.next();
+                    if (entry.getValue() != null && entry.getValue().isObject()
+                            && looksLikeInfracostPayload(entry.getValue())) {
+                        nestedMatched = entry.getValue();
+                    }
+                }
+                if (nestedMatched != null) {
+                    return nestedMatched;
+                }
+            }
+            return infracostContainer;
+        }
+        return null;
+    }
+
+    private static boolean looksLikeInfracostPayload(JsonNode node) {
+        return node.has("status")
+                || node.has("totalMonthlyCost")
+                || node.has("pastTotalMonthlyCost")
+                || node.has("diffTotalMonthlyCost")
+                || node.has("errorMessage")
+                || node.has("projects")
+                || node.has("version");
     }
 
     public static String sanitizeCurrency(String raw) {
