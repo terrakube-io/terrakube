@@ -1,3 +1,4 @@
+import { axiosAuxiliary } from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import workspaceService from "../workspaceService";
 import { Kind, parse } from "graphql";
@@ -9,7 +10,13 @@ jest.mock("@/modules/api/apiWrapper", () => ({
   apiPost: jest.fn(),
 }));
 
+jest.mock("@/config/axiosConfig", () => ({
+  __esModule: true,
+  axiosAuxiliary: { get: jest.fn(), patch: jest.fn() },
+}));
+
 const mockApiPost = apiPost as jest.Mock;
+const mockAuxGet = axiosAuxiliary.get as jest.Mock;
 
 describe("workspaceService.listWorkspaces", () => {
   beforeEach(() => mockApiPost.mockReset());
@@ -507,5 +514,37 @@ describe("workspaceService.listWorkspacePage", () => {
     expect(mockApiPost.mock.calls[0][1].variables.filter).toBe(
       'workspaceTag.tagId=="tag-env";workspaceTag.value=="prod"'
     );
+  });
+});
+
+describe("workspaceService.getCostSummary", () => {
+  beforeEach(() => {
+    mockAuxGet.mockReset();
+    window._env_ = {
+      ...window._env_,
+      REACT_APP_TERRAKUBE_API_URL: "https://api.example.com/api/v1",
+      REACT_APP_TERRAKUBE_PUBLIC_URL: "",
+    };
+  });
+
+  it("calls the cost-summary endpoint with optional projectId", async () => {
+    const summary = {
+      organizationId: "org-1",
+      projectId: "proj-1",
+      totalWorkspaces: 4,
+      pricedWorkspaces: 3,
+      estimated: true,
+      currencyTotals: [{ currency: "USD", totalMonthlyCost: 300, pricedCount: 3 }],
+      projectTotals: [],
+    };
+    mockAuxGet.mockResolvedValueOnce({ status: 200, data: summary });
+
+    const result = await workspaceService.getCostSummary("org-1", "proj-1");
+
+    expect(mockAuxGet).toHaveBeenCalledWith("https://api.example.com/cost/v1/organization/org-1/cost-summary", {
+      params: { projectId: "proj-1" },
+      auxClass: "cost-summary",
+    });
+    expect(result).toEqual({ isError: false, responseCode: 200, data: summary });
   });
 });

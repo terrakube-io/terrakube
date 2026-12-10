@@ -8,7 +8,12 @@ import WorkspaceTable from "@/modules/workspaces/components/WorkspaceTable/Works
 import WorkspaceCard from "@/modules/workspaces/components/WorkspaceCard";
 import WorkspaceFilter from "@/modules/workspaces/components/WorkspaceFilter";
 import EstimatedSpendRollupCard from "@/modules/workspaces/components/EstimatedSpendRollupCard";
-import { WorkspaceListItem, WorkspacePageRequest, WorkspaceTagFilter } from "@/modules/workspaces/types";
+import {
+  WorkspaceCostSummary,
+  WorkspaceListItem,
+  WorkspacePageRequest,
+  WorkspaceTagFilter,
+} from "@/modules/workspaces/types";
 import workspaceService from "@/modules/workspaces/workspaceService";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
 import { PolicyComplianceFilter, WorkspaceStatusFilter } from "@/modules/workspaces/utils/workspaceFilter";
@@ -106,7 +111,9 @@ export default function ProjectWorkspaces({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<ErrorInformation>();
   const [moveExisting, setMoveExisting] = useState(false);
+  const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
   const requestSequence = useRef(0);
+  const costSummarySequence = useRef(0);
 
   useEffect(() => {
     // Only a search that differs from the applied one starts the timer, so opening the page, or a link to page 3, does
@@ -151,6 +158,21 @@ export default function ProjectWorkspaces({
       .listProjectDefaultTags(orgid, projectId)
       .then((defaults) => setDefaultTags(new Map(defaults.map((item) => [item.tagId, item.value ?? ""]))))
       .catch(() => setDefaultTags(new Map()));
+  }, [orgid, projectId]);
+
+  useEffect(() => {
+    if (!workspaceService.getCostSummary) return;
+    setCostSummary(null);
+    const sequence = ++costSummarySequence.current;
+    workspaceService.getCostSummary(orgid, projectId).then((response) => {
+      if (sequence !== costSummarySequence.current) return;
+      if (!response?.isError && response?.data) {
+        setCostSummary(response.data);
+      }
+    });
+    return () => {
+      costSummarySequence.current += 1;
+    };
   }, [orgid, projectId]);
 
   const request = useMemo<WorkspacePageRequest>(
@@ -343,7 +365,8 @@ export default function ProjectWorkspaces({
           )}
           <EstimatedSpendRollupCard
             workspaces={workspaces}
-            title="Estimated Project Monthly Spend (Current Page)"
+            summary={costSummary}
+            title={costSummary ? "Estimated Project Monthly Spend" : "Estimated Project Monthly Spend (Current Page)"}
             costSortActive={costSortActive}
           />
           {view === "rows" ? (

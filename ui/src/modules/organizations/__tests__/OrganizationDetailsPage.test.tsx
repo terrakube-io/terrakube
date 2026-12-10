@@ -30,7 +30,10 @@ jest.mock("@/modules/workspaces/components/WorkspaceTable/WorkspaceTable", () =>
   return null;
 });
 jest.mock("antd", () => ({ ...jest.requireActual("antd"), message: { error: jest.fn() } }));
-jest.mock("@/modules/workspaces/workspaceService", () => ({ listWorkspacePage: jest.fn() }));
+jest.mock("@/modules/workspaces/workspaceService", () => ({
+  listWorkspacePage: jest.fn(),
+  getCostSummary: jest.fn().mockResolvedValue({ isError: false, responseCode: 200, data: undefined }),
+}));
 jest.mock("@/modules/projects/projectService", () => ({ listProjects: jest.fn() }));
 
 const emptyPage = {
@@ -177,5 +180,28 @@ describe("OrganizationDetailsPage project filter", () => {
         true
       )
     );
+  });
+
+  it("renders the full organization spend rollup from getCostSummary", async () => {
+    (projectService.listProjects as jest.Mock).mockResolvedValue({ isError: false, data: [] });
+    (workspaceService.getCostSummary as jest.Mock).mockResolvedValue({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organizationId: "org-2",
+        projectId: null,
+        totalWorkspaces: 15,
+        pricedWorkspaces: 6,
+        estimated: true,
+        currencyTotals: [{ currency: "USD", totalMonthlyCost: 980.5, pricedCount: 6 }],
+        projectTotals: [],
+      },
+    });
+
+    render(<OrganizationsDetailPage organizationName="org" setOrganizationName={jest.fn()} />);
+
+    expect(await screen.findByText("Estimated Organization Monthly Spend")).toBeInTheDocument();
+    expect(screen.getByText("$980.50/mo")).toBeInTheDocument();
+    expect(screen.getByText(/6 of 15 workspaces priced/i)).toBeInTheDocument();
   });
 });
