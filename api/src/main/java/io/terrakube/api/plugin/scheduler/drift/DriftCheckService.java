@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
@@ -40,6 +42,9 @@ public class DriftCheckService {
     private final WorkspaceRepository workspaceRepository;
     private final int autoPauseThreshold;
 
+    @Autowired(required = false)
+    private WorkspaceDriftDispatchService workspaceDriftDispatchService;
+
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
         this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD);
     }
@@ -49,9 +54,18 @@ public class DriftCheckService {
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
             @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold) {
+        this(jobRepository, workspaceRepository, autoPauseThreshold, null);
+    }
+
+    public DriftCheckService(
+            JobRepository jobRepository,
+            WorkspaceRepository workspaceRepository,
+            int autoPauseThreshold,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;
+        this.workspaceDriftDispatchService = workspaceDriftDispatchService;
     }
 
     @Transactional
@@ -85,7 +99,8 @@ public class DriftCheckService {
             return;
         }
 
-        if (job.getDriftResult() != null) {
+        boolean isBackfill = job.getDriftResult() != null;
+        if (isBackfill) {
             // Allow late counts arriving via spool recovery to backfill a fallback check on the same job.
             if (!(isWorkspaceDrift && hasCounts && Objects.equals(workspace.getDriftJobId(), job.getId())
                     && workspace.getDriftAdd() == null)) {
@@ -122,6 +137,32 @@ public class DriftCheckService {
             return;
         }
         log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+
+        if (!isBackfill && drifted && isWorkspaceDrift && workspace.isDriftAutoRemediate()
+                && workspaceDriftDispatchService != null) {
+            triggerAutoRemediateAfterCommit(workspace, job.getId());
+        }
+    }
+
+    private void triggerAutoRemediateAfterCommit(Workspace workspace, int driftJobId) {
+        Runnable dispatch = () -> {
+            try {
+                workspaceDriftDispatchService.dispatchAutoRemediateIfEligible(workspace, driftJobId);
+            } catch (RuntimeException e) {
+                log.warn("Failed to dispatch drift auto-remediation for workspace {} (job {}): {}",
+                        workspace.getName(), driftJobId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatch.run();
+                }
+            });
+        } else {
+            dispatch.run();
+        }
     }
 
     @Transactional
