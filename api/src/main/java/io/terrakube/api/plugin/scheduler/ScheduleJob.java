@@ -484,6 +484,7 @@ public class ScheduleJob implements org.quartz.Job {
                     String deletedName = "DELETED_" + UUID.randomUUID();
                     workspace.setName(deletedName);
                     workspaceRepository.markDeletedAndRename(workspace.getId(), deletedName);
+                    softDeleteService.syncSharedWebhookOfDeletedWorkspace(workspace);
                     break;
                 case scheduleTemplates:
                     log.info("Creating new schedules for this workspace");

@@ -77,6 +77,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             } else if ("deleted".equals(fieldName)) {
                                 if (workspace.isDeleted()) {
                                     softDeleteService.disableWorkspaceSchedules(workspace);
+                                    softDeleteService.syncSharedWebhookOfDeletedWorkspace(workspace);
                                 }
                             }
                         } else {
@@ -85,6 +86,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             validateStateSharing(workspace);
                             if (workspace.isDeleted()) {
                                 softDeleteService.disableWorkspaceSchedules(workspace);
+                                softDeleteService.syncSharedWebhookOfDeletedWorkspace(workspace);
                             }
                         }
                         break;

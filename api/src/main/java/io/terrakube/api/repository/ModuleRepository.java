@@ -89,6 +89,9 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     @Query("SELECT m FROM module m WHERE m.organization.disabled = false AND m.vcs.vcsType IN :types")
     List<Module> findAllWithVcsTypeIn(@Param("types") Set<VcsType> types);
 
+    @Query("SELECT DISTINCT m.source FROM module m WHERE m.organization.disabled = false AND m.vcs.vcsType IN :types")
+    List<String> findSourcesWithVcsTypeIn(@Param("types") Set<VcsType> types);
+
     // Back the module.refresh.overdue.* gauges (ModuleRefreshMetrics). MIN skips NULLs, so modules that
     // are due because they are new or changed count with age 0.
     @Query("SELECT COUNT(m) FROM module m WHERE m.organization.disabled = false "

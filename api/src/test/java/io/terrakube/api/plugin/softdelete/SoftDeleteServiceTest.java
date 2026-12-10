@@ -1,10 +1,14 @@
 package io.terrakube.api.plugin.softdelete;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 
 import java.util.List;
@@ -15,8 +19,10 @@ import org.junit.jupiter.api.Test;
 
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
+import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
 import io.terrakube.api.repository.AnnouncementRepository;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -27,8 +33,11 @@ class SoftDeleteServiceTest {
     private final JobRepository jobRepository = mock(JobRepository.class);
     private final JobStatusChangeService jobStatusChangeService = mock(JobStatusChangeService.class);
     private final AnnouncementRepository announcementRepository = mock(AnnouncementRepository.class);
+    private final WebhookRepository webhookRepository = mock(WebhookRepository.class);
+    private final RepoWebhookSyncScheduler repoWebhookSyncScheduler = mock(RepoWebhookSyncScheduler.class);
     private final SoftDeleteService subject = new SoftDeleteService(scheduleJobService, null, null,
-            jobRepository, null, jobStatusChangeService, announcementRepository);
+            jobRepository, null, jobStatusChangeService, announcementRepository, webhookRepository,
+            repoWebhookSyncScheduler);
 
     private Workspace workspace() {
         Workspace workspace = new Workspace();
@@ -67,5 +76,45 @@ class SoftDeleteServiceTest {
         verify(jobRepository, never()).updateStatusById(JobStatus.cancelled, 10);
         verify(jobRepository).updateStatusById(JobStatus.cancelled, 11);
         verify(jobStatusChangeService).afterStatusChanged(second);
+    }
+
+    @Test
+    void deletingAWorkspaceWithASharedWebhookSyncsItsRepositoryAfterCommit() {
+        Workspace workspace = workspace();
+        workspace.setSource("https://github.com/Acme/Infra.git");
+        doReturn(1L).when(webhookRepository).countMigratedV2ByWorkspaceId(workspace.getId());
+
+        subject.syncSharedWebhookOfDeletedWorkspace(workspace);
+
+        verify(repoWebhookSyncScheduler).scheduleSyncAfterCommit("https://github.com/acme/infra", null);
+    }
+
+    @Test
+    void deletingAWorkspaceWithoutASharedWebhookSchedulesNoSync() {
+        Workspace workspace = workspace();
+        workspace.setSource("https://github.com/acme/infra.git");
+        doReturn(0L).when(webhookRepository).countMigratedV2ByWorkspaceId(workspace.getId());
+
+        subject.syncSharedWebhookOfDeletedWorkspace(workspace);
+
+        verifyNoInteractions(repoWebhookSyncScheduler);
+    }
+
+    @Test
+    void deletingAWorkspaceWithoutARepositorySchedulesNoSync() {
+        subject.syncSharedWebhookOfDeletedWorkspace(workspace());
+
+        verifyNoInteractions(webhookRepository, repoWebhookSyncScheduler);
+    }
+
+    @Test
+    void aFailedSyncRequestDoesNotFailTheDeletion() {
+        Workspace workspace = workspace();
+        workspace.setSource("https://github.com/acme/infra.git");
+        doReturn(1L).when(webhookRepository).countMigratedV2ByWorkspaceId(workspace.getId());
+        doThrow(new IllegalStateException("scheduler down")).when(repoWebhookSyncScheduler)
+                .scheduleSyncAfterCommit(anyString(), any());
+
+        assertThatCode(() -> subject.syncSharedWebhookOfDeletedWorkspace(workspace)).doesNotThrowAnyException();
     }
 }

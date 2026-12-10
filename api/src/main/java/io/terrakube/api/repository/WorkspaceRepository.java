@@ -215,6 +215,9 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Query("SELECT w FROM workspace w JOIN w.webhook wh WHERE wh.migratedV2 = true")
     List<Workspace> findAllWithMigratedWebhook();
 
+    @Query("SELECT DISTINCT w.source FROM workspace w JOIN w.webhook wh WHERE wh.migratedV2 = true")
+    List<String> findSourcesWithMigratedWebhook();
+
     default List<Workspace> findByNormalizedSourceWithMigratedWebhook(String normalizedSource) {
         if (normalizedSource == null) {
             return List.of();
