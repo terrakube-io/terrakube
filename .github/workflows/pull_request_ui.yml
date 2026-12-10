@@ -8,9 +8,17 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'ui/**'
+      # workspaceService.test.ts compares its request with the API integration test's fixture.
+      - 'api/src/test/resources/workspace-page-request.json'
+      - '.github/workflows/pull_request_ui.yml'
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels its running build. Pushes to main each get their own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   buildui:
