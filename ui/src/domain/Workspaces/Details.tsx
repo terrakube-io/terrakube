@@ -112,7 +112,7 @@ const WORKSPACE_SETTINGS_SECTION_LABELS: Record<string, string> = {
 
 type Props = {
   setOrganizationName: React.Dispatch<React.SetStateAction<string>>;
-  setWorkspaceManageState: React.Dispatch<React.SetStateAction<boolean>>;
+  setWorkspaceManageState: (manageState: boolean) => void;
   selectedTab?: string;
   settingsSection?: string;
 };
