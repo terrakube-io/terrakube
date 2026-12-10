@@ -9,7 +9,7 @@ import { formatWorkspaceTag } from "../utils/workspaceTags";
 import WorkspaceTagLabel from "./WorkspaceTagLabel";
 import { TAG_VALUE_MAX_LENGTH } from "../utils/tagLimits";
 import { WorkspaceSortOption, WORKSPACE_SORT_OPTIONS } from "../utils/workspaceSort";
-import { WorkspaceStatusFilter, PolicyComplianceFilter } from "../utils/workspaceFilter";
+import { WorkspaceStatusFilter, PolicyComplianceFilter, DriftStatusFilter } from "../utils/workspaceFilter";
 import { WORKSPACE_STATUS_PALETTE } from "../utils/workspaceStatusPalette";
 import "./WorkspaceFilter.css";
 
@@ -20,6 +20,9 @@ type Props = {
   policyStatus?: string;
   onPolicyStatusChange?: (status: string) => void;
   policyCounts?: Record<string, number>;
+  driftStatus?: string;
+  onDriftStatusChange?: (status: string) => void;
+  driftCounts?: Record<string, number>;
   search: string;
   onSearchChange: (search: string) => void;
   tagFilters: WorkspaceTagFilter[];
@@ -43,6 +46,9 @@ export default function WorkspaceFilter({
   policyStatus,
   onPolicyStatusChange,
   policyCounts,
+  driftStatus,
+  onDriftStatusChange,
+  driftCounts,
   search,
   onSearchChange,
   tagFilters,
@@ -181,6 +187,7 @@ export default function WorkspaceFilter({
   const hasActiveFilters =
     status !== WorkspaceStatusFilter.All ||
     (policyStatus && policyStatus !== PolicyComplianceFilter.All) ||
+    (driftStatus && driftStatus !== DriftStatusFilter.All) ||
     tagFilters.length > 0 ||
     !!projectId;
   const handleClearFilters = () => {
@@ -188,9 +195,20 @@ export default function WorkspaceFilter({
     if (onPolicyStatusChange) {
       onPolicyStatusChange(PolicyComplianceFilter.All);
     }
+    if (onDriftStatusChange) {
+      onDriftStatusChange(DriftStatusFilter.All);
+    }
     onTagFiltersChange([]);
     onProjectIdChange(null);
   };
+
+  const driftOptions = [
+    { value: DriftStatusFilter.All, label: `All drift states (${driftCounts?.All ?? 0})` },
+    { value: DriftStatusFilter.Drifted, label: `Drifted (${driftCounts?.drifted ?? 0})` },
+    { value: DriftStatusFilter.Clean, label: `Clean (${driftCounts?.clean ?? 0})` },
+    { value: DriftStatusFilter.Enabled, label: `Drift enabled (${driftCounts?.enabled ?? 0})` },
+    { value: DriftStatusFilter.AutoPaused, label: `Drift auto-paused (${driftCounts?.auto_paused ?? 0})` },
+  ];
 
   const policyOptions = [
     { value: PolicyComplianceFilter.All, label: `All policies (${policyCounts?.All ?? 0})` },
@@ -248,6 +266,16 @@ export default function WorkspaceFilter({
             options={policyOptions}
             className="workspace-policy-select"
             data-testid="workspace-policy-filter-select"
+          />
+        )}
+        {onDriftStatusChange && (
+          <Select
+            aria-label="Drift status"
+            value={driftStatus || DriftStatusFilter.All}
+            onChange={(val) => onDriftStatusChange(val)}
+            options={driftOptions}
+            className="workspace-drift-select"
+            data-testid="workspace-drift-filter-select"
           />
         )}
         <Popover

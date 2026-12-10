@@ -4,6 +4,7 @@ import { WorkspaceLocking } from "./Locking";
 import { WorkspaceSSHKey } from "./SSHKey";
 import { WorkspaceWebhook } from "./Webhook";
 import { WorkspaceNotifications } from "./Notifications";
+import { WorkspaceDriftDetection } from "./DriftDetection";
 import { WorkspaceAdvanced } from "./Advanced";
 import { WorkspaceStateShared } from "./StateShared";
 import { WorkspaceTeamAccess } from "./TeamAccess";
@@ -87,6 +88,15 @@ export const WorkspaceSettings = ({
         );
       case "notifications":
         return <WorkspaceNotifications workspace={workspace} manageWorkspace={manageWorkspace} />;
+      case "drift":
+        return (
+          <WorkspaceDriftDetection
+            workspace={workspace}
+            manageWorkspace={manageWorkspace}
+            planJob={planJob}
+            onWorkspaceUpdate={handleWorkspaceUpdate}
+          />
+        );
       case "advanced":
         return <WorkspaceAdvanced workspace={workspace} manageWorkspace={manageWorkspace} />;
       case "state-shared":

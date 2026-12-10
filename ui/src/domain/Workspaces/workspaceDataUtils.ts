@@ -66,7 +66,9 @@ export const include = {
 // Action scripts get the whole workspace object and may read any of it, so every attribute and relationship stays.
 const WORKSPACE_FIELDS =
   "fields[workspace]=allowRemoteApply,branch,costCurrency,costUpdatedAt,createdBy,createdDate,currentMonthlyCost," +
-  "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
+  "defaultTemplate,deleted,description,driftAdd,driftAutoPaused,driftAutoRemediate,driftChange,driftConsecutiveFailures," +
+  "driftCron,driftDestroy,driftDetectionEnabled,driftFirstSeen,driftJobId,driftLastChecked,driftScheduleMode,driftStatus," +
+  "driftTimezone,executionMode,folder," +
   "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
   "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
   "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +

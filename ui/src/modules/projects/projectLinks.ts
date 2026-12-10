@@ -1,7 +1,7 @@
 import { ProjectSummaryModel } from "@/domain/types";
 import { HealthKey } from "./projectHealth";
 
-export type WorkspaceListFilter = { status?: string; policy?: string };
+export type WorkspaceListFilter = { status?: string; policy?: string; drift?: string };
 
 // The workspace status the list filters on for each part of the health bar. The list filters on one status, but the
 // summary counts Completed as completed plus noChanges and Queued as pending, approved and queue. A link there would
@@ -26,6 +26,7 @@ export function projectWorkspacesLink(orgid: string, projectId: string, filter: 
   const params = new URLSearchParams();
   if (filter.status) params.set("status", filter.status);
   if (filter.policy) params.set("policy", filter.policy);
+  if (filter.drift) params.set("drift", filter.drift);
   const query = params.toString();
   return `/organizations/${orgid}/projects/${projectId}/workspaces${query ? `?${query}` : ""}`;
 }
@@ -38,6 +39,7 @@ export function attentionFilter(summary: ProjectSummaryModel): WorkspaceListFilt
   if (summary.failedCount > 0) return { status: "failed" };
   if (summary.waitingApprovalCount > 0) return { status: "waitingApproval" };
   if (summary.nonCompliantCount > 0) return { policy: "NON_COMPLIANT" };
+  if ((summary.driftedCount ?? 0) > 0) return { drift: "drifted" };
   return {};
 }
 

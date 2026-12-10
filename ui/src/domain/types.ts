@@ -138,6 +138,7 @@ export enum JobVia {
   Bitbucket = "Bitbucket",
   AzureDevops = "AzureDevops",
   Schedule = "Schedule",
+  WorkspaceDrift = "WorkspaceDrift",
   RunTrigger = "RunTrigger",
 }
 
@@ -166,6 +167,9 @@ export const formatJobVia = (via?: JobVia | string): string => {
     case JobVia.Schedule:
     case "Schedule":
       return "Schedule";
+    case JobVia.WorkspaceDrift:
+    case "WorkspaceDrift":
+      return "Drift Detection";
     case JobVia.Ui:
     case "UI":
       return "UI";
@@ -491,7 +495,8 @@ export type NotificationTrigger = {
   attributes: NotificationTriggerAttributes;
 };
 export type NotificationTriggerAttributes = {
-  jobStatus: JobStatus;
+  eventType?: "JOB_STATUS" | "DRIFT_DETECTED";
+  jobStatus: JobStatus | null;
 };
 
 export type ApiWorkspaceTag = {
@@ -619,6 +624,7 @@ export type ProjectSummaryModel = {
   compliantCount: number;
   exemptedCount: number;
   lockedCount: number;
+  driftedCount?: number;
   attentionCount: number;
   // Workspaces driven from the CLI or API (no repository), and the ones that run from a repository.
   cliDrivenCount: number;
@@ -678,6 +684,16 @@ export type WorkspaceAttributes = {
   driftLastChecked?: string | null;
   /** The run of the last drift check, so its plan can be opened. */
   driftJobId?: number | null;
+  driftDetectionEnabled?: boolean;
+  driftScheduleMode?: "NIGHTLY_BATCH" | "CUSTOM";
+  driftCron?: string | null;
+  driftTimezone?: string | null;
+  driftAutoRemediate?: boolean;
+  driftConsecutiveFailures?: number | null;
+  driftAutoPaused?: boolean | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
   lastJobDate?: string;
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;

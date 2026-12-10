@@ -52,6 +52,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const [pageInfo, setPageInfo] = useState<WorkspacePageInfo>({ hasNextPage: false, totalRecords: 0 });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>({});
+  const [driftCounts, setDriftCounts] = useState<Record<string, number>>({});
   const [debouncedSearch, setDebouncedSearch] = useState(filterState.search);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInformation>();
@@ -71,6 +72,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     debouncedSearch,
     filterState.status,
     filterState.policyStatus,
+    filterState.driftStatus,
     filterState.tagFilters,
     filterState.projectId,
     sortOption,
@@ -86,6 +88,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       search: debouncedSearch,
       status: filterState.status,
       policyStatus: filterState.policyStatus,
+      driftStatus: filterState.driftStatus,
       tagFilters: filterState.tagFilters,
       projectId: filterState.projectId,
       sort: sortOption,
@@ -97,6 +100,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     debouncedSearch,
     filterState.status,
     filterState.policyStatus,
+    filterState.driftStatus,
     filterState.tagFilters,
     filterState.projectId,
     sortOption,
@@ -143,6 +147,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       if (includeStatusCounts) {
         setStatusCounts(response.data.statusCounts);
         setPolicyCounts(response.data.policyCounts);
+        setDriftCounts(response.data.driftCounts ?? {});
         loadedCountsKey.current = countsKey;
       }
       setError(undefined);
@@ -259,6 +264,9 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             policyStatus={filterState.policyStatus}
             onPolicyStatusChange={filterState.setPolicyStatus}
             policyCounts={policyCounts}
+            driftStatus={filterState.driftStatus}
+            onDriftStatusChange={filterState.setDriftStatus}
+            driftCounts={driftCounts}
             search={filterState.search}
             onSearchChange={filterState.setSearch}
             tagFilters={filterState.tagFilters}

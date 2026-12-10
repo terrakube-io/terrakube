@@ -1,3 +1,5 @@
+import { apiUrl } from "@/config/apiUrls";
+import axiosInstance from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import { ApiResponse } from "@/modules/api/types";
 import quoteRsql from "./utils/quoteRsql";
@@ -11,6 +13,31 @@ export type DriftCheck = {
   change: number | null;
   destroy: number | null;
 };
+
+export function formatDriftCounts(add?: number | null, change?: number | null, destroy?: number | null): string | null {
+  if (add == null || change == null || destroy == null) return null;
+  return `+${add} ~${change} -${destroy}`;
+}
+
+export function formatDriftCountsAccessible(
+  add?: number | null,
+  change?: number | null,
+  destroy?: number | null
+): string | null {
+  if (add == null || change == null || destroy == null) return null;
+  return `${add} to add, ${change} to change, ${destroy} to destroy`;
+}
+
+export async function triggerDriftCheck(
+  organizationId: string,
+  workspaceId: string
+): Promise<{ jobId: string; status: string }> {
+  const origin = apiUrl("");
+  const response = await axiosInstance.post(
+    `${origin}/drift/v1/organization/${organizationId}/workspace/${workspaceId}/check`
+  );
+  return response.data;
+}
 
 /**
  * The drift checks of a workspace, newest first: the scheduled plan-only runs the API marked as checks.

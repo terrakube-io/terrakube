@@ -61,6 +61,10 @@
   flex: 0 0 150px;
 }
 
+.workspace-drift-select {
+  flex: 0 0 165px;
+}
+
 .ant-btn.workspace-tags-button {
   flex: 0 0 auto;
   gap: 6px;

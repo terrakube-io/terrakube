@@ -5,6 +5,7 @@ import {
   InfoCircleOutlined,
   LinkOutlined,
   SendOutlined,
+  SwapOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -73,6 +74,8 @@ export const EditNotificationConfiguration = ({
   const [form] = Form.useForm<ConfigurationForm>();
   const [triggerIds, setTriggerIds] = useState<Record<string, string>>({});
   const [selectedStatuses, setSelectedStatuses] = useState<JobStatus[]>([]);
+  const [driftTriggerId, setDriftTriggerId] = useState<string | null>(null);
+  const [driftDetectedSelected, setDriftDetectedSelected] = useState(false);
   const [availableTemplates, setAvailableTemplates] = useState<Template[]>([]);
   // Empty means "applies to every template" - this only ever narrows which templates a
   // configuration fires for, so an empty selection is the same as no filter at all.
@@ -115,7 +118,7 @@ export const EditNotificationConfiguration = ({
             edges { node {
               name description channelType destinationUrl active messageStyle
               workspace { edges { node { id } } }
-              triggers { edges { node { id jobStatus } } }
+              triggers { edges { node { id eventType jobStatus } } }
               templates { edges { node { id } } }
             } }
           }
@@ -134,13 +137,21 @@ export const EditNotificationConfiguration = ({
             messageStyle: node.messageStyle || "DETAILED",
           });
           const triggerEdges = node.triggers?.edges || [];
-          const statuses: JobStatus[] = triggerEdges.map((e: any) => e.node.jobStatus);
+          const statuses: JobStatus[] = [];
           const idsByStatus: Record<string, string> = {};
+          let loadedDriftTriggerId: string | null = null;
           triggerEdges.forEach((e: any) => {
-            idsByStatus[e.node.jobStatus] = e.node.id;
+            if (e.node.eventType === "DRIFT_DETECTED") {
+              loadedDriftTriggerId = e.node.id;
+            } else if (e.node.jobStatus) {
+              statuses.push(e.node.jobStatus);
+              idsByStatus[e.node.jobStatus] = e.node.id;
+            }
           });
           setSelectedStatuses(statuses);
           setTriggerIds(idsByStatus);
+          setDriftTriggerId(loadedDriftTriggerId);
+          setDriftDetectedSelected(loadedDriftTriggerId !== null);
           setSelectedTemplateIds((node.templates?.edges || []).map((e: any) => e.node.id));
           // The config's actual scope, straight from the record being edited - not the
           // workspaceId prop, which just reflects whatever list view this was opened from and
@@ -168,22 +179,36 @@ export const EditNotificationConfiguration = ({
     // above) go through the root collection name, which Elide derives from the
     // entity's @Entity(name=...) - snake_case, not the camelCase relationship
     // field name used for nested creation.
-    await Promise.all(
-      toCreate.map((status) =>
+    await Promise.all([
+      ...toCreate.map((status) =>
         axiosInstance.post(
           `notification_configuration/${savedConfigId}/triggers`,
-          { data: { type: "notification_trigger", attributes: { jobStatus: status } } },
+          { data: { type: "notification_trigger", attributes: { eventType: "JOB_STATUS", jobStatus: status } } },
           { headers: JSONAPI_HEADERS }
         )
-      )
-    );
-    await Promise.all(
-      toDelete.map((status) =>
+      ),
+      ...toDelete.map((status) =>
         axiosInstance.delete(`notification_configuration/${savedConfigId}/triggers/${triggerIds[status]}`, {
           headers: { "Content-Type": undefined },
         })
-      )
-    );
+      ),
+      ...(driftDetectedSelected && !driftTriggerId
+        ? [
+            axiosInstance.post(
+              `notification_configuration/${savedConfigId}/triggers`,
+              { data: { type: "notification_trigger", attributes: { eventType: "DRIFT_DETECTED", jobStatus: null } } },
+              { headers: JSONAPI_HEADERS }
+            ),
+          ]
+        : []),
+      ...(!driftDetectedSelected && driftTriggerId
+        ? [
+            axiosInstance.delete(`notification_configuration/${savedConfigId}/triggers/${driftTriggerId}`, {
+              headers: { "Content-Type": undefined },
+            }),
+          ]
+        : []),
+    ]);
   };
 
   // Replaces the entire "applies to these templates" set in one call - simpler and safer than
@@ -198,8 +223,8 @@ export const EditNotificationConfiguration = ({
   };
 
   const onFinish = async (values: ConfigurationForm) => {
-    if (selectedStatuses.length === 0) {
-      message.error("Select at least one trigger status");
+    if (selectedStatuses.length === 0 && !driftDetectedSelected) {
+      message.error("Select at least one trigger");
       return;
     }
     const body = {
@@ -384,7 +409,10 @@ export const EditNotificationConfiguration = ({
           </Form.Item>
         </SettingsSection>
 
-        <SettingsSection title="Templates" description="Leave empty to notify for runs of every template.">
+        <SettingsSection
+          title="Templates"
+          description="Applies to run-outcome triggers below. Leave empty to notify for runs of every template."
+        >
           <Form.Item>
             <Select
               mode="multiple"
@@ -400,7 +428,9 @@ export const EditNotificationConfiguration = ({
 
         <SettingsSection
           title="Trigger on"
-          description={`Run outcomes that send this notification. ${selectedStatuses.length} of ${TOTAL_STATUS_COUNT} selected.`}
+          description={`Run outcomes and drift events that send this notification. ${
+            selectedStatuses.length + (driftDetectedSelected ? 1 : 0)
+          } of ${TOTAL_STATUS_COUNT + 1} selected.`}
         >
           <Flex vertical gap={12} className="notification-trigger-groups">
             {JOB_STATUS_GROUPS.map((group) => {
@@ -446,6 +476,26 @@ export const EditNotificationConfiguration = ({
                 </div>
               );
             })}
+            <div data-testid="trigger-group-drift" className="notification-trigger-group">
+              <Space align="center" className="notification-trigger-group-header">
+                <Tag color="warning" icon={<SwapOutlined />}>
+                  Infrastructure drift
+                </Tag>
+              </Space>
+              <Flex wrap gap="4px 20px">
+                <Space size={4} align="center">
+                  <Checkbox
+                    checked={driftDetectedSelected}
+                    onChange={(e) => setDriftDetectedSelected(e.target.checked)}
+                  >
+                    Drift detected
+                  </Checkbox>
+                  <Tooltip title="Notifies once when a drift check transitions to drifted or when drifted resource counts change.">
+                    <InfoCircleOutlined className="notification-trigger-hint" />
+                  </Tooltip>
+                </Space>
+              </Flex>
+            </div>
           </Flex>
         </SettingsSection>
 

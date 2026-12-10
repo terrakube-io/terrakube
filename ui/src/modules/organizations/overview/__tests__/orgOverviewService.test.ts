@@ -55,7 +55,18 @@ describe("loadOrgOverview", () => {
       nonCompliant: 4,
     });
     expect(overview.recent).toEqual([
-      { workspaceId: "w1", name: "svc-02", status: "failed", at: "2026-11-14T10:00:00Z", projectName: "Payments" },
+      {
+        workspaceId: "w1",
+        name: "svc-02",
+        status: "failed",
+        at: "2026-11-14T10:00:00Z",
+        projectName: "Payments",
+        driftStatus: null,
+        driftAdd: null,
+        driftChange: null,
+        driftDestroy: null,
+        driftJobId: null,
+      },
     ]);
   });
 

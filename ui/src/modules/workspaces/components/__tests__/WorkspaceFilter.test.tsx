@@ -273,4 +273,26 @@ describe("WorkspaceFilter", () => {
     fireEvent.click(screen.getByText("Clear all"));
     expect(onPolicyStatusChange).toHaveBeenCalledWith("All");
   });
+
+  it("renders drift status select with counts when driftCounts is provided", () => {
+    const onDriftStatusChange = jest.fn();
+    render(
+      <WorkspaceFilter
+        {...baseProps}
+        driftStatus="All"
+        onDriftStatusChange={onDriftStatusChange}
+        driftCounts={{ All: 12, drifted: 3, clean: 7, enabled: 10, auto_paused: 2 }}
+      />
+    );
+
+    expect(screen.getByText(/All drift states \(12\)/)).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByText(/All drift states \(12\)/));
+    expect(screen.getByText(/Drifted \(3\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Clean \(7\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Drift enabled \(10\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Drift auto-paused \(2\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/Drifted \(3\)/));
+    expect(onDriftStatusChange).toHaveBeenCalledWith("drifted");
+  });
 });

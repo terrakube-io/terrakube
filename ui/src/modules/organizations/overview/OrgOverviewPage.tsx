@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Skeleton, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Skeleton, Space, Tag, Tooltip, Typography } from "antd";
 import { ClockCircleOutlined, CloseCircleOutlined, SafetyOutlined, SwapOutlined } from "@ant-design/icons";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -19,6 +19,7 @@ import { attentionBadge, shortAgo } from "@/modules/projects/projectHealth";
 import projectService from "@/modules/projects/projectService";
 import { ProjectSummaryModel } from "@/domain/types";
 import { inboxOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
+import { formatDriftCounts, formatDriftCountsAccessible } from "@/modules/workspaces/driftService";
 import { Action, ActionCard, HealthRing, StatusBadge, Tone } from "@/components/display/OverviewCards/OverviewCards";
 import { OrgOverview, complianceRate, loadOrgOverview } from "./orgOverviewService";
 import "@/modules/projects/Projects.css";
@@ -91,7 +92,7 @@ export default function OrgOverviewPage() {
   const KIND_BADGE: Record<InboxItem["kind"], { icon: ReactNode; tone: Tone; text: string }> = {
     waiting: { icon: <ClockCircleOutlined />, tone: "warning", text: "Waiting for approval" },
     failed: { icon: <CloseCircleOutlined />, tone: "error", text: "Failed" },
-    drifted: { icon: <SwapOutlined />, tone: "accent", text: "Drifted" },
+    drifted: { icon: <SwapOutlined />, tone: "warning", text: "Drifted" },
     policy: { icon: <SafetyOutlined />, tone: "error", text: "Policy violation" },
   };
 
@@ -118,7 +119,7 @@ export default function OrgOverviewPage() {
         {
           key: "drifted",
           icon: <SwapOutlined />,
-          tone: "accent",
+          tone: "warning",
           count: counts.drifted,
           label: "Drifted",
           cta: "View plans",
@@ -195,6 +196,14 @@ export default function OrgOverviewPage() {
                 <ul className="overview-list">
                   {needsYou.map((item) => {
                     const badge = KIND_BADGE[item.kind];
+                    const countsText =
+                      item.kind === "drifted"
+                        ? formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)
+                        : null;
+                    const countsAccessible =
+                      item.kind === "drifted"
+                        ? formatDriftCountsAccessible(item.driftAdd, item.driftChange, item.driftDestroy)
+                        : null;
                     return (
                       <li key={item.key} className="overview-row">
                         <StatusBadge tone={badge.tone}>{badge.icon}</StatusBadge>
@@ -207,7 +216,18 @@ export default function OrgOverviewPage() {
                           </Link>
                           <Typography.Text type="secondary" className="overview-row-sub">
                             {item.projectName ? `${item.projectName} · ` : ""}
-                            {badge.text} · {shortAgo(item.at)}
+                            {badge.text}
+                            {countsText && (
+                              <>
+                                {" "}
+                                (
+                                <Tooltip title={countsAccessible ?? undefined}>
+                                  <span title={countsAccessible ?? undefined}>{countsText}</span>
+                                </Tooltip>
+                                )
+                              </>
+                            )}{" "}
+                            · {shortAgo(item.at)}
                           </Typography.Text>
                         </span>
                         {item.kind === "waiting" ? (
@@ -218,6 +238,11 @@ export default function OrgOverviewPage() {
                           <Link
                             to={`${base}/workspaces/${item.workspaceId}/runs${item.runId ? `/${item.runId}` : ""}`}
                             onClick={() => rememberWorkspaceOrigin(item.workspaceId, inboxOrigin())}
+                            aria-label={
+                              item.kind === "drifted"
+                                ? `View drift plan for ${item.name}`
+                                : `Open runs for ${item.name}`
+                            }
                           >
                             {item.kind === "drifted" ? "View plan" : "Open"}
                           </Link>
@@ -237,20 +262,41 @@ export default function OrgOverviewPage() {
                 <EmptyState description="No runs yet." />
               ) : (
                 <ul className="overview-list">
-                  {overview.recent.map((run) => (
-                    <li key={run.workspaceId} className="overview-row">
-                      <span className="overview-row-main">
-                        <Link to={`${base}/workspaces/${run.workspaceId}/runs`}>
-                          <strong>{run.name}</strong>
-                        </Link>
-                        <Typography.Text type="secondary" className="overview-row-sub">
-                          {run.projectName ? `${run.projectName} · ` : ""}
-                          {shortAgo(run.at)}
-                        </Typography.Text>
-                      </span>
-                      <WorkspaceStatusTag status={run.status} />
-                    </li>
-                  ))}
+                  {overview.recent.map((run) => {
+                    const isDrifted = run.driftStatus === "drifted";
+                    const countsText = isDrifted
+                      ? formatDriftCounts(run.driftAdd, run.driftChange, run.driftDestroy)
+                      : null;
+                    const countsAccessible = isDrifted
+                      ? formatDriftCountsAccessible(run.driftAdd, run.driftChange, run.driftDestroy)
+                      : null;
+                    const targetPath =
+                      isDrifted && run.driftJobId != null
+                        ? `${base}/workspaces/${run.workspaceId}/runs/${run.driftJobId}`
+                        : `${base}/workspaces/${run.workspaceId}/runs`;
+                    return (
+                      <li key={run.workspaceId} className="overview-row">
+                        <span className="overview-row-main">
+                          <Link to={targetPath}>
+                            <strong>{run.name}</strong>
+                          </Link>
+                          <Typography.Text type="secondary" className="overview-row-sub">
+                            {run.projectName ? `${run.projectName} · ` : ""}
+                            {shortAgo(run.at)}
+                          </Typography.Text>
+                        </span>
+                        {isDrifted ? (
+                          <Tooltip title={countsAccessible ?? undefined}>
+                            <Tag color="warning" icon={<SwapOutlined />}>
+                              Drifted{countsText ? ` (${countsText})` : ""}
+                            </Tag>
+                          </Tooltip>
+                        ) : (
+                          <WorkspaceStatusTag status={run.status} />
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </Card>

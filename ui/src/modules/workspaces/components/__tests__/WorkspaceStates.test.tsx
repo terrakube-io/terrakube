@@ -49,6 +49,14 @@ describe("WorkspaceStates", () => {
     expect(screen.getByLabelText("Drift")).toBeInTheDocument();
   });
 
+  it("labels completed drift check runs as Drift check instead of Applied", () => {
+    renderStates({
+      run: { id: "4", status: "completed", via: "WorkspaceDrift", at: new Date().toISOString() },
+    });
+
+    expect(screen.getByLabelText("Last run")).toHaveTextContent("Drift check");
+  });
+
   it("has no drift card for a workspace that was never checked", () => {
     renderStates();
 
