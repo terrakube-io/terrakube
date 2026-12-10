@@ -27,7 +27,7 @@ import { FiGitCommit } from "react-icons/fi";
 import { HiOutlineExternalLink } from "react-icons/hi";
 import { Link, useParams } from "react-router-dom";
 const ActionLoader = lazy(() => import("../../ActionLoader"));
-import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
+import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { CreateJob } from "../Jobs/Create";
 import AccessChip from "@/components/display/AccessChip/AccessChip";
@@ -134,7 +134,6 @@ export const WorkspaceDetails = ({
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
   }
   const organizationId = sessionStorage.getItem(ORGANIZATION_ARCHIVE)!;
-  sessionStorage.setItem(WORKSPACE_ARCHIVE, id!);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [manageWorkspace, setManageWorkspace] = useState(false);
   const [manageState, setManageState] = useState(false);
@@ -509,7 +508,9 @@ export const WorkspaceDetails = ({
               setCollectionVariables,
               setCollectionEnvVariables,
               setGlobalVariables,
-              setGlobalEnvVariables
+              setGlobalEnvVariables,
+              organizationId,
+              id!
             );
 
             const organization: Organization | undefined = response.data.included?.find(
@@ -929,6 +930,8 @@ export const WorkspaceDetails = ({
         if (variables === null || envVariables === null) return <LoadingFallback />;
         return (
           <Variables
+            organizationId={organizationId}
+            workspaceId={id!}
             vars={variables}
             env={envVariables}
             manageWorkspace={manageWorkspace}
@@ -941,7 +944,13 @@ export const WorkspaceDetails = ({
         );
       case "5":
         return templates && schedule ? (
-          <Schedules schedules={schedule} manageWorkspace={manageWorkspace} reload={() => loadWorkspace(false)} />
+          <Schedules
+            organizationId={organizationId}
+            workspaceId={id!}
+            schedules={schedule}
+            manageWorkspace={manageWorkspace}
+            reload={() => loadWorkspace(false)}
+          />
         ) : (
           <p>Loading...</p>
         );
@@ -1074,6 +1083,8 @@ export const WorkspaceDetails = ({
           {workspace.attributes.locked ? "Unlock" : "Lock"}
         </Button>
         <CreateJob
+          organizationId={organizationId}
+          workspaceId={id!}
           changeJob={changeJob}
           planJob={planJob}
           resources={resources}

@@ -207,7 +207,9 @@ describe("setupWorkspaceIncludes job and history titles", () => {
       () => {},
       () => {},
       () => {},
-      () => {}
+      () => {},
+      "org-1",
+      "ws-1"
     );
     return { jobs: capturedJobs, history: capturedHistory };
   };
@@ -428,7 +430,9 @@ describe("setupWorkspaceIncludes on a request without a tab's collections", () =
       setters.collectionVariables,
       setters.collectionEnvVariables,
       setters.globalVariables,
-      setters.globalEnvVariables
+      setters.globalEnvVariables,
+      "org-1",
+      "ws-1"
     );
 
     expect(setters.history).toHaveBeenCalledWith([]);
