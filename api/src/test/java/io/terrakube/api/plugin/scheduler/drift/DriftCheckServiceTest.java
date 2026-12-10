@@ -16,6 +16,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import io.terrakube.api.plugin.notification.DriftNotificationService;
+import io.terrakube.api.plugin.notification.payload.DriftNotificationSummary;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
@@ -377,5 +379,34 @@ class DriftCheckServiceTest {
         serviceWithRemediation.record(17);
 
         verify(dispatchService).dispatchAutoRemediateIfEligible(workspace, 17);
+    }
+
+    @Test
+    void driftNotificationFiresOnTransitionAndCountChangesOnly() {
+        DriftNotificationService notificationService = mock(DriftNotificationService.class);
+        DriftCheckService serviceWithNotifs = new DriftCheckService(
+                jobRepository, workspaceRepository, 5, null, notificationService);
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        // 1. clean -> drifted: notifies
+        workspace.setDriftStatus("clean");
+        Job firstDrift = check(18, 1, 0, 0);
+        serviceWithNotifs.record(18);
+        verify(notificationService).notifyDriftDetected(eq(firstDrift), eq(workspace), any(DriftNotificationSummary.class));
+
+        // 2. already drifted with identical counts: does NOT notify again
+        workspace.setDriftStatus("drifted");
+        workspace.setDriftFirstSeen(firstDrift.getCreatedDate());
+        workspace.setDriftAdd(1);
+        workspace.setDriftChange(0);
+        workspace.setDriftDestroy(0);
+        Job sameDrift = check(19, 1, 0, 0);
+        serviceWithNotifs.record(19);
+        verify(notificationService, never()).notifyDriftDetected(eq(sameDrift), any(), any());
+
+        // 3. already drifted but counts changed: notifies again
+        Job changedDrift = check(20, 2, 1, 0);
+        serviceWithNotifs.record(20);
+        verify(notificationService).notifyDriftDetected(eq(changedDrift), eq(workspace), any(DriftNotificationSummary.class));
     }
 }
