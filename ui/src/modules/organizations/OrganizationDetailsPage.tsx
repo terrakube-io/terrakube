@@ -37,7 +37,7 @@ type Props = {
 const DEFAULT_PAGE_SIZE = 20;
 
 export default function OrganizationsDetailPage({ organizationName, setOrganizationName }: Props) {
-  const { id } = useParams();
+  const { orgid: id } = useParams();
   const filterState = useWorkspaceFilterState();
   const auth = useAuth();
   const collapsedGroups = useCollapsedProjectGroups(auth.user?.profile?.sub, id);
