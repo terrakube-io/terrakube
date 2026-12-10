@@ -45,6 +45,14 @@ export const DeliveryState = {
 
 export type DeliveryState = (typeof DeliveryState)[keyof typeof DeliveryState];
 
+/** The values the API serialises for the `DriftScheduleMode` Java enum. */
+export const DriftScheduleMode = {
+  NIGHTLY_BATCH: "NIGHTLY_BATCH",
+  CUSTOM: "CUSTOM",
+} as const;
+
+export type DriftScheduleMode = (typeof DriftScheduleMode)[keyof typeof DriftScheduleMode];
+
 /** The values the API serialises for the `ExecutionMode` Java enum. */
 export const ExecutionMode = {
   local: "local",
@@ -525,6 +533,7 @@ export interface ApiAttributes {
     completedCount: number | null;
     compliantCount: number | null;
     description: string | null;
+    driftedCount: number | null;
     exemptedCount: number | null;
     failedCount: number | null;
     hardViolationCount: number | null;
@@ -705,10 +714,20 @@ export interface ApiAttributes {
     defaultTemplate: string | null;
     deleted: boolean;
     description: string | null;
+    driftAdd: number | null;
+    driftAutoPaused: boolean;
+    driftAutoRemediate: boolean;
+    driftChange: number | null;
+    driftConsecutiveFailures: number;
+    driftCron: string | null;
+    driftDestroy: number | null;
+    driftDetectionEnabled: boolean;
     driftFirstSeen: string | null;
     driftJobId: number | null;
     driftLastChecked: string | null;
+    driftScheduleMode: DriftScheduleMode;
     driftStatus: string | null;
+    driftTimezone: string;
     effectiveAgentId: string | null;
     effectiveExecutionMode: ExecutionMode | null;
     executionMode: ExecutionMode | null;
@@ -1193,6 +1212,7 @@ export const API_SCHEMA = {
       "completedCount",
       "compliantCount",
       "description",
+      "driftedCount",
       "exemptedCount",
       "failedCount",
       "hardViolationCount",
@@ -1422,10 +1442,20 @@ export const API_SCHEMA = {
       "defaultTemplate",
       "deleted",
       "description",
+      "driftAdd",
+      "driftAutoPaused",
+      "driftAutoRemediate",
+      "driftChange",
+      "driftConsecutiveFailures",
+      "driftCron",
+      "driftDestroy",
+      "driftDetectionEnabled",
       "driftFirstSeen",
       "driftJobId",
       "driftLastChecked",
+      "driftScheduleMode",
       "driftStatus",
+      "driftTimezone",
       "effectiveAgentId",
       "effectiveExecutionMode",
       "executionMode",

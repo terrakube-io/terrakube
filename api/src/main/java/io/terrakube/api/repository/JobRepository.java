@@ -39,6 +39,16 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     int updateDriftResult(@Param("id") int id,
                           @Param("result") String result);
 
+    /**
+     * Atomically marks {@code driftResult} only when it has not been recorded yet, ensuring a failed drift check
+     * cannot be counted more than once across hooks, execution, and reconciliation retries.
+     */
+    @Transactional
+    @Modifying
+    @Query("update job j set j.driftResult = :result where j.id = :id and j.driftResult is null")
+    int markDriftResultIfUnset(@Param("id") int id,
+                               @Param("result") String result);
+
     // Status sets for JPQL FIFO dispatch-ordering queries below, matching the lists
     // ScheduleJob.runExecution uses in Java.
     String ACTIVE_JOB_STATUSES = "io.terrakube.api.rs.job.JobStatus.pending, io.terrakube.api.rs.job.JobStatus.approved";

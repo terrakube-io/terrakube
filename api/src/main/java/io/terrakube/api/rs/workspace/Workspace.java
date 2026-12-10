@@ -15,6 +15,7 @@ import io.terrakube.api.rs.hooks.workspace.WorkspaceOrganizationChangeHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceProjectDefaultsHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceProjectTagHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceUnlockHook;
+import io.terrakube.api.rs.hooks.workspace.WorkspaceDriftConfigValidationHook;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
@@ -31,6 +32,7 @@ import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
 import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.*;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
@@ -53,6 +55,7 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = WorkspaceAgentAssignmentHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)
 // Elide silently truncates un-paged collections to 500 rows, and clients cannot opt into page[...] because the
 // read permission above is evaluated in memory (Elide rejects it with "Cannot paginate workspace"). Raise the
@@ -205,6 +208,59 @@ public class Workspace extends GenericAuditFields {
     @UpdatePermission(expression = "NONE")
     @Column(name = "drift_job_id", insertable = false, updatable = false)
     private Integer driftJobId;
+
+    // Opt-in drift detection configuration (writable by workspace managers; auto-remediate restricted to full org managers).
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
+    @Column(name = "drift_detection_enabled", nullable = false)
+    private boolean driftDetectionEnabled = false;
+
+    @NotNull
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
+    @Column(name = "drift_schedule_mode", nullable = false)
+    @Enumerated(EnumType.STRING)
+    private DriftScheduleMode driftScheduleMode = DriftScheduleMode.NIGHTLY_BATCH;
+
+    @Size(max = 128)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
+    @Column(name = "drift_cron")
+    private String driftCron;
+
+    @NotNull
+    @Size(max = 64)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
+    @Column(name = "drift_timezone", nullable = false)
+    private String driftTimezone = "UTC";
+
+    @CreatePermission(expression = "user is a superuser OR team manage workspace")
+    @UpdatePermission(expression = "user is a superuser OR team manage workspace")
+    @Column(name = "drift_auto_remediate", nullable = false)
+    private boolean driftAutoRemediate = false;
+
+    // Runtime drift counters and auto-pause state; managed only by DriftCheckService / WorkspaceRepository.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_consecutive_failures", insertable = false, updatable = false, nullable = false)
+    private int driftConsecutiveFailures = 0;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_auto_paused", insertable = false, updatable = false, nullable = false)
+    private boolean driftAutoPaused = false;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_add", insertable = false, updatable = false)
+    private Integer driftAdd;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_change", insertable = false, updatable = false)
+    private Integer driftChange;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "drift_destroy", insertable = false, updatable = false)
+    private Integer driftDestroy;
 
     @Column(name = "policy_compliance_status")
     @Enumerated(EnumType.STRING)

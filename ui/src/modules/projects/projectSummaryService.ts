@@ -373,12 +373,12 @@ async function listProjectWorkspaceBriefs(
   };
 }
 
-// Failed, waiting for approval or breaking policy.
+// Failed, waiting for approval, breaking policy, or drifted.
 export function listAttentionWorkspaces(organizationId: string, projectId: string, limit = 5) {
   return listProjectWorkspaceBriefs(
     organizationId,
     projectId,
-    "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT')",
+    "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT',driftStatus=='drifted')",
     limit
   );
 }

@@ -12,7 +12,10 @@ public enum JobVia {
    BITBUCKET("Bitbucket"),
    AZURE_DEVOPS("AzureDevops"),
    SCHEDULE("Schedule"),
+   /** Legacy OPA policy drift evaluation runs created by PolicyDriftEvaluationJob. */
    DRIFT("Drift"),
+   /** Workspace Terraform/OpenTofu drift detection and opt-in auto-remediation runs. */
+   WORKSPACE_DRIFT("WorkspaceDrift"),
    RUN_TRIGGER("RunTrigger");
 
    private final String value;
