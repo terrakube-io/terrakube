@@ -64,7 +64,7 @@ const Markdown = lazy(async () => {
     ]);
 
   const MarkdownWithPlugins = ({ content, components }: { content: string; components: Components }) => (
-    // Pages come from uploaded archives: keep their HTML, but sanitize it so it cannot run script (FR-037).
+    // Pages come from uploaded archives: keep their HTML, but sanitize it so it cannot run script.
     <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]} components={components}>
       {content}
     </ReactMarkdown>
@@ -72,7 +72,7 @@ const Markdown = lazy(async () => {
   return { default: MarkdownWithPlugins };
 });
 
-/** One documentation page, rendered by the rules of contracts/json-api-resources.md. */
+/** One documentation page. */
 export default function DocsMarkdown({ content, navigation, orgId, providerId, version, kind, providerName }: Props) {
   const components: Components = {
     a: ({ href, children, node: _node, ...rest }) => {

@@ -12,7 +12,7 @@ type Props = {
   onSave: (protocols: string) => Promise<void>;
 };
 
-/** FR-003: the plugin protocol versions of a hosted version, normally read from its manifest file. */
+/** The plugin protocol versions of a hosted version, normally read from its manifest file. */
 export default function VersionProtocolsModal({ open, version, protocols, onCancel, onSave }: Props) {
   const [form] = Form.useForm<FormValues>();
   const [saving, setSaving] = useState(false);

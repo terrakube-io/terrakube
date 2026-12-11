@@ -42,7 +42,7 @@ function describe({ action, versionNumber, detail }: ProviderPublishEventModel["
   }
 }
 
-/** Who published, verified, or deleted what, newest first (FR-028). */
+/** Who published, verified, or deleted what, newest first. */
 export default function ProviderActivity({ orgId, providerName, refreshKey }: Props) {
   const [events, setEvents] = useState<ProviderPublishEventModel[]>();
   const [error, setError] = useState<string>();

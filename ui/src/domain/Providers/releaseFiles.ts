@@ -1,4 +1,4 @@
-// Release file names as provider release tooling writes them (research D15, publish-api.md).
+// Release file names as provider release tooling writes them.
 const OPERATING_SYSTEMS = [
   "aix",
   "darwin",

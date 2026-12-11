@@ -76,6 +76,16 @@ describe("reader paths", () => {
     });
     expect(parseDocsPath("/organizations/org-1/registry/providers/p1")).toBeNull();
   });
+
+  it("keeps a malformed percent escape in a path segment as written", () => {
+    expect(parseDocsPath("/organizations/org-1/registry/providers/p1/docs/1.0.0/resource/100%")).toEqual({
+      orgId: "org-1",
+      providerId: "p1",
+      version: "1.0.0",
+      kind: "resource",
+      slug: "100%",
+    });
+  });
 });
 
 describe("defaultDocsPage", () => {
@@ -128,6 +138,15 @@ describe("resolveDocsLink", () => {
     expect(resolveDocsLink("mailto:team@example.com", nav, options)).toBeNull();
     expect(resolveDocsLink("#example-usage", nav, options)).toBeNull();
     expect(resolveDocsLink("javascript:alert(1)", nav, options)).toBeNull();
+  });
+
+  it("keeps a malformed percent escape as written instead of throwing", () => {
+    expect(resolveDocsLink("100%.md", nav, options)).toEqual({ kind: "resource", slug: "100%", found: false });
+    expect(resolveDocsLink("../resources/%E0%A4%A.md", nav, options)).toEqual({
+      kind: "resource",
+      slug: "%E0%A4%A",
+      found: false,
+    });
   });
 });
 

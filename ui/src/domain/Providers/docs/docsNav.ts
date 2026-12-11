@@ -85,7 +85,7 @@ export function groupNavigation(entries: DocsNavEntry[]): DocsNavGroup[] {
   });
 }
 
-/** Typing part of a page name narrows the navigation (FR-036). */
+/** Typing part of a page name narrows the navigation. */
 export function filterNavigation(entries: DocsNavEntry[], query: string): DocsNavEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return entries;
@@ -99,10 +99,19 @@ export function defaultDocsPage(entries: DocsNavEntry[]): DocsNavEntry | undefin
   );
 }
 
-/** The reader's address; it is the shareable link of a page (FR-035). */
+/** The reader's address; it is the shareable link of a page. */
 export function buildDocsPath(orgId: string, providerId: string, version?: string, kind?: string, slug?: string) {
   const parts = [version, version && kind, version && kind && slug].filter((p): p is string => !!p);
   return [`/organizations/${orgId}/registry/providers/${providerId}/docs`, ...parts.map(encodeURIComponent)].join("/");
+}
+
+/** Decodes a path segment; a malformed escape (a literal "%", say) is kept as written instead of throwing. */
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 export type DocsPath = { orgId: string; providerId: string; version?: string; kind?: string; slug?: string };
@@ -115,9 +124,9 @@ export function parseDocsPath(pathname: string): DocsPath | null {
   if (!match) return null;
   const [, orgId, providerId, version, kind, slug] = match;
   const path: DocsPath = { orgId, providerId };
-  if (version) path.version = decodeURIComponent(version);
-  if (kind) path.kind = decodeURIComponent(kind);
-  if (slug) path.slug = decodeURIComponent(slug);
+  if (version) path.version = decodeSegment(version);
+  if (kind) path.kind = decodeSegment(kind);
+  if (slug) path.slug = decodeSegment(slug);
   return path;
 }
 
@@ -145,7 +154,7 @@ export function resolveDocsLink(
     .split("/")
     .filter((s) => s && s !== "." && s !== "..");
   if (segments.length === 0) return null;
-  const file = decodeURIComponent(segments[segments.length - 1]).replace(PAGE_EXTENSION, "");
+  const file = decodeSegment(segments[segments.length - 1]).replace(PAGE_EXTENSION, "");
   const directoryKind = segments.length > 1 ? DIRECTORY_KINDS[segments[segments.length - 2]] : undefined;
   const withHash = (target: DocsLinkTarget) => (hash ? { ...target, hash } : target);
 

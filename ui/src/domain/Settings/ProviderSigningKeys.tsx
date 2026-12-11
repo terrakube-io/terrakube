@@ -33,7 +33,7 @@ type DescribeValues = { description?: string };
 
 const isExpired = (expiresDate?: string | null) => !!expiresDate && new Date(expiresDate).getTime() < Date.now();
 
-/** FR-012: the public keys that release signatures of custom providers are verified with. */
+/** The public keys that release signatures of custom providers are verified with. */
 export const ProviderSigningKeysSettings = ({ managePermission = true }: Props) => {
   const { orgid } = useParams<Params>();
   const [keys, setKeys] = useState<ProviderSigningKeyModel[]>([]);
@@ -95,7 +95,7 @@ export const ProviderSigningKeysSettings = ({ managePermission = true }: Props) 
         message.success(`Signing key ${key.attributes.keyId} deleted`);
         loadKeys();
       })
-      // 409 while versions use the key; the server's detail names them (FR-014).
+      // 409 while versions use the key; the server's detail names them.
       .catch((err) => message.error(`Could not delete the key: ${getErrorMessage(err)}`));
   };
 

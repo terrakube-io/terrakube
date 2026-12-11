@@ -19,7 +19,7 @@ type Props = {
   onChanged: () => void;
 };
 
-/** FR-031/FR-039: upload, replace, or delete the documentation set of one version. */
+/** Upload, replace, or delete the documentation set of one version. */
 export default function UploadDocumentationModal({
   open,
   orgId,

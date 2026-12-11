@@ -37,7 +37,7 @@ type Props = {
 // A loaded value, or the error that prevented loading it.
 type Loaded<T> = { value: T } | { error: string };
 
-/** The documentation reader of a custom provider (User Story 4). Its address is the shareable link of a page. */
+/** The documentation reader of a custom provider. Its address is the shareable link of a page. */
 export default function ProviderDocs({ organizationName }: Props) {
   const { orgid = "", providerid = "", version: versionParam, kind: kindParam, slug: slugParam } = useParams<Params>();
   const navigate = useNavigate();

@@ -71,7 +71,7 @@ export default function PublishVersionDrawer({
       }),
     [files, providerName, version]
   );
-  // FR-003: without a manifest the version's protocol versions are asked for here (adding platforms keeps them).
+  // Without a manifest the version's protocol versions are asked for here (adding platforms keeps them).
   const askProtocols = !version && plan.files.length > 0 && !plan.hasManifest;
   const protocolsValid = !askProtocols || PROTOCOLS.test(protocols.trim());
   const started = Object.keys(statuses).length > 0;

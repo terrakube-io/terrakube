@@ -21,7 +21,7 @@ const STATUS_TAGS = {
   removed: { label: "Removed", color: "red" },
 };
 
-/** FR-023: the versions of a hosted provider with their platforms, publisher, publish time, status, and signing key. */
+/** The versions of a hosted provider with their platforms, publisher, publish time, status, and signing key. */
 export default function HostedVersionsTable({
   versions,
   canManage,
