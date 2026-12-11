@@ -44,6 +44,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -452,9 +453,15 @@ public class GitHubWebhookServiceTest {
         void setUp() throws Exception {
             wireMockServer = new WireMockServer(options().dynamicPort());
             wireMockServer.start();
+            wireMockServer.stubFor(get(urlEqualTo(HOOKS + "/111"))
+                    .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                            .withBody("{\"config\":{\"url\":\"https://private.example.com/old\","
+                                    + "\"content_type\":\"json\",\"insecure_ssl\":\"0\",\"secret\":\"********\"}}")));
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
             subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            ReflectionTestUtils.setField(subjectWithRestClient, "apiBaseUrl", "https://private.example.com");
+            ReflectionTestUtils.setField(subjectWithRestClient, "insecureSsl", "0");
             subjectWithRestClient.setWebhookRestClient(
                     RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
@@ -503,7 +510,7 @@ public class GitHubWebhookServiceTest {
         }
 
         @Test
-        void updatesTheStoredHookAndKeepsItsId() {
+        void updatesTheStoredHookAndKeepsItsId() throws Exception {
             repoWebhook.setRemoteHookId("111");
             wireMockServer.stubFor(patch(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(200)));
 
@@ -511,6 +518,87 @@ public class GitHubWebhookServiceTest {
 
             wireMockServer.verify(1, patchRequestedFor(urlEqualTo(HOOKS + "/111")));
             wireMockServer.verify(0, postRequestedFor(urlEqualTo(HOOKS)));
+            var request = wireMockServer.findAll(patchRequestedFor(urlEqualTo(HOOKS + "/111"))).getFirst();
+            assertFalse(new ObjectMapper().readTree(request.getBodyAsString()).has("config"));
+        }
+
+        @Test
+        void explicitOverrideReconcilesChangedUrlThenLeavesMatchingConfigUntouched() throws Exception {
+            ReflectionTestUtils.setField(subjectWithRestClient, "insecureSsl", "1");
+            ReflectionTestUtils.setField(subjectWithRestClient, "apiBaseUrl", "https://hooks.example.com");
+            ReflectionTestUtils.setField(subjectWithRestClient, "reconcileWebhookUrl", true);
+            repoWebhook.setRemoteHookId("111");
+            wireMockServer.stubFor(patch(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(200)));
+            String expectedUrl = "https://hooks.example.com/webhook/v2/" + repoWebhook.getId();
+
+            assertEquals("111", sync());
+
+            var requests = wireMockServer.findAll(patchRequestedFor(urlEqualTo(HOOKS + "/111")));
+            assertEquals(1, requests.size());
+            var body = new ObjectMapper().readTree(requests.getFirst().getBodyAsString());
+            assertEquals(expectedUrl, body.path("config").path("url").asText());
+            assertEquals("secret", body.path("config").path("secret").asText());
+            assertEquals("json", body.path("config").path("content_type").asText());
+            assertEquals("0", body.path("config").path("insecure_ssl").asText());
+            assertTrue(body.path("active").asBoolean());
+            assertEquals("push", body.path("events").get(0).asText());
+
+            // GitHub now returns the configuration written by the first sync.
+            var current = new ObjectMapper().createObjectNode();
+            current.set("config", body.path("config").deepCopy());
+            current.withObject("config").put("secret", "********");
+            wireMockServer.stubFor(get(urlEqualTo(HOOKS + "/111"))
+                    .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                            .withBody(current.toString())));
+            wireMockServer.resetRequests();
+
+            // Event changes must still be sent without rewriting the matching config.
+            assertEquals("111", subjectWithRestClient.createOrUpdateRepoWebhook(repoWebhook,
+                    EnumSet.of(WebhookEventType.PUSH), true, false));
+
+            requests = wireMockServer.findAll(patchRequestedFor(urlEqualTo(HOOKS + "/111")));
+            assertEquals(1, requests.size());
+            body = new ObjectMapper().readTree(requests.getFirst().getBodyAsString());
+            assertFalse(body.has("config"));
+            assertTrue(body.path("active").asBoolean());
+            assertEquals("[\"push\",\"issue_comment\"]", body.path("events").toString());
+            wireMockServer.verify(0, postRequestedFor(urlEqualTo(HOOKS)));
+        }
+
+        @Test
+        void overrideDoesNotWriteWhenRemoteDeliverySettingsCannotBeRead() {
+            ReflectionTestUtils.setField(subjectWithRestClient, "reconcileWebhookUrl", true);
+            repoWebhook.setRemoteHookId("111");
+            wireMockServer.stubFor(get(urlEqualTo(HOOKS + "/111"))
+                    .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                            .withBody("{\"config\":{}}")));
+
+            assertThrows(IllegalStateException.class, this::sync);
+            wireMockServer.verify(0, patchRequestedFor(urlEqualTo(HOOKS + "/111")));
+            wireMockServer.verify(0, postRequestedFor(urlEqualTo(HOOKS)));
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void overrideCreatesAndRecreatesHooksWithSameSecret(boolean recreate) throws Exception {
+            ReflectionTestUtils.setField(subjectWithRestClient, "apiBaseUrl", "https://hooks.example.com");
+            ReflectionTestUtils.setField(subjectWithRestClient, "reconcileWebhookUrl", true);
+            if (recreate) {
+                repoWebhook.setRemoteHookId("111");
+                wireMockServer.stubFor(patch(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(404)));
+            }
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":333}")));
+
+            assertEquals("333", sync());
+
+            var request = wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst();
+            var config = new ObjectMapper().readTree(request.getBodyAsString()).path("config");
+            assertEquals("https://hooks.example.com/webhook/v2/" + repoWebhook.getId(), config.path("url").asText());
+            assertEquals("secret", config.path("secret").asText());
+            assertEquals("0", config.path("insecure_ssl").asText());
+            assertEquals("json", config.path("content_type").asText());
         }
 
         @Test
@@ -541,7 +629,7 @@ public class GitHubWebhookServiceTest {
             var request = wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst();
             var body = new ObjectMapper().readTree(request.getBodyAsString());
             assertEquals("secret", body.path("config").path("secret").asText());
-            assertTrue(body.path("config").path("url").asText().endsWith("/webhook/v2/" + repoWebhook.getId()));
+            assertEquals("https://private.example.com/webhook/v2/" + repoWebhook.getId(), body.path("config").path("url").asText());
             assertEquals("push", body.path("events").get(0).asText());
         }
 

@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.routing;
 
 import java.net.URI;
+import java.util.Arrays;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -14,7 +15,8 @@ import lombok.extern.slf4j.Slf4j;
  * set {@code io.terrakube.hostname} still wins for generated API URLs, so existing installations
  * and dedicated API hostnames keep their URLs. That is the migration path: with both set, discovery
  * advertises the {@code /api} paths while state, upload, log and webhook URLs stay on the old API
- * host until TerrakubeHostname is removed.
+ * host until TerrakubeHostname is removed. An explicit TerrakubeWebhookBaseUrl overrides only
+ * VCS webhook URLs, leaving other API URLs and the credential issuer unchanged.
  */
 @Slf4j
 @Component
@@ -22,18 +24,21 @@ public class PublicUrls {
 
     private final String publicUrl;
     private final String hostname;
+    private final String webhookBaseUrl;
 
     public PublicUrls(@Value("${io.terrakube.public-url:}") String publicUrl,
-                      @Value("${io.terrakube.hostname:}") String hostname) {
+                      @Value("${io.terrakube.hostname:}") String hostname,
+                      @Value("${io.terrakube.webhook.base-url:}") String webhookBaseUrl) {
         this.publicUrl = validatePublicUrl(publicUrl);
         this.hostname = hostname == null ? "" : hostname.trim();
+        this.webhookBaseUrl = validateWebhookBaseUrl(webhookBaseUrl);
         if (this.publicUrl.isEmpty() && this.hostname.isEmpty()) {
             throw new IllegalStateException(
                     "Set TerrakubeHostname (split-domain) or TerrakubePublicUrl (single-domain)");
         }
         if (!this.publicUrl.isEmpty() && !this.hostname.isEmpty()) {
             log.warn("Both TerrakubePublicUrl ({}) and TerrakubeHostname ({}) are set: discovery uses {}/api paths, "
-                    + "but generated state, upload, log and webhook URLs still point at https://{}. "
+                    + "but generated state, upload, log and default webhook URLs still point at https://{}. "
                     + "Unset TerrakubeHostname once clients have moved to the shared host.",
                     this.publicUrl, this.hostname, this.publicUrl, this.hostname);
         }
@@ -62,6 +67,37 @@ public class PublicUrls {
             return "https://" + hostname;
         }
         return publicUrl + "/api";
+    }
+
+    /** VCS webhook base, independent of private state, log and upload URLs. */
+    public String webhookBaseUrl() {
+        return hasWebhookBaseUrlOverride() ? webhookBaseUrl : apiBaseUrl();
+    }
+
+    /** An explicit override opts existing GitHub hooks into URL reconciliation. */
+    public boolean hasWebhookBaseUrlOverride() {
+        return !webhookBaseUrl.isEmpty();
+    }
+
+    private static String validateWebhookBaseUrl(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String url = value.trim();
+        try {
+            URI uri = URI.create(url);
+            if (!("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
+                    || uri.getHost() == null || uri.getRawUserInfo() != null
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null
+                    || Arrays.stream(uri.getPath().split("/"))
+                            .anyMatch(segment -> ".".equals(segment) || "..".equals(segment))) {
+                throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("TerrakubeWebhookBaseUrl must be an absolute http(s) URL "
+                    + "with no credentials, query, fragment or dot path segments");
+        }
+        return url.replaceAll("/+$", "");
     }
 
     /**

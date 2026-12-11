@@ -91,7 +91,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
     private final AzDevOpsTokenService azDevOpsTokenService;
     private final WebhookProperties webhookProperties;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
+    @Value("#{@publicUrls.webhookBaseUrl()}")
     private String apiBaseUrl;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;

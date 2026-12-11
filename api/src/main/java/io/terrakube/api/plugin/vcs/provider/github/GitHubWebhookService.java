@@ -53,8 +53,10 @@ public class GitHubWebhookService extends WebhookServiceBase {
     private final ObjectMapper objectMapper;
     private final TokenService tokenService;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
+    @Value("#{@publicUrls.webhookBaseUrl()}")
     private String apiBaseUrl;
+    @Value("#{@publicUrls.hasWebhookBaseUrlOverride()}")
+    private boolean reconcileWebhookUrl;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;
     @Value("${io.terrakube.webhook.insecure-ssl:1}")
@@ -442,6 +444,39 @@ public class GitHubWebhookService extends WebhookServiceBase {
         return null;
     }
 
+    private String webhookUpdateBody(Vcs vcs, String[] ownerAndRepo, String hookUrl,
+            String events, String webhookUrl, String secret) {
+        String eventsOnly = "{\"active\":true,\"events\":[" + events + "]}";
+        if (!reconcileWebhookUrl) {
+            return eventsOnly;
+        }
+        // GitHub's hook PATCH can remove an omitted secret. Preserve the remote
+        // format/TLS settings and resend our stored secret, never GitHub's masked one.
+        ResponseEntity<String> existing = callGitHubApi(vcs, ownerAndRepo, "", hookUrl, HttpMethod.GET);
+        if (existing == null) {
+            throw new IllegalStateException("Cannot read the GitHub webhook configuration");
+        }
+        JsonNode config;
+        try {
+            config = objectMapper.readTree(existing.getBody()).path("config");
+        } catch (Exception e) {
+            throw new IllegalStateException("Invalid GitHub webhook configuration");
+        }
+        if (webhookUrl.equals(config.path("url").asText())) {
+            return eventsOnly;
+        }
+        String contentType = config.path("content_type").asText();
+        String tls = config.path("insecure_ssl").asText();
+        if (!("json".equals(contentType) || "form".equals(contentType))
+                || !("0".equals(tls) || "1".equals(tls)) || secret == null || secret.isBlank()) {
+            throw new IllegalStateException("Cannot preserve the GitHub webhook signing or delivery settings");
+        }
+        var updatedConfig = objectMapper.createObjectNode()
+                .put("url", webhookUrl).put("secret", secret)
+                .put("content_type", contentType).put("insecure_ssl", tls);
+        return "{\"active\":true,\"events\":[" + events + "],\"config\":" + updatedConfig + "}";
+    }
+
     public String createOrUpdateWebhook(Workspace workspace, Webhook webhook) {
         String id = webhook.getRemoteHookId();
         String secret = Base64.getEncoder()
@@ -464,8 +499,8 @@ public class GitHubWebhookService extends WebhookServiceBase {
         HttpMethod httpMethod = HttpMethod.POST;
 
         if (id != null) {
-            body = "{\"active\":true, \"events\":[" + events + "]}";
             apiUrl = apiUrl + "/" + webhook.getRemoteHookId();
+            body = webhookUpdateBody(workspace.getVcs(), ownerAndRepo, apiUrl, events, webhookUrl, secret);
             httpMethod = HttpMethod.PATCH;
         } else {
             body = "{\"name\":\"web\",\"active\":true,\"events\":[" + events + "],\"config\":{\"url\":\""
@@ -787,8 +822,9 @@ public class GitHubWebhookService extends WebhookServiceBase {
         String hooksUrl = repoWebhook.getVcs().getApiUrl() + "/repos/" + String.join("/", ownerAndRepo) + "/hooks";
 
         if (id != null && !id.isEmpty()) {
-            String body = "{\"active\":true, \"events\":[" + events + "]}";
             try {
+                String body = webhookUpdateBody(repoWebhook.getVcs(), ownerAndRepo, hooksUrl + "/" + id,
+                        events, webhookUrl, repoWebhook.getWebhookSecret());
                 ResponseEntity<String> updated = callGitHubApi(repoWebhook.getVcs(), ownerAndRepo, body, hooksUrl + "/" + id, HttpMethod.PATCH);
                 if (updated == null) {
                     throw new IllegalStateException("The GitHub repository webhook of "

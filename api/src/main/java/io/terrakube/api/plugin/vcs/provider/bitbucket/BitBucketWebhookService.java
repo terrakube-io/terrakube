@@ -55,7 +55,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private final WebClient.Builder webClientBuilder;
     private final ReactorClientHttpConnector webClientConnector;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
+    @Value("#{@publicUrls.webhookBaseUrl()}")
     private String apiBaseUrl;
 
     private WorkspaceRepository workspaceRepository;

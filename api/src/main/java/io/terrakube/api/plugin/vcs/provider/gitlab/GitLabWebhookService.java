@@ -73,7 +73,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 + response.getStatusCode().value() + "; the hook was not saved");
     };
 
-    public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.apiBaseUrl()}") String apiBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
+    public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.webhookBaseUrl()}") String apiBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
         this.objectMapper = objectMapper;
         this.apiBaseUrl = apiBaseUrl;
         this.webClientBuilder = webClientBuilder;
