@@ -50,3 +50,6 @@ export function formatDuration(startIso?: string | null, endIso?: string | null)
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${pad(seconds % 60)}s`;
   return `${Math.floor(seconds / 3600)}h ${pad(Math.floor((seconds % 3600) / 60))}m`;
 }
+
+/** What a last-run cell says when there has been no run. The status "Never executed" is the same fact as a state. */
+export const NEVER_RUN_LABEL = "Never run";

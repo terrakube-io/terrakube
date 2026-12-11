@@ -238,15 +238,22 @@ describe("ProjectsPage", () => {
     expect(screen.getByRole("button", { name: /Empty\s*1/ })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("shows a dash with the total on hover instead of the team count when the caller cannot see who has access", async () => {
+  it("leaves out the teams, in the cards and the table, when the caller cannot see who has access", async () => {
     mockManageWorkspace = false;
     try {
       localStorage.setItem("terrakube-projects-view", "cards");
-      renderProjectsPage();
+      const cards = renderProjectsPage();
 
-      const dashes = await screen.findAllByLabelText("1 team, names hidden");
-      expect(dashes.length).toBeGreaterThan(0);
+      await screen.findByText("Billing API");
+      expect(screen.queryByLabelText(/names hidden/)).not.toBeInTheDocument();
       expect(screen.queryByText("1 team")).not.toBeInTheDocument();
+      cards.unmount();
+
+      localStorage.setItem("terrakube-projects-view", "table");
+      renderProjectsPage();
+      await screen.findByText("Billing API");
+      expect(screen.queryByRole("columnheader", { name: /Teams/ })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/names hidden/)).not.toBeInTheDocument();
     } finally {
       mockManageWorkspace = true;
     }
@@ -263,7 +270,7 @@ describe("ProjectsPage", () => {
     localStorage.setItem("terrakube-projects-view", "cards");
     renderProjectsPage();
 
-    expect(await screen.findByText("1 need attention")).toBeInTheDocument();
+    expect(await screen.findByText("1 needs attention")).toBeInTheDocument();
   });
 
   it("shows cards for a small catalogue and a table for a large one, and a saved choice wins", async () => {
@@ -330,7 +337,9 @@ describe("ProjectsPage", () => {
       });
       const calls = (projectService.listProjectSummaries as jest.Mock).mock.calls.length;
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Search projects by name" }), { target: { value: "bill" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search projects by name or description" }), {
+        target: { value: "bill" },
+      });
       expect((projectService.listProjectSummaries as jest.Mock).mock.calls.length).toBe(calls);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(400);
@@ -353,7 +362,7 @@ describe("ProjectsPage", () => {
 
     expect(await screen.findByText("Unassigned")).toBeInTheDocument();
     expect(screen.getByText("41 workspaces")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "List all workspaces" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Find them under Workspaces" })).toBeInTheDocument();
   });
 
   it("applies a saved view: its search, chip and sort, back on page 1, with the address following", async () => {
@@ -364,7 +373,7 @@ describe("ProjectsPage", () => {
     renderProjectsPage("/organizations/org-1/projects?page=3&size=24");
     await screen.findByText("Billing API");
 
-    fireEvent.click(screen.getByRole("button", { name: /Saved views/ }));
+    fireEvent.click(screen.getByRole("button", { name: /View/ }));
     fireEvent.click(await screen.findByText("Ledger problems"));
 
     await waitFor(() =>
@@ -383,7 +392,7 @@ describe("ProjectsPage", () => {
     renderProjectsPage("/organizations/org-1/projects?chip=attention&sort=%2Bname");
     await screen.findByText("Billing API");
 
-    fireEvent.click(screen.getByRole("button", { name: /Saved views/ }));
+    fireEvent.click(screen.getByRole("button", { name: /View/ }));
     fireEvent.click(await screen.findByText("Only a search"));
 
     await waitFor(() =>
@@ -423,7 +432,9 @@ describe("ProjectsPage", () => {
     await screen.findByText("Billing API");
     (projectService.listProjectSummaries as jest.Mock).mockResolvedValue(page([]));
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Search projects by name" }), { target: { value: "pay" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search projects by name or description" }), {
+      target: { value: "pay" },
+    });
 
     expect(await screen.findByText('No projects match "pay".')).toBeInTheDocument();
     expect(screen.queryByText(/groups workspaces so a team/)).not.toBeInTheDocument();
@@ -444,7 +455,7 @@ describe("ProjectsPage", () => {
     renderProjectsPage();
 
     expect(await screen.findByText(/A project groups workspaces so a team shares access/)).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "Search projects by name" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Search projects by name or description" })).not.toBeInTheDocument();
   });
 
   it("never shows a count it could not load as 0, and offers a retry", async () => {
@@ -461,7 +472,8 @@ describe("ProjectsPage", () => {
   it("creates a project and reloads the list", async () => {
     renderProjectsPage();
     await screen.findByText("Billing API");
-    (projectService.createProject as jest.Mock).mockResolvedValue(undefined);
+    // The server answers with the id of the new project, so the toast offers a link to it. It renders outside the router.
+    (projectService.createProject as jest.Mock).mockResolvedValue("project-9");
 
     fireEvent.click(screen.getByRole("button", { name: /New project/ }));
     const dialog = await screen.findByRole("dialog");
@@ -469,6 +481,7 @@ describe("ProjectsPage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
 
     await waitFor(() => expect(projectService.createProject).toHaveBeenCalledWith("org-1", { name: "Platform" }));
+    expect(await screen.findByRole("button", { name: "Open project" })).toBeInTheDocument();
   });
 
   it("shows server error detail when project creation returns 400", async () => {
@@ -506,7 +519,7 @@ describe("ProjectsPage", () => {
         page: 2,
         pageSize: 24,
       });
-      expect(screen.getByRole("textbox", { name: "Search projects by name" })).toHaveValue("pay");
+      expect(screen.getByRole("textbox", { name: "Search projects by name or description" })).toHaveValue("pay");
     });
 
     it("ignores values it does not know instead of breaking", async () => {
@@ -542,7 +555,7 @@ describe("ProjectsPage", () => {
       localStorage.setItem("terrakube-projects-view", "cards");
       renderProjectsPage();
 
-      const link = await screen.findByRole("link", { name: /1 need attention in Billing API/ });
+      const link = await screen.findByRole("link", { name: /1 needs attention in Billing API/ });
       expect(link).toHaveAttribute("href", "/organizations/org-1/projects/a/workspaces?status=failed");
     });
 
@@ -564,11 +577,11 @@ describe("ProjectsPage", () => {
       renderProjectsPage("/organizations/org-1/projects?view=table");
 
       expect(await screen.findByText("Card processing")).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: /1 need attention in Billing API/ })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: /1 needs attention in Billing API/ })).toHaveAttribute(
         "href",
         "/organizations/org-1/projects/a/workspaces?status=failed"
       );
-      expect(screen.getByRole("link", { name: /2 hard in Billing API/ })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: /2 hard violations in Billing API/ })).toHaveAttribute(
         "href",
         "/organizations/org-1/projects/a/workspaces?policy=NON_COMPLIANT"
       );

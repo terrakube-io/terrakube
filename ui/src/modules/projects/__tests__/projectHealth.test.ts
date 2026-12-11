@@ -65,12 +65,36 @@ describe("healthSegments", () => {
 });
 
 describe("attentionBadge", () => {
-  it("is red when runs failed or wait for a person", () => {
+  it("is red when the only problem is hard violations", () => {
+    expect(attentionBadge({ ...base, nonCompliantCount: 2, hardViolationCount: 1, attentionCount: 2 })).toEqual({
+      tone: "danger",
+      text: "2 non-compliant",
+    });
+    expect(attentionBadge({ ...base, nonCompliantCount: 2, softViolationCount: 2, attentionCount: 2 })?.tone).toBe(
+      "warning"
+    );
+  });
+
+  it("is red when a run failed, and amber when a run only waits for a person", () => {
     expect(attentionBadge({ ...base, failedCount: 1, attentionCount: 3 })).toEqual({
       tone: "danger",
       text: "3 need attention",
     });
-    expect(attentionBadge({ ...base, waitingApprovalCount: 1, attentionCount: 1 })?.tone).toBe("danger");
+    expect(attentionBadge({ ...base, waitingApprovalCount: 1, attentionCount: 1 })).toEqual({
+      tone: "warning",
+      text: "1 needs attention",
+    });
+  });
+
+  it("is red when a run waits and a hard violation blocks runs, as in the table", () => {
+    expect(attentionBadge({ ...base, waitingApprovalCount: 1, hardViolationCount: 1, attentionCount: 2 })?.tone).toBe(
+      "danger"
+    );
+  });
+
+  it("says needs for one and need for more", () => {
+    expect(attentionBadge({ ...base, failedCount: 1, attentionCount: 1 })?.text).toBe("1 needs attention");
+    expect(attentionBadge({ ...base, failedCount: 2, attentionCount: 2 })?.text).toBe("2 need attention");
   });
 
   it("is amber when the only issue is policy", () => {
@@ -86,13 +110,13 @@ describe("attentionBadge", () => {
 });
 
 describe("attentionTone", () => {
-  it("grades 0, 1 and 2 or more", () => {
-    expect([attentionTone(0), attentionTone(1), attentionTone(2), attentionTone(9)]).toEqual([
-      "neutral",
-      "warning",
-      "danger",
-      "danger",
-    ]);
+  it("is red only when a run failed, whatever the size of the project", () => {
+    expect([
+      attentionTone({ attentionCount: 0, failedCount: 0 }),
+      attentionTone({ attentionCount: 1, failedCount: 0 }),
+      attentionTone({ attentionCount: 9, failedCount: 0 }),
+      attentionTone({ attentionCount: 2, failedCount: 1 }),
+    ]).toEqual(["neutral", "warning", "warning", "danger"]);
   });
 });
 
@@ -100,11 +124,11 @@ describe("policyRollup", () => {
   it("shows hard before soft, and falls back to non-compliant for evaluations without a split", () => {
     expect(policyRollup({ ...base, nonCompliantCount: 3, hardViolationCount: 1, softViolationCount: 2 })).toEqual({
       tone: "danger",
-      text: "1 hard",
+      text: "1 hard violation",
     });
     expect(policyRollup({ ...base, nonCompliantCount: 2, softViolationCount: 2 })).toEqual({
       tone: "warning",
-      text: "2 soft",
+      text: "2 soft violations",
     });
     expect(policyRollup({ ...base, nonCompliantCount: 2 }).text).toBe("2 non-compliant");
   });

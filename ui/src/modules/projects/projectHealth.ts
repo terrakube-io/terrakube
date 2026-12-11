@@ -21,20 +21,38 @@ export function healthSegments(summary: ProjectSummaryModel): HealthSegment[] {
 
 export type AttentionBadge = { tone: "danger" | "warning"; text: string } | null;
 
-// Red when runs failed or wait for a person, amber when the only issue is policy, nothing when all is well.
+// Red when a run failed or a hard violation blocks runs. A run that waits for a person is a task, not a failure, so it
+// is amber, like a soft policy problem. Nothing when all is well.
 export function attentionBadge(summary: ProjectSummaryModel): AttentionBadge {
   const runIssues = summary.failedCount + summary.waitingApprovalCount;
-  if (runIssues > 0) return { tone: "danger", text: `${summary.attentionCount} need attention` };
-  if (summary.nonCompliantCount > 0) return { tone: "warning", text: `${summary.nonCompliantCount} non-compliant` };
+  if (runIssues > 0) {
+    // Same rule as the table's Attention column: a failed run or a hard violation is red.
+    const tone = summary.failedCount > 0 || summary.hardViolationCount > 0 ? "danger" : "warning";
+    return { tone, text: `${summary.attentionCount} ${summary.attentionCount === 1 ? "needs" : "need"} attention` };
+  }
+  // Hard violations block runs, so they are red here as in the Policy column.
+  if (summary.nonCompliantCount > 0)
+    return {
+      tone: summary.hardViolationCount > 0 ? "danger" : "warning",
+      text: `${summary.nonCompliantCount} non-compliant`,
+    };
   return null;
 }
 
-// The count in the table's Attention column: 2 or more is red, one is amber, none is grey.
-export function attentionTone(count: number): "danger" | "warning" | "neutral" {
-  if (count >= 2) return "danger";
-  if (count === 1) return "warning";
-  return "neutral";
+// The count in the table's Attention column. It is red when a run failed, amber when something else needs a person,
+// grey for none, whatever the size of the project: 2 of 300 is not worse than 1 of 1.
+export function attentionTone(
+  summary: Pick<ProjectSummaryModel, "attentionCount" | "failedCount"> & { hardViolationCount?: number }
+): "danger" | "warning" | "neutral" {
+  if (summary.attentionCount <= 0) return "neutral";
+  return summary.failedCount > 0 || (summary.hardViolationCount ?? 0) > 0 ? "danger" : "warning";
 }
+
+const violations = (count: number) => (count === 1 ? "violation" : "violations");
+
+/** What "hard" and "soft" mean, for the tooltip of the Policy column. */
+export const POLICY_HINT =
+  "Hard violations block the run. Soft violations can be overridden by someone allowed to. A workspace that was never evaluated has none yet.";
 
 export type PolicyRollup = { tone: "danger" | "warning" | "success" | "neutral"; text: string };
 
@@ -45,8 +63,10 @@ export function policyRollup(summary: ProjectSummaryModel): PolicyRollup {
   // Workspaces that were non-compliant before the split existed have no hard or soft count. They may well have hard
   // violations, so when there are more non-compliant workspaces than the split explains, show them all as danger.
   if (summary.nonCompliantCount > split) return { tone: "danger", text: `${summary.nonCompliantCount} non-compliant` };
-  if (summary.hardViolationCount > 0) return { tone: "danger", text: `${summary.hardViolationCount} hard` };
-  if (summary.softViolationCount > 0) return { tone: "warning", text: `${summary.softViolationCount} soft` };
+  if (summary.hardViolationCount > 0)
+    return { tone: "danger", text: `${summary.hardViolationCount} hard ${violations(summary.hardViolationCount)}` };
+  if (summary.softViolationCount > 0)
+    return { tone: "warning", text: `${summary.softViolationCount} soft ${violations(summary.softViolationCount)}` };
   if (summary.compliantCount + summary.exemptedCount > 0) return { tone: "success", text: "Compliant" };
   return { tone: "neutral", text: "Not evaluated" };
 }
