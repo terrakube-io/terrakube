@@ -44,6 +44,7 @@ The 690 production Java files in `api` split into three top-level packages (`Ser
    - `plugin/security/` (20 files): OIDC/JWT auth (`DexWebSecurityAdapter`, `DexAuthenticationManagerResolver`, `ActiveStepTokenValidator`), `InternalTokenClassifier`, `RbacService` / `RbacV2Service`, `GroupService`, `AuthenticatedUser`, `StateService`, `JobLogAccessService`, `EncryptionService`, and `GenericAuditFields` / `JobApprovalService`.
    - `plugin/state/` (64 files): Terraform CLI Remote Execution API (`/remote/tfe/v2/` in `RemoteTfeController` and `RemoteTfeService`).
    - `plugin/vcs/` (58 files): Incoming VCS webhooks (`WebHookController`, `WebhookService`, `RepoWebhookService`), OAuth callbacks, PR comments (`PrCommentService`), token services, and GitHub/GitLab/Bitbucket/Azure DevOps providers.
+   - `plugin/provider/publish/`: hosted (custom) providers. `ProviderPublishController` (`/provider/v1`) takes one release file or a documentation archive per `PUT`; `ProviderPublishService` checks it against the signed `SHA256SUMS` (`ReleaseFileName`, `ChecksumsFile`, `SignatureVerifier`, `PackageInspector`) and writes it under `providers/{org}/{provider}/{version}/` with `StorageTypeService.writeRegistryObject`; `ProviderDocumentationService` stores documentation pages in the database. Entities: `rs/provider/signingkey/ProviderSigningKey`, `rs/provider/documentation/*`, `rs/provider/event/ProviderPublishEvent`. See [Publishing custom providers](../ops/registry-provider-publishing.md).
    - `plugin/storage/` (19 files), `plugin/context/` (10 files, `/context/v1`), `plugin/logs/` (8 files, `/logs`), `plugin/streaming/` (9 files), `plugin/subscription/` (5 files), `plugin/notification/` (28 files), `plugin/policy/` (6 files), `plugin/execution/` (10 files), `plugin/token/` (21 files, incl. `DynamicCredentialsService`, PAT, team tokens, and CLI login).
 3. **`repository/` (49 files)** — Spring Data JPA repositories (`JobRepository`, `WorkspaceRepository`, `StepRepository`, etc.).
 
@@ -63,8 +64,8 @@ The 690 production Java files in `api` split into three top-level packages (`Ser
 ### Registry (`registry/src/main/java/io/terrakube/registry/`)
 
 49 production Java files serving the Terraform Module and Provider Registry protocol:
-- `controller/`: `WellKnownWebServiceImpl` (`/.well-known/terraform.json`), `ModuleWebServiceImpl`, `ProviderWebServiceImpl`, `ReadMeWebServiceImpl`.
-- `service/`: `ModuleServiceImpl`, `ModuleAuthorizationService`, `ModuleDownloadTicketService`, `ModuleInspectorService`, `ProviderServiceImpl`, `GitServiceImpl`, `RegistryTokenService`, `ReadMeServiceImpl`.
+- `controller/`: `WellKnownWebServiceImpl` (`/.well-known/terraform.json`), `ModuleWebServiceImpl`, `ProviderWebServiceImpl` (also `GET /terraform/providers/v1/files/...`, the ticket-only download of hosted provider files), `ReadMeWebServiceImpl`.
+- `service/`: `ModuleServiceImpl`, `ModuleAuthorizationService`, `ModuleDownloadTicketService`, `ModuleInspectorService`, `ProviderServiceImpl` (reads providers through its own `RegistryProviderClient`), `GitServiceImpl`, `RegistryTokenService`, `ReadMeServiceImpl`.
 - `plugin/storage/`: `StorageService` implementations (`aws`, `azure`, `gcp`, `local`).
 
 ### UI (`ui/src/`)

@@ -14,7 +14,7 @@ import {
 import { hasAuthParams } from "react-oidc-context";
 import { useAuth } from "../../config/authConfig";
 import { getBasePath } from "../../config/basePath";
-import { pageKey, workspacePage } from "./pageKey";
+import { pageKey, providerPage, workspacePage } from "./pageKey";
 import { getThemeConfig } from "../../config/themeConfig";
 import { ThemeProvider } from "../../context/ThemeContext";
 import { useTheme } from "../../context/useTheme";
@@ -81,6 +81,7 @@ const ProviderDetails = lazy(() =>
 const PublicProviderDetails = lazy(() =>
   import("../Providers/PublicProviderDetails").then((module) => ({ default: module.PublicProviderDetails }))
 );
+const ProviderDocs = lazy(() => import("../Providers/docs/ProviderDocs"));
 const ModuleDetails = lazy(() => import("../Modules/Details").then((module) => ({ default: module.ModuleDetails })));
 
 // Settings
@@ -175,6 +176,11 @@ const PublicProviderDetailsRoute = () => {
 const ProviderDetailsRoute = () => {
   const { organizationName } = useAppRouteContext();
   return <ProviderDetails organizationName={organizationName} />;
+};
+
+const ProviderDocsRoute = () => {
+  const { organizationName } = useAppRouteContext();
+  return <ProviderDocs organizationName={organizationName} />;
 };
 
 const ModuleDetailsRoute = () => {
@@ -568,6 +574,13 @@ const routes: RouteObject[] = [
       {
         path: "/organizations/:orgid/registry/providers/:providerid",
         element: <ProviderDetailsRoute />,
+        handle: providerPage,
+      },
+      {
+        // Switching version or page keeps the reader mounted (see pageKey.ts).
+        path: "/organizations/:orgid/registry/providers/:providerid/docs/:version?/:kind?/:slug?",
+        element: <ProviderDocsRoute />,
+        handle: providerPage,
       },
       {
         path: "/organizations/:orgid/registry/:id",
@@ -628,6 +641,10 @@ const routes: RouteObject[] = [
       {
         path: "/organizations/:orgid/settings/ssh",
         element: <OrganizationSettings selectedTab="6" />,
+      },
+      {
+        path: "/organizations/:orgid/settings/provider-signing-keys",
+        element: <OrganizationSettings selectedTab="15" />,
       },
       {
         path: "/organizations/:orgid/settings/tags",

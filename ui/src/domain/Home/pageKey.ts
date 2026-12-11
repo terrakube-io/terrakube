@@ -9,6 +9,9 @@ export type PageHandle = { page: string; ignoreParams?: readonly string[] };
 /** Routes that render a tab of the workspace page. It follows `runid` itself, so opening a run keeps it mounted. */
 export const workspacePage: PageHandle = { page: "workspace", ignoreParams: ["runid"] };
 
+/** Routes of one provider: its details page and its documentation reader, which follows version, kind and slug itself. */
+export const providerPage: PageHandle = { page: "provider", ignoreParams: ["version", "kind", "slug"] };
+
 /**
  * Key for the page element: changes when the route changes, unless both routes share a `page` handle,
  * and whenever a param the handle doesn't ignore changes (another organization, workspace...). Pages without

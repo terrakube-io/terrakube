@@ -300,6 +300,12 @@ export default function AppSidebar({
           path: "policies",
           icon: <SecurityScanOutlined />,
         },
+        {
+          key: "provider-signing-keys",
+          label: "Provider signing keys",
+          path: "provider-signing-keys",
+          icon: <KeyOutlined />,
+        },
       ],
     },
     {

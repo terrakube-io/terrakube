@@ -14,6 +14,8 @@ import io.terrakube.api.rs.project.LandingTab;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.ProjectSummary;
 import io.terrakube.api.rs.provider.Provider;
+import io.terrakube.api.rs.provider.event.ProviderPublishEvent;
+import io.terrakube.api.rs.provider.signingkey.ProviderSigningKey;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.tag.Tag;
 import io.terrakube.api.rs.team.Team;
@@ -49,6 +51,8 @@ import java.util.UUID;
 @Entity(name = "organization")
 @DynamicUpdate
 @SQLRestriction(value = "disabled = false")
+// The organization is the root of every Elide relationship collection; splitting the entity would change the API.
+@SuppressWarnings("java:S6539")
 public class Organization {
 
     @Id
@@ -96,6 +100,15 @@ public class Organization {
     @UpdatePermission(expression = "user belongs organization")
     @OneToMany(mappedBy = "organization")
     private List<Provider> provider;
+
+    @UpdatePermission(expression = "user belongs organization")
+    @OneToMany(mappedBy = "organization")
+    private List<ProviderSigningKey> providerSigningKey;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @OneToMany(mappedBy = "organization")
+    private List<ProviderPublishEvent> providerPublishEvent;
 
     @UpdatePermission(expression = "user belongs organization")
     @OneToMany(mappedBy = "organization")

@@ -99,6 +99,11 @@ public class ProviderRefreshJob implements Job {
      * compares with existing versions in the DB, and imports any new ones.
      */
     private void refreshProvider(Provider provider) {
+        // Terrakube stores a hosted provider's files itself: nothing upstream may add versions to it.
+        if (provider.isHosted()) {
+            log.warn("Provider '{}' is hosted by Terrakube, skipping refresh", provider.getName());
+            return;
+        }
         // Use the dedicated registryNamespace field for imported providers
         if (!provider.isImported() || provider.getRegistryNamespace() == null || provider.getRegistryNamespace().isEmpty()) {
             log.warn("Provider '{}' is not an imported provider or has no registryNamespace, skipping refresh", provider.getName());

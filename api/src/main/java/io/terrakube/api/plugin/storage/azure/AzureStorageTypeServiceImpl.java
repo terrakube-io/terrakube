@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.storage.azure;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
+import com.azure.storage.blob.models.BlobHttpHeaders;
 import com.azure.core.util.BinaryData;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
@@ -40,6 +42,8 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
 
     private static final String TERRAFORM_TAR_GZ = "content/%s/terraformContent.tar.gz";
     private static final String CONTEXT_SPOOL_LOCATION = "context-spool/%s/%s/%s-%s.json.gz";
+    private static final String WRITE_OPERATION = "write";
+    private static final String UPLOAD_COMPLETED = "Upload Object {} completed";
 
     @NonNull
     BlobServiceClient blobServiceClient;
@@ -70,12 +74,12 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     // configuration tarball) - a failed write now fails the caller instead of logging and
     // returning as if it succeeded (#3671).
     private void uploadBlob(String containerName, String blobName, byte[] data) {
-        storageRetryMetrics.withRetry("azure", "write", () -> {
+        storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {
             BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(containerName);
             containerClient.createIfNotExists();
             BlobClient blobClient = containerClient.getBlobClient(blobName);
             blobClient.upload(BinaryData.fromBytes(data), true);
-            log.info("Upload Object {} completed", blobName);
+            log.info(UPLOAD_COMPLETED, blobName);
             return null;
         });
     }
@@ -222,11 +226,11 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
         Path spooled = UploadSpool.spool(contentId, inputStream, null);
         try {
             // Same retry/metrics as uploadBlob, but from the file: the request stream can't be re-read.
-            storageRetryMetrics.withRetry("azure", "write", () -> {
+            storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {
                 BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_TERRAFORM_CONTENT);
                 containerClient.createIfNotExists();
                 containerClient.getBlobClient(blobName).uploadFromFile(spooled.toString(), true);
-                log.info("Upload Object {} completed", blobName);
+                log.info(UPLOAD_COMPLETED, blobName);
                 return null;
             });
         } finally {
@@ -248,6 +252,41 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     public void deleteModuleStorage(String organizationName, String moduleName, String providerName) {
         String moduleFolderPath = String.format("%s/%s/%s", organizationName, moduleName, providerName);
         deleteFolderFromContainer(CONTAINER_NAME_REGISTRY, moduleFolderPath);
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        String blobName = StorageTypeService.requireRegistryKey(key, false);
+        storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {
+            BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY);
+            containerClient.createIfNotExists();
+            BlobClient blobClient = containerClient.getBlobClient(blobName);
+            blobClient.uploadFromFile(file.toString(), true);
+            if (contentType != null) {
+                blobClient.setHttpHeaders(new BlobHttpHeaders().setContentType(contentType));
+            }
+            log.info(UPLOAD_COMPLETED, blobName);
+            return null;
+        });
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        String blobName = StorageTypeService.requireRegistryKey(key, false);
+        try {
+            return blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY).getBlobClient(blobName).exists();
+        } catch (RuntimeException e) {
+            throw new StorageUnavailableException("Unable to check " + blobName + " in Azure", e);
+        }
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY);
+        if (!containerClient.exists()) {
+            return;
+        }
+        deleteFolderFromContainer(CONTAINER_NAME_REGISTRY, StorageTypeService.requireRegistryPrefix(keyPrefix));
     }
 
     @Override

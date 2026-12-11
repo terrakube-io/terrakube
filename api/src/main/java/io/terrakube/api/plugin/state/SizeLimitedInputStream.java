@@ -6,18 +6,26 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.function.Supplier;
 
 /**
- * Fails a configuration-version upload with 413 once more than {@code limit} bytes have been read,
- * so a spooled upload (#3852) cannot fill the disk.
+ * Fails an upload once more than {@code limit} bytes have been read, so a spooled upload (#3852)
+ * cannot fill the disk. By default it throws a 413 for a configuration-version upload; other
+ * uploads pass the exception to throw.
  */
-final class SizeLimitedInputStream extends FilterInputStream {
+public final class SizeLimitedInputStream extends FilterInputStream {
     private final long limit;
+    private final Supplier<? extends RuntimeException> onExceeded;
     private long count;
 
     SizeLimitedInputStream(InputStream in, long limit) {
+        this(in, limit, () -> tooLarge(limit));
+    }
+
+    public SizeLimitedInputStream(InputStream in, long limit, Supplier<? extends RuntimeException> onExceeded) {
         super(in);
         this.limit = limit;
+        this.onExceeded = onExceeded;
     }
 
     @Override
@@ -50,7 +58,7 @@ final class SizeLimitedInputStream extends FilterInputStream {
     private void count(long n) {
         count += n;
         if (count > limit) {
-            throw tooLarge(limit);
+            throw onExceeded.get();
         }
     }
 

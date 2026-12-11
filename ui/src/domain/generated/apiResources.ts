@@ -127,6 +127,36 @@ export const PrApplyRequirement = {
 
 export type PrApplyRequirement = (typeof PrApplyRequirement)[keyof typeof PrApplyRequirement];
 
+/** The values the API serialises for the `ProviderDocumentationKind` Java enum. */
+export const ProviderDocumentationKind = {
+  overview: "overview",
+  resource: "resource",
+  data_source: "data_source",
+  ephemeral_resource: "ephemeral_resource",
+  list_resource: "list_resource",
+  action: "action",
+  function: "function",
+  guide: "guide",
+} as const;
+
+export type ProviderDocumentationKind = (typeof ProviderDocumentationKind)[keyof typeof ProviderDocumentationKind];
+
+/** The values the API serialises for the `ProviderPublishAction` Java enum. */
+export const ProviderPublishAction = {
+  provider_created: "provider_created",
+  provider_deleted: "provider_deleted",
+  version_verified: "version_verified",
+  platform_published: "platform_published",
+  platform_deleted: "platform_deleted",
+  version_deleted: "version_deleted",
+  documentation_published: "documentation_published",
+  documentation_deleted: "documentation_deleted",
+  signing_key_added: "signing_key_added",
+  signing_key_deleted: "signing_key_deleted",
+} as const;
+
+export type ProviderPublishAction = (typeof ProviderPublishAction)[keyof typeof ProviderPublishAction];
+
 /** The values the API serialises for the `ReferenceScope` Java enum. */
 export const ReferenceScope = {
   WORKSPACE: "WORKSPACE",
@@ -308,16 +338,21 @@ export interface ApiAttributes {
   implementation: {
     arch: string | null;
     asciiArmor: string | null;
-    downloadUrl: string;
+    createdBy: string | null;
+    createdDate: string | null;
+    downloadUrl: string | null;
     filename: string;
-    keyId: string;
+    keyId: string | null;
     os: string;
     shasum: string;
-    shasumsSignatureUrl: string;
-    shasumsUrl: string;
-    source: string;
-    sourceUrl: string;
-    trustSignature: string;
+    shasumsSignatureUrl: string | null;
+    shasumsUrl: string | null;
+    sizeBytes: number | null;
+    source: string | null;
+    sourceUrl: string | null;
+    trustSignature: string | null;
+    updatedBy: string | null;
+    updatedDate: string | null;
   };
   item: {
     category: Category;
@@ -556,10 +591,53 @@ export interface ApiAttributes {
     value: string | null;
   };
   provider: {
+    createdBy: string | null;
+    createdDate: string | null;
     description: string | null;
+    hosted: boolean;
     imported: boolean;
     name: string;
     registryNamespace: string | null;
+    updatedBy: string | null;
+    updatedDate: string | null;
+  };
+  provider_documentation: {
+    createdBy: string | null;
+    createdDate: string | null;
+    navigation: string;
+    pageCount: number;
+    totalBytes: number;
+    updatedBy: string | null;
+    updatedDate: string | null;
+  };
+  provider_documentation_page: {
+    content: string;
+    description: string | null;
+    kind: ProviderDocumentationKind;
+    slug: string;
+    subcategory: string | null;
+    title: string;
+  };
+  provider_publish_event: {
+    action: ProviderPublishAction;
+    actor: string;
+    createdDate: string;
+    detail: string | null;
+    providerName: string | null;
+    versionNumber: string | null;
+  };
+  provider_signing_key: {
+    algorithm: string;
+    asciiArmor: string;
+    createdBy: string | null;
+    createdDate: string | null;
+    description: string | null;
+    expiresDate: string | null;
+    fingerprint: string;
+    identity: string | null;
+    keyId: string;
+    updatedBy: string | null;
+    updatedDate: string | null;
   };
   reference: {
     description: string | null;
@@ -665,9 +743,14 @@ export interface ApiAttributes {
     vcsType: VcsType;
   };
   version: {
+    createdBy: string | null;
+    createdDate: string | null;
     deprecationMessage: string | null;
     protocols: string;
     status: VersionStatus;
+    updatedBy: string | null;
+    updatedDate: string | null;
+    verified: boolean;
     versionNumber: string;
   };
   webhook: {
@@ -876,6 +959,8 @@ export const API_SCHEMA = {
     attributes: [
       "arch",
       "asciiArmor",
+      "createdBy",
+      "createdDate",
       "downloadUrl",
       "filename",
       "keyId",
@@ -883,9 +968,12 @@ export const API_SCHEMA = {
       "shasum",
       "shasumsSignatureUrl",
       "shasumsUrl",
+      "sizeBytes",
       "source",
       "sourceUrl",
       "trustSignature",
+      "updatedBy",
+      "updatedDate",
     ],
     relationships: {
       version: { type: "version", many: false, required: true },
@@ -1047,6 +1135,8 @@ export const API_SCHEMA = {
       project: { type: "project", many: true, required: false },
       projectSummary: { type: "project_summary", many: true, required: false },
       provider: { type: "provider", many: true, required: false },
+      providerPublishEvent: { type: "provider_publish_event", many: true, required: false },
+      providerSigningKey: { type: "provider_signing_key", many: true, required: false },
       ssh: { type: "ssh", many: true, required: false },
       tag: { type: "tag", many: true, required: false },
       team: { type: "team", many: true, required: false },
@@ -1229,10 +1319,61 @@ export const API_SCHEMA = {
   },
   provider: {
     root: false,
-    attributes: ["description", "imported", "name", "registryNamespace"],
+    attributes: [
+      "createdBy",
+      "createdDate",
+      "description",
+      "hosted",
+      "imported",
+      "name",
+      "registryNamespace",
+      "updatedBy",
+      "updatedDate",
+    ],
     relationships: {
       organization: { type: "organization", many: false, required: true },
       version: { type: "version", many: true, required: false },
+    },
+  },
+  provider_documentation: {
+    root: false,
+    attributes: ["createdBy", "createdDate", "navigation", "pageCount", "totalBytes", "updatedBy", "updatedDate"],
+    relationships: {
+      page: { type: "provider_documentation_page", many: true, required: false },
+      version: { type: "version", many: false, required: false },
+    },
+  },
+  provider_documentation_page: {
+    root: false,
+    attributes: ["content", "description", "kind", "slug", "subcategory", "title"],
+    relationships: {
+      documentation: { type: "provider_documentation", many: false, required: true },
+    },
+  },
+  provider_publish_event: {
+    root: false,
+    attributes: ["action", "actor", "createdDate", "detail", "providerName", "versionNumber"],
+    relationships: {
+      organization: { type: "organization", many: false, required: true },
+    },
+  },
+  provider_signing_key: {
+    root: false,
+    attributes: [
+      "algorithm",
+      "asciiArmor",
+      "createdBy",
+      "createdDate",
+      "description",
+      "expiresDate",
+      "fingerprint",
+      "identity",
+      "keyId",
+      "updatedBy",
+      "updatedDate",
+    ],
+    relationships: {
+      organization: { type: "organization", many: false, required: true },
     },
   },
   reference: {
@@ -1374,10 +1515,22 @@ export const API_SCHEMA = {
   },
   version: {
     root: false,
-    attributes: ["deprecationMessage", "protocols", "status", "versionNumber"],
+    attributes: [
+      "createdBy",
+      "createdDate",
+      "deprecationMessage",
+      "protocols",
+      "status",
+      "updatedBy",
+      "updatedDate",
+      "verified",
+      "versionNumber",
+    ],
     relationships: {
+      documentation: { type: "provider_documentation", many: false, required: false },
       implementation: { type: "implementation", many: true, required: false },
       provider: { type: "provider", many: false, required: true },
+      signingKey: { type: "provider_signing_key", many: false, required: false },
     },
   },
   webhook: {
