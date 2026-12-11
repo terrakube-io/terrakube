@@ -248,6 +248,12 @@
             <version>${bouncy.castle}</version>
         </dependency>
         <dependency>
+            <!-- OpenPGP: verifies the signatures of uploaded provider releases -->
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpg-jdk18on</artifactId>
+            <version>${bouncy.castle}</version>
+        </dependency>
+        <dependency>
             <groupId>org.eclipse.jgit</groupId>
             <artifactId>org.eclipse.jgit.ssh.apache</artifactId>
             <version>${jgit.version}</version>

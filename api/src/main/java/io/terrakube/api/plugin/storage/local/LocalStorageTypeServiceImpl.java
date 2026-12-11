@@ -256,6 +256,58 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
         }
     }
 
+    /** Where the registry service's local storage reads {@code readObject(key)}: {@code ~/.terraform-spring-boot/local/}. */
+    static Path registryBase() {
+        return Path.of(FileUtils.getUserDirectoryPath(), ".terraform-spring-boot", "local").toAbsolutePath().normalize();
+    }
+
+    private static Path registryPath(String key) {
+        Path base = registryBase();
+        Path resolved = base.resolve(key).normalize();
+        if (!resolved.startsWith(base) || resolved.equals(base)) {
+            throw new IllegalArgumentException("Registry key escapes the storage directory: " + key);
+        }
+        return resolved;
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        Path target = registryPath(StorageTypeService.requireRegistryKey(key, false));
+        try {
+            Files.createDirectories(target.getParent());
+            // Copied next to the target, then renamed over it: a reader never sees a partial file.
+            Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
+            try {
+                Files.copy(file, temporary, StandardCopyOption.REPLACE_EXISTING);
+                storageRetryMetrics.withRetry("local", "write",
+                        () -> Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE));
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+            log.info("Write file {} completed", target);
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to write " + key, e);
+        }
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        return Files.isRegularFile(registryPath(StorageTypeService.requireRegistryKey(key, false)));
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        Path directory = registryPath(StorageTypeService.requireRegistryPrefix(keyPrefix));
+        try {
+            if (Files.exists(directory)) {
+                FileUtils.deleteDirectory(directory.toFile());
+                log.warn("Deleted folder {}", directory);
+            }
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to delete " + keyPrefix, e);
+        }
+    }
+
     @Override
     public void deleteWorkspaceOutputData(String organizationId, List<Integer> jobList) {
         try {

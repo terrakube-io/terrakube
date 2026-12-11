@@ -14,6 +14,8 @@ import io.terrakube.api.rs.project.LandingTab;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.ProjectSummary;
 import io.terrakube.api.rs.provider.Provider;
+import io.terrakube.api.rs.provider.event.ProviderPublishEvent;
+import io.terrakube.api.rs.provider.signingkey.ProviderSigningKey;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.tag.Tag;
 import io.terrakube.api.rs.team.Team;
@@ -96,6 +98,15 @@ public class Organization {
     @UpdatePermission(expression = "user belongs organization")
     @OneToMany(mappedBy = "organization")
     private List<Provider> provider;
+
+    @UpdatePermission(expression = "user belongs organization")
+    @OneToMany(mappedBy = "organization")
+    private List<ProviderSigningKey> providerSigningKey;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @OneToMany(mappedBy = "organization")
+    private List<ProviderPublishEvent> providerPublishEvent;
 
     @UpdatePermission(expression = "user belongs organization")
     @OneToMany(mappedBy = "organization")

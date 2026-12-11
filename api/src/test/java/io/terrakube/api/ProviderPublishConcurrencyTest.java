@@ -1,0 +1,81 @@
+package io.terrakube.api;
+
+import io.terrakube.api.plugin.provider.publish.TestRelease;
+import io.terrakube.api.rs.provider.Provider;
+import io.terrakube.api.rs.provider.implementation.Version;
+import org.junit.jupiter.api.RepeatedTest;
+import org.springframework.http.HttpStatus;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Two pipelines publishing the same version at once cannot mix files (User Story 2, scenario 4). */
+class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
+
+    private List<Integer> race(List<Callable<Integer>> uploads) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(uploads.size());
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Integer>> results = new ArrayList<>();
+            for (Callable<Integer> upload : uploads) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return upload.call();
+                }));
+            }
+            start.countDown();
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> result : results) {
+                statuses.add(result.get());
+            }
+            return statuses;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @RepeatedTest(3)
+    void firstChecksumsFileWinsAndTheOtherIsToldTheVersionExists() throws Exception {
+        registeredSigner();
+        Provider provider = hostedProvider();
+        TestRelease first = new TestRelease(provider.getName(), "1.0.0", signer, "linux_amd64");
+        TestRelease second = new TestRelease(provider.getName(), "1.0.0", signer, "linux_amd64", "darwin_arm64");
+        String token = generatePAT(MANAGER);
+
+        List<Integer> statuses = race(List.of(
+                () -> upload(token, provider.getName(), "1.0.0", first.checksumsName(), first.file(first.checksumsName()))
+                        .extract().statusCode(),
+                () -> upload(token, provider.getName(), "1.0.0", second.checksumsName(), second.file(second.checksumsName()))
+                        .extract().statusCode()));
+
+        assertThat(statuses).containsExactlyInAnyOrder(HttpStatus.CREATED.value(), HttpStatus.CONFLICT.value());
+        assertThat(versionRepository.findAllByProviderId(provider.getId())).hasSize(1);
+        String kept = versionRepository.findAllByProviderId(provider.getId()).getFirst().getShasums();
+        assertThat(kept).isIn(new String(first.file(first.checksumsName())), new String(second.file(second.checksumsName())));
+    }
+
+    @RepeatedTest(3)
+    void samePackageAtOnceGivesOnePlatform() throws Exception {
+        registeredSigner();
+        Provider provider = hostedProvider();
+        TestRelease release = new TestRelease(provider.getName(), "1.0.0", signer, "linux_amd64");
+        upload(release, release.checksumsName()).statusCode(HttpStatus.CREATED.value());
+        upload(release, release.signatureName()).statusCode(HttpStatus.CREATED.value());
+        String token = generatePAT(MANAGER);
+        Callable<Integer> upload = () -> upload(token, provider.getName(), "1.0.0", release.packageName("linux_amd64"),
+                release.file(release.packageName("linux_amd64"))).extract().statusCode();
+
+        List<Integer> statuses = race(List.of(upload, upload, upload));
+
+        assertThat(statuses).allMatch(status -> status == 200 || status == 201);
+        Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.0.0").orElseThrow();
+        assertThat(implementationRepository.findAllByVersionId(version.getId())).hasSize(1);
+    }
+}

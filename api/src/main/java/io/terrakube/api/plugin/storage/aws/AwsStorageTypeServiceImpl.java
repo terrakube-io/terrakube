@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.storage.aws;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,8 @@ import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 
 @Slf4j
@@ -269,6 +272,57 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
         deleteFolderFromBucket(registryPath);
     }
 
+    // A provider package can be hundreds of MiB, far beyond what the client's short read-oriented call timeouts
+    // allow for one PUT. Registry objects get their own deadline, scaled to the file size.
+    static final long REGISTRY_WRITE_MIN_SECONDS = 60;
+    static final long REGISTRY_WRITE_BYTES_PER_SECOND = 1024L * 1024;
+
+    static Duration registryWriteTimeout(long sizeBytes) {
+        return Duration.ofSeconds(Math.max(REGISTRY_WRITE_MIN_SECONDS, REGISTRY_WRITE_MIN_SECONDS + sizeBytes / REGISTRY_WRITE_BYTES_PER_SECOND));
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        String blobKey = StorageTypeService.requireRegistryKey(key, false);
+        Duration timeout;
+        try {
+            timeout = registryWriteTimeout(Files.size(file));
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to read " + file, e);
+        }
+        storageRetryMetrics.withRetry("aws", "write", () -> {
+            PutObjectRequest.Builder request = PutObjectRequest.builder().bucket(bucketName).key(blobKey)
+                    .overrideConfiguration(override -> override.apiCallTimeout(timeout).apiCallAttemptTimeout(timeout));
+            if (contentType != null) {
+                request.contentType(contentType);
+            }
+            s3client.putObject(request.build(), RequestBody.fromFile(file));
+            log.info("Upload Object {} completed", blobKey);
+            return null;
+        });
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        try {
+            s3client.headObject(HeadObjectRequest.builder().bucket(bucketName)
+                    .key(StorageTypeService.requireRegistryKey(key, false)).build());
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw new StorageUnavailableException("Unable to check " + key + " in S3", e);
+        }
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        deleteAllUnder(StorageTypeService.requireRegistryPrefix(keyPrefix));
+    }
+
     @Override
     public void deleteWorkspaceOutputData(String organizationId, List<Integer> jobList) {
         for (Integer jobId : jobList) {
@@ -310,10 +364,10 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
                         .bucket(bucketName).delete(Delete.builder().objects(keys).quiet(true).build()).build());
                 if (deleted.hasErrors() && !deleted.errors().isEmpty()) {
                     S3Error first = deleted.errors().get(0);
-                    throw new IllegalStateException("Could not delete " + deleted.errors().size() + " plan artifact(s) under "
+                    throw new IllegalStateException("Could not delete " + deleted.errors().size() + " object(s) under "
                             + prefix + ", first " + first.key() + ": " + first.code() + " " + first.message());
                 }
-                log.info("Deleted {} plan artifact(s) under {}", keys.size(), prefix);
+                log.info("Deleted {} object(s) under {}", keys.size(), prefix);
             }
             continuationToken = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
         } while (continuationToken != null);

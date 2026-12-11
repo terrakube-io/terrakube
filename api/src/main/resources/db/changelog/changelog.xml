@@ -169,4 +169,5 @@
     <include file="/db/changelog/local/changelog-2.35.0-pr-apply-requirement.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-vcs-oauth-state.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-execution-inheritance.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-provider-hosting.xml"/>
 </databaseChangeLog>

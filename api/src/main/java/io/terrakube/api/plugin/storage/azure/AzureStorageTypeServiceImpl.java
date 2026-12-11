@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.storage.azure;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
+import com.azure.storage.blob.models.BlobHttpHeaders;
 import com.azure.core.util.BinaryData;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
@@ -248,6 +250,41 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     public void deleteModuleStorage(String organizationName, String moduleName, String providerName) {
         String moduleFolderPath = String.format("%s/%s/%s", organizationName, moduleName, providerName);
         deleteFolderFromContainer(CONTAINER_NAME_REGISTRY, moduleFolderPath);
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        String blobName = StorageTypeService.requireRegistryKey(key, false);
+        storageRetryMetrics.withRetry("azure", "write", () -> {
+            BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY);
+            containerClient.createIfNotExists();
+            BlobClient blobClient = containerClient.getBlobClient(blobName);
+            blobClient.uploadFromFile(file.toString(), true);
+            if (contentType != null) {
+                blobClient.setHttpHeaders(new BlobHttpHeaders().setContentType(contentType));
+            }
+            log.info("Upload Object {} completed", blobName);
+            return null;
+        });
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        String blobName = StorageTypeService.requireRegistryKey(key, false);
+        try {
+            return blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY).getBlobClient(blobName).exists();
+        } catch (RuntimeException e) {
+            throw new StorageUnavailableException("Unable to check " + blobName + " in Azure", e);
+        }
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY);
+        if (!containerClient.exists()) {
+            return;
+        }
+        deleteFolderFromContainer(CONTAINER_NAME_REGISTRY, StorageTypeService.requireRegistryPrefix(keyPrefix));
     }
 
     @Override

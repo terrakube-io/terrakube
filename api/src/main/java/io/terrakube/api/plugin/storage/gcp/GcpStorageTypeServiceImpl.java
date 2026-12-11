@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.storage.gcp;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import com.google.api.gax.paging.Page;
 import com.google.cloud.ReadChannel;
 import com.google.cloud.storage.*;
@@ -247,6 +248,40 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
         String modulePath = String.format("registry/%s/%s/%s/", organizationName, moduleName, providerName);
         deleteFolderFromBucket(modulePath);
 
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        String blobKey = StorageTypeService.requireRegistryKey(key, false);
+        storageRetryMetrics.withRetry("gcp", "write", () -> {
+            BlobInfo.Builder blobInfo = BlobInfo.newBuilder(BlobId.of(bucketName, blobKey));
+            if (contentType != null) {
+                blobInfo.setContentType(contentType);
+            }
+            storage.createFrom(blobInfo.build(), file);
+            log.info("Upload Object {} completed", blobKey);
+            return null;
+        });
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        String blobKey = StorageTypeService.requireRegistryKey(key, false);
+        try {
+            return storage.get(BlobId.of(bucketName, blobKey)) != null;
+        } catch (RuntimeException e) {
+            throw new StorageUnavailableException("Unable to check " + blobKey + " in GCS", e);
+        }
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        String prefix = StorageTypeService.requireRegistryPrefix(keyPrefix);
+        // Every object under the prefix, at any depth and across pages.
+        for (Blob blob : storage.list(bucketName, Storage.BlobListOption.prefix(prefix)).iterateAll()) {
+            log.info("Deleting object: {}", blob.getName());
+            storage.delete(blob.getBlobId());
+        }
     }
 
     @Override
