@@ -70,7 +70,7 @@ public class OpenIdConfigurationController {
         openIdData.getClaimsSupported().add("https://aws.amazon.com/tags");
 
         openIdData.setIdTokenSigningAlgValuesSupported(new ArrayList<>());
-        openIdData.getIdTokenSigningAlgValuesSupported().add("RS512");
+        openIdData.getIdTokenSigningAlgValuesSupported().add(DynamicCredentialSigner.ALGORITHM.getName());
 
         openIdData.setScopesSupported(new ArrayList<>());
 

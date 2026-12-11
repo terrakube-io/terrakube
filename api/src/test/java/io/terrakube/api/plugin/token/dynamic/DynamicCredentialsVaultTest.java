@@ -72,7 +72,7 @@ class DynamicCredentialsVaultTest {
         ReflectionTestUtils.setField(service, "webClientBuilder", WebClient.builder());
         ReflectionTestUtils.setField(service, "hostname", "terrakube.example.com");
         ReflectionTestUtils.setField(service, "overrideHostname", "");
-        ReflectionTestUtils.setField(service, "privateKeyPath", privateKeyFile.toString());
+        service.signingProvider = new PemDynamicCredentialSigner("", privateKeyFile.toString());
         ReflectionTestUtils.setField(service, "kid", "kid");
         ReflectionTestUtils.setField(service, "dynamicCredentialTtl", 30);
         ReflectionTestUtils.setField(service, "vaultConnectTimeoutSeconds", 3);
@@ -236,7 +236,7 @@ class DynamicCredentialsVaultTest {
 
     @Test
     void aMissingSigningKeyFailsInsteadOfSendingAnEmptyJwt() {
-        ReflectionTestUtils.setField(service, "privateKeyPath", "");
+        service.signingProvider = new PemDynamicCredentialSigner("", "");
 
         assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env(), null))
                 .isInstanceOf(DynamicCredentialsException.class);

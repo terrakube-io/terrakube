@@ -684,8 +684,11 @@ public class ScheduleJobTest {
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
     }
 
-    @Test
-    public void pendingJobSchedulesRetryOnDispatchRetryableFailure() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "GitHub rate-limited this request (429). Will retry.",
+            "AWS KMS Sign failed (ThrottlingException; HTTP 400)"})
+    public void pendingJobSchedulesRetryOnDispatchRetryableFailure(String error) throws Exception {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
 
@@ -701,7 +704,7 @@ public class ScheduleJobTest {
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(job).when(jobRepository).save(any());
-        doThrow(new DispatchRetryableException("GitHub rate-limited this request (429). Will retry.", null, null))
+        doThrow(new DispatchRetryableException(error, null, null))
                 .when(executorService).execute(any(), any(), any());
 
         // A transient/rate-limited pre-submission failure must not fail the job outright - it
@@ -713,7 +716,7 @@ public class ScheduleJobTest {
         Assertions.assertNotNull(job.getDispatchFirstFailureAt());
         Assertions.assertNotNull(job.getDispatchNextRetryAt());
         Assertions.assertTrue(job.getDispatchNextRetryAt().after(new Date()));
-        Assertions.assertEquals("GitHub rate-limited this request (429). Will retry.", job.getDispatchLastError());
+        Assertions.assertEquals(error, job.getDispatchLastError());
         verify(gitLabWebhookService, times(0)).sendCommitStatus(any(), any(), any());
         verify(dispatchRetryMetrics).retryScheduled();
         verify(dispatchRetryMetrics, never()).budgetExhausted();

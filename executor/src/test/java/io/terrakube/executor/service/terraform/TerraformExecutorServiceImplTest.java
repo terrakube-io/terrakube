@@ -153,6 +153,31 @@ class TerraformExecutorServiceImplTest {
     }
 
     @Test
+    void disabledDynamicCredentialsPreserveExistingCredentialPaths() {
+        var job = createJob();
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", "false");
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", " FALSE ");
+        job.getEnvironmentVariables().put("AWS_WEB_IDENTITY_TOKEN_FILE", "/existing/aws-token");
+        job.getEnvironmentVariables().put("GOOGLE_APPLICATION_CREDENTIALS", "/existing/gcp-credentials");
+        var result = subject().loadTempEnvironmentVariables(tempDir.toFile(), tempDir.toFile(), job);
+        assertEquals("/existing/aws-token", result.get("AWS_WEB_IDENTITY_TOKEN_FILE"));
+        assertEquals("/existing/gcp-credentials", result.get("GOOGLE_APPLICATION_CREDENTIALS"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"true", " TRUE ", "1", "", "yes", "0"})
+    void enabledDynamicCredentialsUseTheWorkspaceCredentialFiles(String value) {
+        var job = createJob();
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", value);
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", value);
+        var result = subject().loadTempEnvironmentVariables(tempDir.toFile(), tempDir.toFile(), job);
+        assertEquals(tempDir.resolve("terrakube_config_dynamic_credentials_aws.txt").toString(),
+                result.get("AWS_WEB_IDENTITY_TOKEN_FILE"));
+        assertEquals(tempDir.resolve("terrakube_config_dynamic_credentials.json").toString(),
+                result.get("GOOGLE_APPLICATION_CREDENTIALS"));
+    }
+
+    @Test
     void planStopsWhenTerraformInitFails() throws Exception {
         TerraformExecutorServiceImpl subject = subject();
         TerraformJob terraformJob = createJob();

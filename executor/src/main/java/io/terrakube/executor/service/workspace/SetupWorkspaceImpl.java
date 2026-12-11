@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import io.terrakube.common.credentials.DynamicCredentialFlags;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -110,7 +111,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                     terraformJob.getStepId());
 
             log.info("Executor WorkingDir: {}", workspaceCloneFolder);
-            if (terraformJob.getEnvironmentVariables().containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
+            if (DynamicCredentialFlags.isEnabled(terraformJob.getEnvironmentVariables(), "ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
                 setupGcpDynamicCredentials(
                         workspaceCloneFolder,
                         terraformJob.getEnvironmentVariables().get("TERRAKUBE_GCP_CREDENTIALS_FILE"),
@@ -118,7 +119,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                         terraformJob);
             }
 
-            if (terraformJob.getEnvironmentVariables().containsKey("ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+            if (DynamicCredentialFlags.isEnabled(terraformJob.getEnvironmentVariables(), "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
                 setupAwsDynamicCredentials(
                         workspaceCloneFolder,
                         terraformJob.getEnvironmentVariables().get("TERRAKUBE_AWS_CREDENTIALS_FILE"));

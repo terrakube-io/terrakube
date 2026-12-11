@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
 import io.terrakube.api.plugin.token.dynamic.JwksController;
+import io.terrakube.api.plugin.token.dynamic.PemDynamicCredentialSigner;
 import io.terrakube.api.plugin.token.dynamic.OpenIdConfigurationController;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.project.Project;
@@ -83,9 +84,10 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         MockitoAnnotations.openMocks(this);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
-        // Inject the key paths into the service using ReflectionTestUtils
-        ReflectionTestUtils.setField(dynamicCredentialsService, "publicKeyPath", publicKeyFile.toString());
-        ReflectionTestUtils.setField(dynamicCredentialsService, "privateKeyPath", privateKeyFile.toString());
+        var signer = new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString());
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
+        ReflectionTestUtils.setField(jwksController, "jwkData", null);
         ReflectionTestUtils.setField(dynamicCredentialsService, "kid", "03446895-220d-47e1-9564-4eeaa3691b42");
         ReflectionTestUtils.setField(dynamicCredentialsService, "dynamicCredentialTtl", 60);
         ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", true);
@@ -96,12 +98,17 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     }
 
     @Test
-    void testGetPublicKeyReturnsValidKey() {
-        String publicKey = dynamicCredentialsService.getPublicKey();
-
-        assertNotNull(publicKey);
-        assertFalse(publicKey.isEmpty(), "Public key should not be empty");
-        assertFalse(publicKey.contains("-----BEGIN"), "PEM headers should be stripped");
+    void aMissingPemKeyRefusesAzureAwsAndGcpTokens() {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", new PemDynamicCredentialSigner("", ""));
+        Job job = createMockJob();
+        var env = new HashMap<String, String>();
+        assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class,
+                () -> dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null));
+        assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class,
+                () -> dynamicCredentialsService.generateDynamicCredentialsAws(job, env, null));
+        assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class,
+                () -> dynamicCredentialsService.generateDynamicCredentialsGcp(job, env, null));
+        assertTrue(env.isEmpty());
     }
 
     @Test
@@ -247,6 +254,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         HashMap<String, String> result = dynamicCredentialsService.generateDynamicCredentialsAws(job, envVariables, null);
 
         JsonNode claims = decodeJwtClaims(result.get("TERRAKUBE_AWS_CREDENTIALS_FILE"));
+        assertEquals("sts.amazonaws.com", claims.path("aud").asText());
         JsonNode tags = claims.get("https://aws.amazon.com/tags");
         assertNotNull(tags, "AWS token must carry the session-tags claim");
 
@@ -422,9 +430,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testJwksEndpointReturnsEmptyKeysWhenNoPublicKey() {
-        // Set an invalid public key path
-        ReflectionTestUtils.setField(dynamicCredentialsService, "publicKeyPath", "/nonexistent/path.pem");
-        ReflectionTestUtils.setField(jwksController, "jwkData", null);
+        ReflectionTestUtils.setField(jwksController, "signingProvider", new PemDynamicCredentialSigner("", ""));
 
         given()
                 .when()
@@ -434,6 +440,33 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.OK.value())
                 .contentType("application/json")
                 .body("keys", anyOf(nullValue(), hasSize(0)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void jwksPreservesEmptyResponseForMissingOrUnreadablePem(boolean unreadable) {
+        String publicKeyPath = unreadable ? tempDir.toString() : tempDir.resolve("missing-public.pem").toString();
+        ReflectionTestUtils.setField(jwksController, "signingProvider", new PemDynamicCredentialSigner(publicKeyPath, ""));
+        given().when().get("/.well-known/jwks").then()
+                .statusCode(HttpStatus.OK.value()).contentType("application/json")
+                .body("keys", anyOf(nullValue(), hasSize(0)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void jwksSignalsUnavailableKeysWithoutCachingOrExposingTheFailure(boolean retryable) {
+        var signer = org.mockito.Mockito.mock(io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner.class);
+        when(signer.publicKey()).thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                "private failure details", null, retryable)).thenReturn(
+                        new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString()).publicKey());
+        ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
+        given().when().get("/.well-known/jwks").then()
+                .statusCode(retryable ? HttpStatus.SERVICE_UNAVAILABLE.value() : HttpStatus.INTERNAL_SERVER_ERROR.value())
+                .header("Retry-After", retryable ? org.hamcrest.Matchers.equalTo("10") : nullValue())
+                .header("Cache-Control", "no-store")
+                .body(org.hamcrest.Matchers.equalTo(""));
+        given().when().get("/.well-known/jwks").then()
+                .statusCode(HttpStatus.OK.value()).body("keys", hasSize(1));
     }
 
     @Test

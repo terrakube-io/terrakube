@@ -986,6 +986,75 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, never()).send(any(), any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"false", " FALSE "})
+    void disabledDynamicCredentialFlagsDoNotIssueTokensOrSetRunPhase(String value) throws Exception {
+        dispatchableJob();
+        var flags = new java.util.ArrayList<Variable>();
+        for (String provider : List.of("AWS", "AZURE", "GCP", "VAULT")) {
+            Variable flag = new Variable();
+            flag.setKey("ENABLE_DYNAMIC_CREDENTIALS_" + provider);
+            flag.setValue(value);
+            flag.setCategory(Category.ENV);
+            flags.add(flag);
+        }
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(flags));
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+        org.mockito.Mockito.verifyNoInteractions(dynamicCredentialsService);
+        ArgumentCaptor<ExecutorContext> context = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), context.capture());
+        assertThat(context.getValue().getEnvironmentVariables())
+                .doesNotContainKeys("TERRAKUBE_RUN_PHASE", "TF_VAR_terrakube_run_phase");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource("legacyCredentialFlags")
+    void legacyFlagsCannotDispatchWithoutTheRequestedCredentials(String provider, String value) throws Exception {
+        dispatchableJob();
+        Variable flag = new Variable();
+        flag.setKey("ENABLE_DYNAMIC_CREDENTIALS_" + provider);
+        flag.setValue(value);
+        flag.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(flag)));
+        var failure = new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException("signing unavailable");
+        switch (provider) {
+            case "AWS" -> when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull())).thenThrow(failure);
+            case "GCP" -> when(dynamicCredentialsService.generateDynamicCredentialsGcp(eq(job), any(), isNull())).thenThrow(failure);
+            case "AZURE" -> when(dynamicCredentialsService.generateDynamicCredentialsAzure(eq(job), any(), isNull())).thenThrow(failure);
+            case "VAULT" -> when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), isNull())).thenThrow(failure);
+        }
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isExactlyInstanceOf(ExecutionException.class).hasCause(failure);
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> legacyCredentialFlags() {
+        return List.of("AWS", "GCP", "AZURE", "VAULT").stream().flatMap(provider ->
+                List.of("1", "", "yes", "0").stream().map(value ->
+                        org.junit.jupiter.params.provider.Arguments.of(provider, value)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void onlyTransientCredentialFailuresEnterDispatchRetry(boolean retryable) throws Exception {
+        dispatchableJob();
+        Variable flag = new Variable();
+        flag.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        flag.setValue(" TRUE ");
+        flag.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(flag)));
+        var failure = new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                "AWS KMS could not sign the workload identity JWT", null, retryable);
+        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull())).thenThrow(failure);
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isExactlyInstanceOf(retryable ? DispatchRetryableException.class : ExecutionException.class)
+                .hasCause(failure);
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
     @Test
     void planStepSetsRunPhaseVariablesAndOverwritesStaleWorkspaceValues() throws Exception {
         dispatchableJob();
