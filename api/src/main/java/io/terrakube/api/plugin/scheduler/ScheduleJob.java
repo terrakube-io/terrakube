@@ -641,6 +641,7 @@ public class ScheduleJob implements org.quartz.Job {
             }
             log.warn("No executor available for Job {} Step {} (mayHaveBeenAccepted={}), will retry: {}",
                     job.getId(), stepId, e.mayHaveBeenAccepted(), e.getMessage());
+            scheduleJobService.executorUnavailable(job.getId());
             return false;
         } catch (DispatchRetryableException e) {
             return onDispatchFailedRetryable(job, stepId, e);
@@ -784,12 +785,12 @@ public class ScheduleJob implements org.quartz.Job {
         try {
             boolean admissionGuard = reconciliationProperties.isAdmissionGuardEnabled();
             boolean deferralGuard = dispatchRetryProperties.isAdmissionDeferralActive(admissionGuard);
-            boolean oldest = deferralGuard
-                    ? jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId())
+            boolean perTarget = reconciliationProperties.isPerTargetFifoEnabled();
+            return deferralGuard
+                    ? jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId(), perTarget)
                     : admissionGuard
-                        ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId())
-                        : jobRepository.isJobNextInDispatchOrder(job.getId());
-            return oldest;
+                        ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId(), perTarget)
+                        : jobRepository.isJobNextInDispatchOrder(job.getId(), perTarget);
         } catch (DataAccessException e) {
             log.warn("Could not determine dispatch order for Job {} Step {}, will retry: {}", job.getId(), stepId, e.getMessage());
             return false;

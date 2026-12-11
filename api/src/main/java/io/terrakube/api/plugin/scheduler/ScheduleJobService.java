@@ -3,6 +3,9 @@ package io.terrakube.api.plugin.scheduler;
 import java.text.ParseException;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 
 import org.quartz.CronExpression;
@@ -42,6 +45,13 @@ public class ScheduleJobService {
     public static final String PREFIX_JOB = "TerrakubeV2_Trigger_";
     public static final String PREFIX_JOB_CONTEXT = "TerrakubeV2_Job_";
     public static final int JOB_CONTEXT_INTERVAL = 30;
+    static final int MAX_QUEUE_HEADS_WOKEN = 50;
+
+    // Queue heads whose executor just refused them (down or full), until their own next 30s tick.
+    // Per-target FIFO wakes every queue head on each dispatch and doorbell, so without this a head
+    // stuck on a dead executor would redo its whole dispatch preparation (VCS token, variables,
+    // dynamic credentials) every time another executor makes progress. Node-local and best effort.
+    private final Map<Integer, Long> executorRefusedUntil = new ConcurrentHashMap<>();
 
     Scheduler scheduler;
 
@@ -141,11 +151,19 @@ public class ScheduleJobService {
      * and when a locked workspace is unlocked. Best effort and never throws: the job's own
      * recurring trigger still covers it if this fails, and callers may be post-commit hooks that
      * must not fail an already committed request.
+     *
+     * <p>With per-target FIFO there is one queue per executor, and the executor doorbell does not
+     * say which executor freed up, so this wakes the head of every queue. A head whose executor is
+     * still busy just fails its dispatch and keeps waiting.
      */
     public void wakeQueueHead() {
         try {
             boolean admissionGuard = reconciliationProperties.isAdmissionGuardEnabled();
             boolean deferralGuard = dispatchRetryProperties.isAdmissionDeferralActive(admissionGuard);
+            if (reconciliationProperties.isPerTargetFifoEnabled()) {
+                wakePerTargetQueueHeads(admissionGuard, deferralGuard);
+                return;
+            }
             Integer nextJobId = deferralGuard
                     ? jobRepository.findNextDispatchableExecutableNotDeferredJobId()
                     : admissionGuard
@@ -159,6 +177,33 @@ public class ScheduleJobService {
         }
     }
 
+    private void wakePerTargetQueueHeads(boolean admissionGuard, boolean deferralGuard) {
+        List<Integer> heads = deferralGuard
+                ? jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()
+                : admissionGuard
+                    ? jobRepository.findPerTargetQueueHeadExecutableJobIds()
+                    : jobRepository.findPerTargetQueueHeadJobIds();
+        long now = System.currentTimeMillis();
+        executorRefusedUntil.values().removeIf(until -> until <= now);
+        List<Integer> wakeable = heads.stream().filter(jobId -> !executorRefusedUntil.containsKey(jobId)).toList();
+        // A bound for a pathological backlog spread over many executors: the rest still get their 30s tick.
+        for (Integer jobId : wakeable.subList(0, Math.min(wakeable.size(), MAX_QUEUE_HEADS_WOKEN))) {
+            try {
+                createJobContextNow(jobRepository.getReferenceById(jobId));
+            } catch (RuntimeException | SchedulerException e) {
+                log.warn("Could not wake queue head job {}: {}", jobId, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Records that the executor of this job refused its dispatch, so {@link #wakeQueueHead} leaves
+     * it to its own recurring trigger instead of waking it again right away.
+     */
+    public void executorUnavailable(int jobId) {
+        executorRefusedUntil.put(jobId, System.currentTimeMillis() + JOB_CONTEXT_INTERVAL * 1000L);
+    }
+
     public void createJobContextNow(Job job) throws SchedulerException {
 
         String random = UUID.randomUUID().toString();
@@ -168,7 +213,10 @@ public class ScheduleJobService {
         jobDataMap.put("identity", PREFIX_JOB_CONTEXT + job.getId() + "_" + random);
 
         JobDetail jobDetail = JobBuilder.newJob().ofType(ScheduleJob.class)
-                .storeDurably()
+                // Not durable: Quartz deletes this one-shot job once its trigger has fired. ScheduleJob
+                // removes it itself only when the run deschedules, so a run that has to wait (not the
+                // head, executor busy, backoff) would otherwise leave it in QRTZ_JOB_DETAILS for good.
+                .storeDurably(false)
                 .setJobData(jobDataMap)
                 .withIdentity(PREFIX_JOB_CONTEXT + job.getId() + "_" + random)
                 .withDescription(String.valueOf(job.getId()))

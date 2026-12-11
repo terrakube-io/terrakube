@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler;
 
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -161,13 +162,14 @@ public class ScheduleJobTest {
 
         // Default to "next in line, no one to wake" so non-FIFO tests behave as before; the
         // ordering tests below override these.
-        lenient().doReturn(true).when(jobRepository).isJobNextInDispatchOrder(anyInt());
+        lenient().doReturn(true).when(jobRepository).isJobNextInDispatchOrder(anyInt(), anyBoolean());
         // A dispatched job is still pending or approved with a pending step unless a test says otherwise.
         lenient().doReturn(1).when(jobRepository).markDispatched(anyInt(), any(), any());
         lenient().doReturn(1).when(jobRepository).failDispatched(anyInt(), any(), any());
         lenient().doReturn(Optional.empty()).when(jobRepository).findById(anyInt());
         lenient().doReturn(Optional.empty()).when(stepRepository).findById(any());
         lenient().doNothing().when(scheduleJobService).wakeQueueHead();
+        lenient().doNothing().when(scheduleJobService).executorUnavailable(anyInt());
 
         jobReconciliationService = mock(
                 io.terrakube.api.plugin.scheduler.reconciliation.JobReconciliationService.class,
@@ -649,6 +651,8 @@ public class ScheduleJobTest {
         // No free executor should leave the job in place for the next Quartz retry
         // (JOB_CONTEXT_INTERVAL), not fail it outright.
         Assert.assertFalse(subject().runExecution(job));
+        // ...and keep the queue-head wake from retrying it before that tick.
+        verify(scheduleJobService, times(1)).executorUnavailable(job.getId());
 
         verify(jobRepository, times(0)).save(any());
         verify(stepRepository, times(0)).save(any());
@@ -777,7 +781,7 @@ public class ScheduleJobTest {
         // Still in backoff: must not even check dispatch order or call the executor.
         Assert.assertFalse(subject().runExecution(job));
 
-        verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt());
+        verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt(), anyBoolean());
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
     }
@@ -891,7 +895,7 @@ public class ScheduleJobTest {
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         // An older job elsewhere is still waiting for the pool - this job must not even attempt
@@ -910,7 +914,7 @@ public class ScheduleJobTest {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
         stubPendingDispatch(job);
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
         doNothing().when(executorService).execute(any(), any(), any(), any());
 
@@ -927,7 +931,7 @@ public class ScheduleJobTest {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
         stubPendingDispatch(job);
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
         doNothing().when(executorService).execute(any(), any(), any(), any());
 
@@ -938,7 +942,7 @@ public class ScheduleJobTest {
         verify(executorService).execute(any(), any(), any(), admission.capture());
         // ExecutorService calls this only for a step that needs the shared pool: the same FIFO gate answers.
         Assert.assertFalse(admission.getValue().getAsBoolean());
-        doReturn(true).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(true).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         Assert.assertTrue(admission.getValue().getAsBoolean());
     }
 
@@ -947,7 +951,7 @@ public class ScheduleJobTest {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
         stubPendingDispatch(job);
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"))
                 .when(executorService).isEphemeralCandidate(any(), any());
 
@@ -1358,6 +1362,33 @@ public class ScheduleJobTest {
     }
 
     @Test
+    public void perTargetFifoFlagOffAsksTheGlobalQueue() throws Exception {
+        reconciliationProperties.setPerTargetFifoEnabled(false);
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+
+        Flow flow = new Flow();
+        flow.setType(FlowType.terraformPlan.name());
+
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList()))
+                .when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(flow).when(tclService).getNextFlow(any());
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), false);
+        doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
+
+        Assert.assertFalse(subject().runExecution(job));
+
+        verify(jobRepository, times(1)).isJobNextInDispatchOrder(job.getId(), false);
+        verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt(), eq(true));
+        verify(executorService, never()).execute(any(), any(), any());
+    }
+
+    @Test
     public void admissionGuardFlagSelectsTheExecutableDispatchQuery() {
         reconciliationProperties.setAdmissionGuardEnabled(true);
         Job job = job(JobStatus.pending);
@@ -1374,13 +1405,13 @@ public class ScheduleJobTest {
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId(), true);
         doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         Assert.assertFalse(subject().runExecution(job));
 
-        verify(jobRepository, times(1)).isJobNextInDispatchOrderExecutable(job.getId());
-        verify(jobRepository, times(0)).isJobNextInDispatchOrder(anyInt());
+        verify(jobRepository, times(1)).isJobNextInDispatchOrderExecutable(job.getId(), true);
+        verify(jobRepository, times(0)).isJobNextInDispatchOrder(anyInt(), anyBoolean());
     }
 
     @Test

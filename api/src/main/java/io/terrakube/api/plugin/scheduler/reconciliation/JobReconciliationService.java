@@ -15,7 +15,6 @@ import io.terrakube.api.rs.job.step.Step;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobKey;
-import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.springframework.stereotype.Service;
@@ -162,13 +161,8 @@ public class JobReconciliationService {
         Runnable delete = () -> {
             try {
                 scheduler.deleteJob(new JobKey(PREFIX_JOB_CONTEXT + jobId));
-                Integer next = jobRepository.findNextDispatchableExecutableJobId();
-                if (next != null) {
-                    scheduleJobService.createJobContextNow(jobRepository.getReferenceById(next));
-                }
-            } catch (ObjectAlreadyExistsException e) {
-                metrics.quartzTriggerRace();
-                log.info("Quartz trigger race while reconciling job {}: {}", jobId, e.getMessage());
+                // Same wake as a finished dispatch, so it follows the admission flags (per-target FIFO included).
+                scheduleJobService.wakeQueueHead();
             } catch (SchedulerException e) {
                 metrics.quartzTriggerRace();
                 log.warn("Could not remove Quartz trigger for reconciled job {}: {}", jobId, e.getMessage());

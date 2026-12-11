@@ -81,6 +81,7 @@ increase(terrakube_scheduler_reconciliation_anomalies_total[1h]) > 0
 | `sweep-enabled` | `SchedulerReconciliationSweepEnabled` | `true` | 30s sweep runs the routine; admin `POST` may apply. Off = trigger/heartbeat repair only. |
 | `auto-remediate` | `SchedulerReconciliationAutoRemediate` | `true` | Sweep applies deterministic transitions. Off = dry-run (metrics + logs only). |
 | `admission-guard-enabled` | `SchedulerReconciliationAdmissionGuardEnabled` | `true` | Guarded FIFO-admission queries (a job with steps but none pending stops being a blocker). |
+| `per-target-fifo-enabled` | `SchedulerReconciliationPerTargetFifoEnabled` | `true` | One FIFO queue per executor target (agent, organization `TERRAKUBE_DEFAULT_EXECUTOR`, or the cluster default executor): a job waiting for one executor no longer blocks jobs bound for another. Off = one global queue. The `queue_head_*` gauges still report the oldest eligible job overall. |
 | `anomaly-grace-seconds` | `SchedulerReconciliationAnomalyGraceSeconds` | `300` | Stale threshold for the report / alerts. |
 
 The scheduler inline path (a live run that finds no next step reconciles itself) is always on.

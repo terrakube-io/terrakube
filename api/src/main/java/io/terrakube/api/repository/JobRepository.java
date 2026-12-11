@@ -56,6 +56,47 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             " OR ( j.autoApply = true AND j.prNumber IS NOT NULL" +
             "      AND j.workspace.lockDescription = CONCAT('Locked by PR #', CAST(j.prNumber AS string), ' apply') ) )";
 
+    // The executor a job is sent to, as a string key, for the per-target FIFO admission below
+    // (TK-49). It mirrors PersistentExecutorService.getExecutorUrl: the workspace's effective agent
+    // (ExecutionSettings.agent - its own agent, else its project's default agent unless the project
+    // inherits too, else its organization's default agent) is 'agent:<id>'. Without an agent the job
+    // goes to the organization's TERRAKUBE_DEFAULT_EXECUTOR ('org:<id>') when that global variable
+    // is set, else to the cluster's default executor ('default'). Two agents or organizations
+    // configured with the same URL count as different targets, so they may only lose a little
+    // ordering between them, never block each other. One correlated subquery per job, with explicit
+    // LEFT JOINs so a missing project (or an organization hidden by its @SQLRestriction) cannot drop
+    // the row and silently move a job with its own agent to the default queue.
+    String EARLIER_TARGET = "(SELECT CASE WHEN ( CASE WHEN twE.inheritAgent = false THEN twE.agent.id WHEN tpE.id IS NOT NULL AND tpE.inheritAgent = false THEN tpE.defaultAgent.id ELSE toE.defaultAgent.id END ) IS NOT NULL" +
+            "   THEN CONCAT('agent:', CAST(( CASE WHEN twE.inheritAgent = false THEN twE.agent.id WHEN tpE.id IS NOT NULL AND tpE.inheritAgent = false THEN tpE.defaultAgent.id ELSE toE.defaultAgent.id END ) AS string))" +
+            " WHEN EXISTS (SELECT 1 FROM globalvar gvE WHERE gvE.organization = earlier.organization" +
+            "   AND gvE.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
+            "   THEN CONCAT('org:', CAST(earlier.organization.id AS string))" +
+            " ELSE 'default' END" +
+            " FROM workspace twE LEFT JOIN twE.project tpE LEFT JOIN twE.organization toE" +
+            " WHERE twE = earlier.workspace)";
+    String JOB_TARGET = "(SELECT CASE WHEN ( CASE WHEN twJ.inheritAgent = false THEN twJ.agent.id WHEN tpJ.id IS NOT NULL AND tpJ.inheritAgent = false THEN tpJ.defaultAgent.id ELSE toJ.defaultAgent.id END ) IS NOT NULL" +
+            "   THEN CONCAT('agent:', CAST(( CASE WHEN twJ.inheritAgent = false THEN twJ.agent.id WHEN tpJ.id IS NOT NULL AND tpJ.inheritAgent = false THEN tpJ.defaultAgent.id ELSE toJ.defaultAgent.id END ) AS string))" +
+            " WHEN EXISTS (SELECT 1 FROM globalvar gvJ WHERE gvJ.organization = j.organization" +
+            "   AND gvJ.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
+            "   THEN CONCAT('org:', CAST(j.organization.id AS string))" +
+            " ELSE 'default' END" +
+            " FROM workspace twJ LEFT JOIN twJ.project tpJ LEFT JOIN twJ.organization toJ" +
+            " WHERE twJ = j.workspace)";
+    String CANDIDATE_TARGET = "(SELECT CASE WHEN ( CASE WHEN twC.inheritAgent = false THEN twC.agent.id WHEN tpC.id IS NOT NULL AND tpC.inheritAgent = false THEN tpC.defaultAgent.id ELSE toC.defaultAgent.id END ) IS NOT NULL" +
+            "   THEN CONCAT('agent:', CAST(( CASE WHEN twC.inheritAgent = false THEN twC.agent.id WHEN tpC.id IS NOT NULL AND tpC.inheritAgent = false THEN tpC.defaultAgent.id ELSE toC.defaultAgent.id END ) AS string))" +
+            " WHEN EXISTS (SELECT 1 FROM globalvar gvC WHERE gvC.organization = cand.organization" +
+            "   AND gvC.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
+            "   THEN CONCAT('org:', CAST(cand.organization.id AS string))" +
+            " ELSE 'default' END" +
+            " FROM workspace twC LEFT JOIN twC.project tpC LEFT JOIN twC.organization toC" +
+            " WHERE twC = cand.workspace)";
+
+    // With perTarget, an earlier job blocks the candidate only when both go to the same executor,
+    // so one executor that is down or saturated no longer stalls jobs bound for another. Without it
+    // the queue stays global.
+    String EARLIER_SAME_TARGET_AS_CANDIDATE = "( :perTarget = false OR " + EARLIER_TARGET +
+            " = (SELECT " + CANDIDATE_TARGET + " FROM job cand WHERE cand.id = :candidateJobId) )";
+
     List<Job> findAllByOrganizationAndStatusNotInOrderByIdAsc(Organization organization, List<JobStatus> status);
     @Lock(LockModeType.PESSIMISTIC_READ)
     @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
@@ -247,6 +288,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "    AND earlier.deleted = false" +
             "    AND earlier.workspace.deleted = false" +
             "    AND " + EARLIER_NOT_LOCKED_OUT +
+            "    AND " + EARLIER_SAME_TARGET_AS_CANDIDATE +
             "    AND NOT EXISTS (" +
             "      SELECT 1 FROM job blocker" +
             "      WHERE blocker.workspace = earlier.workspace" +
@@ -255,7 +297,12 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
             "    )" +
             ") THEN true ELSE false END")
-    boolean isJobNextInDispatchOrder(@Param("candidateJobId") int candidateJobId);
+    boolean isJobNextInDispatchOrder(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
+
+    /** {@link #isJobNextInDispatchOrder(int, boolean)} with one global queue across every executor. */
+    default boolean isJobNextInDispatchOrder(int candidateJobId) {
+        return isJobNextInDispatchOrder(candidateJobId, false);
+    }
 
     /**
      * The oldest pending/approved, workspace-unblocked job id waiting for the shared executor
@@ -304,6 +351,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "    AND " + EARLIER_NOT_LOCKED_OUT +
             "    AND ( NOT EXISTS (SELECT 1 FROM step s WHERE s.job = earlier)" +
             "          OR EXISTS (SELECT 1 FROM step s WHERE s.job = earlier AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "    AND " + EARLIER_SAME_TARGET_AS_CANDIDATE +
             "    AND NOT EXISTS (" +
             "      SELECT 1 FROM job blocker" +
             "      WHERE blocker.workspace = earlier.workspace" +
@@ -312,7 +360,12 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
             "    )" +
             ") THEN true ELSE false END")
-    boolean isJobNextInDispatchOrderExecutable(@Param("candidateJobId") int candidateJobId);
+    boolean isJobNextInDispatchOrderExecutable(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
+
+    /** {@link #isJobNextInDispatchOrderExecutable(int, boolean)} with one global queue across every executor. */
+    default boolean isJobNextInDispatchOrderExecutable(int candidateJobId) {
+        return isJobNextInDispatchOrderExecutable(candidateJobId, false);
+    }
 
     /** Guarded variant of {@link #findNextDispatchableJobId}. */
     @Query("SELECT MIN(j.id) FROM job j" +
@@ -368,6 +421,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "          OR EXISTS (SELECT 1 FROM step s WHERE s.job = earlier AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
             "    AND ( earlier.workspace = (SELECT c.workspace FROM job c WHERE c.id = :candidateJobId)" +
             "          OR earlier.dispatchNextRetryAt IS NULL OR earlier.dispatchNextRetryAt <= CURRENT_TIMESTAMP )" +
+            "    AND " + EARLIER_SAME_TARGET_AS_CANDIDATE +
             "    AND NOT EXISTS (" +
             "      SELECT 1 FROM job blocker" +
             "      WHERE blocker.workspace = earlier.workspace" +
@@ -376,7 +430,12 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
             "    )" +
             ") THEN true ELSE false END")
-    boolean isJobNextInDispatchOrderExecutableNotDeferred(@Param("candidateJobId") int candidateJobId);
+    boolean isJobNextInDispatchOrderExecutableNotDeferred(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
+
+    /** {@link #isJobNextInDispatchOrderExecutableNotDeferred(int, boolean)} with one global queue across every executor. */
+    default boolean isJobNextInDispatchOrderExecutableNotDeferred(int candidateJobId) {
+        return isJobNextInDispatchOrderExecutableNotDeferred(candidateJobId, false);
+    }
 
     /** Guarded + dispatch-retry-aware variant of {@link #findNextDispatchableJobId}. */
     @Query("SELECT MIN(j.id) FROM job j" +
@@ -410,4 +469,124 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "         OR EXISTS (SELECT 1 FROM step s WHERE s.job = j AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
             "   AND ( j.dispatchNextRetryAt IS NULL OR j.dispatchNextRetryAt <= CURRENT_TIMESTAMP )")
     int countDispatchEligibleNotDeferredJobs();
+
+    // --- Per-target queue heads (TK-49) ----------------------------------------------------
+    // With per-target FIFO each executor has its own queue, so freed capacity has to wake the head
+    // of every queue, not only the oldest job overall. Each variant returns, oldest first, the
+    // dispatchable jobs (same eligibility as the matching findNextDispatchable*JobId) that no
+    // earlier job bound for the same executor would block in the matching isJobNextInDispatchOrder*
+    // check. Usually one job per executor that has work waiting.
+
+    /** Per-target counterpart of {@link #findNextDispatchableJobId}. */
+    @Query("SELECT j.id FROM job j" +
+            " WHERE j.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "   AND j.deleted = false" +
+            "   AND j.workspace.deleted = false" +
+            "   AND " + JOB_NOT_LOCKED_OUT +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job prev" +
+            "     WHERE prev.workspace = j.workspace" +
+            "       AND prev.id < j.id" +
+            "       AND prev.deleted = false" +
+            "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "   )" +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job earlier" +
+            "     WHERE earlier.id < j.id" +
+            "       AND earlier.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "       AND earlier.deleted = false" +
+            "       AND earlier.workspace.deleted = false" +
+            "       AND " + EARLIER_NOT_LOCKED_OUT +
+            "       AND NOT EXISTS (" +
+            "         SELECT 1 FROM job blocker" +
+            "         WHERE blocker.workspace = earlier.workspace" +
+            "           AND blocker.id < earlier.id" +
+            "           AND blocker.deleted = false" +
+            "           AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       )" +
+            "       AND " + EARLIER_TARGET + " = " + JOB_TARGET +
+            "   )" +
+            " ORDER BY j.id")
+    List<Integer> findPerTargetQueueHeadJobIds();
+
+    /** Per-target counterpart of {@link #findNextDispatchableExecutableJobId}. */
+    @Query("SELECT j.id FROM job j" +
+            " WHERE j.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "   AND j.deleted = false" +
+            "   AND j.workspace.deleted = false" +
+            "   AND " + JOB_NOT_LOCKED_OUT +
+            "   AND ( NOT EXISTS (SELECT 1 FROM step s WHERE s.job = j)" +
+            "         OR EXISTS (SELECT 1 FROM step s WHERE s.job = j AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job prev" +
+            "     WHERE prev.workspace = j.workspace" +
+            "       AND prev.id < j.id" +
+            "       AND prev.deleted = false" +
+            "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND ( prev.status NOT IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "             OR NOT EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev)" +
+            "             OR EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev AND s2.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "   )" +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job earlier" +
+            "     WHERE earlier.id < j.id" +
+            "       AND earlier.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "       AND earlier.deleted = false" +
+            "       AND earlier.workspace.deleted = false" +
+            "       AND " + EARLIER_NOT_LOCKED_OUT +
+            "       AND ( NOT EXISTS (SELECT 1 FROM step s3 WHERE s3.job = earlier)" +
+            "             OR EXISTS (SELECT 1 FROM step s3 WHERE s3.job = earlier AND s3.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "       AND NOT EXISTS (" +
+            "         SELECT 1 FROM job blocker" +
+            "         WHERE blocker.workspace = earlier.workspace" +
+            "           AND blocker.id < earlier.id" +
+            "           AND blocker.deleted = false" +
+            "           AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       )" +
+            "       AND " + EARLIER_TARGET + " = " + JOB_TARGET +
+            "   )" +
+            " ORDER BY j.id")
+    List<Integer> findPerTargetQueueHeadExecutableJobIds();
+
+    /** Per-target counterpart of {@link #findNextDispatchableExecutableNotDeferredJobId}. */
+    @Query("SELECT j.id FROM job j" +
+            " WHERE j.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "   AND j.deleted = false" +
+            "   AND j.workspace.deleted = false" +
+            "   AND " + JOB_NOT_LOCKED_OUT +
+            "   AND ( NOT EXISTS (SELECT 1 FROM step s WHERE s.job = j)" +
+            "         OR EXISTS (SELECT 1 FROM step s WHERE s.job = j AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "   AND ( j.dispatchNextRetryAt IS NULL OR j.dispatchNextRetryAt <= CURRENT_TIMESTAMP )" +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job prev" +
+            "     WHERE prev.workspace = j.workspace" +
+            "       AND prev.id < j.id" +
+            "       AND prev.deleted = false" +
+            "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND ( prev.status NOT IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "             OR NOT EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev)" +
+            "             OR EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev AND s2.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "   )" +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job earlier" +
+            "     WHERE earlier.id < j.id" +
+            "       AND earlier.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "       AND earlier.deleted = false" +
+            "       AND earlier.workspace.deleted = false" +
+            "       AND " + EARLIER_NOT_LOCKED_OUT +
+            "       AND ( NOT EXISTS (SELECT 1 FROM step s3 WHERE s3.job = earlier)" +
+            "             OR EXISTS (SELECT 1 FROM step s3 WHERE s3.job = earlier AND s3.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "       AND ( earlier.workspace = j.workspace" +
+            "             OR earlier.dispatchNextRetryAt IS NULL OR earlier.dispatchNextRetryAt <= CURRENT_TIMESTAMP )" +
+            "       AND NOT EXISTS (" +
+            "         SELECT 1 FROM job blocker" +
+            "         WHERE blocker.workspace = earlier.workspace" +
+            "           AND blocker.id < earlier.id" +
+            "           AND blocker.deleted = false" +
+            "           AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       )" +
+            "       AND " + EARLIER_TARGET + " = " + JOB_TARGET +
+            "   )" +
+            " ORDER BY j.id")
+    List<Integer> findPerTargetQueueHeadExecutableNotDeferredJobIds();
 }

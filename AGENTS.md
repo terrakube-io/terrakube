@@ -32,7 +32,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * Guidelines: [.agents/rules/http-client-conventions.md](.agents/rules/http-client-conventions.md)
 
 ## 6. Job Processing, FIFO Queue & Distributed Locking (`io.terrakube.api.plugin.scheduler`)
-* Job dispatching, two-tier queueing (per-workspace serialization and cluster-level FIFO), and distributed locking are orchestrated in `io.terrakube.api.plugin.scheduler`.
+* Job dispatching, two-tier queueing (per-workspace serialization and a FIFO queue per executor target, `SchedulerReconciliationPerTargetFifoEnabled`), and distributed locking are orchestrated in `io.terrakube.api.plugin.scheduler`.
 * Any new scheduler trigger or lifecycle hook MUST use `ExecutionLease` (`job-execution-lock:<jobId>`, 90s TTL, 30s renewal, token-checked Lua release) and fail closed if Redis is unreachable.
 * FIFO admission queries MUST use the guarded executable variants (`isJobNextInDispatchOrderExecutableNotDeferred` / `isJobNextInDispatchOrderExecutable` / `findNextDispatchableExecutableNotDeferredJobId`) to prevent head-of-line blocking from jobs with no remaining executable steps.
 * `ExecutorService.sendClaimed()` MUST claim `job-dispatch-claim:<jobId>:<stepId>` while holding the lease before submitting to an executor, and the lease MUST be released in `finally` right after dispatch (never held during Terraform execution).

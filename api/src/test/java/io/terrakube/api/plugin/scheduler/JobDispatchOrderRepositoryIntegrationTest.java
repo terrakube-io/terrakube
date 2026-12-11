@@ -21,15 +21,22 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.terrakube.api.plugin.vcs.WebhookService;
+import io.terrakube.api.repository.AgentRepository;
+import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.agent.Agent;
+import io.terrakube.api.rs.globalvar.Globalvar;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
+import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.rs.workspace.parameters.Category;
 
 /**
  * Proves the SQL semantics of the FIFO dispatch-ordering queries against a real Postgres instance
@@ -78,6 +85,12 @@ class JobDispatchOrderRepositoryIntegrationTest {
     private OrganizationRepository organizationRepository;
     @Autowired
     private StepRepository stepRepository;
+    @Autowired
+    private AgentRepository agentRepository;
+    @Autowired
+    private ProjectRepository projectRepository;
+    @Autowired
+    private GlobalVarRepository globalVarRepository;
 
     private Organization organization;
 
@@ -694,5 +707,196 @@ class JobDispatchOrderRepositoryIntegrationTest {
         Job queued = jobRepository.findById(job.getId()).orElseThrow();
         assertThat(queued.getStatus()).isEqualTo(JobStatus.queue);
         assertThat(queued.getOutput()).isEqualTo("step 1 output");
+    }
+
+    // --- Per-target FIFO (TK-49) -------------------------------------------------------------
+
+    private Agent newAgent(Organization owner) {
+        Agent agent = new Agent();
+        agent.setName("agent-" + UUID.randomUUID().toString().substring(0, 8));
+        agent.setUrl("http://executor-" + UUID.randomUUID().toString().substring(0, 8) + ":8090");
+        agent.setOrganization(owner);
+        return agentRepository.save(agent);
+    }
+
+    private Workspace withAgent(Workspace workspace, Agent agent) {
+        workspace.setInheritAgent(false);
+        workspace.setAgent(agent);
+        return workspaceRepository.saveAndFlush(workspace);
+    }
+
+    private Workspace inheriting(Workspace workspace, Project project) {
+        workspace.setInheritAgent(true);
+        workspace.setProject(project);
+        return workspaceRepository.saveAndFlush(workspace);
+    }
+
+    private Organization newOrganization() {
+        Organization other = new Organization();
+        other.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
+        return organizationRepository.save(other);
+    }
+
+    private Workspace newWorkspaceIn(Organization owner) {
+        Workspace workspace = new Workspace();
+        workspace.setName("ws-" + UUID.randomUUID().toString().substring(0, 8));
+        workspace.setSource("https://github.com/example/repo.git");
+        workspace.setBranch("main");
+        workspace.setTerraformVersion("1.6.0");
+        workspace.setOrganization(owner);
+        return workspaceRepository.save(workspace);
+    }
+
+    private Job newJobIn(Organization owner, Workspace workspace) {
+        Job job = new Job();
+        job.setOrganization(owner);
+        job.setWorkspace(workspace);
+        job.setStatus(JobStatus.pending);
+        return jobRepository.saveAndFlush(job);
+    }
+
+    private void assertNextPerTargetOnly(Job job) {
+        assertThat(jobRepository.isJobNextInDispatchOrder(job.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(job.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrder(job.getId(), false)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(job.getId(), false)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId(), false)).isFalse();
+    }
+
+    private void assertBlockedPerTarget(Job job) {
+        assertThat(jobRepository.isJobNextInDispatchOrder(job.getId(), true)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(job.getId(), true)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId(), true)).isFalse();
+    }
+
+    private void assertQueueHeads(Job... heads) {
+        java.util.List<Integer> ids = java.util.Arrays.stream(heads).map(Job::getId).toList();
+        assertThat(jobRepository.findPerTargetQueueHeadJobIds()).containsExactlyElementsOf(ids);
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactlyElementsOf(ids);
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()).containsExactlyElementsOf(ids);
+    }
+
+    @Test
+    void anOlderJobForAnotherAgentDoesNotBlockTheQueueOfThisAgent() {
+        Workspace onA = withAgent(newWorkspace(), newAgent(organization));
+        Workspace onB = withAgent(newWorkspace(), newAgent(organization));
+        Job waitingForA = newJob(onA, JobStatus.pending);
+        Job forB = newJob(onB, JobStatus.pending);
+
+        assertNextPerTargetOnly(forB);
+        assertThat(jobRepository.isJobNextInDispatchOrder(waitingForA.getId(), true)).isTrue();
+        assertQueueHeads(waitingForA, forB);
+    }
+
+    @Test
+    void jobsForTheSameAgentKeepTheirOrderAcrossWorkspaces() {
+        Agent agent = newAgent(organization);
+        Workspace first = withAgent(newWorkspace(), agent);
+        Workspace second = withAgent(newWorkspace(), agent);
+        Job older = newJob(first, JobStatus.pending);
+        Job newer = newJob(second, JobStatus.pending);
+
+        assertBlockedPerTarget(newer);
+        assertQueueHeads(older);
+    }
+
+    @Test
+    void anInheritedAgentIsResolvedLikeExecutionSettings() {
+        Agent organizationDefault = newAgent(organization);
+        Agent projectDefault = newAgent(organization);
+        organization.setDefaultAgent(organizationDefault);
+        organization = organizationRepository.saveAndFlush(organization);
+
+        Project ownAgentProject = new Project();
+        ownAgentProject.setName("p-" + UUID.randomUUID().toString().substring(0, 8));
+        ownAgentProject.setOrganization(organization);
+        ownAgentProject.setInheritAgent(false);
+        ownAgentProject.setDefaultAgent(projectDefault);
+        ownAgentProject = projectRepository.save(ownAgentProject);
+        Project inheritingProject = new Project();
+        inheritingProject.setName("p-" + UUID.randomUUID().toString().substring(0, 8));
+        inheritingProject.setOrganization(organization);
+        inheritingProject = projectRepository.save(inheritingProject);
+
+        Workspace noProject = inheriting(newWorkspace(), null);               // organization default
+        Workspace viaInheritingProject = inheriting(newWorkspace(), inheritingProject); // organization default
+        Workspace viaProject = inheriting(newWorkspace(), ownAgentProject);  // project default
+        Workspace explicit = withAgent(newWorkspace(), organizationDefault); // same agent, set directly
+
+        Job onOrganizationDefault = newJob(noProject, JobStatus.pending);
+        Job alsoOnOrganizationDefault = newJob(viaInheritingProject, JobStatus.pending);
+        Job onProjectDefault = newJob(viaProject, JobStatus.pending);
+        Job explicitlyOnOrganizationDefault = newJob(explicit, JobStatus.pending);
+
+        assertBlockedPerTarget(alsoOnOrganizationDefault);
+        assertBlockedPerTarget(explicitlyOnOrganizationDefault);
+        assertNextPerTargetOnly(onProjectDefault);
+        assertQueueHeads(onOrganizationDefault, onProjectDefault);
+    }
+
+    @Test
+    void notInheritingWithoutAnAgentMeansTheDefaultExecutor() {
+        // ExecutionSettings.agent returns the workspace's or the project's null agent here instead of
+        // falling back to the organization's default agent, so the job goes to the default executor.
+        organization.setDefaultAgent(newAgent(organization));
+        organization = organizationRepository.saveAndFlush(organization);
+        Project noAgentProject = new Project();
+        noAgentProject.setName("p-" + UUID.randomUUID().toString().substring(0, 8));
+        noAgentProject.setOrganization(organization);
+        noAgentProject.setInheritAgent(false);
+        noAgentProject = projectRepository.save(noAgentProject);
+
+        Workspace explicitlyNone = withAgent(newWorkspace(), null);
+        Workspace viaNoAgentProject = inheriting(newWorkspace(), noAgentProject);
+        Workspace onOrganizationAgent = inheriting(newWorkspace(), null);
+
+        Job onDefault = newJob(explicitlyNone, JobStatus.pending);
+        Job alsoOnDefault = newJob(viaNoAgentProject, JobStatus.pending);
+        Job onAgent = newJob(onOrganizationAgent, JobStatus.pending);
+
+        assertBlockedPerTarget(alsoOnDefault);
+        assertNextPerTargetOnly(onAgent);
+        assertQueueHeads(onDefault, onAgent);
+    }
+
+    @Test
+    void anOrganizationDefaultExecutorIsItsOwnQueue() {
+        Organization withOwnExecutor = newOrganization();
+        Globalvar defaultExecutor = new Globalvar();
+        defaultExecutor.setKey("TERRAKUBE_DEFAULT_EXECUTOR");
+        defaultExecutor.setValue("http://org-executor:8090");
+        defaultExecutor.setDescription("executor for this organization");
+        defaultExecutor.setCategory(Category.ENV);
+        defaultExecutor.setOrganization(withOwnExecutor);
+        globalVarRepository.save(defaultExecutor);
+        Organization sharingTheClusterDefault = newOrganization();
+
+        Job onClusterDefault = newJob(newWorkspace(), JobStatus.pending);
+        Job onOrganizationExecutor = newJobIn(withOwnExecutor, newWorkspaceIn(withOwnExecutor));
+        Job alsoOnClusterDefault = newJobIn(sharingTheClusterDefault, newWorkspaceIn(sharingTheClusterDefault));
+
+        assertNextPerTargetOnly(onOrganizationExecutor);
+        assertBlockedPerTarget(alsoOnClusterDefault);
+        assertQueueHeads(onClusterDefault, onOrganizationExecutor);
+    }
+
+    @Test
+    void perTargetQueuesKeepTheLockedWorkspaceAndBackoffRules() {
+        Agent agent = newAgent(organization);
+        Workspace locked = withAgent(lock(newWorkspace(), "manual lock"), agent);
+        Workspace deferred = withAgent(newWorkspace(), agent);
+        Workspace open = withAgent(newWorkspace(), agent);
+        newJob(locked, JobStatus.pending);
+        Job inBackoff = newJob(deferred, JobStatus.pending);
+        inBackoff.setDispatchNextRetryAt(new Date(System.currentTimeMillis() + 600_000));
+        jobRepository.saveAndFlush(inBackoff);
+        Job ready = newJob(open, JobStatus.pending);
+
+        // The locked job never blocks; the job in backoff blocks only the queue that ignores backoff.
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(ready.getId(), true)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(ready.getId(), true)).isTrue();
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(inBackoff.getId());
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()).containsExactly(ready.getId());
     }
 }
