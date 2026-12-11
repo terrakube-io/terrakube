@@ -39,13 +39,15 @@ describe("CreateJob Run now button", () => {
   const runNowButton = () => screen.getByRole("button", { name: /run now/i });
 
   it("enables Run now when there is no disabled reason (e.g. VCS workspace)", async () => {
-    render(<CreateJob changeJob={jest.fn()} planJob={true} />);
+    render(<CreateJob organizationId="org-1" workspaceId="ws-1" changeJob={jest.fn()} planJob={true} />);
     await waitFor(() => expect(runNowButton()).toBeEnabled());
   });
 
   it("disables Run now when a disabled reason is provided (unconfigured CLI/API workspace)", async () => {
     render(
       <CreateJob
+        organizationId="org-1"
+        workspaceId="ws-1"
         changeJob={jest.fn()}
         planJob={true}
         disabledReason="This CLI/API driven workspace has no applied configuration yet."
@@ -55,7 +57,7 @@ describe("CreateJob Run now button", () => {
   });
 
   it("disables Run now when the user lacks plan permission", async () => {
-    render(<CreateJob changeJob={jest.fn()} planJob={false} />);
+    render(<CreateJob organizationId="org-1" workspaceId="ws-1" changeJob={jest.fn()} planJob={false} />);
     await waitFor(() => expect(runNowButton()).toBeDisabled());
   });
 });
@@ -78,7 +80,7 @@ describe("CreateJob new run modal", () => {
       return Promise.resolve({ data: { data: { attributes: { branch: "main", defaultTemplate: "t-plan" } } } });
     });
 
-    render(<CreateJob changeJob={jest.fn()} planJob={true} />);
+    render(<CreateJob organizationId="org-1" workspaceId="ws-1" changeJob={jest.fn()} planJob={true} />);
     await waitFor(() => expect(screen.getByRole("button", { name: /run now/i })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /run now/i }));
 
@@ -123,7 +125,7 @@ describe("CreateJob on a workspace that restricts apply to its branch", () => {
   });
 
   const open = async () => {
-    render(<CreateJob changeJob={jest.fn()} planJob={true} />);
+    render(<CreateJob organizationId="org-1" workspaceId="ws-1" changeJob={jest.fn()} planJob={true} />);
     await waitFor(() => expect(screen.getByRole("button", { name: /run now/i })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /run now/i }));
     await screen.findByText("Start a run");
@@ -185,7 +187,7 @@ describe("CreateJob template refresh", () => {
           : { data: { data: { attributes: { branch: "main", defaultTemplate: undefined } } } }
       )
     );
-    render(<CreateJob changeJob={jest.fn()} planJob={true} />);
+    render(<CreateJob organizationId="org-1" workspaceId="ws-1" changeJob={jest.fn()} planJob={true} />);
     await waitFor(() => expect(screen.getByRole("button", { name: /run now/i })).toBeEnabled());
 
     templates = [{ id: "t-new", attributes: { name: "New template", description: "New", tcl: "" } }];
@@ -193,5 +195,23 @@ describe("CreateJob template refresh", () => {
 
     expect(await screen.findByRole("radio", { name: /^New template/ })).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /^Old template/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("CreateJob workspace scope", () => {
+  it("uses the workspace it is given, not the last one stored in the session", async () => {
+    // Two workspace pages can be open at once; a shared session value would send both to the same workspace.
+    sessionStorage.setItem("WORKSPACE_ARCHIVE", "ws-other");
+    getMock.mockClear();
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({ data: { data: url.includes("/template") ? [] : { attributes: { branch: "main" } } } })
+    );
+
+    render(<CreateJob organizationId="org-1" workspaceId="ws-a" changeJob={jest.fn()} />);
+    render(<CreateJob organizationId="org-1" workspaceId="ws-b" changeJob={jest.fn()} />);
+
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("organization/org-1/workspace/ws-a"));
+    expect(getMock).toHaveBeenCalledWith("organization/org-1/workspace/ws-b");
+    expect(getMock).not.toHaveBeenCalledWith("organization/org-1/workspace/ws-other");
   });
 });
