@@ -60,6 +60,29 @@ class ProviderPublishSignatureVerifierTest {
     }
 
     @Test
+    void signatureWithAWildcardIssuerIsTriedAgainstEveryKey() {
+        ProviderSigningKey first = registered(primaryOnly);
+        ProviderSigningKey second = registered(withSubkey);
+        byte[] bySubkey = withSubkey.signAnonymously(DATA);
+        assertThat(verifier.verify(DATA, bySubkey, List.of(first, second), "f.sig").key()).isSameAs(second);
+        assertThat(verifier.verify(DATA, primaryOnly.signAnonymously(DATA), List.of(second, first), "f.sig").key())
+                .isSameAs(first);
+    }
+
+    @Test
+    void signatureWithAWildcardIssuerThatNoKeyVerifiesIsRefused() {
+        byte[] signature = unregistered.signAnonymously(DATA);
+        List<ProviderSigningKey> keys = List.of(registered(primaryOnly), registered(withSubkey));
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, keys, "f.sig"))
+                .isInstanceOf(ProviderPublishException.class)
+                .hasMessageContaining("names no signing key")
+                .extracting("code").isEqualTo("signature_invalid");
+        List<ProviderSigningKey> none = List.of();
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, none, "f.sig"))
+                .extracting("code").isEqualTo("signing_key_unknown");
+    }
+
+    @Test
     void signatureByAnUnregisteredKeyNamesThatKey() {
         byte[] signature = unregistered.sign(DATA);
         List<ProviderSigningKey> keys = List.of(registered(primaryOnly));

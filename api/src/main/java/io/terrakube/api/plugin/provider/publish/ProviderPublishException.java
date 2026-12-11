@@ -4,7 +4,7 @@ import lombok.Getter;
 import org.springframework.http.HttpStatus;
 
 /**
- * A refused publish request. {@code code} is the stable machine-readable reason of contracts/publish-api.md,
+ * A refused publish request. {@code code} is the stable machine-readable reason listed in docs/ops/registry-provider-publishing.md,
  * {@code detail} says in the publisher's terms what was refused and why, {@code file} names the file when there is one.
  */
 @Getter

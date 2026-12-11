@@ -116,6 +116,18 @@ public final class PgpTestKeys {
 
     /** A binary detached signature, as {@code gpg --detach-sign} writes it. */
     public byte[] sign(byte[] data) {
+        return sign(data, false);
+    }
+
+    /**
+     * A binary detached signature whose only issuer is the wildcard key id 0 (no issuer fingerprint), as
+     * {@code gpg --throw-keyids} writes it: it names no key, so a verifier has to try each one.
+     */
+    public byte[] signAnonymously(byte[] data) {
+        return sign(data, true);
+    }
+
+    private byte[] sign(byte[] data, boolean anonymous) {
         try {
             PGPSecretKey secret = signingSecretKey();
             PGPPrivateKey privateKey = secret.extractPrivateKey(
@@ -124,6 +136,12 @@ public final class PgpTestKeys {
                     new BcPGPContentSignerBuilder(secret.getPublicKey().getAlgorithm(), HashAlgorithmTags.SHA256),
                     secret.getPublicKey());
             generator.init(PGPSignature.BINARY_DOCUMENT, privateKey);
+            if (anonymous) {
+                PGPSignatureSubpacketGenerator unhashed = new PGPSignatureSubpacketGenerator();
+                unhashed.setIssuerKeyID(false, 0L);
+                generator.setHashedSubpackets(new PGPSignatureSubpacketGenerator().generate());
+                generator.setUnhashedSubpackets(unhashed.generate());
+            }
             generator.update(data);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             generator.generate().encode(out);

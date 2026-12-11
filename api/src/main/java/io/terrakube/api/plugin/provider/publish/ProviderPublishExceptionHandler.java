@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Renders refused publish requests in the JSON:API error shape the UI already reads (contracts/publish-api.md). */
+/** Renders refused publish requests in the JSON:API error shape the UI already reads (docs/ops/registry-provider-publishing.md). */
 @Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = ProviderPublishController.class)

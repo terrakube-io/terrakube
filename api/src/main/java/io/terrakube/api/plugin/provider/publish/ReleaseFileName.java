@@ -22,7 +22,7 @@ public record ReleaseFileName(Role role, String fileName, String os, String arch
     }
 
     /**
-     * Go operating systems and architectures a provider binary can be built for (research D15). Wider than the
+     * Go operating systems and architectures a provider binary can be built for. Wider than the
      * platforms Terraform and OpenTofu are released for, on purpose: a publisher may build for a platform the
      * CLIs add later.
      */

@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Publishing endpoint for hosted providers (contracts/publish-api.md). One release file per {@code PUT}, raw body,
+ * Publishing endpoint for hosted providers (docs/ops/registry-provider-publishing.md). One release file per {@code PUT}, raw body,
  * named as release tooling names it. Everything that can be checked without the body is checked first, in this
  * order: path values, declared size, the caller's permission, the provider; only then is the body read.
  */

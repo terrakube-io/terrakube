@@ -53,12 +53,22 @@ public class SignatureVerifier {
         }
         PGPSignature signature = readSignature(signatureBytes, fileName);
         List<KeyIdentifier> issuers = signature.getKeyIdentifiers();
+        // A wildcard issuer names no key and matches every one, so each candidate is tried until one verifies.
+        boolean anonymous = issuers.stream().anyMatch(KeyIdentifier::isWildcard);
+        boolean candidates = false;
         for (ProviderSigningKey key : keys) {
             PGPPublicKeyRing ring = readRing(key);
-            PGPPublicKey signer = ring == null ? null : findSigner(ring, issuers);
-            if (signer != null) {
-                return verifyWith(key, ring, signer, signature, data, fileName);
+            for (PGPPublicKey signer : findSigners(ring, issuers)) {
+                if (!anonymous || checks(signature, signer, data)) {
+                    return verifyWith(key, ring, signer, signature, data, fileName);
+                }
+                candidates = true;
             }
+        }
+        if (candidates) {
+            throw ProviderPublishException.unprocessable("signature_invalid", fileName + " names no signing key, and "
+                    + "no signing key of this organization verifies it against the checksums file. Sign the checksums "
+                    + "file you uploaded with a registered key, without changing it afterwards.", fileName);
         }
         throw ProviderPublishException.unprocessable("signing_key_unknown", fileName + MADE_BY_KEY
                 + describe(issuers) + ", which is not a signing key of this organization. Register its public key "
@@ -105,22 +115,27 @@ public class SignatureVerifier {
                 + " is not an OpenPGP detached signature. Create it with gpg --detach-sign.", fileName);
     }
 
-    /** The primary key, or a subkey the primary key bound, that the signature names as its issuer. */
-    private static PGPPublicKey findSigner(PGPPublicKeyRing ring, List<KeyIdentifier> issuers) {
+    /**
+     * The primary key and the subkeys the primary key bound that the signature names as its issuer, in ring order;
+     * empty for a ring that could not be read.
+     */
+    private static List<PGPPublicKey> findSigners(PGPPublicKeyRing ring, List<KeyIdentifier> issuers) {
+        List<PGPPublicKey> signers = new ArrayList<>();
+        if (ring == null) {
+            return signers;
+        }
         PGPPublicKey primary = ring.getPublicKey();
         for (Iterator<PGPPublicKey> it = ring.getPublicKeys(); it.hasNext(); ) {
             PGPPublicKey candidate = it.next();
             KeyIdentifier identifier = candidate.getKeyIdentifier();
             boolean named = issuers.stream().anyMatch(issuer -> issuer.matches(identifier));
-            if (!named || SigningKeyParser.algorithmName(candidate.getAlgorithm()) == null
-                    || (!candidate.isMasterKey() && candidate.hasRevocation())) {
-                continue;
-            }
-            if (candidate.isMasterKey() || isBound(primary, candidate)) {
-                return candidate;
+            boolean usable = named && SigningKeyParser.algorithmName(candidate.getAlgorithm()) != null
+                    && (candidate.isMasterKey() || (!candidate.hasRevocation() && isBound(primary, candidate)));
+            if (usable) {
+                signers.add(candidate);
             }
         }
-        return null;
+        return signers;
     }
 
     private static boolean isBound(PGPPublicKey primary, PGPPublicKey subkey) {

@@ -25,7 +25,7 @@ import java.util.Locale;
  * reason so that a user who pasted the wrong block learns that it was not stored.
  *
  * <p>Only RSA and DSA primary keys are accepted: they are the algorithms the public provider registry documents.
- * Whether Terraform and OpenTofu accept other algorithms is open (research O2).
+ * Whether Terraform and OpenTofu accept other algorithms is still open.
  */
 @Component
 public class SigningKeyParser {

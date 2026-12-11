@@ -143,6 +143,35 @@ class ProviderDocumentationArchiveTest {
     }
 
     @Test
+    void storedSizeCountsOnlyThePagesKeptButSkippedPagesCountTowardsTheLimit() throws IOException {
+        byte[] index = text("# ok\n");
+        byte[] widget = text("# widget\n");
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("index.md", index);
+        entries.put("resources/widget.md", widget);
+        entries.put("r/widget.md", text("# the same page again, from the legacy directory\n"));
+        entries.put("resources/latin1.md", new byte[]{(byte) 0xE9, (byte) 0xFF});
+        entries.put("resources/broken.md", text("---\npage_title: [unclosed\n---\nbody\n"));
+
+        ProviderDocumentationService.Parsed parsed = service().parse(zip(entries));
+        assertThat(parsed.pages()).hasSize(2);
+        assertThat(parsed.skipped()).hasSize(3);
+        assertThat(parsed.totalBytes()).isEqualTo(index.length + widget.length);
+
+        properties.setMaxDocumentationSizeBytes(1000);
+        Map<String, byte[]> overLimit = new LinkedHashMap<>();
+        overLimit.put("resources/a.md", new byte[600]);
+        byte[] notUtf8 = new byte[600];
+        notUtf8[0] = (byte) 0xFF;
+        overLimit.put("resources/b.md", notUtf8);
+        Path archive = zip(overLimit);
+        ProviderDocumentationService service = service();
+        assertThatThrownBy(() -> service.parse(archive))
+                .isInstanceOf(ProviderPublishException.class)
+                .extracting("code").isEqualTo("documentation_too_large");
+    }
+
+    @Test
     void setOverTheTotalOrEntryLimitIsRefused() throws IOException {
         ProviderDocumentationService service = service();
         properties.setMaxDocumentationSizeBytes(1000);

@@ -40,12 +40,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.TimeZone;
+import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
- * Receives the files of a hosted provider release and decides, per file, whether it is accepted (research D3, D5, D10).
+ * Receives the files of a hosted provider release and decides, per file, whether it is accepted.
  *
  * <p>Order: the checksums file creates the version as a draft and is kept from then on (the first one wins, so two
  * pipelines cannot mix files); the signature is verified on arrival against it and the organization's keys and makes
@@ -78,7 +79,7 @@ public class ProviderPublishService {
         draft, verified, published
     }
 
-    /** What the publish response reports (contracts/publish-api.md). */
+    /** What the publish response reports (docs/ops/registry-provider-publishing.md). */
     public record Outcome(HttpStatus status, Result result, ReleaseFileName file, Long sizeBytes,
                           VersionState versionState, List<String> warnings) {
     }
@@ -204,7 +205,7 @@ public class ProviderPublishService {
                 version.getShasums().getBytes(StandardCharsets.US_ASCII), signature, keys, file.fileName());
 
         Boolean won = transaction.execute(status -> {
-            Version locked = versionRepository.lockById(version.getId()).orElseThrow();
+            Version locked = lockForPublish(version, file, hint);
             if (locked.isVerified()) {
                 return false;
             }
@@ -214,7 +215,7 @@ public class ProviderPublishService {
             versionRepository.save(locked);
             return true;
         });
-        Version current = versionRepository.findById(version.getId()).orElseThrow();
+        Version current = reload(version, file, hint);
         if (!Boolean.TRUE.equals(won)) {
             return repeatedSignature(provider, current, file, encoded, signature.length);
         }
@@ -249,8 +250,9 @@ public class ProviderPublishService {
             throw checksumMismatch(file, actual, expected);
         }
         String protocols = parseProtocols(content, file);
+        String hint = verifiedHint(provider, versionNumber);
         Boolean changed = transaction.execute(status -> {
-            Version locked = versionRepository.lockById(version.getId()).orElseThrow();
+            Version locked = lockForPublish(version, file, hint);
             if (protocols.equals(locked.getProtocols())) {
                 return false;
             }
@@ -258,7 +260,7 @@ public class ProviderPublishService {
             versionRepository.save(locked);
             return true;
         });
-        Version current = versionRepository.findById(version.getId()).orElseThrow();
+        Version current = reload(version, file, hint);
         boolean updated = Boolean.TRUE.equals(changed);
         return new Outcome(updated ? HttpStatus.CREATED : HttpStatus.OK, updated ? Result.published : Result.unchanged,
                 file, (long) content.length, state(current), List.of());
@@ -316,31 +318,68 @@ public class ProviderPublishService {
             writeObject(key, spooled, "application/zip", file);
 
             long platformsBefore = implementationRepository.countByVersionId(version.getId());
-            transaction.executeWithoutResult(status -> {
-                Version locked = versionRepository.lockById(version.getId()).orElseThrow();
-                Implementation platform = implementationRepository
-                        .findByVersionIdAndOsAndArch(locked.getId(), file.os(), file.arch())
-                        .orElseGet(Implementation::new);
-                platform.setVersion(locked);
-                platform.setOs(file.os());
-                platform.setArch(file.arch());
-                platform.setFilename(file.fileName());
-                platform.setShasum(expected);
-                platform.setSizeBytes(size);
-                implementationRepository.save(platform);
-            });
+            UUID repaired = existing.filter(row -> expected.equalsIgnoreCase(row.getShasum()))
+                    .map(Implementation::getId).orElse(null);
+            if (!recordPlatform(provider, version, file, expected, size, repaired)) {
+                return new Outcome(HttpStatus.OK, Result.unchanged, file, size, state(version), List.of());
+            }
             eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.platform_published, provider.getName(),
                     versionNumber, file.os() + "_" + file.arch());
             List<String> warnings = platformsBefore == 0
                     ? List.of("Consumers see the new version within 60 seconds (the registry caches version lists).")
                     : List.of();
-            Version current = versionRepository.findById(version.getId()).orElseThrow();
+            Version current = reload(version, file, verifiedHint(provider, versionNumber));
             return new Outcome(HttpStatus.CREATED, Result.published, file, size, state(current), warnings);
         } catch (IOException e) {
             throw storageUnavailable(e, file.fileName());
         } finally {
             deleteQuietly(spooled);
             packageUploads.release();
+        }
+    }
+
+    /**
+     * Writes the platform row under the version lock. False when a concurrent upload of the same package recorded it
+     * first ({@code repaired} is the row this upload saw before writing the file, so re-writing a missing file still
+     * counts as publishing). When the version was deleted meanwhile, its stored files are deleted once more: the
+     * cleanup of the delete may have run before this package was written.
+     */
+    private boolean recordPlatform(Provider provider, Version version, ReleaseFileName file, String shasum, long size,
+                                   UUID repaired) {
+        String hint = verifiedHint(provider, version.getVersionNumber());
+        try {
+            return Boolean.TRUE.equals(transaction.execute(status -> {
+                Version locked = lockForPublish(version, file, hint);
+                Optional<Implementation> current =
+                        implementationRepository.findByVersionIdAndOsAndArch(locked.getId(), file.os(), file.arch());
+                if (current.isPresent() && shasum.equalsIgnoreCase(current.get().getShasum())
+                        && !current.get().getId().equals(repaired)) {
+                    return false;
+                }
+                Implementation platform = current.orElseGet(Implementation::new);
+                platform.setVersion(locked);
+                platform.setOs(file.os());
+                platform.setArch(file.arch());
+                platform.setFilename(file.fileName());
+                platform.setShasum(shasum);
+                platform.setSizeBytes(size);
+                implementationRepository.save(platform);
+                return true;
+            }));
+        } catch (ProviderPublishException e) {
+            if (!versionRepository.existsById(version.getId())) {
+                deleteStoredFiles(provider, version);
+            }
+            throw e;
+        }
+    }
+
+    private void deleteStoredFiles(Provider provider, Version version) {
+        try {
+            storageTypeService.deleteRegistryObjects(versionPrefix(provider, version));
+        } catch (RuntimeException e) {
+            log.warn("Could not delete the files of deleted version {} {}: {}", provider.getName(),
+                    version.getVersionNumber(), e.getMessage());
         }
     }
 
@@ -426,13 +465,32 @@ public class ProviderPublishService {
     }
 
     private Version verifiedVersion(Provider provider, String versionNumber, ReleaseFileName file) {
-        String hint = "Upload " + ReleaseFileName.checksumsName(provider.getName(), versionNumber) + " and "
-                + ReleaseFileName.signatureName(provider.getName(), versionNumber) + " first.";
+        String hint = verifiedHint(provider, versionNumber);
         Version version = existingVersion(provider, versionNumber, file, hint);
         if (!version.isVerified()) {
             throw checksumsRequired(file, hint);
         }
         return version;
+    }
+
+    private static String verifiedHint(Provider provider, String versionNumber) {
+        return "Upload " + ReleaseFileName.checksumsName(provider.getName(), versionNumber) + " and "
+                + ReleaseFileName.signatureName(provider.getName(), versionNumber) + " first.";
+    }
+
+    /**
+     * Locks the version and checks it again: it was read before the upload, and a concurrent request may have removed
+     * or deleted it since. A deleted version is answered as a request arriving now would be ({@code checksums_required}).
+     */
+    private Version lockForPublish(Version version, ReleaseFileName file, String hint) {
+        Version locked = versionRepository.lockById(version.getId()).orElseThrow(() -> checksumsRequired(file, hint));
+        refuseRemoved(locked, file);
+        return locked;
+    }
+
+    /** The version as committed, for the response; deleted right after this request committed, it is answered as gone. */
+    private Version reload(Version version, ReleaseFileName file, String hint) {
+        return versionRepository.findById(version.getId()).orElseThrow(() -> checksumsRequired(file, hint));
     }
 
     private String signedChecksum(Version version, ReleaseFileName file) {

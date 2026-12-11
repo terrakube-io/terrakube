@@ -13,7 +13,7 @@ import lombok.AllArgsConstructor;
 import java.util.Optional;
 
 /**
- * Records the deletion of a hosted platform. Its stored package stays until the version is deleted (research D12):
+ * Records the deletion of a hosted platform. Its stored package stays until the version is deleted:
  * files are only ever deleted by version or provider prefix, so a delete cannot race a re-upload of the same platform.
  */
 @AllArgsConstructor

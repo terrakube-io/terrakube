@@ -14,7 +14,7 @@ import java.util.Optional;
 
 /**
  * Members of a team of the owning organization may read a documentation set, unless its version is removed: removed
- * versions are no longer offered, and neither is their documentation (FR-040).
+ * versions are no longer offered, and neither is their documentation.
  */
 @SecurityCheck(TeamViewProviderDocumentation.RULE)
 public class TeamViewProviderDocumentation extends OperationCheck<ProviderDocumentation> {

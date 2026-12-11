@@ -2,6 +2,8 @@ package io.terrakube.api;
 
 import io.terrakube.api.plugin.provider.publish.TestRelease;
 import io.terrakube.api.rs.provider.Provider;
+import io.terrakube.api.rs.provider.event.ProviderPublishAction;
+import io.terrakube.api.rs.provider.event.ProviderPublishEvent;
 import io.terrakube.api.rs.provider.implementation.Version;
 import org.junit.jupiter.api.RepeatedTest;
 import org.springframework.http.HttpStatus;
@@ -16,7 +18,7 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Two pipelines publishing the same version at once cannot mix files (User Story 2, scenario 4). */
+/** Two pipelines publishing the same version at once cannot mix files. */
 class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
 
     private List<Integer> race(List<Callable<Integer>> uploads) throws Exception {
@@ -74,8 +76,13 @@ class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
 
         List<Integer> statuses = race(List.of(upload, upload, upload));
 
-        assertThat(statuses).hasSize(3).allMatch(status -> status == 200 || status == 201);
+        // The platform is decided under the version lock: one upload records it, the others find it recorded.
+        assertThat(statuses).containsExactlyInAnyOrder(HttpStatus.CREATED.value(), HttpStatus.OK.value(),
+                HttpStatus.OK.value());
         Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.0.0").orElseThrow();
         assertThat(implementationRepository.findAllByVersionId(version.getId())).hasSize(1);
+        assertThat(eventRepository.findAllByOrganizationIdAndProviderNameOrderByCreatedDateAsc(organization().getId(),
+                provider.getName())).extracting(ProviderPublishEvent::getAction)
+                .containsExactly(ProviderPublishAction.version_verified, ProviderPublishAction.platform_published);
     }
 }

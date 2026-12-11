@@ -11,7 +11,7 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Proves that hosted provider rows can be deleted through JSON:API and GraphQL (research O6). Deleting a row makes
+ * Proves that hosted provider rows can be deleted through JSON:API and GraphQL. Deleting a row makes
  * Elide update the other side of each relationship that is not cascaded, which runs the update permissions of that
  * field; restrictions on hosted rows therefore sit on attributes and on create, never on relationship fields.
  *

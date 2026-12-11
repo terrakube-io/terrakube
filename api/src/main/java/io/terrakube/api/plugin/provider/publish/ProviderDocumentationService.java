@@ -49,7 +49,7 @@ import java.util.zip.ZipFile;
 
 /**
  * Reads the documentation of a hosted provider version from a zip of its documentation directory, in the layout the
- * standard documentation tooling generates (research D8, F16), and replaces the version's set in one transaction.
+ * standard documentation tooling generates, and replaces the version's set in one transaction.
  *
  * <p>Every entry is read through a bounded stream, so neither a large nor a highly compressed entry can exceed the
  * limits. Frontmatter is parsed with SnakeYAML's safe constructor and alias limits. A page that fails a check is skipped
@@ -118,13 +118,8 @@ public class ProviderDocumentationService {
 
     public Result publish(Provider provider, String versionNumber, InputStream body) {
         Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), versionNumber)
-                .orElseThrow(() -> new ProviderPublishException(HttpStatus.NOT_FOUND, "version_not_found",
-                        "Provider " + provider.getName() + " has no version " + versionNumber
-                                + ". Publish its checksums file first.", null));
-        if (version.getStatus() == VersionStatus.removed) {
-            throw ProviderPublishException.conflict("version_removed", "Version " + versionNumber
-                    + " is removed; its documentation is no longer shown.", null);
-        }
+                .orElseThrow(() -> versionNotFound(provider, versionNumber));
+        refuseRemoved(version);
         Path archive = spool(body);
         Parsed parsed;
         try {
@@ -142,15 +137,21 @@ public class ProviderDocumentationService {
                     + "guides/*.md and so on.", null);
         }
         String navigation = navigation(parsed.pages());
-        Boolean replaced = transaction.execute(status -> replace(version, parsed, navigation));
+        Boolean replaced = transaction.execute(status -> replace(provider, version, parsed, navigation));
         eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.documentation_published,
                 provider.getName(), versionNumber, parsed.pages().size() + " pages"
                         + (Boolean.TRUE.equals(replaced) ? ", replacing the previous documentation" : ""));
         return new Result(Boolean.TRUE.equals(replaced), parsed.pages().size(), parsed.totalBytes(), parsed.skipped());
     }
 
-    private boolean replace(Version unlocked, Parsed parsed, String navigation) {
-        Version version = versionRepository.lockById(unlocked.getId()).orElseThrow();
+    /**
+     * Replaces the set under the version lock, checking the version again: the archive was read after the first check,
+     * and a concurrent request may have removed or deleted the version since.
+     */
+    private boolean replace(Provider provider, Version unlocked, Parsed parsed, String navigation) {
+        Version version = versionRepository.lockById(unlocked.getId())
+                .orElseThrow(() -> versionNotFound(provider, unlocked.getVersionNumber()));
+        refuseRemoved(version);
         ProviderDocumentation documentation = version.getDocumentation();
         boolean replaced = documentation != null;
         if (replaced) {
@@ -236,11 +237,15 @@ public class ProviderDocumentationService {
         return new Parsed(contents.pages, contents.totalBytes, contents.skipped);
     }
 
-    /** What {@link #parse} has read so far: every page file counts towards the size limit, skipped or not. */
+    /**
+     * What {@link #parse} has read so far. Every page file read counts towards the size limit, skipped or not
+     * ({@code readBytes}); only the pages kept make up the stored size ({@code totalBytes}).
+     */
     private static final class Contents {
         private final List<Page> pages = new ArrayList<>();
         private final List<Skipped> skipped = new ArrayList<>();
         private final Set<String> seen = new HashSet<>();
+        private long readBytes;
         private long totalBytes;
     }
 
@@ -258,8 +263,8 @@ public class ProviderDocumentationService {
                     + ProviderPublishException.humanBytes(properties.getMaxDocumentationPageSizeBytes()) + "."));
             return;
         }
-        contents.totalBytes += bytes.get().length;
-        if (contents.totalBytes > properties.getMaxDocumentationSizeBytes()) {
+        contents.readBytes += bytes.get().length;
+        if (contents.readBytes > properties.getMaxDocumentationSizeBytes()) {
             throw tooLarge("The documentation set", properties.getMaxDocumentationSizeBytes());
         }
         if (!contents.seen.add(located.kind() + "/" + located.slug())) {
@@ -277,6 +282,7 @@ public class ProviderDocumentationService {
             return;
         }
         contents.pages.add(page);
+        contents.totalBytes += bytes.get().length;
     }
 
     record Located(ProviderDocumentationKind kind, String slug) {
@@ -439,6 +445,18 @@ public class ProviderDocumentationService {
             return JSON.writeValueAsString(entries);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static ProviderPublishException versionNotFound(Provider provider, String versionNumber) {
+        return new ProviderPublishException(HttpStatus.NOT_FOUND, "version_not_found", "Provider " + provider.getName()
+                + " has no version " + versionNumber + ". Publish its checksums file first.", null);
+    }
+
+    private static void refuseRemoved(Version version) {
+        if (version.getStatus() == VersionStatus.removed) {
+            throw ProviderPublishException.conflict("version_removed", "Version " + version.getVersionNumber()
+                    + " is removed; its documentation is no longer shown.", null);
         }
     }
 

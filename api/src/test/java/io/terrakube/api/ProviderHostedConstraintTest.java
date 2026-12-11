@@ -31,7 +31,7 @@ import static org.awaitility.Awaitility.await;
  * applies only on Oracle; on PostgreSQL they are created {@code DEFERRABLE INITIALLY DEFERRED}, so a duplicate is
  * rejected when its transaction commits (here: at once, with auto-commit).
  *
- * <p>Result (research O7, 2026-12-10): all three are created and enforced on PostgreSQL 16, so the provider hosting
+ * <p>Result (2026-12-10): all three are created and enforced on PostgreSQL 16, so the provider hosting
  * changelog adds no constraint. Publishing relies on them to resolve concurrent creates of the same version.
  */
 @Testcontainers

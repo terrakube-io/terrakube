@@ -22,6 +22,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -281,14 +282,22 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
             Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
             try {
                 Files.copy(file, temporary, StandardCopyOption.REPLACE_EXISTING);
-                storageRetryMetrics.withRetry("local", WRITE_OPERATION,
-                        () -> Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE));
+                storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> moveIntoPlace(temporary, target));
             } finally {
                 Files.deleteIfExists(temporary);
             }
             log.info(WRITE_COMPLETED, target);
         } catch (IOException e) {
             throw new StorageUnavailableException("Unable to write " + key, e);
+        }
+    }
+
+    /** Renames atomically where the file system can; elsewhere (some network or overlay mounts) replaces in place. */
+    static Path moveIntoPlace(Path temporary, Path target) throws IOException {
+        try {
+            return Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException _) {
+            return Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

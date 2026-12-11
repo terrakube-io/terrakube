@@ -7,11 +7,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.spi.FileSystemProvider;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class LocalRegistryObjectsTest {
 
@@ -48,6 +56,22 @@ class LocalRegistryObjectsTest {
         try (var siblings = Files.list(stored.getParent())) {
             assertThat(siblings).containsExactly(stored);
         }
+    }
+
+    @Test
+    void replacesInPlaceWhereTheFileSystemCannotRenameAtomically() throws Exception {
+        FileSystemProvider provider = mock(FileSystemProvider.class);
+        FileSystem fileSystem = mock(FileSystem.class);
+        when(fileSystem.provider()).thenReturn(provider);
+        Path temporary = mock(Path.class);
+        Path target = mock(Path.class);
+        when(temporary.getFileSystem()).thenReturn(fileSystem);
+        when(target.getFileSystem()).thenReturn(fileSystem);
+        doThrow(new AtomicMoveNotSupportedException("a", "b", "not supported")).when(provider)
+                .move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+
+        assertThat(LocalStorageTypeServiceImpl.moveIntoPlace(temporary, target)).isSameAs(target);
+        verify(provider).move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
     }
 
     @Test
