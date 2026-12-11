@@ -49,7 +49,7 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void interruptedRunIsCompletedAndRepeatedRunChangesNothing() throws Exception {
+    void interruptedRunIsCompletedAndRepeatedRunChangesNothing() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "1.1.0", signer, PLATFORMS);
@@ -111,7 +111,7 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void differentChecksumsOrSignatureIsRefused() throws Exception {
+    void differentChecksumsOrSignatureIsRefused() {
         registeredSigner();
         PgpTestKeys second = PgpTestKeys.rsa("Second <second@simple.example>");
         register(second);
@@ -132,7 +132,7 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void removedVersionRefusesUploadsAndDeletedVersionCanBePublishedAgain() throws Exception {
+    void removedVersionRefusesUploadsAndDeletedVersionCanBePublishedAgain() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "1.4.0", signer, "linux_amd64");
@@ -158,7 +158,7 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void failedStorageWriteLeavesNothingAndCanBeRetried() throws Exception {
+    void failedStorageWriteLeavesNothingAndCanBeRetried() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "1.5.0", signer, "linux_amd64");

@@ -21,7 +21,6 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 
 import java.sql.Types;
-import java.util.Date;
 import java.util.UUID;
 
 /**
@@ -66,5 +65,5 @@ public class ProviderPublishEvent {
 
     @Temporal(TemporalType.TIMESTAMP)
     @Column(name = "created_date")
-    private Date createdDate;
+    private java.util.Date createdDate;
 }

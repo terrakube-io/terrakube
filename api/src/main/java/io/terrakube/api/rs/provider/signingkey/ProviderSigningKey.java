@@ -22,7 +22,6 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 
 import java.sql.Types;
-import java.util.Date;
 import java.util.UUID;
 
 /**
@@ -82,7 +81,7 @@ public class ProviderSigningKey extends GenericAuditFields {
     @UpdatePermission(expression = "NONE")
     @Temporal(TemporalType.TIMESTAMP)
     @Column(name = "expires_date")
-    private Date expiresDate;
+    private java.util.Date expiresDate;
 
     @Column(name = "description")
     private String description;

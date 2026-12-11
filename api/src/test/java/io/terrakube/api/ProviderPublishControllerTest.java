@@ -24,7 +24,7 @@ import static org.hamcrest.Matchers.hasItem;
 class ProviderPublishControllerTest extends ProviderPublishTestBase {
 
     @Test
-    void releaseIsPublishedInOrder() throws Exception {
+    void releaseIsPublishedInOrder() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "1.0.0", signer, "linux_amd64", "darwin_arm64");
@@ -134,7 +134,7 @@ class ProviderPublishControllerTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void filesThatComeTooEarlyAreRefused() throws Exception {
+    void filesThatComeTooEarlyAreRefused() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "1.0.1", signer, "linux_amd64");
@@ -153,7 +153,7 @@ class ProviderPublishControllerTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void signaturesThatDoNotVerifyAreRefusedAndCanBeRetried() throws Exception {
+    void signaturesThatDoNotVerifyAreRefusedAndCanBeRetried() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "2.0.0", signer, "linux_amd64");
@@ -180,7 +180,7 @@ class ProviderPublishControllerTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void packagesAreCheckedAgainstTheSignedChecksums() throws Exception {
+    void packagesAreCheckedAgainstTheSignedChecksums() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "3.0.0", signer, "linux_amd64", "darwin_arm64");
@@ -236,7 +236,7 @@ class ProviderPublishControllerTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void emptyWarningsWhenNothingToSay() throws Exception {
+    void emptyWarningsWhenNothingToSay() {
         registeredSigner();
         Provider provider = hostedProvider();
         TestRelease release = new TestRelease(provider.getName(), "4.0.0", signer, "linux_amd64");

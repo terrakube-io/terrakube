@@ -18,7 +18,7 @@ import static org.awaitility.Awaitility.await;
 /** Deleting hosted rows deletes their files after the commit, and records who did it. */
 class ProviderHostedStorageCleanupTest extends ProviderPublishTestBase {
 
-    private Version publish(Provider provider, String number, String... platforms) throws Exception {
+    private Version publish(Provider provider, String number, String... platforms) {
         registeredSigner();
         TestRelease release = new TestRelease(provider.getName(), number, signer, platforms);
         upload(release, release.checksumsName()).statusCode(HttpStatus.CREATED.value());

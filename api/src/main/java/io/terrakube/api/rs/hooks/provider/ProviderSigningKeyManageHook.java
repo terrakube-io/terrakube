@@ -16,7 +16,6 @@ import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 
-import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -86,7 +85,7 @@ public class ProviderSigningKeyManageHook implements LifeCycleHook<ProviderSigni
         key.setFingerprint(parsed.fingerprint());
         key.setAlgorithm(parsed.algorithm());
         key.setIdentity(parsed.identity());
-        key.setExpiresDate(parsed.expiresAt() == null ? null : Date.from(parsed.expiresAt()));
+        key.setExpiresDate(parsed.expiresAt() == null ? null : java.util.Date.from(parsed.expiresAt()));
     }
 
     private void refuseWhileInUse(ProviderSigningKey key) {
