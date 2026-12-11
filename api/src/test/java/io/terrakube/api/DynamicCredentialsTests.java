@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
 import io.terrakube.api.plugin.token.dynamic.JwksController;
+import io.terrakube.api.plugin.token.dynamic.PemDynamicCredentialSigner;
 import io.terrakube.api.plugin.token.dynamic.OpenIdConfigurationController;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.project.Project;
@@ -83,9 +84,10 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         MockitoAnnotations.openMocks(this);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
-        // Inject the key paths into the service using ReflectionTestUtils
-        ReflectionTestUtils.setField(dynamicCredentialsService, "publicKeyPath", publicKeyFile.toString());
-        ReflectionTestUtils.setField(dynamicCredentialsService, "privateKeyPath", privateKeyFile.toString());
+        var signer = new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString());
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
+        ReflectionTestUtils.setField(jwksController, "jwkData", null);
         ReflectionTestUtils.setField(dynamicCredentialsService, "kid", "03446895-220d-47e1-9564-4eeaa3691b42");
         ReflectionTestUtils.setField(dynamicCredentialsService, "dynamicCredentialTtl", 60);
         ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", true);
@@ -93,15 +95,6 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", false);
         ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", true);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
-    }
-
-    @Test
-    void testGetPublicKeyReturnsValidKey() {
-        String publicKey = dynamicCredentialsService.getPublicKey();
-
-        assertNotNull(publicKey);
-        assertFalse(publicKey.isEmpty(), "Public key should not be empty");
-        assertFalse(publicKey.contains("-----BEGIN"), "PEM headers should be stripped");
     }
 
     @Test
@@ -247,6 +240,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         HashMap<String, String> result = dynamicCredentialsService.generateDynamicCredentialsAws(job, envVariables, null);
 
         JsonNode claims = decodeJwtClaims(result.get("TERRAKUBE_AWS_CREDENTIALS_FILE"));
+        assertEquals("sts.amazonaws.com", claims.path("aud").asText());
         JsonNode tags = claims.get("https://aws.amazon.com/tags");
         assertNotNull(tags, "AWS token must carry the session-tags claim");
 
@@ -422,9 +416,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testJwksEndpointReturnsEmptyKeysWhenNoPublicKey() {
-        // Set an invalid public key path
-        ReflectionTestUtils.setField(dynamicCredentialsService, "publicKeyPath", "/nonexistent/path.pem");
-        ReflectionTestUtils.setField(jwksController, "jwkData", null);
+        ReflectionTestUtils.setField(jwksController, "signingProvider", new PemDynamicCredentialSigner("", ""));
 
         given()
                 .when()

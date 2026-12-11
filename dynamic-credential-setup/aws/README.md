@@ -2,9 +2,23 @@
 
 ## Requirements
 
-Make sure to mount your public and private key to the API container as explained [here](https://docs.terrakube.io/user-guide/workspaces/dynamic-provider-credentials#generate-public-and-private-key)
+### Signing keys
 
-> Mare sure the private key is in ***"pkcs8"*** format
+By default the API uses [mounted PEM keys](https://docs.terrakube.io/user-guide/workspaces/dynamic-provider-credentials#generate-public-and-private-key). The private key must be PKCS#8.
+
+To keep the private key in AWS KMS instead, create an [asymmetric RSA signing key](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html) with key usage `SIGN_VERIFY`, then set these environment variables on the **API** container:
+
+```sh
+DynamicCredentialSigningProvider=aws-kms
+DynamicCredentialKmsKeyArn=arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012
+DynamicCredentialId=workload-2026-12
+```
+
+Use the key ARN, not an alias. The API uses the AWS SDK default credential chain and the region in the ARN. Give only the API's AWS identity `kms:Sign` and `kms:GetPublicKey` on this key, with corresponding access in the key policy. Executors do not need these permissions; no PEM files are needed in KMS mode. The API still issues RS512 workload identity tokens for all configured providers, and publishes the matching KMS public key in JWKS.
+
+All API replicas must use the same key and `DynamicCredentialId` (the JWT key ID). Only one key is published at a time. For a cutover from PEM or a KMS key replacement, use a new key ID and coordinate the rollout with in-flight token expiry and verifier JWKS caches.
+
+### Workload identity setup
 
 Validate the following endpoints are working:
 
@@ -24,7 +38,7 @@ aws_region = "us-east-1"
 
 > To generate the API token check [here](https://docs.terrakube.io/user-guide/organizations/api-tokens)
 
-Run Terraform apply to create all the federated credential setup in GCP and a sample workspace in terrakube for testing
+Run Terraform apply to create the federated credential setup in AWS and a sample workspace in terrakube for testing
 
 To test the following terraform code can be used:
 

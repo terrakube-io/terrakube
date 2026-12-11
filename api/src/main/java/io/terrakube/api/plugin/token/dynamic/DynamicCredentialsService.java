@@ -3,10 +3,12 @@ package io.terrakube.api.plugin.token.dynamic;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.jsonwebtoken.Jwts;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.Exceptions;
-import org.apache.commons.io.FileUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -23,13 +25,6 @@ import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.rs.job.Job;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
-import java.security.KeyFactory;
-import java.security.PrivateKey;
-import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -48,11 +43,8 @@ public class DynamicCredentialsService {
     @Value("${io.terrakube.dynamic.credentials.hostname}")
     String overrideHostname;
 
-    @Value("${io.terrakube.dynamic.credentials.public-key-path}")
-    String publicKeyPath;
-
-    @Value("${io.terrakube.dynamic.credentials.private-key-path}")
-    String privateKeyPath;
+    @Autowired
+    DynamicCredentialSigner signingProvider;
 
     @Value("${io.terrakube.dynamic.credentials.kid}")
     String kid;
@@ -200,9 +192,6 @@ public class DynamicCredentialsService {
         String effectiveRunPhase = normalizeRunPhase(runPhase);
         String jwtToken = generateJwt(job, workspaceEnvVariables.get("WORKLOAD_IDENTITY_VAULT_AUDIENCE"), null,
                 effectiveRunPhase, isRunPhaseSubjectEnabled(workspaceEnvVariables));
-        if (jwtToken.isEmpty()) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: could not generate the workload identity JWT, check the dynamic credentials key configuration");
-        }
 
         String vaultAddress = workspaceEnvVariables.get("VAULT_ADDR");
         String vaultRole = forRunPhase(workspaceEnvVariables, "WORKLOAD_IDENTITY_VAULT_ROLE", effectiveRunPhase);
@@ -330,10 +319,6 @@ public class DynamicCredentialsService {
 
     private String generateJwt(Job job, String tokenAudience, Map<String, Object> extraClaims, String effectiveRunPhase,
             boolean includeRunPhaseInSubject) {
-        if (privateKeyPath == null || privateKeyPath.isEmpty()) {
-            log.error("DynamicCredentialPrivateKeyPath not set, to generate Dynamic Credentials the value is need it");
-            return "";
-        }
         String organizationName = job.getOrganization().getName();
         String workspaceName = job.getWorkspace().getName();
         var project = job.getWorkspace().getProject();
@@ -345,20 +330,19 @@ public class DynamicCredentialsService {
         requireSubjectSafeName("workspace", workspaceName);
         try {
             Instant now = Instant.now();
-            var builder = Jwts.builder()
+            var builder = new JWTClaimsSet.Builder()
                     .subject(buildSubject(organizationName, projectName, workspaceName, effectiveRunPhase,
                             includeRunPhaseInSubject, projectOnlySubjectEnabled))
-                    .setAudience(tokenAudience)
-                    .id(UUID.randomUUID().toString())
-                    .header().add("kid", kid).and()
+                    .audience(tokenAudience)
+                    .jwtID(UUID.randomUUID().toString())
                     .claim("terrakube_workspace_id", job.getWorkspace().getId().toString())
                     .claim("terrakube_organization_id", job.getOrganization().getId().toString())
                     .claim("terrakube_workspace_name", workspaceName)
                     .claim("terrakube_organization_name", organizationName)
                     .claim("terrakube_job_id", String.valueOf(job.getId()))
-                    .issuedAt(Date.from(now))
+                    .issueTime(Date.from(now))
                     .issuer(String.format("https://%s", overrideHostname.isEmpty() ? hostname : overrideHostname))
-                    .expiration(Date.from(now.plus(dynamicCredentialTtl, ChronoUnit.MINUTES)));
+                    .expirationTime(Date.from(now.plus(dynamicCredentialTtl, ChronoUnit.MINUTES)));
             // The workspace project is optional; expose its name as a claim so federated
             // trust policies (GCP/Azure/AWS/Vault) can scope by project when one is set.
             if (project != null) {
@@ -370,12 +354,12 @@ public class DynamicCredentialsService {
             if (extraClaims != null) {
                 extraClaims.forEach(builder::claim);
             }
-            return builder
-                    .signWith(getPrivateKey(), Jwts.SIG.RS512)
-                    .compact();
-        } catch (Exception e) {
-            log.error(e.getMessage());
-            return "";
+            var jwt = new SignedJWT(new JWSHeader.Builder(DynamicCredentialSigner.ALGORITHM).keyID(kid).build(),
+                    builder.build());
+            jwt.sign(signingProvider.signer());
+            return jwt.serialize();
+        } catch (JOSEException e) {
+            throw new DynamicCredentialsException("Could not sign the workload identity JWT", e);
         }
     }
 
@@ -478,48 +462,5 @@ public class DynamicCredentialsService {
                             + "off ENABLE_AWS_SESSION_TAGS.", kind, name, MAX_SESSION_TAG_VALUE_LENGTH, kind));
         }
         return name;
-    }
-
-    private PrivateKey getPrivateKey() throws Exception {
-        String rsaPrivateKey = FileUtils.readFileToString(new File(privateKeyPath), StandardCharsets.UTF_8);
-
-        rsaPrivateKey = rsaPrivateKey.replace("-----BEGIN PRIVATE KEY-----", "");
-        rsaPrivateKey = rsaPrivateKey.replace("-----END PRIVATE KEY-----", "");
-
-        String privateKeyPEMFinal = "";
-        String line;
-        BufferedReader bufReader = new BufferedReader(new StringReader(rsaPrivateKey));
-        while ((line = bufReader.readLine()) != null) {
-            privateKeyPEMFinal += line;
-        }
-        PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(Base64.getDecoder().decode(privateKeyPEMFinal));
-        KeyFactory kf = KeyFactory.getInstance("RSA");
-
-        return kf.generatePrivate(keySpec);
-    }
-
-    public String getPublicKey() {
-        String publicKeyPEM = "";
-        try {
-            publicKeyPEM = FileUtils.readFileToString(new File(publicKeyPath), StandardCharsets.UTF_8);
-
-            publicKeyPEM = publicKeyPEM.replace("-----BEGIN PUBLIC KEY-----", "");
-            publicKeyPEM = publicKeyPEM.replace("-----END PUBLIC KEY-----", "");
-
-            String publicKeyPEMFinal = "";
-            String line;
-            BufferedReader bufReader = new BufferedReader(new StringReader(publicKeyPEM));
-            while ((line = bufReader.readLine()) != null) {
-                publicKeyPEMFinal += line;
-            }
-
-            log.info("Dynamic Credentials Public Key: {}", publicKeyPEMFinal);
-            return publicKeyPEMFinal;
-        } catch (Exception ex) {
-            publicKeyPEM = "";
-            log.error(ex.getMessage());
-        }
-
-        return publicKeyPEM;
     }
 }
