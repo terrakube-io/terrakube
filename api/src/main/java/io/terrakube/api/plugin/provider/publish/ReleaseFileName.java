@@ -33,10 +33,14 @@ public record ReleaseFileName(Role role, String fileName, String os, String arch
 
     public static final int MAX_VERSION_LENGTH = 64;
 
+    // A pre-release identifier; a numeric one has no leading zero (semver 2.0.0, item 9).
+    private static final String PRERELEASE_IDENTIFIER = "(?!0\\d+(?![0-9a-zA-Z-]))[0-9a-zA-Z-]+";
+    // Repetitions are possessive: each one starts at a '.', which the identifiers never contain, so nothing is
+    // given back, and the matcher does not recurse once per identifier.
     private static final Pattern SEMVER = Pattern.compile(
             "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)"
-                    + "(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
-                    + "(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?");
+                    + "(?:-(" + PRERELEASE_IDENTIFIER + "(?:\\." + PRERELEASE_IDENTIFIER + ")*+))?"
+                    + "(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*+))?");
     private static final Pattern PLATFORM = Pattern.compile("([a-z0-9]+)_([a-z0-9]+)\\.zip");
 
     public static boolean isValidVersion(String version) {

@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 @AllArgsConstructor
 public class ProviderVersionManageHook implements LifeCycleHook<Version> {
 
-    private static final Pattern PROTOCOLS = Pattern.compile("(?=.{1,64}$)\\d+\\.\\d+(,\\d+\\.\\d+)*");
+    private static final Pattern PROTOCOLS = Pattern.compile("(?=.{1,64}$)\\d+\\.\\d+(?:,\\d+\\.\\d+)*+");
 
     private final ProviderStorageCleanup storageCleanup;
     private final ProviderPublishEventRecorder eventRecorder;

@@ -40,7 +40,7 @@ public class ProviderWebServiceImpl {
     private static final Pattern RELEASE_FILE = Pattern.compile(
             "terraform-provider-[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?"
                     + "_(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"
-                    + "(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?"
+                    + "(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*+)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*+)?"
                     + "_(?:[a-z0-9]+_[a-z0-9]+\\.zip|SHA256SUMS|SHA256SUMS\\.sig)");
     private static final int MAX_FILENAME_LENGTH = 255;
 

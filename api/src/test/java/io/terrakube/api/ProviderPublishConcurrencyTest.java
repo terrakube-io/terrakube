@@ -74,7 +74,7 @@ class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
 
         List<Integer> statuses = race(List.of(upload, upload, upload));
 
-        assertThat(statuses).allMatch(status -> status == 200 || status == 201);
+        assertThat(statuses).hasSize(3).allMatch(status -> status == 200 || status == 201);
         Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.0.0").orElseThrow();
         assertThat(implementationRepository.findAllByVersionId(version.getId())).hasSize(1);
     }

@@ -188,7 +188,7 @@ public class ProviderDocumentationService {
         long limit = archiveLimit();
         Path archive;
         try {
-            archive = Files.createTempFile("provider-docs", ".zip");
+            archive = PrivateTempFiles.create("provider-docs", ".zip");
         } catch (IOException e) {
             throw new ProviderPublishException(HttpStatus.SERVICE_UNAVAILABLE, "storage_unavailable",
                     "No temporary space for the archive; try again shortly.", null, 5, e);

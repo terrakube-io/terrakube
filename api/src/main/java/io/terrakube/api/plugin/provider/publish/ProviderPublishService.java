@@ -60,8 +60,8 @@ import java.util.regex.Pattern;
 @Service
 public class ProviderPublishService {
 
-    public static final long MAX_SIGNATURE_BYTES = 64 * 1024;
-    public static final long MAX_MANIFEST_BYTES = 64 * 1024;
+    public static final long MAX_SIGNATURE_BYTES = 64L * 1024;
+    public static final long MAX_MANIFEST_BYTES = 64L * 1024;
     private static final int RETRY_AFTER_SECONDS = 5;
     private static final int MAX_PROTOCOLS_LENGTH = 64;
     private static final Pattern PROTOCOL = Pattern.compile("\\d+\\.\\d+");
@@ -389,7 +389,7 @@ public class ProviderPublishService {
         }
         Path temporary = null;
         try {
-            temporary = Files.createTempFile("provider-release", ".tmp");
+            temporary = PrivateTempFiles.create("provider-release", ".tmp");
             Files.write(temporary, content);
             writeObject(key, temporary, contentType, file);
         } catch (IOException e) {
@@ -467,7 +467,7 @@ public class ProviderPublishService {
     private static Path spool(InputStream body, long limit, String fileName) {
         Path spooled;
         try {
-            spooled = Files.createTempFile("provider-package", ".zip");
+            spooled = PrivateTempFiles.create("provider-package", ".zip");
         } catch (IOException e) {
             throw storageUnavailable(e, fileName);
         }

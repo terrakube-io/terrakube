@@ -67,13 +67,15 @@ class ProviderPublishReleaseFileNameTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1.0.0", "0.0.1", "10.20.30", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0+20130313144700", "1.0.0-beta+exp.sha.5114f85"})
+    @ValueSource(strings = {"1.0.0", "0.0.1", "10.20.30", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0+20130313144700", "1.0.0-beta+exp.sha.5114f85",
+            "1.0.0-0", "1.0.0-0a.1", "1.0.0-x.7.z.92", "1.0.0-rc.1+build.01"})
     void semanticVersionsAreValid(String version) {
         assertThat(ReleaseFileName.isValidVersion(version)).isTrue();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"v1.0.0", "1.0", "1", "01.0.0", "1.0.0-", "1.0.0+", "1.0.0_1", "1.0.0/..", "latest", ""})
+    @ValueSource(strings = {"v1.0.0", "1.0", "1", "01.0.0", "1.0.0-", "1.0.0+", "1.0.0_1", "1.0.0/..", "latest", "",
+            "1.0.0-01", "1.0.0-rc.01", "1.0.0-rc..1", "1.0.0-rc.1.", "1.0.0+build..1"})
     void otherVersionsAreInvalid(String version) {
         assertThat(ReleaseFileName.isValidVersion(version)).isFalse();
         assertThat(ReleaseFileName.isValidVersion("1.0.0-" + "a".repeat(64))).isFalse();
