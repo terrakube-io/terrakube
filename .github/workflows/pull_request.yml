@@ -22,6 +22,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       run: ${{ steps.plan.outputs.run }}
@@ -50,6 +51,7 @@ jobs:
     name: test (${{ matrix.name }})
     needs: plan
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     if: ${{ needs.plan.outputs.run == 'true' }}
     strategy:
       fail-fast: false
@@ -94,7 +96,7 @@ jobs:
               cp "$module/target/jacoco.exec" "results/$module/target/jacoco-shard-$SHARD.exec"
             fi
             if [ -d "$module/target/surefire-reports" ]; then
-              cp -r "$module/target/surefire-reports" "results/$module/target/"
+              cp -R "$module/target/surefire-reports" "results/$module/target/"
             fi
           done
       - name: Upload coverage and test reports
@@ -109,6 +111,7 @@ jobs:
   build-jammy:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

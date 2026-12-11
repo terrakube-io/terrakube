@@ -23,6 +23,7 @@ concurrency:
 jobs:
   buildui:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
     defaults:
       run:
@@ -37,8 +38,13 @@ jobs:
           node-version-file: ui/.node-version
 
       # Node 25+ no longer bundles Corepack, and setup-node's yarn cache needs yarn on PATH.
-      - name: Enable Corepack
-        run: npm install -g corepack@0.36.0 && corepack enable
+      # Corepack comes from its own lock file, so npm verifies its integrity; its yarn shim
+      # then runs the Yarn version pinned in ui/package.json's packageManager field.
+      - name: Install Corepack
+        working-directory: .github/tools/corepack
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Cache yarn downloads
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
