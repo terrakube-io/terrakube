@@ -6,6 +6,7 @@ import { GeneralSettings } from "./General";
 import { GlobalVariablesSettings } from "./GlobalVariables";
 import "./Settings.css";
 import { SSHKeysSettings } from "./SSHKeys";
+import { ProviderSigningKeysSettings } from "./ProviderSigningKeys";
 import { AgentSettings } from "./Agents";
 import { TagsSettings } from "./Tags";
 import { TeamSettings } from "./Teams";
@@ -36,6 +37,7 @@ const SETTINGS_TAB_PATHS: Record<string, string> = {
   "12": "notifications",
   "13": "policies",
   "14": "announcements",
+  "15": "provider-signing-keys",
 };
 
 const SETTINGS_TAB_LABELS: Record<string, string> = {
@@ -53,6 +55,7 @@ const SETTINGS_TAB_LABELS: Record<string, string> = {
   "12": "Notifications",
   "13": "Policy sets",
   "14": "Announcements",
+  "15": "Provider signing keys",
 };
 
 type Props = {
@@ -178,6 +181,8 @@ export const OrganizationSettings = ({
             isSuperUser={permissions.superUser}
           />
         );
+      case "15":
+        return <ProviderSigningKeysSettings managePermission={permissions.manageProvider} />;
       default:
         return (
           <GeneralSettings
