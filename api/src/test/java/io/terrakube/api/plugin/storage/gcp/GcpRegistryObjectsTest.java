@@ -61,7 +61,8 @@ class GcpRegistryObjectsTest {
 
     @Test
     void existsWhenTheBlobIsFound() {
-        when(storage.get(BlobId.of("bucket", KEY))).thenReturn(mock(Blob.class)).thenReturn(null);
+        Blob blob = mock(Blob.class);
+        when(storage.get(BlobId.of("bucket", KEY))).thenReturn(blob).thenReturn(null);
         assertThat(service.registryObjectExists(KEY)).isTrue();
         assertThat(service.registryObjectExists(KEY)).isFalse();
     }

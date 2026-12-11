@@ -33,7 +33,7 @@ class ProviderPublishPackageInspectorTest {
     }
 
     @Test
-    void zipWithTheExecutablePasses() throws IOException {
+    void zipWithTheExecutablePasses() {
         assertThatCode(() -> inspector.inspect(zip(dir, "a.zip", "LICENSE", "terraform-provider-internal_v1.0.0"), "internal", "a.zip"))
                 .doesNotThrowAnyException();
         assertThatCode(() -> inspector.inspect(zip(dir, "b.zip", "terraform-provider-internal_v1.0.0.exe"), "internal", "b.zip"))

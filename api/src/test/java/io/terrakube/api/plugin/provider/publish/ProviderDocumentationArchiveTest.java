@@ -144,19 +144,20 @@ class ProviderDocumentationArchiveTest {
 
     @Test
     void setOverTheTotalOrEntryLimitIsRefused() throws IOException {
+        ProviderDocumentationService service = service();
         properties.setMaxDocumentationSizeBytes(1000);
         Map<String, byte[]> entries = new LinkedHashMap<>();
         entries.put("resources/a.md", new byte[600]);
         entries.put("resources/b.md", new byte[600]);
         Path tooBig = zip(entries);
-        assertThatThrownBy(() -> service().parse(tooBig))
+        assertThatThrownBy(() -> service.parse(tooBig))
                 .isInstanceOf(ProviderPublishException.class)
                 .extracting("code").isEqualTo("documentation_too_large");
 
         properties.setMaxDocumentationSizeBytes(20L * 1024 * 1024);
         properties.setMaxDocumentationPages(3);
         Path tooMany = zip(standard());
-        assertThatThrownBy(() -> service().parse(tooMany))
+        assertThatThrownBy(() -> service.parse(tooMany))
                 .isInstanceOf(ProviderPublishException.class)
                 .hasMessageContaining("more than 3 files")
                 .extracting("code").isEqualTo("documentation_too_large");
@@ -165,7 +166,8 @@ class ProviderDocumentationArchiveTest {
     @Test
     void fileThatIsNotAZipIsRefused() throws IOException {
         Path file = Files.writeString(dir.resolve("docs.zip"), "not a zip");
-        assertThatThrownBy(() -> service().parse(file))
+        ProviderDocumentationService service = service();
+        assertThatThrownBy(() -> service.parse(file))
                 .isInstanceOf(ProviderPublishException.class)
                 .extracting("code").isEqualTo("not_a_zip_archive");
     }

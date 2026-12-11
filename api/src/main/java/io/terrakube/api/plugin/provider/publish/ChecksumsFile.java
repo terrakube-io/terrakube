@@ -36,7 +36,7 @@ public final class ChecksumsFile {
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(content)).toString();
-        } catch (CharacterCodingException e) {
+        } catch (CharacterCodingException _) {
             throw invalid(fileName, "it is not plain ASCII text");
         }
         Map<String, String> entries = new LinkedHashMap<>();

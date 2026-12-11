@@ -25,7 +25,7 @@ public class ProviderDocumentationManageHook implements LifeCycleHook<ProviderDo
         if (operation != LifeCycleHookBinding.Operation.DELETE || version == null || version.getProvider() == null) {
             return;
         }
-        eventRecorder.record(version.getProvider().getOrganization(), ProviderPublishAction.documentation_deleted,
+        eventRecorder.recordEvent(version.getProvider().getOrganization(), ProviderPublishAction.documentation_deleted,
                 version.getProvider().getName(), version.getVersionNumber(), documentation.getPageCount() + " pages");
     }
 }

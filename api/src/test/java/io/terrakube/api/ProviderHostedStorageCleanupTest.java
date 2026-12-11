@@ -77,8 +77,8 @@ class ProviderHostedStorageCleanupTest extends ProviderPublishTestBase {
 
         assertThat(implementationRepository.findById(platform.getId())).isEmpty();
         assertThat(events(provider)).endsWith(ProviderPublishAction.platform_deleted);
-        Thread.sleep(500);
-        assertThat(file).exists();
+        // Nothing is scheduled to delete it: the file is still there a while later.
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(2)).untilAsserted(() -> assertThat(file).exists());
     }
 
     @Test

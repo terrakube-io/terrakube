@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.provider.publish;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.Date;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,7 +27,7 @@ class ProviderSigningKeyParserTest {
         assertThat(parsed.fingerprint()).hasSize(40).matches("[0-9A-F]{40}").endsWith(parsed.keyId());
         assertThat(parsed.algorithm()).isEqualTo("RSA");
         assertThat(parsed.identity()).isEqualTo("Acme Releases <releases@acme.example>");
-        assertThat(parsed.expiresDate()).isNull();
+        assertThat(parsed.expiresAt()).isNull();
     }
 
     @Test
@@ -40,8 +41,8 @@ class ProviderSigningKeyParserTest {
         Date created = new Date(1_700_000_000_000L);
         PgpTestKeys expiring = PgpTestKeys.rsaExpiring("Expiring <e@acme.example>", created, 86_400);
 
-        assertThat(parser.parse(expiring.armoredPublicKey()).expiresDate())
-                .isEqualTo(new Date(created.getTime() / 1000 * 1000 + 86_400_000L));
+        assertThat(parser.parse(expiring.armoredPublicKey()).expiresAt())
+                .isEqualTo(Instant.ofEpochSecond(created.getTime() / 1000 + 86_400L));
     }
 
     @Test
@@ -63,8 +64,12 @@ class ProviderSigningKeyParserTest {
     void textThatIsNotAKeyIsRefused() {
         assertThatThrownBy(() -> parser.parse("ssh-rsa AAAAB3NzaC1yc2E user@host"))
                 .extracting("reason").isEqualTo(SigningKeyException.Reason.NOT_A_PUBLIC_KEY);
-        assertThatThrownBy(() -> parser.parse("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nnot base64 at all\n"
-                + "-----END PGP PUBLIC KEY BLOCK-----"))
+        String notBase64 = """
+                -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+                not base64 at all
+                -----END PGP PUBLIC KEY BLOCK-----""";
+        assertThatThrownBy(() -> parser.parse(notBase64))
                 .extracting("reason").isEqualTo(SigningKeyException.Reason.NOT_A_PUBLIC_KEY);
     }
 

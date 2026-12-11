@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -142,7 +143,7 @@ public class ProviderDocumentationService {
         }
         String navigation = navigation(parsed.pages());
         Boolean replaced = transaction.execute(status -> replace(version, parsed, navigation));
-        eventRecorder.record(provider.getOrganization(), ProviderPublishAction.documentation_published,
+        eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.documentation_published,
                 provider.getName(), versionNumber, parsed.pages().size() + " pages"
                         + (Boolean.TRUE.equals(replaced) ? ", replacing the previous documentation" : ""));
         return new Result(Boolean.TRUE.equals(replaced), parsed.pages().size(), parsed.totalBytes(), parsed.skipped());
@@ -200,7 +201,7 @@ public class ProviderDocumentationService {
         } catch (IOException | RuntimeException e) {
             try {
                 Files.deleteIfExists(archive);
-            } catch (IOException ignored) {
+            } catch (IOException _) {
                 // best effort
             }
             if (e instanceof ProviderPublishException publishException) {
@@ -213,10 +214,7 @@ public class ProviderDocumentationService {
     }
 
     Parsed parse(Path archive) {
-        List<Page> pages = new ArrayList<>();
-        List<Skipped> skipped = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        long total = 0;
+        Contents contents = new Contents();
         int entries = 0;
         try (ZipFile zip = new ZipFile(archive.toFile())) {
             Enumeration<? extends ZipEntry> all = zip.entries();
@@ -229,43 +227,56 @@ public class ProviderDocumentationService {
                     throw new ProviderPublishException(HttpStatus.CONTENT_TOO_LARGE, "documentation_too_large",
                             "The archive holds more than " + properties.getMaxDocumentationPages() + " files.", null);
                 }
-                String name = entry.getName();
-                Located located = locate(name);
-                if (located == null) {
-                    skipped.add(new Skipped(name, "Not a documentation page."));
-                    continue;
-                }
-                byte[] bytes = readBounded(zip, entry, properties.getMaxDocumentationPageSizeBytes());
-                if (bytes == null) {
-                    skipped.add(new Skipped(name, "Page is larger than the limit of "
-                            + ProviderPublishException.humanBytes(properties.getMaxDocumentationPageSizeBytes()) + "."));
-                    continue;
-                }
-                total += bytes.length;
-                if (total > properties.getMaxDocumentationSizeBytes()) {
-                    throw tooLarge("The documentation set", properties.getMaxDocumentationSizeBytes());
-                }
-                if (!seen.add(located.kind() + "/" + located.slug())) {
-                    skipped.add(new Skipped(name, "Another file already provides this page."));
-                    continue;
-                }
-                String text = utf8(bytes);
-                if (text == null) {
-                    skipped.add(new Skipped(name, "Not UTF-8 text."));
-                    continue;
-                }
-                Page page = page(located, text);
-                if (page == null) {
-                    skipped.add(new Skipped(name, "The frontmatter cannot be read."));
-                    continue;
-                }
-                pages.add(page);
+                readEntry(zip, entry, contents);
             }
-        } catch (IOException e) {
+        } catch (IOException _) {
             throw ProviderPublishException.unprocessable("not_a_zip_archive",
                     "The documentation must be uploaded as a zip archive of the docs directory.", null);
         }
-        return new Parsed(pages, total, skipped);
+        return new Parsed(contents.pages, contents.totalBytes, contents.skipped);
+    }
+
+    /** What {@link #parse} has read so far: every page file counts towards the size limit, skipped or not. */
+    private static final class Contents {
+        private final List<Page> pages = new ArrayList<>();
+        private final List<Skipped> skipped = new ArrayList<>();
+        private final Set<String> seen = new HashSet<>();
+        private long totalBytes;
+    }
+
+    /** Adds one archive file to the contents as a page, or as a skipped file with the reason. */
+    private void readEntry(ZipFile zip, ZipEntry entry, Contents contents) throws IOException {
+        String name = entry.getName();
+        Located located = locate(name);
+        if (located == null) {
+            contents.skipped.add(new Skipped(name, "Not a documentation page."));
+            return;
+        }
+        Optional<byte[]> bytes = readBounded(zip, entry, properties.getMaxDocumentationPageSizeBytes());
+        if (bytes.isEmpty()) {
+            contents.skipped.add(new Skipped(name, "Page is larger than the limit of "
+                    + ProviderPublishException.humanBytes(properties.getMaxDocumentationPageSizeBytes()) + "."));
+            return;
+        }
+        contents.totalBytes += bytes.get().length;
+        if (contents.totalBytes > properties.getMaxDocumentationSizeBytes()) {
+            throw tooLarge("The documentation set", properties.getMaxDocumentationSizeBytes());
+        }
+        if (!contents.seen.add(located.kind() + "/" + located.slug())) {
+            contents.skipped.add(new Skipped(name, "Another file already provides this page."));
+            return;
+        }
+        String text = utf8(bytes.get());
+        if (text == null) {
+            contents.skipped.add(new Skipped(name, "Not UTF-8 text."));
+            return;
+        }
+        Page page = page(located, text);
+        if (page == null) {
+            contents.skipped.add(new Skipped(name, "The frontmatter cannot be read."));
+            return;
+        }
+        contents.pages.add(page);
     }
 
     record Located(ProviderDocumentationKind kind, String slug) {
@@ -309,7 +320,8 @@ public class ProviderDocumentationService {
         return null;
     }
 
-    private static byte[] readBounded(ZipFile zip, ZipEntry entry, long limit) throws IOException {
+    /** The entry's bytes, or empty when it is larger than the limit. */
+    private static Optional<byte[]> readBounded(ZipFile zip, ZipEntry entry, long limit) throws IOException {
         try (InputStream in = zip.getInputStream(entry)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
@@ -318,11 +330,11 @@ public class ProviderDocumentationService {
             while ((n = in.read(buffer)) != -1) {
                 read += n;
                 if (read > limit) {
-                    return null;
+                    return Optional.empty();
                 }
                 out.write(buffer, 0, n);
             }
-            return out.toByteArray();
+            return Optional.of(out.toByteArray());
         }
     }
 
@@ -332,39 +344,44 @@ public class ProviderDocumentationService {
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException e) {
+        } catch (CharacterCodingException _) {
             return null;
         }
     }
 
     /** Splits off YAML frontmatter ({@code ---} lines) and reads the keys the registry uses. */
     Page page(Located located, String text) {
-        String body = text.startsWith("﻿") ? text.substring(1) : text;
+        String body = text.startsWith("\uFEFF") ? text.substring(1) : text;
         Map<?, ?> frontmatter = Map.of();
         if (body.startsWith("---\n") || body.startsWith("---\r\n")) {
             int start = body.indexOf('\n') + 1;
             int end = closingFence(body, start);
-            if (end < 0) {
+            Optional<Map<?, ?>> read = end < 0 ? Optional.empty() : frontmatter(body.substring(start, end));
+            if (read.isEmpty()) {
                 return null;
             }
-            String yaml = body.substring(start, end);
+            frontmatter = read.get();
             int after = body.indexOf('\n', end + 1);
             body = after < 0 ? "" : body.substring(after + 1);
-            try {
-                Object loaded = yaml().load(yaml);
-                if (loaded != null && !(loaded instanceof Map<?, ?>)) {
-                    return null;
-                }
-                frontmatter = loaded == null ? Map.of() : (Map<?, ?>) loaded;
-            } catch (RuntimeException e) {
-                return null;
-            }
         }
         String defaultTitle = located.kind() == ProviderDocumentationKind.overview ? "Overview" : located.slug();
         String title = limit(text(frontmatter.get("page_title")), MAX_TITLE);
         return new Page(located.kind(), located.slug(), title == null || title.isBlank() ? defaultTitle : title,
                 limit(text(frontmatter.get("subcategory")), MAX_SUBCATEGORY),
                 limit(text(frontmatter.get("description")), MAX_DESCRIPTION), body);
+    }
+
+    /** The frontmatter's keys, or empty when the YAML cannot be read or is not a mapping. */
+    private Optional<Map<?, ?>> frontmatter(String yaml) {
+        try {
+            Object loaded = yaml().load(yaml);
+            if (loaded == null) {
+                return Optional.of(Map.of());
+            }
+            return loaded instanceof Map<?, ?> map ? Optional.of(map) : Optional.empty();
+        } catch (RuntimeException _) {
+            return Optional.empty();
+        }
     }
 
     private static int closingFence(String text, int from) {

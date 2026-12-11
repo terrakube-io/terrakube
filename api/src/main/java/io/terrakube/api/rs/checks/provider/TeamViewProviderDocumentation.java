@@ -9,7 +9,6 @@ import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.checks.membership.MembershipService;
 import io.terrakube.api.rs.provider.documentation.ProviderDocumentation;
 import io.terrakube.api.rs.provider.implementation.Version;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
@@ -22,11 +21,14 @@ public class TeamViewProviderDocumentation extends OperationCheck<ProviderDocume
 
     public static final String RULE = "team view provider documentation";
 
-    @Autowired
-    AuthenticatedUser authenticatedUser;
+    private final AuthenticatedUser authenticatedUser;
 
-    @Autowired
-    MembershipService membershipService;
+    private final MembershipService membershipService;
+
+    public TeamViewProviderDocumentation(AuthenticatedUser authenticatedUser, MembershipService membershipService) {
+        this.authenticatedUser = authenticatedUser;
+        this.membershipService = membershipService;
+    }
 
     @Override
     public boolean ok(ProviderDocumentation documentation, RequestScope requestScope, Optional<ChangeSpec> optional) {

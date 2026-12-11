@@ -7,7 +7,6 @@ import com.yahoo.elide.core.security.checks.OperationCheck;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.rs.checks.membership.MembershipService;
 import io.terrakube.api.rs.provider.documentation.ProviderDocumentationPage;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
@@ -17,11 +16,14 @@ public class TeamViewProviderDocumentationPage extends OperationCheck<ProviderDo
 
     public static final String RULE = "team view provider documentation page";
 
-    @Autowired
-    AuthenticatedUser authenticatedUser;
+    private final AuthenticatedUser authenticatedUser;
 
-    @Autowired
-    MembershipService membershipService;
+    private final MembershipService membershipService;
+
+    public TeamViewProviderDocumentationPage(AuthenticatedUser authenticatedUser, MembershipService membershipService) {
+        this.authenticatedUser = authenticatedUser;
+        this.membershipService = membershipService;
+    }
 
     @Override
     public boolean ok(ProviderDocumentationPage page, RequestScope requestScope, Optional<ChangeSpec> optional) {

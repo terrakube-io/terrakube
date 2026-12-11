@@ -43,6 +43,8 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
     private static final String LOCAL_BACKEND_DIRECTORY = "/.terraform-spring-boot/local/backend/%s/%s/terraform.tfstate";
     private static final String LOCAL_HISTORY_BACKEND_DIRECTORY = "/.terraform-spring-boot/local/state/%s/%s/state/%s.raw.json";
     private static final String CONTEXT_SPOOL_DIRECTORY = "/.terraform-spring-boot/local/context-spool/%s/%s/%s-%s.json.gz";
+    private static final String WRITE_OPERATION = "write";
+    private static final String WRITE_COMPLETED = "Write file {} completed";
 
     @NonNull
     private StorageRetryMetrics storageRetryMetrics;
@@ -63,11 +65,11 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
     // configuration tarball) - a failed write now fails the caller instead of logging and
     // returning as if it succeeded (#3671).
     private void writeFile(String path, byte[] data) {
-        storageRetryMetrics.withRetry("local", "write", () -> {
+        storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> {
             File file = new File(FileUtils.getUserDirectoryPath().concat(FilenameUtils.separatorsToSystem(path)));
             FileUtils.forceMkdir(file.getParentFile());
             FileUtils.writeByteArrayToFile(file, data);
-            log.info("Write file {} completed", path);
+            log.info(WRITE_COMPLETED, path);
             return null;
         });
     }
@@ -226,8 +228,8 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
         }
         Path spooled = UploadSpool.spool(contentId, inputStream, target.getParent());
         try {
-            storageRetryMetrics.withRetry("local", "write", () -> Files.move(spooled, target, StandardCopyOption.REPLACE_EXISTING));
-            log.info("Write file {} completed", contentFile);
+            storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> Files.move(spooled, target, StandardCopyOption.REPLACE_EXISTING));
+            log.info(WRITE_COMPLETED, contentFile);
         } finally {
             UploadSpool.delete(spooled);
         }
@@ -279,12 +281,12 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
             Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
             try {
                 Files.copy(file, temporary, StandardCopyOption.REPLACE_EXISTING);
-                storageRetryMetrics.withRetry("local", "write",
+                storageRetryMetrics.withRetry("local", WRITE_OPERATION,
                         () -> Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE));
             } finally {
                 Files.deleteIfExists(temporary);
             }
-            log.info("Write file {} completed", target);
+            log.info(WRITE_COMPLETED, target);
         } catch (IOException e) {
             throw new StorageUnavailableException("Unable to write " + key, e);
         }

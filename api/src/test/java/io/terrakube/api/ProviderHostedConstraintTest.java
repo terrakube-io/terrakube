@@ -19,9 +19,11 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 /**
  * Proves that the unique constraints {@code const_provider}, {@code const_version} and {@code const_implementation}
@@ -109,17 +111,10 @@ class ProviderHostedConstraintTest {
         }
     }
 
-    private Connection connect() throws SQLException, InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        SQLException lastFailure;
-        do {
-            try {
-                return DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
-            } catch (SQLException exception) {
-                lastFailure = exception;
-                Thread.sleep(200);
-            }
-        } while (System.nanoTime() < deadline);
-        throw lastFailure;
+    private Connection connect() {
+        return await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
+                .ignoreExceptionsInstanceOf(SQLException.class)
+                .until(() -> DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+                        POSTGRES.getPassword()), Objects::nonNull);
     }
 }

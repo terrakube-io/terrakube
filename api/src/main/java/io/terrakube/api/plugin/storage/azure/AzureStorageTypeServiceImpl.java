@@ -42,6 +42,8 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
 
     private static final String TERRAFORM_TAR_GZ = "content/%s/terraformContent.tar.gz";
     private static final String CONTEXT_SPOOL_LOCATION = "context-spool/%s/%s/%s-%s.json.gz";
+    private static final String WRITE_OPERATION = "write";
+    private static final String UPLOAD_COMPLETED = "Upload Object {} completed";
 
     @NonNull
     BlobServiceClient blobServiceClient;
@@ -72,12 +74,12 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     // configuration tarball) - a failed write now fails the caller instead of logging and
     // returning as if it succeeded (#3671).
     private void uploadBlob(String containerName, String blobName, byte[] data) {
-        storageRetryMetrics.withRetry("azure", "write", () -> {
+        storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {
             BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(containerName);
             containerClient.createIfNotExists();
             BlobClient blobClient = containerClient.getBlobClient(blobName);
             blobClient.upload(BinaryData.fromBytes(data), true);
-            log.info("Upload Object {} completed", blobName);
+            log.info(UPLOAD_COMPLETED, blobName);
             return null;
         });
     }
@@ -224,11 +226,11 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
         Path spooled = UploadSpool.spool(contentId, inputStream, null);
         try {
             // Same retry/metrics as uploadBlob, but from the file: the request stream can't be re-read.
-            storageRetryMetrics.withRetry("azure", "write", () -> {
+            storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {
                 BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_TERRAFORM_CONTENT);
                 containerClient.createIfNotExists();
                 containerClient.getBlobClient(blobName).uploadFromFile(spooled.toString(), true);
-                log.info("Upload Object {} completed", blobName);
+                log.info(UPLOAD_COMPLETED, blobName);
                 return null;
             });
         } finally {
@@ -255,7 +257,7 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     @Override
     public void writeRegistryObject(String key, Path file, String contentType) {
         String blobName = StorageTypeService.requireRegistryKey(key, false);
-        storageRetryMetrics.withRetry("azure", "write", () -> {
+        storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {
             BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY);
             containerClient.createIfNotExists();
             BlobClient blobClient = containerClient.getBlobClient(blobName);
@@ -263,7 +265,7 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
             if (contentType != null) {
                 blobClient.setHttpHeaders(new BlobHttpHeaders().setContentType(contentType));
             }
-            log.info("Upload Object {} completed", blobName);
+            log.info(UPLOAD_COMPLETED, blobName);
             return null;
         });
     }

@@ -16,6 +16,7 @@ import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,7 +46,7 @@ public class ProviderSigningKeyManageHook implements LifeCycleHook<ProviderSigni
                 if (phase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
                     derive(key);
                 } else if (phase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
-                    eventRecorder.record(key.getOrganization(), ProviderPublishAction.signing_key_added, null, null,
+                    eventRecorder.recordEvent(key.getOrganization(), ProviderPublishAction.signing_key_added, null, null,
                             "key " + key.getKeyId());
                 }
             }
@@ -54,15 +55,17 @@ public class ProviderSigningKeyManageHook implements LifeCycleHook<ProviderSigni
                 if (phase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
                     refuseWhileInUse(key);
                 } else if (phase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
-                    eventRecorder.record(key.getOrganization(), ProviderPublishAction.signing_key_deleted, null, null,
+                    eventRecorder.recordEvent(key.getOrganization(), ProviderPublishAction.signing_key_deleted, null, null,
                             "key " + key.getKeyId());
                 }
             }
             default -> {
+                // Only create and delete are bound: an update can change the description alone.
             }
         }
     }
 
+    @SuppressWarnings("java:S2143") // the entity's expiresDate column is a java.util.Date, like its audit fields
     private void derive(ProviderSigningKey key) {
         if (key.getOrganization() == null) {
             throw new ProviderManagementException(HttpStatus.BAD_REQUEST.value(),
@@ -83,7 +86,7 @@ public class ProviderSigningKeyManageHook implements LifeCycleHook<ProviderSigni
         key.setFingerprint(parsed.fingerprint());
         key.setAlgorithm(parsed.algorithm());
         key.setIdentity(parsed.identity());
-        key.setExpiresDate(parsed.expiresDate());
+        key.setExpiresDate(parsed.expiresAt() == null ? null : Date.from(parsed.expiresAt()));
     }
 
     private void refuseWhileInUse(ProviderSigningKey key) {

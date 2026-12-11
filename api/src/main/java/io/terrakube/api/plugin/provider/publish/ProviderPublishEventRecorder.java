@@ -15,6 +15,8 @@ import java.util.Date;
  */
 @Service
 @RequiredArgsConstructor
+// Fills ProviderPublishEvent.createdDate, which is a java.util.Date like every entity's audit fields.
+@SuppressWarnings("java:S2143")
 public class ProviderPublishEventRecorder {
 
     private static final int MAX_DETAIL = 512;
@@ -22,8 +24,8 @@ public class ProviderPublishEventRecorder {
     private final ProviderPublishEventRepository repository;
     private final AuditorAware<String> auditorProvider;
 
-    public void record(Organization organization, ProviderPublishAction action, String providerName,
-                       String versionNumber, String detail) {
+    public void recordEvent(Organization organization, ProviderPublishAction action, String providerName,
+                            String versionNumber, String detail) {
         ProviderPublishEvent event = new ProviderPublishEvent();
         event.setOrganization(organization);
         event.setAction(action);

@@ -45,7 +45,7 @@ abstract class ProviderPublishTestBase extends ProviderHostedTestBase {
     }
 
     /** Registers {@link #signer} in the organization once; later calls reuse it. */
-    ProviderSigningKey registeredSigner() throws Exception {
+    ProviderSigningKey registeredSigner() {
         return signingKeyRepository.findAllByOrganizationId(organization().getId()).stream()
                 .filter(key -> signer.keyId().equals(key.getKeyId()))
                 .findFirst()

@@ -10,7 +10,7 @@ import io.terrakube.registry.service.provider.ProviderService;
 import io.terrakube.registry.service.search.RegistryPathValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -29,6 +29,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -37,36 +38,25 @@ import java.util.regex.Pattern;
 public class ProviderWebServiceImpl {
 
     // The standard release file names: the package, the checksums file and its detached signature.
-    private static final Pattern RELEASE_FILE = Pattern.compile(
-            "terraform-provider-[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?"
-                    + "_(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"
-                    + "(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*+)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*+)?"
-                    + "_(?:[a-z0-9]+_[a-z0-9]+\\.zip|SHA256SUMS|SHA256SUMS\\.sig)");
+    // Name and version hold no underscore, so splitting at the first two is unambiguous; each piece is checked on its own.
+    private static final Pattern RELEASE_FILE = Pattern.compile("terraform-provider-([^_]++)_([^_]++)_(.++)");
+    private static final Pattern PROVIDER_NAME = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?");
+    private static final Pattern RELEASE_SUFFIX = Pattern.compile("[a-z0-9]++_[a-z0-9]++\\.zip|SHA256SUMS(?:\\.sig)?+");
+    // Semantic Versioning 2.0.0: MAJOR.MINOR.PATCH, then optional -pre-release and +build, each dot-separated identifiers.
+    private static final Pattern VERSION_CORE = Pattern.compile("(?:0|[1-9]\\d*+)\\.(?:0|[1-9]\\d*+)\\.(?:0|[1-9]\\d*+)");
+    private static final Pattern VERSION_IDENTIFIERS = Pattern.compile("[0-9A-Za-z-]++(?:\\.[0-9A-Za-z-]++)*+");
     private static final int MAX_FILENAME_LENGTH = 255;
 
-    @Autowired
-    ProviderService providerService;
+    private final ProviderService providerService;
+    private final ModuleAuthorizationService moduleAuthorizationService;
+    private final StorageService storageService;
+    private final ModuleDownloadTicketService ticketService;
 
-    @Autowired(required = false)
-    ModuleAuthorizationService moduleAuthorizationService;
-
-    @Autowired
-    StorageService storageService;
-
-    @Autowired(required = false)
-    ModuleDownloadTicketService ticketService;
-
-    public ProviderWebServiceImpl() {
-    }
-
-    public ProviderWebServiceImpl(ProviderService providerService, ModuleAuthorizationService moduleAuthorizationService) {
+    // A missing authorization or ticket service is not a startup error: the endpoints answer 403/503 instead.
+    public ProviderWebServiceImpl(ProviderService providerService, @Nullable ModuleAuthorizationService moduleAuthorizationService,
+            StorageService storageService, @Nullable ModuleDownloadTicketService ticketService) {
         this.providerService = providerService;
         this.moduleAuthorizationService = moduleAuthorizationService;
-    }
-
-    public ProviderWebServiceImpl(ProviderService providerService, ModuleAuthorizationService moduleAuthorizationService,
-            StorageService storageService, ModuleDownloadTicketService ticketService) {
-        this(providerService, moduleAuthorizationService);
         this.storageService = storageService;
         this.ticketService = ticketService;
     }
@@ -189,13 +179,31 @@ public class ProviderWebServiceImpl {
         try {
             // Only the canonical lowercase form: it is the one in the storage key and the ticket.
             return value != null && UUID.fromString(value).toString().equals(value);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             return false;
         }
     }
 
     private static boolean isReleaseFile(String filename) {
-        return filename != null && filename.length() <= MAX_FILENAME_LENGTH && RELEASE_FILE.matcher(filename).matches();
+        if (filename == null || filename.length() > MAX_FILENAME_LENGTH) {
+            return false;
+        }
+        Matcher parts = RELEASE_FILE.matcher(filename);
+        return parts.matches()
+                && PROVIDER_NAME.matcher(parts.group(1)).matches()
+                && isSemanticVersion(parts.group(2))
+                && RELEASE_SUFFIX.matcher(parts.group(3)).matches();
+    }
+
+    // The pre-release cannot hold a '+', so the first '+' starts the build; the core holds no '-'.
+    private static boolean isSemanticVersion(String version) {
+        int plus = version.indexOf('+');
+        String withoutBuild = plus < 0 ? version : version.substring(0, plus);
+        int dash = withoutBuild.indexOf('-');
+        String core = dash < 0 ? withoutBuild : withoutBuild.substring(0, dash);
+        return VERSION_CORE.matcher(core).matches()
+                && (dash < 0 || VERSION_IDENTIFIERS.matcher(withoutBuild.substring(dash + 1)).matches())
+                && (plus < 0 || VERSION_IDENTIFIERS.matcher(version.substring(plus + 1)).matches());
     }
 
     private static MediaType contentType(String filename) {

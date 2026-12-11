@@ -1,5 +1,7 @@
 package io.terrakube.api;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.provider.publish.TestRelease;
 import io.terrakube.api.plugin.token.pat.PatService;
 import io.terrakube.api.plugin.token.team.TeamTokenService;
@@ -61,12 +63,12 @@ class ProviderPublishAccessTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void revokedTokenCannotPublish() {
+    void revokedTokenCannotPublish() throws JsonProcessingException {
         Provider provider = hostedProvider();
         String token = generatePAT(MANAGER);
         String payload = new String(java.util.Base64.getUrlDecoder().decode(token.split("\\.")[1]),
                 java.nio.charset.StandardCharsets.UTF_8);
-        String jti = payload.replaceAll(".*\"jti\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+        String jti = new ObjectMapper().readTree(payload).get("jti").asText();
         var pat = patRepository.findById(UUID.fromString(jti)).orElseThrow();
         pat.setDeleted(true);
         patRepository.saveAndFlush(pat);

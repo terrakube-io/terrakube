@@ -308,7 +308,7 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
             s3client.headObject(HeadObjectRequest.builder().bucket(bucketName)
                     .key(StorageTypeService.requireRegistryKey(key, false)).build());
             return true;
-        } catch (NoSuchKeyException e) {
+        } catch (NoSuchKeyException _) {
             return false;
         } catch (S3Exception e) {
             if (e.statusCode() == 404) {

@@ -171,6 +171,8 @@ public class ProviderServiceImpl implements ProviderService {
             """;
 
     private static final int MAX_LISTED_VERSIONS = 5;
+    private static final String ORGANIZATION_FILTER = "organizationFilter";
+    private static final String PROVIDER_FILTER = "providerFilter";
 
     @Cacheable(cacheNames = CacheConfig.PROVIDER_VERSIONS_CACHE, sync = true)
     @Override
@@ -184,8 +186,8 @@ public class ProviderServiceImpl implements ProviderService {
         List<VersionDTO> versionDTOList = new ArrayList<>();
 
         search(SEARCH_PROVIDER_VERSIONS, Map.of(
-                "organizationFilter", "name==" + organization,
-                "providerFilter", "name==" + provider)).forEach(organizationNode -> {
+                ORGANIZATION_FILTER, "name==" + organization,
+                PROVIDER_FILTER, "name==" + provider)).forEach(organizationNode -> {
             nodes(organizationNode.provider()).forEach(providerNode -> {
                 nodes(providerNode.version()).filter(versionNode -> isListed(providerNode, versionNode)).forEach(versionNode -> {
                     VersionDTO versionDTO = new VersionDTO();
@@ -217,8 +219,8 @@ public class ProviderServiceImpl implements ProviderService {
             return List.of();
         }
         List<String> deprecated = search(SEARCH_DEPRECATED_PROVIDER_VERSIONS, Map.of(
-                "organizationFilter", "name==" + organization,
-                "providerFilter", "name==" + provider))
+                ORGANIZATION_FILTER, "name==" + organization,
+                PROVIDER_FILTER, "name==" + provider))
                 .flatMap(organizationNode -> nodes(organizationNode.provider()))
                 .flatMap(providerNode -> nodes(providerNode.version()).filter(versionNode -> isListed(providerNode, versionNode)))
                 .map(Version::versionNumber)
@@ -253,8 +255,8 @@ public class ProviderServiceImpl implements ProviderService {
             return fileDTO;
         }
         search(SEARCH_PROVIDER_IMPLEMENTATIONS, Map.of(
-                "organizationFilter", "name==" + organization,
-                "providerFilter", "name==" + provider,
+                ORGANIZATION_FILTER, "name==" + organization,
+                PROVIDER_FILTER, "name==" + provider,
                 "versionFilter", "versionNumber==" + version + ";status!=removed",
                 "implementationFilter", "os==" + os + ";arch==" + arch)).forEach(organizationNode -> {
             nodes(organizationNode.provider()).forEach(providerNode -> {

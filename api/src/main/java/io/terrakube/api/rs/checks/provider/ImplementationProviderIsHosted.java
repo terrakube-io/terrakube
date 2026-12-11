@@ -22,7 +22,10 @@ public class ImplementationProviderIsHosted extends OperationCheck<Implementatio
 
     @Override
     public boolean ok(Implementation entity, RequestScope requestScope, Optional<ChangeSpec> optional) {
-        Provider provider = entity == null ? null : entity.getVersion() == null ? null : entity.getVersion().getProvider();
+        if (entity == null || entity.getVersion() == null) {
+            return false;
+        }
+        Provider provider = entity.getVersion().getProvider();
         return provider != null && provider.isHosted();
     }
 }

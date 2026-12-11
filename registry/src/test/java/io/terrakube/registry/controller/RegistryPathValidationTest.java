@@ -48,7 +48,7 @@ class RegistryPathValidationTest {
         readMeMockMvc = MockMvcBuilders.standaloneSetup(
                 new ReadMeWebServiceImpl(moduleService, mock(ReadMeServiceImpl.class), storageService, moduleAuthorizationService)).build();
 
-        ProviderWebServiceImpl providerController = new ProviderWebServiceImpl(providerService, moduleAuthorizationService);
+        ProviderWebServiceImpl providerController = new ProviderWebServiceImpl(providerService, moduleAuthorizationService, storageService, null);
         providerMockMvc = MockMvcBuilders.standaloneSetup(providerController).build();
     }
 
@@ -99,7 +99,7 @@ class RegistryPathValidationTest {
 
     @Test
     void providerEndpointsFailClosedWithoutAuthorizationService() throws Exception {
-        ProviderWebServiceImpl providerController = new ProviderWebServiceImpl(providerService, null);
+        ProviderWebServiceImpl providerController = new ProviderWebServiceImpl(providerService, null, storageService, null);
         MockMvc mockMvc = MockMvcBuilders.standaloneSetup(providerController).build();
 
         mockMvc.perform(get("/terraform/providers/v1/my-org/random/versions"))

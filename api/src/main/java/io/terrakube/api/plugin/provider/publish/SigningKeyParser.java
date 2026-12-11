@@ -12,8 +12,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
@@ -38,7 +38,7 @@ public class SigningKeyParser {
     private static final int MAX_IDENTITY = 512;
 
     public record ParsedSigningKey(String keyId, String fingerprint, String algorithm, String identity,
-                                   Date expiresDate, PGPPublicKeyRing keyRing) {
+                                   Instant expiresAt, PGPPublicKeyRing keyRing) {
     }
 
     public ParsedSigningKey parse(String asciiArmor) throws SigningKeyException {
@@ -111,7 +111,7 @@ public class SigningKeyParser {
                 }
                 rings.add(ring);
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException _) {
             throw notAPublicKey();
         }
         if (rings.isEmpty()) {
@@ -136,9 +136,9 @@ public class SigningKeyParser {
         return identity.length() <= MAX_IDENTITY ? identity : identity.substring(0, MAX_IDENTITY);
     }
 
-    private static Date expiry(PGPPublicKey key) {
+    private static Instant expiry(PGPPublicKey key) {
         long validSeconds = key.getValidSeconds();
-        return validSeconds <= 0 ? null : new Date(key.getCreationTime().getTime() + validSeconds * 1000L);
+        return validSeconds <= 0 ? null : key.getCreationTime().toInstant().plusSeconds(validSeconds);
     }
 
     private static SigningKeyException multipleKeys(int count) {

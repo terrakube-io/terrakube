@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.provider.publish;
 
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -33,18 +34,33 @@ public record ReleaseFileName(Role role, String fileName, String os, String arch
 
     public static final int MAX_VERSION_LENGTH = 64;
 
-    // A pre-release identifier; a numeric one has no leading zero (semver 2.0.0, item 9).
-    private static final String PRERELEASE_IDENTIFIER = "(?!0\\d+(?![0-9a-zA-Z-]))[0-9a-zA-Z-]+";
-    // Repetitions are possessive: each one starts at a '.', which the identifiers never contain, so nothing is
-    // given back, and the matcher does not recurse once per identifier.
+    // The shape of a version. The dot-separated identifiers after '-' and '+' are checked by validIdentifiers, which
+    // keeps the expression simple. Repetitions are possessive: what follows them is a character they never match.
     private static final Pattern SEMVER = Pattern.compile(
-            "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)"
-                    + "(?:-(" + PRERELEASE_IDENTIFIER + "(?:\\." + PRERELEASE_IDENTIFIER + ")*+))?"
-                    + "(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*+))?");
+            "(?:0|[1-9]\\d*+)\\.(?:0|[1-9]\\d*+)\\.(?:0|[1-9]\\d*+)(?:-([0-9a-zA-Z.-]++))?(?:\\+([0-9a-zA-Z.-]++))?");
+    // A numeric identifier with a leading zero, which a pre-release must not have (semver 2.0.0, item 9).
+    private static final Pattern LEADING_ZERO = Pattern.compile("0\\d++");
     private static final Pattern PLATFORM = Pattern.compile("([a-z0-9]+)_([a-z0-9]+)\\.zip");
 
     public static boolean isValidVersion(String version) {
-        return version != null && version.length() <= MAX_VERSION_LENGTH && SEMVER.matcher(version).matches();
+        if (version == null || version.length() > MAX_VERSION_LENGTH) {
+            return false;
+        }
+        Matcher matcher = SEMVER.matcher(version);
+        return matcher.matches() && validIdentifiers(matcher.group(1), true) && validIdentifiers(matcher.group(2), false);
+    }
+
+    /** No identifier is empty, and a numeric pre-release identifier has no leading zero (semver 2.0.0, items 9, 10). */
+    private static boolean validIdentifiers(String identifiers, boolean preRelease) {
+        if (identifiers == null) {
+            return true;
+        }
+        for (String identifier : identifiers.split("\\.", -1)) {
+            if (identifier.isEmpty() || (preRelease && LEADING_ZERO.matcher(identifier).matches())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static String prefix(String provider, String version) {

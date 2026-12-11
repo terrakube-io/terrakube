@@ -42,6 +42,8 @@ import java.util.UUID;
 @Getter
 @Setter
 @Entity(name = "provider_signing_key")
+// java.util.Date like the audit fields of every entity: Elide serializes it and the UI resource model types it so.
+@SuppressWarnings("java:S2143")
 public class ProviderSigningKey extends GenericAuditFields {
 
     @Id

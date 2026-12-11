@@ -61,7 +61,9 @@ class ProviderPublishSignatureVerifierTest {
 
     @Test
     void signatureByAnUnregisteredKeyNamesThatKey() {
-        assertThatThrownBy(() -> verifier.verify(DATA, unregistered.sign(DATA), List.of(registered(primaryOnly)), "f.sig"))
+        byte[] signature = unregistered.sign(DATA);
+        List<ProviderSigningKey> keys = List.of(registered(primaryOnly));
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, keys, "f.sig"))
                 .isInstanceOf(ProviderPublishException.class)
                 .hasMessageContaining(unregistered.keyId())
                 .extracting("code").isEqualTo("signing_key_unknown");
@@ -70,7 +72,9 @@ class ProviderPublishSignatureVerifierTest {
     @Test
     void signatureOverOtherContentIsRefused() {
         byte[] other = "something else".getBytes(StandardCharsets.US_ASCII);
-        assertThatThrownBy(() -> verifier.verify(DATA, primaryOnly.sign(other), List.of(registered(primaryOnly)), "f.sig"))
+        byte[] signature = primaryOnly.sign(other);
+        List<ProviderSigningKey> keys = List.of(registered(primaryOnly));
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, keys, "f.sig"))
                 .isInstanceOf(ProviderPublishException.class)
                 .hasMessageContaining(primaryOnly.keyId())
                 .extracting("code").isEqualTo("signature_invalid");
@@ -78,7 +82,9 @@ class ProviderPublishSignatureVerifierTest {
 
     @Test
     void armoredSignatureIsRefusedWithItsOwnReason() {
-        assertThatThrownBy(() -> verifier.verify(DATA, primaryOnly.signArmored(DATA), List.of(registered(primaryOnly)), "f.sig"))
+        byte[] signature = primaryOnly.signArmored(DATA);
+        List<ProviderSigningKey> keys = List.of(registered(primaryOnly));
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, keys, "f.sig"))
                 .isInstanceOf(ProviderPublishException.class)
                 .hasMessageContaining("gpg --detach-sign")
                 .extracting("code").isEqualTo("signature_armored");
@@ -86,8 +92,9 @@ class ProviderPublishSignatureVerifierTest {
 
     @Test
     void bytesThatAreNotASignatureAreRefused() {
-        assertThatThrownBy(() -> verifier.verify(DATA, "not a signature".getBytes(StandardCharsets.US_ASCII),
-                List.of(registered(primaryOnly)), "f.sig"))
+        byte[] signature = "not a signature".getBytes(StandardCharsets.US_ASCII);
+        List<ProviderSigningKey> keys = List.of(registered(primaryOnly));
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, keys, "f.sig"))
                 .extracting("code").isEqualTo("signature_invalid");
     }
 
@@ -95,7 +102,9 @@ class ProviderPublishSignatureVerifierTest {
     void keyRevokedAfterRegistrationIsRefused() {
         ProviderSigningKey key = registered(primaryOnly);
         key.setAsciiArmor(primaryOnly.armoredRevokedPublicKey());
-        assertThatThrownBy(() -> verifier.verify(DATA, primaryOnly.sign(DATA), List.of(key), "f.sig"))
+        byte[] signature = primaryOnly.sign(DATA);
+        List<ProviderSigningKey> keys = List.of(key);
+        assertThatThrownBy(() -> verifier.verify(DATA, signature, keys, "f.sig"))
                 .isInstanceOf(ProviderPublishException.class)
                 .extracting("code").isEqualTo("signing_key_revoked");
     }

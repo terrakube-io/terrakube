@@ -8,7 +8,6 @@ import io.terrakube.api.plugin.security.rbac.RbacService;
 import io.terrakube.api.rs.checks.membership.MembershipService;
 import io.terrakube.api.rs.provider.documentation.ProviderDocumentation;
 import io.terrakube.api.rs.provider.implementation.Version;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
@@ -18,11 +17,14 @@ public class TeamManageProviderDocumentation extends OperationCheck<ProviderDocu
 
     public static final String RULE = "team manage provider documentation";
 
-    @Autowired
-    MembershipService membershipService;
+    private final MembershipService membershipService;
 
-    @Autowired
-    RbacService rbacService;
+    private final RbacService rbacService;
+
+    public TeamManageProviderDocumentation(MembershipService membershipService, RbacService rbacService) {
+        this.membershipService = membershipService;
+        this.rbacService = rbacService;
+    }
 
     @Override
     public boolean ok(ProviderDocumentation documentation, RequestScope requestScope, Optional<ChangeSpec> optional) {

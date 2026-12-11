@@ -8,7 +8,6 @@ import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.rs.checks.membership.MembershipService;
 import io.terrakube.api.rs.provider.signingkey.ProviderSigningKey;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
@@ -19,11 +18,14 @@ public class TeamViewProviderSigningKey extends OperationCheck<ProviderSigningKe
 
     public static final String RULE = "team view provider signing key";
 
-    @Autowired
-    AuthenticatedUser authenticatedUser;
+    private final AuthenticatedUser authenticatedUser;
 
-    @Autowired
-    MembershipService membershipService;
+    private final MembershipService membershipService;
+
+    public TeamViewProviderSigningKey(AuthenticatedUser authenticatedUser, MembershipService membershipService) {
+        this.authenticatedUser = authenticatedUser;
+        this.membershipService = membershipService;
+    }
 
     @Override
     public boolean ok(ProviderSigningKey entity, RequestScope requestScope, Optional<ChangeSpec> optional) {

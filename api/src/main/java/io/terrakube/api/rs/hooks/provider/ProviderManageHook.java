@@ -50,40 +50,50 @@ public class ProviderManageHook implements LifeCycleHook<Provider> {
 
         switch (operation) {
             case CREATE:
-                if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
-                    validateNewProvider(provider);
-                }
-                if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT && provider.isHosted()) {
-                    eventRecorder.record(provider.getOrganization(), ProviderPublishAction.provider_created,
-                            provider.getName(), null, null);
-                }
-                if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
-                    // Only schedule refresh for imported providers (from public registry)
-                    if (provider.isImported() && provider.getRegistryNamespace() != null) {
-                        try {
-                            log.info("Scheduling provider refresh for {}/{}", provider.getRegistryNamespace(), provider.getName());
-                            providerRefreshService.createTask(300, provider.getId().toString(), true);
-                        } catch (SchedulerException e) {
-                            log.error("Failed to create provider refresh task for {}: {}",
-                                    provider.getName(), e.getMessage());
-                        }
-                    }
-                }
+                onCreate(transactionPhase, provider);
                 break;
             case UPDATE:
                 refuseDuplicateName(provider);
                 checkNextProviderRefresh(provider);
                 break;
             case DELETE:
-                // After the commit: the versions, platforms and documentation are gone by cascade; now the files.
-                if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT && provider.isHosted()) {
-                    storageCleanup.schedule(ProviderPublishService.providerPrefix(provider));
-                    eventRecorder.record(provider.getOrganization(), ProviderPublishAction.provider_deleted,
-                            provider.getName(), null, null);
-                }
+                onDelete(transactionPhase, provider);
                 break;
             default:
                 break;
+        }
+    }
+
+    private void onCreate(LifeCycleHookBinding.TransactionPhase transactionPhase, Provider provider) {
+        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
+            validateNewProvider(provider);
+            return;
+        }
+        if (transactionPhase != LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
+            return;
+        }
+        if (provider.isHosted()) {
+            eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.provider_created,
+                    provider.getName(), null, null);
+        }
+        // Only schedule refresh for imported providers (from public registry)
+        if (provider.isImported() && provider.getRegistryNamespace() != null) {
+            try {
+                log.info("Scheduling provider refresh for {}/{}", provider.getRegistryNamespace(), provider.getName());
+                providerRefreshService.createTask(300, provider.getId().toString(), true);
+            } catch (SchedulerException e) {
+                log.error("Failed to create provider refresh task for {}: {}",
+                        provider.getName(), e.getMessage());
+            }
+        }
+    }
+
+    private void onDelete(LifeCycleHookBinding.TransactionPhase transactionPhase, Provider provider) {
+        // After the commit: the versions, platforms and documentation are gone by cascade; now the files.
+        if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT && provider.isHosted()) {
+            storageCleanup.schedule(ProviderPublishService.providerPrefix(provider));
+            eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.provider_deleted,
+                    provider.getName(), null, null);
         }
     }
 

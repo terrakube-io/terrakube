@@ -38,6 +38,8 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
 
     private static final String TERRAFORM_TAR_GZ = "content/%s/terraformContent.tar.gz";
     private static final String CONTEXT_SPOOL_LOCATION = "context-spool/%s/%s/%s-%s.json.gz";
+    private static final String WRITE_OPERATION = "write";
+    private static final String UPLOAD_COMPLETED = "Upload Object {} completed";
 
     @NonNull
     private String bucketName;
@@ -65,7 +67,7 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
     // configuration tarball) - a failed write now fails the caller instead of logging and
     // returning as if it succeeded (#3671).
     private void uploadBlob(String blobKey, byte[] data, String contentType) {
-        storageRetryMetrics.withRetry("gcp", "write", () -> {
+        storageRetryMetrics.withRetry("gcp", WRITE_OPERATION, () -> {
             BlobId blobId = BlobId.of(bucketName, blobKey);
             Blob blob = storage.get(blobId);
             if (blob != null) {
@@ -79,7 +81,7 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
                 }
                 storage.create(builder.build(), data);
             }
-            log.info("Upload Object {} completed", blobKey);
+            log.info(UPLOAD_COMPLETED, blobKey);
             return null;
         });
     }
@@ -222,10 +224,10 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
         Path spooled = UploadSpool.spool(contentId, inputStream, null);
         try {
             // Same retry/metrics as uploadBlob, but from the file: the request stream can't be re-read.
-            storageRetryMetrics.withRetry("gcp", "write", () -> {
+            storageRetryMetrics.withRetry("gcp", WRITE_OPERATION, () -> {
                 BlobInfo blobInfo = BlobInfo.newBuilder(BlobId.of(bucketName, blobKey)).setContentType("application/gzip").build();
                 storage.createFrom(blobInfo, spooled);
-                log.info("Upload Object {} completed", blobKey);
+                log.info(UPLOAD_COMPLETED, blobKey);
                 return null;
             });
         } finally {
@@ -253,13 +255,13 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
     @Override
     public void writeRegistryObject(String key, Path file, String contentType) {
         String blobKey = StorageTypeService.requireRegistryKey(key, false);
-        storageRetryMetrics.withRetry("gcp", "write", () -> {
+        storageRetryMetrics.withRetry("gcp", WRITE_OPERATION, () -> {
             BlobInfo.Builder blobInfo = BlobInfo.newBuilder(BlobId.of(bucketName, blobKey));
             if (contentType != null) {
                 blobInfo.setContentType(contentType);
             }
             storage.createFrom(blobInfo.build(), file);
-            log.info("Upload Object {} completed", blobKey);
+            log.info(UPLOAD_COMPLETED, blobKey);
             return null;
         });
     }

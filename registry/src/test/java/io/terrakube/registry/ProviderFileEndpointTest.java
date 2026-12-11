@@ -11,6 +11,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
@@ -22,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
@@ -32,6 +35,7 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /** A hosted provider served end to end on local storage: the ticketed download response and the file endpoint. */
@@ -62,7 +66,7 @@ class ProviderFileEndpointTest extends OpenRegistryApplicationTests {
     @Value("${io.terrakube.token.internal}")
     String internalSecret;
 
-    @Autowired
+    @MockitoSpyBean
     ModuleDownloadTicketService ticketService;
 
     @BeforeAll
@@ -118,14 +122,16 @@ class ProviderFileEndpointTest extends OpenRegistryApplicationTests {
         assertFile(download.jsonPath().getString("shasums_signature_url"), SIGNATURE, signatureBytes, "application/octet-stream");
     }
 
-    // The 60 s cache holds the lookup; every response still gets fresh tickets of its own.
+    // The 60 s cache holds the lookup; every response still gets fresh tickets of its own. Counted on the
+    // spy rather than compared: tickets made in the same second are identical strings.
     @Test
-    void ticketsAreCreatedPerRequestAfterTheCachedLookup() throws InterruptedException {
-        String first = given().get(DOWNLOAD).jsonPath().getString("download_url");
-        Thread.sleep(1100);
-        String second = given().get(DOWNLOAD).jsonPath().getString("download_url");
+    void ticketsAreCreatedPerRequestAfterTheCachedLookup() {
+        assertThat(given().get(DOWNLOAD).statusCode()).isEqualTo(HttpStatus.SC_OK);
+        assertThat(given().get(DOWNLOAD).statusCode()).isEqualTo(HttpStatus.SC_OK);
 
-        assertThat(second).isNotEqualTo(first);
+        for (String filename : new String[]{PACKAGE, SHASUMS, SIGNATURE}) {
+            verify(ticketService, times(2)).createProviderFileTicket(organizationId, providerId, versionId, filename);
+        }
         @SuppressWarnings("unchecked")
         com.github.benmanes.caffeine.cache.Cache<Object, Object> cached = (com.github.benmanes.caffeine.cache.Cache<Object, Object>)
                 cacheManager.getCache(CacheConfig.PROVIDER_FILE_CACHE).getNativeCache();
@@ -170,6 +176,59 @@ class ProviderFileEndpointTest extends OpenRegistryApplicationTests {
         }
 
         verify(storageService, never()).readObject(anyString());
+    }
+
+    // A release file name passes the name check and stops at the ticket check: 403, not 404.
+    @ParameterizedTest
+    @MethodSource("acceptedReleaseFiles")
+    void acceptedReleaseFileNameReachesTheTicketCheck(String name) {
+        assertThat(fileStatus(name, null)).isEqualTo(HttpStatus.SC_FORBIDDEN);
+    }
+
+    @ParameterizedTest
+    @MethodSource("rejectedReleaseFiles")
+    void rejectedReleaseFileNameIs404(String name) {
+        assertThat(fileStatus(name, null)).isEqualTo(HttpStatus.SC_NOT_FOUND);
+    }
+
+    static Stream<String> acceptedReleaseFiles() {
+        return Stream.of(PACKAGE, SHASUMS, SIGNATURE,
+                "terraform-provider-a_0.0.0_SHA256SUMS",
+                "terraform-provider-my-provider_10.20.30_darwin_arm64.zip",
+                "terraform-provider-" + "a".repeat(32) + "_1.0.0_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-alpha.1_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-0.3.7_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-x-y-z.--_SHA256SUMS",
+                "terraform-provider-internal_1.0.0+20130313144700_SHA256SUMS",
+                "terraform-provider-internal_1.0.0+build-1_SHA256SUMS.sig",
+                "terraform-provider-internal_1.0.0-beta+exp.sha.5114f85_linux_amd64.zip",
+                // Exactly the 255-character limit.
+                "terraform-provider-x_1.0.0+" + "a".repeat(217) + "_SHA256SUMS");
+    }
+
+    static Stream<String> rejectedReleaseFiles() {
+        return Stream.of(
+                "terraform-provider-_1.0.0_SHA256SUMS",
+                "terraform-provider--a_1.0.0_SHA256SUMS",
+                "terraform-provider-a-_1.0.0_SHA256SUMS",
+                "terraform-provider-" + "a".repeat(33) + "_1.0.0_SHA256SUMS",
+                "terraform-provider-a_b_1.0.0_SHA256SUMS",
+                "terraform-provider-internal_01.0.0_SHA256SUMS",
+                "terraform-provider-internal_1.00.0_SHA256SUMS",
+                "terraform-provider-internal_1.0_SHA256SUMS",
+                "terraform-provider-internal_1.0.0.0_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-_SHA256SUMS",
+                "terraform-provider-internal_1.0.0+_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-a..b_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-+b_SHA256SUMS",
+                "terraform-provider-internal_1.0.0+a+b_SHA256SUMS",
+                "terraform-provider-internal_1.0.0-a_b_SHA256SUMS",
+                "terraform-provider-internal_1.0.0_linux_amd64_x.zip",
+                "terraform-provider-internal_1.0.0_linux.zip",
+                "terraform-provider-internal_1.0.0_SHA256SUMS.sig.sig",
+                "terraform-provider-internal_1.0.0_sha256sums",
+                // One character over the limit.
+                "terraform-provider-x_1.0.0+" + "a".repeat(218) + "_SHA256SUMS");
     }
 
     @Test

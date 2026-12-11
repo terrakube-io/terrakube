@@ -34,7 +34,7 @@ public class PackageInspector {
                     return;
                 }
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException _) {
             throw ProviderPublishException.unprocessable("not_a_provider_package",
                     fileName + " is not a zip archive.", fileName);
         }

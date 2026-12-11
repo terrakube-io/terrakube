@@ -13,8 +13,8 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,6 +28,7 @@ import java.util.Set;
 @Component
 public class SignatureVerifier {
 
+    private static final String MADE_BY_KEY = " was made by key ";
     private static final byte[] ARMOR_HEADER = "-----BEGIN PGP SIGNATURE-----".getBytes(StandardCharsets.US_ASCII);
 
     private final SigningKeyParser keyParser;
@@ -53,30 +54,38 @@ public class SignatureVerifier {
         PGPSignature signature = readSignature(signatureBytes, fileName);
         List<KeyIdentifier> issuers = signature.getKeyIdentifiers();
         for (ProviderSigningKey key : keys) {
-            PGPPublicKeyRing ring;
-            try {
-                ring = keyParser.read(key.getAsciiArmor()).keyRing();
-            } catch (SigningKeyException e) {
-                continue;
+            PGPPublicKeyRing ring = readRing(key);
+            PGPPublicKey signer = ring == null ? null : findSigner(ring, issuers);
+            if (signer != null) {
+                return verifyWith(key, ring, signer, signature, data, fileName);
             }
-            PGPPublicKey signer = findSigner(ring, issuers);
-            if (signer == null) {
-                continue;
-            }
-            if (ring.getPublicKey().hasRevocation()) {
-                throw ProviderPublishException.unprocessable("signing_key_revoked", fileName + " was made by key "
-                        + key.getKeyId() + ", which has been revoked. Sign with a key that is not revoked.", fileName);
-            }
-            if (!checks(signature, signer, data)) {
-                throw ProviderPublishException.unprocessable("signature_invalid", fileName
-                        + " was made by key " + key.getKeyId() + " but does not match the checksums file. Sign the "
-                        + "checksums file you uploaded, without changing it afterwards.", fileName);
-            }
-            return new Verified(key, isExpired(ring.getPublicKey()) || (!signer.isMasterKey() && isExpired(signer)));
         }
-        throw ProviderPublishException.unprocessable("signing_key_unknown", fileName + " was made by key "
+        throw ProviderPublishException.unprocessable("signing_key_unknown", fileName + MADE_BY_KEY
                 + describe(issuers) + ", which is not a signing key of this organization. Register its public key "
                 + "first.", fileName);
+    }
+
+    /** A stored key that no longer parses cannot have made the signature, so it is skipped. */
+    private PGPPublicKeyRing readRing(ProviderSigningKey key) {
+        try {
+            return keyParser.read(key.getAsciiArmor()).keyRing();
+        } catch (SigningKeyException _) {
+            return null;
+        }
+    }
+
+    private static Verified verifyWith(ProviderSigningKey key, PGPPublicKeyRing ring, PGPPublicKey signer,
+                                       PGPSignature signature, byte[] data, String fileName) {
+        if (ring.getPublicKey().hasRevocation()) {
+            throw ProviderPublishException.unprocessable("signing_key_revoked", fileName + MADE_BY_KEY
+                    + key.getKeyId() + ", which has been revoked. Sign with a key that is not revoked.", fileName);
+        }
+        if (!checks(signature, signer, data)) {
+            throw ProviderPublishException.unprocessable("signature_invalid", fileName
+                    + MADE_BY_KEY + key.getKeyId() + " but does not match the checksums file. Sign the "
+                    + "checksums file you uploaded, without changing it afterwards.", fileName);
+        }
+        return new Verified(key, isExpired(ring.getPublicKey()) || (!signer.isMasterKey() && isExpired(signer)));
     }
 
     private static PGPSignature readSignature(byte[] bytes, String fileName) {
@@ -89,7 +98,7 @@ public class SignatureVerifier {
                     return signature;
                 }
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException _) {
             // fall through: not a readable signature
         }
         throw ProviderPublishException.unprocessable("signature_invalid", fileName
@@ -122,7 +131,7 @@ public class SignatureVerifier {
                 if (binding.verifyCertification(primary, subkey)) {
                     return true;
                 }
-            } catch (PGPException | RuntimeException e) {
+            } catch (PGPException | RuntimeException _) {
                 // not a valid binding; try the next one
             }
         }
@@ -134,14 +143,15 @@ public class SignatureVerifier {
             signature.init(new BcPGPContentVerifierBuilderProvider(), signer);
             signature.update(data);
             return signature.verify();
-        } catch (PGPException | RuntimeException e) {
+        } catch (PGPException | RuntimeException _) {
             return false;
         }
     }
 
     private static boolean isExpired(PGPPublicKey key) {
         long validSeconds = key.getValidSeconds();
-        return validSeconds > 0 && key.getCreationTime().getTime() + validSeconds * 1000L < new Date().getTime();
+        return validSeconds > 0
+                && key.getCreationTime().toInstant().plusSeconds(validSeconds).isBefore(Instant.now());
     }
 
     private static String describe(List<KeyIdentifier> issuers) {

@@ -107,11 +107,11 @@ public final class PgpTestKeys {
     }
 
     public String armoredPublicKey() {
-        return armor(out -> publicRing.encode(out));
+        return armor(publicRing::encode);
     }
 
     public String armoredSecretKey() {
-        return armor(out -> secretRing.encode(out));
+        return armor(secretRing::encode);
     }
 
     /** A binary detached signature, as {@code gpg --detach-sign} writes it. */
@@ -175,7 +175,7 @@ public final class PgpTestKeys {
             generator.init(PGPSignature.KEY_REVOCATION, privateKey);
             PGPPublicKey revoked = PGPPublicKey.addCertification(primary, generator.generateCertification(primary));
             PGPPublicKeyRing ring = PGPPublicKeyRing.insertPublicKey(publicRing, revoked);
-            return armor(out -> ring.encode(out));
+            return armor(ring::encode);
         } catch (PGPException e) {
             throw new IllegalStateException(e);
         }

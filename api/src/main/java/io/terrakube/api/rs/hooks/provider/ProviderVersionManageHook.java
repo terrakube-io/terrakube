@@ -47,7 +47,7 @@ public class ProviderVersionManageHook implements LifeCycleHook<Version> {
             return;
         }
         storageCleanup.schedule(ProviderPublishService.versionPrefix(provider, version));
-        eventRecorder.record(provider.getOrganization(), ProviderPublishAction.version_deleted, provider.getName(),
+        eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.version_deleted, provider.getName(),
                 version.getVersionNumber(), null);
     }
 }

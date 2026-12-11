@@ -28,7 +28,7 @@ public class ProviderImplementationManageHook implements LifeCycleHook<Implement
         if (operation != LifeCycleHookBinding.Operation.DELETE || provider == null || !provider.isHosted()) {
             return;
         }
-        eventRecorder.record(provider.getOrganization(), ProviderPublishAction.platform_deleted, provider.getName(),
+        eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.platform_deleted, provider.getName(),
                 platform.getVersion().getVersionNumber(), platform.getOs() + "_" + platform.getArch());
     }
 }

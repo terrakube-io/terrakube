@@ -67,10 +67,13 @@ public class ProviderPublishService {
     private static final Pattern PROTOCOL = Pattern.compile("\\d+\\.\\d+");
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    // Lowercase names are the values of the publish response that the UI and docs use (like JobStatus).
+    @SuppressWarnings("java:S115")
     public enum Result {
         stored, verified, published, unchanged
     }
 
+    @SuppressWarnings("java:S115") // publish response values, like Result
     public enum VersionState {
         draft, verified, published
     }
@@ -185,11 +188,11 @@ public class ProviderPublishService {
 
     private Outcome publishSignature(Provider provider, String versionNumber, ReleaseFileName file, InputStream body) {
         byte[] signature = readAll(body, limitFor(file.role()), file.fileName());
-        Version version = existingVersion(provider, versionNumber, file,
-                "Upload " + ReleaseFileName.checksumsName(provider.getName(), versionNumber) + " before its signature.");
+        String hint = "Upload " + ReleaseFileName.checksumsName(provider.getName(), versionNumber)
+                + " before its signature.";
+        Version version = existingVersion(provider, versionNumber, file, hint);
         if (version.getShasums() == null) {
-            throw checksumsRequired(file, "Upload " + ReleaseFileName.checksumsName(provider.getName(), versionNumber)
-                    + " before its signature.");
+            throw checksumsRequired(file, hint);
         }
         String encoded = Base64.getEncoder().encodeToString(signature);
         if (version.isVerified()) {
@@ -216,7 +219,7 @@ public class ProviderPublishService {
             return repeatedSignature(provider, current, file, encoded, signature.length);
         }
         ensureReleaseMetadataStored(provider, current, file);
-        eventRecorder.record(provider.getOrganization(), ProviderPublishAction.version_verified, provider.getName(),
+        eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.version_verified, provider.getName(),
                 versionNumber, "signed with key " + verified.key().getKeyId());
         List<String> warnings = new ArrayList<>();
         if (verified.expired()) {
@@ -278,7 +281,7 @@ public class ProviderPublishService {
                 throw invalidManifest(file);
             }
             return joined;
-        } catch (IOException e) {
+        } catch (IOException _) {
             throw invalidManifest(file);
         }
     }
@@ -326,7 +329,7 @@ public class ProviderPublishService {
                 platform.setSizeBytes(size);
                 implementationRepository.save(platform);
             });
-            eventRecorder.record(provider.getOrganization(), ProviderPublishAction.platform_published, provider.getName(),
+            eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.platform_published, provider.getName(),
                     versionNumber, file.os() + "_" + file.arch());
             List<String> warnings = platformsBefore == 0
                     ? List.of("Consumers see the new version within 60 seconds (the registry caches version lists).")
@@ -347,7 +350,7 @@ public class ProviderPublishService {
             if (packageUploads.tryAcquire(10, TimeUnit.SECONDS)) {
                 return;
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         }
         throw new ProviderPublishException(HttpStatus.SERVICE_UNAVAILABLE, "too_many_uploads",

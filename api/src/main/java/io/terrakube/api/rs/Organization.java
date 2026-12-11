@@ -51,6 +51,8 @@ import java.util.UUID;
 @Entity(name = "organization")
 @DynamicUpdate
 @SQLRestriction(value = "disabled = false")
+// The organization is the root of every Elide relationship collection; splitting the entity would change the API.
+@SuppressWarnings("java:S6539")
 public class Organization {
 
     @Id

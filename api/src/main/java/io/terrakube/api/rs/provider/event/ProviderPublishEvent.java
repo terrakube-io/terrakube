@@ -36,6 +36,8 @@ import java.util.UUID;
 @Getter
 @Setter
 @Entity(name = "provider_publish_event")
+// java.util.Date like the audit fields of every entity: Elide serializes it and the UI resource model types it so.
+@SuppressWarnings("java:S2143")
 public class ProviderPublishEvent {
 
     @Id

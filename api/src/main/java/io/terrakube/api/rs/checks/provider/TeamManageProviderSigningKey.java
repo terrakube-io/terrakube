@@ -8,7 +8,6 @@ import io.terrakube.api.plugin.security.rbac.RbacService;
 import io.terrakube.api.rs.checks.membership.MembershipService;
 import io.terrakube.api.rs.provider.signingkey.ProviderSigningKey;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
@@ -19,11 +18,14 @@ public class TeamManageProviderSigningKey extends OperationCheck<ProviderSigning
 
     public static final String RULE = "team manage provider signing key";
 
-    @Autowired
-    MembershipService membershipService;
+    private final MembershipService membershipService;
 
-    @Autowired
-    RbacService rbacService;
+    private final RbacService rbacService;
+
+    public TeamManageProviderSigningKey(MembershipService membershipService, RbacService rbacService) {
+        this.membershipService = membershipService;
+        this.rbacService = rbacService;
+    }
 
     @Override
     public boolean ok(ProviderSigningKey key, RequestScope requestScope, Optional<ChangeSpec> optional) {
