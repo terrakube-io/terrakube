@@ -49,12 +49,11 @@ class PemDynamicCredentialSignerTest {
     }
 
     @Test
-    void unreadableKeyFilesFailExplicitly() {
+    void unreadablePublicKeyPreservesDiscoveryButPrivateKeyFailureRefusesSigning() {
         var provider = new PemDynamicCredentialSigner(directory.resolve("public.pem").toString(),
                 directory.resolve("private.pem").toString());
         assertThatThrownBy(provider::signer).isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageContaining("Could not load");
-        assertThatThrownBy(provider::publicKey).isInstanceOf(DynamicCredentialsException.class)
-                .hasMessageContaining("Could not load");
+        assertThat(provider.publicKey()).isNull();
     }
 }

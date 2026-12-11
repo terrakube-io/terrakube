@@ -98,6 +98,20 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     }
 
     @Test
+    void aMissingPemKeyRefusesAzureAwsAndGcpTokens() {
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", new PemDynamicCredentialSigner("", ""));
+        Job job = createMockJob();
+        var env = new HashMap<String, String>();
+        assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class,
+                () -> dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, null));
+        assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class,
+                () -> dynamicCredentialsService.generateDynamicCredentialsAws(job, env, null));
+        assertThrows(io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException.class,
+                () -> dynamicCredentialsService.generateDynamicCredentialsGcp(job, env, null));
+        assertTrue(env.isEmpty());
+    }
+
+    @Test
     void testGenerateDynamicCredentialsAzureAddsOidcToken() {
         Job job = createMockJob();
 
@@ -425,6 +439,16 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
                 .log().all()
                 .statusCode(HttpStatus.OK.value())
                 .contentType("application/json")
+                .body("keys", anyOf(nullValue(), hasSize(0)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void jwksPreservesEmptyResponseForMissingOrUnreadablePem(boolean unreadable) {
+        String publicKeyPath = unreadable ? tempDir.toString() : tempDir.resolve("missing-public.pem").toString();
+        ReflectionTestUtils.setField(jwksController, "signingProvider", new PemDynamicCredentialSigner(publicKeyPath, ""));
+        given().when().get("/.well-known/jwks").then()
+                .statusCode(HttpStatus.OK.value()).contentType("application/json")
                 .body("keys", anyOf(nullValue(), hasSize(0)));
     }
 

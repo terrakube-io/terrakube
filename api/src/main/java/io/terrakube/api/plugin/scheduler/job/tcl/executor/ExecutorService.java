@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import io.terrakube.common.credentials.DynamicCredentialFlags;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
@@ -672,8 +673,9 @@ public class ExecutorService {
             workspaceEnvVariables = loadDefault(job, Category.ENV, workspaceEnvVariables);
         }
 
+        var credentialEnvironment = workspaceEnvVariables;
         boolean dynamicCredentials = DYNAMIC_CREDENTIALS_FLAGS.stream()
-                .anyMatch(workspaceEnvVariables::containsKey);
+                .anyMatch(flag -> DynamicCredentialFlags.isEnabled(credentialEnvironment, flag));
         // Null when run-phase credentials are disabled globally or no dynamic credential provider is enabled.
         String runPhase = dynamicCredentials ? dynamicCredentialsService.runPhase(job, flow) : null;
         if (runPhase != null) {
@@ -686,26 +688,29 @@ public class ExecutorService {
         // only fails later with an unrelated error, and a workspace whose name would make the token subject
         // ambiguous must get no token at all (GHSA-46v9-49r4-cgrj).
         try {
-            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAzure(job,
                         workspaceEnvVariables, runPhase);
             }
 
-            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsVault(job,
                         workspaceEnvVariables, runPhase);
             }
 
-            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAws(job, workspaceEnvVariables,
                         runPhase);
             }
 
-            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsGcp(job, workspaceEnvVariables,
                         runPhase);
             }
         } catch (DynamicCredentialsException e) {
+            if (e.isRetryable()) {
+                throw new DispatchRetryableException(e.getMessage(), e, null);
+            }
             throw new ExecutionException(e.getMessage(), e);
         }
 

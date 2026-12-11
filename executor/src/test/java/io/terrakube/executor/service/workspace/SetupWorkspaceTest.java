@@ -1194,14 +1194,15 @@ public class SetupWorkspaceTest {
                 internalApiUrl, publicHost));
     }
 
-    @Test
-    public void injectsAwsCredentialsWhenAsked() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"true", " TRUE ", "1", "", "yes", "0"})
+    public void injectsAwsCredentialsWhenAsked(String value) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         HttpServer server = startServer(200, tarBytes, null, null, null);
         try {
             TerraformJob job = httpTarGzJob(server);
             SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
-            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", "true");
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", value);
             job.getEnvironmentVariables().put("TERRAKUBE_AWS_CREDENTIALS_FILE", "ze-secret");
             File workspaceDir = setup.prepareWorkspace(job);
             File credsFile = FileUtils.getFile(workspaceDir, "terrakube_config_dynamic_credentials_aws.txt");
@@ -1212,14 +1213,15 @@ public class SetupWorkspaceTest {
         }
     }
 
-    @Test
-    public void injectsGcpCredentialsWhenAsked() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"true", " TRUE ", "1", "", "yes", "0"})
+    public void injectsGcpCredentialsWhenAsked(String value) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         HttpServer server = startServer(200, tarBytes, null, null, null);
         try {
             TerraformJob job = httpTarGzJob(server);
             SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
-            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", "true");
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", value);
             job.getEnvironmentVariables().put("TERRAKUBE_GCP_CREDENTIALS_FILE", "{\"access_token\":\"ze-jwt\"}");
             job.getEnvironmentVariables().put("TERRAKUBE_GCP_CREDENTIALS_CONFIG_FILE",
                     "{\"credential_source\":{\"file\":\"${WORKSPACE_DIRECTORY}/terrakube_dynamic_credentials.json\"}}");
@@ -1238,4 +1240,23 @@ public class SetupWorkspaceTest {
             server.stop(0);
         }
     }
+
+    @Test
+    public void disabledDynamicCredentialsDoNotWriteCredentialFiles() throws Exception {
+        byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
+        HttpServer server = startServer(200, tarBytes, null, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", "false");
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", " FALSE ");
+            File workspaceDir = setup.prepareWorkspace(job);
+            Assertions.assertFalse(new File(workspaceDir, "terrakube_config_dynamic_credentials_aws.txt").exists());
+            Assertions.assertFalse(new File(workspaceDir, "terrakube_dynamic_credentials.json").exists());
+            Assertions.assertFalse(new File(workspaceDir, "terrakube_config_dynamic_credentials.json").exists());
+        } finally {
+            server.stop(0);
+        }
+    }
+
 }

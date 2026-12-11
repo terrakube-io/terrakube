@@ -3,9 +3,7 @@ package io.terrakube.api.plugin.token.dynamic;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
+import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,17 +15,13 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
-@Component
-@ConditionalOnProperty(prefix = "io.terrakube.dynamic.credentials", name = "signing-provider",
-        havingValue = "pem", matchIfMissing = true)
+@Slf4j
 public class PemDynamicCredentialSigner implements DynamicCredentialSigner {
 
     private final String publicKeyPath;
     private final String privateKeyPath;
 
-    public PemDynamicCredentialSigner(
-            @Value("${io.terrakube.dynamic.credentials.public-key-path}") String publicKeyPath,
-            @Value("${io.terrakube.dynamic.credentials.private-key-path}") String privateKeyPath) {
+    public PemDynamicCredentialSigner(String publicKeyPath, String privateKeyPath) {
         this.publicKeyPath = publicKeyPath;
         this.privateKeyPath = privateKeyPath;
     }
@@ -53,7 +47,11 @@ public class PemDynamicCredentialSigner implements DynamicCredentialSigner {
         try {
             var keySpec = new X509EncodedKeySpec(readPem(publicKeyPath, "PUBLIC KEY"));
             return (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(keySpec);
-        } catch (IOException | GeneralSecurityException | IllegalArgumentException e) {
+        } catch (IOException e) {
+            // Preserve discovery for PEM installations that do not use dynamic credentials.
+            log.warn("Could not read the dynamic credentials public key; publishing an empty key set");
+            return null;
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
             throw new DynamicCredentialsException("Could not load the dynamic credentials public key", e);
         }
     }

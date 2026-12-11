@@ -23,14 +23,16 @@ public class JwksController {
     @Value("${io.terrakube.dynamic.credentials.kid}")
     String kid;
 
-    private JwkData jwkData;
+    private volatile JwkData jwkData;
 
     @GetMapping(produces = "application/json")
-    public synchronized ResponseEntity<JwkData> jwksEndpoint() {
-        if (jwkData == null) {
-            jwkData = getJwkData();
+    public ResponseEntity<JwkData> jwksEndpoint() {
+        JwkData data = jwkData;
+        if (data == null) {
+            data = getJwkData();
+            jwkData = data;
         }
-        return ResponseEntity.ok(jwkData);
+        return ResponseEntity.ok(data);
     }
 
     private JwkData getJwkData() {

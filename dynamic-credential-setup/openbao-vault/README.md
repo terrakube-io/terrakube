@@ -75,11 +75,13 @@ bao write auth/jwt/role/tfc-role @vault-jwt-auth-role.json
 At the workspace level we need to define the following environment variables:
 
 ```shell
-ENABLE_DYNAMIC_CREDENTIALS_VAULT=1
+ENABLE_DYNAMIC_CREDENTIALS_VAULT=true
 WORKLOAD_IDENTITY_VAULT_AUDIENCE=vault.workload.identity
 VAULT_ADDR=http://localhost:8200
 WORKLOAD_IDENTITY_VAULT_ROLE=tfc-role
 ```
+
+Use `true` to enable dynamic credentials. Legacy values such as `1` or an empty value remain enabled for compatibility. Remove the flag or set it explicitly to `false` (case-insensitive, ignoring surrounding whitespace) to disable dynamic credentials. An enabled workspace is not dispatched unless credential generation succeeds.
 
 ![image](https://github.com/user-attachments/assets/ac15200f-5728-4a81-8aa6-69de5ad7bbb0)
 

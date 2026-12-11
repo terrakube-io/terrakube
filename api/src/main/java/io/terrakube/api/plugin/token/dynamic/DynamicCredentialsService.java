@@ -359,6 +359,10 @@ public class DynamicCredentialsService {
             jwt.sign(signingProvider.signer());
             return jwt.serialize();
         } catch (JOSEException e) {
+            // Nimbus wraps unchecked signer failures; retain the provider's dispatch-retry classification.
+            if (e.getCause() instanceof DynamicCredentialsException credentialFailure) {
+                throw credentialFailure;
+            }
             throw new DynamicCredentialsException("Could not sign the workload identity JWT", e);
         }
     }

@@ -11,9 +11,17 @@ import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.services.kms.model.KmsException;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
+import software.amazon.awssdk.core.exception.ApiCallAttemptTimeoutException;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.services.kms.KmsClient;
 import software.amazon.awssdk.services.kms.model.GetPublicKeyRequest;
@@ -24,6 +32,9 @@ import software.amazon.awssdk.services.kms.model.SignResponse;
 import software.amazon.awssdk.services.kms.model.SigningAlgorithmSpec;
 
 import java.security.KeyPairGenerator;
+import java.security.KeyPair;
+import java.io.IOException;
+import java.util.stream.Stream;
 import java.security.Signature;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -35,18 +46,32 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 
 class AwsKmsDynamicCredentialSignerTest {
+
+    private static KeyPair keys;
+
+    @BeforeAll
+    static void generateKey() throws Exception {
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        keys = generator.generateKeyPair();
+    }
+
+    private static KmsClient kmsWithPublicKey() {
+        KmsClient kms = mock(KmsClient.class);
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenReturn(GetPublicKeyResponse.builder()
+                .publicKey(SdkBytes.fromByteArray(keys.getPublic().getEncoded()))
+                .signingAlgorithms(SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512).build());
+        return kms;
+    }
 
     @Test
     void workloadTokenVerifiesAgainstPublishedKmsKey() throws Exception {
         String keyArn = "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012";
         var algorithm = SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512;
-        var generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        var keys = generator.generateKeyPair();
         KmsClient kms = mock(KmsClient.class);
         when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenAnswer(invocation -> {
             GetPublicKeyRequest request = invocation.getArgument(0);
@@ -122,11 +147,11 @@ class AwsKmsDynamicCredentialSignerTest {
 
     @Test
     void rejectsOtherJwtAlgorithmsBeforeCallingKms() {
-        KmsClient kms = mock(KmsClient.class);
+        KmsClient kms = kmsWithPublicKey();
         var provider = new AwsKmsDynamicCredentialSigner("key", kms);
         assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS256), new byte[0]))
                 .isInstanceOf(JOSEException.class).hasMessageContaining("only supports RS512");
-        verifyNoInteractions(kms);
+        verify(kms, never()).sign(any(SignRequest.class));
     }
 
     @Test
@@ -134,8 +159,8 @@ class AwsKmsDynamicCredentialSignerTest {
         KmsClient kms = mock(KmsClient.class);
         when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenReturn(GetPublicKeyResponse.builder()
                 .signingAlgorithms(SigningAlgorithmSpec.ECDSA_SHA_256).build());
-        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
-        assertThatThrownBy(provider::publicKey).isInstanceOf(DynamicCredentialsException.class)
+        assertThatThrownBy(() -> new AwsKmsDynamicCredentialSigner("key", kms).publicKey())
+                .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageContaining("does not support RS512");
     }
 
@@ -145,15 +170,16 @@ class AwsKmsDynamicCredentialSignerTest {
         when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenReturn(GetPublicKeyResponse.builder()
                 .signingAlgorithms(SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512)
                 .publicKey(SdkBytes.fromUtf8String("invalid key")).build());
-        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
-        assertThatThrownBy(provider::publicKey).isInstanceOf(DynamicCredentialsException.class)
+        assertThatThrownBy(() -> new AwsKmsDynamicCredentialSigner("key", kms).publicKey())
+                .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageContaining("Could not load");
     }
 
-    @Test
-    void kmsFailureStopsCredentialGenerationWithoutAddingAToken() {
-        KmsClient kms = mock(KmsClient.class);
-        when(kms.sign(any(SignRequest.class))).thenThrow(KmsException.builder().message("denied").build());
+    @ParameterizedTest
+    @MethodSource("signingFailures")
+    void kmsFailureStopsCredentialGenerationAndPreservesRetryClassification(SdkException failure, boolean retryable) {
+        KmsClient kms = kmsWithPublicKey();
+        when(kms.sign(any(SignRequest.class))).thenThrow(failure);
         var service = new DynamicCredentialsService();
         service.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms);
         service.hostname = "tf.example.com";
@@ -174,27 +200,274 @@ class AwsKmsDynamicCredentialSignerTest {
 
         assertThatThrownBy(() -> service.generateDynamicCredentialsAws(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
-                .hasMessage("Could not sign the workload identity JWT");
+                .hasMessageStartingWith("AWS KMS Sign failed (").hasCause(failure)
+                .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isEqualTo(retryable));
         assertThat(env).doesNotContainKey("TERRAKUBE_AWS_CREDENTIALS_FILE");
     }
 
-    @Test
-    void publicKeyLookupFailureCanBeRetried() {
+    static Stream<Arguments> signingFailures() {
+        return Stream.of(
+                Arguments.of(kmsFailure(400, "ThrottlingException"), true),
+                Arguments.of(kmsFailure(429, "TooManyRequestsException"), true),
+                Arguments.of(kmsFailure(500, "KMSInternalException"), true),
+                Arguments.of(kmsFailure(503, "ServiceUnavailableException"), true),
+                Arguments.of(ApiCallTimeoutException.create(10_000), true),
+                Arguments.of(ApiCallAttemptTimeoutException.create(3_000), true),
+                Arguments.of(SdkClientException.create("network unavailable", new IOException("connection reset")), true),
+                Arguments.of(kmsFailure(403, "AccessDeniedException"), false),
+                Arguments.of(kmsFailure(400, "DisabledException"), false),
+                Arguments.of(kmsFailure(400, "InvalidKeyUsageException"), false),
+                Arguments.of(kmsFailure(400, "NotFoundException"), false),
+                Arguments.of(SdkClientException.create("missing AWS credentials"), false));
+    }
+
+    private static SdkException kmsFailure(int status, String code) {
+        var builder = KmsException.builder();
+        builder.statusCode(status);
+        builder.awsErrorDetails(AwsErrorDetails.builder().errorCode(code).build());
+        return builder.build();
+    }
+
+    @ParameterizedTest
+    @MethodSource("signingFailures")
+    void keyLookupFailuresAreCachedAndRecoverWithoutRestart(SdkException failure, boolean retryable) {
         KmsClient kms = mock(KmsClient.class);
-        when(kms.getPublicKey(any(GetPublicKeyRequest.class)))
-                .thenThrow(KmsException.builder().message("unavailable").build());
-        var jwks = new JwksController();
-        jwks.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms);
-        for (int attempt = 0; attempt < 2; attempt++) {
-            assertThatThrownBy(jwks::jwksEndpoint).isInstanceOf(DynamicCredentialsException.class)
-                    .hasMessageContaining("Could not load");
+        var ticks = new java.util.concurrent.atomic.AtomicLong();
+        var response = GetPublicKeyResponse.builder()
+                .publicKey(SdkBytes.fromByteArray(keys.getPublic().getEncoded()))
+                .signingAlgorithms(SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512).build();
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenThrow(failure).thenReturn(response);
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms, ticks::get);
+        org.mockito.Mockito.verifyNoInteractions(kms);
+        for (int i = 0; i < 20; i++) {
+            assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]))
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageStartingWith("AWS KMS GetPublicKey failed (").hasCause(failure)
+                    .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isEqualTo(retryable));
         }
+        verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
+        verify(kms, never()).sign(any(SignRequest.class));
+        ticks.set(java.time.Duration.ofSeconds(10).toNanos());
+        assertThat(provider.publicKey()).isEqualTo(keys.getPublic());
         verify(kms, times(2)).getPublicKey(any(GetPublicKeyRequest.class));
+        verify(kms, never()).close();
+    }
+
+    @Test
+    void concurrentJwksRequestsDoNotQueueOrRepeatAFailedLookup() throws Exception {
+        KmsClient kms = mock(KmsClient.class);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenAnswer(call -> {
+            started.countDown();
+            assertThat(release.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            throw kmsFailure(429, "ThrottlingException");
+        });
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
+        var jwks = new JwksController();
+        jwks.signingProvider = provider;
+        jwks.kid = "test-key";
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = workers.submit(() -> assertThatThrownBy(jwks::jwksEndpoint)
+                    .hasMessageContaining("ThrottlingException"));
+            try {
+                assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                var concurrent = workers.submit(() -> assertThatThrownBy(jwks::jwksEndpoint)
+                        .hasMessageContaining("lookup is in progress"));
+                concurrent.get(1, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+            first.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            var calls = new java.util.ArrayList<java.util.concurrent.Callable<Void>>();
+            for (int i = 0; i < 32; i++) {
+                calls.add(() -> {
+                    assertThatThrownBy(jwks::jwksEndpoint).hasMessageContaining("ThrottlingException");
+                    return null;
+                });
+            }
+            for (var result : workers.invokeAll(calls)) {
+                result.get();
+            }
+        }
+        verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void signingSharesAnInFlightLookupAndItsResult(boolean denied) throws Exception {
+        KmsClient kms = kmsWithPublicKey();
+        var response = kms.getPublicKey(GetPublicKeyRequest.builder().build());
+        org.mockito.Mockito.clearInvocations(kms);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var signingStarted = new java.util.concurrent.CountDownLatch(1);
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenAnswer(call -> {
+            started.countDown();
+            assertThat(release.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            if (denied) {
+                throw kmsFailure(403, "AccessDeniedException");
+            }
+            return response;
+        });
+        when(kms.sign(any(SignRequest.class))).thenReturn(SignResponse.builder()
+                .signature(SdkBytes.fromUtf8String("signature")).build());
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var lookup = workers.submit(() -> {
+                if (denied) {
+                    assertThatThrownBy(provider::publicKey).hasMessageContaining("AccessDeniedException");
+                } else {
+                    assertThat(provider.publicKey()).isEqualTo(keys.getPublic());
+                }
+            });
+            try {
+                assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                var signing = workers.submit(() -> {
+                    signingStarted.countDown();
+                    return provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]);
+                });
+                assertThat(signingStarted.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> signing.get(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                release.countDown();
+                lookup.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                if (denied) {
+                    assertThatThrownBy(() -> signing.get(2, java.util.concurrent.TimeUnit.SECONDS))
+                            .cause().isInstanceOf(DynamicCredentialsException.class)
+                            .hasMessageContaining("AccessDeniedException")
+                            .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isFalse());
+                    verify(kms, never()).sign(any(SignRequest.class));
+                } else {
+                    assertThat(signing.get(2, java.util.concurrent.TimeUnit.SECONDS))
+                            .isEqualTo(Base64URL.encode("signature"));
+                    verify(kms).sign(any(SignRequest.class));
+                }
+            } finally {
+                release.countDown();
+            }
+        }
+        verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
+    }
+
+    @Test
+    void signingWaitIsBoundedWhileWarmUpIsStalled() throws Exception {
+        KmsClient kms = kmsWithPublicKey();
+        var response = kms.getPublicKey(GetPublicKeyRequest.builder().build());
+        org.mockito.Mockito.clearInvocations(kms);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenAnswer(call -> {
+            started.countDown();
+            assertThat(release.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return response;
+        });
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
+        provider.warmUp();
+        try {
+            assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            long start = System.nanoTime();
+            assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]))
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageContaining("Timed out waiting")
+                    .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isTrue());
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+                    .isBetween(java.time.Duration.ofMillis(2500), java.time.Duration.ofSeconds(5));
+            verify(kms, never()).sign(any(SignRequest.class));
+            verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
+        } finally {
+            release.countDown();
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(2)).ignoreException(DynamicCredentialsException.class)
+                    .untilAsserted(() -> assertThat(provider.publicKey()).isEqualTo(keys.getPublic()));
+            provider.close();
+        }
+    }
+
+    @Test
+    void interruptedSigningWaitPreservesInterruptStatus() throws Exception {
+        KmsClient kms = kmsWithPublicKey();
+        var response = kms.getPublicKey(GetPublicKeyRequest.builder().build());
+        org.mockito.Mockito.clearInvocations(kms);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenAnswer(call -> {
+            started.countDown();
+            release.await();
+            return response;
+        });
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
+        provider.warmUp();
+        try {
+            assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            Thread.currentThread().interrupt();
+            assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]))
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageContaining("Interrupted while waiting");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(kms, never()).sign(any(SignRequest.class));
+        } finally {
+            Thread.interrupted();
+            release.countDown();
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(2)).ignoreException(DynamicCredentialsException.class)
+                    .untilAsserted(() -> assertThat(provider.publicKey()).isEqualTo(keys.getPublic()));
+            provider.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"us-east-1", "eu-west-1", "ap-southeast-2"})
+    void realClientUsesTheKeyArnRegionAndBoundedTimeouts(String region) {
+        try (var client = AwsKmsDynamicCredentialSigner.createClient(
+                "arn:aws:kms:" + region + ":123456789012:key/12345678-1234-1234-1234-123456789012")) {
+            assertThat(client.serviceClientConfiguration().region().id()).isEqualTo(region);
+            var config = client.serviceClientConfiguration().overrideConfiguration();
+            assertThat(config.apiCallTimeout()).contains(java.time.Duration.ofSeconds(10));
+            assertThat(config.apiCallAttemptTimeout()).contains(java.time.Duration.ofSeconds(3));
+        }
+    }
+
+    @Test
+    void kmsDiagnosticsIncludeCodeAndStatusWithoutServiceMessage() {
+        KmsClient kms = kmsWithPublicKey();
+        var builder = KmsException.builder();
+        builder.statusCode(400);
+        builder.message("secret token or request body");
+        builder.awsErrorDetails(AwsErrorDetails.builder().errorCode("ThrottlingException")
+                .errorMessage("secret token or request body").build());
+        when(kms.sign(any(SignRequest.class))).thenThrow(builder.build());
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
+        assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]))
+                .hasMessage("AWS KMS Sign failed (ThrottlingException; HTTP 400)");
+    }
+
+    @Test
+    void jwksNeverCallsKmsAfterLoadingKeyEvenIfKmsBecomesUnavailable() throws Exception {
+        KmsClient kms = kmsWithPublicKey();
+        var provider = new AwsKmsDynamicCredentialSigner("key", kms);
+        provider.publicKey();
+        verify(kms).getPublicKey(any(GetPublicKeyRequest.class));
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class)))
+                .thenThrow(kmsFailure(429, "ThrottlingException"));
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = new java.util.ArrayList<java.util.concurrent.Callable<String>>();
+            for (int i = 0; i < 32; i++) {
+                calls.add(() -> {
+                    var jwks = new JwksController();
+                    jwks.signingProvider = provider;
+                    jwks.kid = "test-key";
+                    return jwks.jwksEndpoint().getBody().getKeys().getFirst().getKid();
+                });
+            }
+            for (var result : workers.invokeAll(calls)) {
+                assertThat(result.get()).isEqualTo("test-key");
+            }
+        }
+        verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
     }
 
     @Test
     void closesTheKmsClient() {
-        KmsClient kms = mock(KmsClient.class);
+        KmsClient kms = kmsWithPublicKey();
         new AwsKmsDynamicCredentialSigner("key", kms).close();
         verify(kms).close();
     }

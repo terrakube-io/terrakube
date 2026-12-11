@@ -2,7 +2,7 @@ package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
 import java.time.Duration;
 
-// Thrown when a pre-submission dispatch step (today: VCS access-token acquisition) fails with a
+// Thrown when a pre-submission dispatch step (VCS access-token acquisition or KMS signing) fails with a
 // transient/rate-limited provider error BEFORE the job ever reached the executor pool. Distinct
 // from ExecutorUnavailableException (the executor pool itself is unreachable - unbounded
 // retry-every-30s, must stay untouched by the dispatch-retry budget below) and from a plain
