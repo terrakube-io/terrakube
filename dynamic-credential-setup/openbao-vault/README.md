@@ -164,3 +164,81 @@ Set `WORKLOAD_IDENTITY_VAULT_ROLE_PLAN` on the workspace to log in with a read-o
 ```
 
 For the apply role, bind `"terrakube_run_phase": "apply"`. If you also want `:run_phase:<phase>` appended to the JWT `sub` claim, set `ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE` strictly to `"true"` (case-insensitive; other values such as `no` or `off` leave it disabled) on the workspace. You can also select phase-specific secrets in HCL using `var.terrakube_run_phase` (via `TF_VAR_terrakube_run_phase`).
+
+## Multiple Vault configurations
+
+A workspace can log in to several Vault/OpenBao servers or namespaces in the same run, each with its own JWT auth mount and role. The default configuration above stays as it is. Each additional configuration has a tag and is enabled by `ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>`; its settings are the default names with `_<TAG>` appended:
+
+| Default configuration | Tagged configuration `<TAG>` | Notes |
+| --- | --- | --- |
+| `ENABLE_DYNAMIC_CREDENTIALS_VAULT` | `ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>` | Enables the configuration. |
+| `VAULT_ADDR` | `VAULT_ADDR_<TAG>` | Required. |
+| `VAULT_NAMESPACE` | `VAULT_NAMESPACE_<TAG>` | Optional, sent as `X-Vault-Namespace`. |
+| `WORKLOAD_IDENTITY_VAULT_AUTH_PATH` | `WORKLOAD_IDENTITY_VAULT_AUTH_PATH_<TAG>` | Optional, defaults to `jwt`. |
+| `WORKLOAD_IDENTITY_VAULT_ROLE` | `WORKLOAD_IDENTITY_VAULT_ROLE_<TAG>` | Required. |
+| `WORKLOAD_IDENTITY_VAULT_ROLE_PLAN` | `WORKLOAD_IDENTITY_VAULT_ROLE_<TAG>_PLAN` | Optional role for plan-phase steps, see [run phase](#separating-plan-and-apply-identities-run_phase). |
+| `WORKLOAD_IDENTITY_VAULT_AUDIENCE` | `WORKLOAD_IDENTITY_VAULT_AUDIENCE_<TAG>` | Audience of the JWT sent to this Vault. Required for a tag. |
+| `VAULT_TOKEN` (output) | `VAULT_TOKEN_<TAG>` and `TF_VAR_terrakube_vault_token_<tag>` (output) | `<tag>` is the tag in lower case. |
+
+- A tag is 1 to 32 upper-case letters, digits and `_`, starting with a letter or digit. `PLAN` and tags ending in `_PLAN` are refused, since they would read as the plan variant of another setting.
+- A workspace can have at most 10 tagged configurations.
+- A tagged configuration does not fall back to the default settings (except the `jwt` auth path): set its address, role and audience even when they match the default ones. It works without the default configuration.
+- Each configuration gets its own JWT, with its own audience and the same subject, claims and `terrakube_run_phase` as the default one. Give each Vault server or auth mount a distinct audience (and bind it in `bound_audiences`), so that a JWT issued for one cannot be used to log in to another.
+- Every configuration is checked before the first login. If a setting is missing, a tag is invalid or any login fails, the job fails before it is dispatched, and the error names the tag, for example `Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set`.
+- All the logins of a step share one deadline, `DynamicCredentialVaultTotalDeadlineSeconds` (`io.terrakube.dynamic.credentials.vault.total-deadline-seconds`, default `40`), in addition to the per-login `DynamicCredentialVaultDeadlineSeconds` (default `20`).
+- A workspace that already has a variable whose name starts with `ENABLE_DYNAMIC_CREDENTIALS_VAULT_` now gets a Vault login for it, or a failed job when that configuration is incomplete or its tag is invalid. Rename or remove such variables before upgrading if they are not meant as Vault configurations.
+
+For example, to read from a `shared` namespace in addition to the default configuration:
+
+```shell
+ENABLE_DYNAMIC_CREDENTIALS_VAULT=1
+WORKLOAD_IDENTITY_VAULT_AUDIENCE=vault.workload.identity
+VAULT_ADDR=http://localhost:8200
+WORKLOAD_IDENTITY_VAULT_ROLE=tfc-role
+
+ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED=1
+WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED=vault.shared.workload.identity
+VAULT_ADDR_SHARED=https://vault.shared.example.com
+VAULT_NAMESPACE_SHARED=shared
+WORKLOAD_IDENTITY_VAULT_AUTH_PATH_SHARED=terrakube-jwt
+WORKLOAD_IDENTITY_VAULT_ROLE_SHARED=tfc-shared-role
+WORKLOAD_IDENTITY_VAULT_ROLE_SHARED_PLAN=tfc-shared-read-only-role
+```
+
+The default provider reads `VAULT_ADDR`, `VAULT_NAMESPACE` and `VAULT_TOKEN` from the environment. Terraform cannot read `VAULT_TOKEN_SHARED` directly, so the aliased provider takes its token from the `terrakube_vault_token_shared` input variable, which Terrakube sets through `TF_VAR_terrakube_vault_token_shared`. An aliased provider reads the same environment as the default one, so it must set `address` (and `namespace`, when it uses one) explicitly, or it sends the tagged token to `VAULT_ADDR`/`VAULT_NAMESPACE`.
+
+Declare the variable `ephemeral`, which needs Terraform 1.10 or later, or OpenTofu 1.11 or later:
+
+> [!WARNING]
+> Without `ephemeral = true` the token is stored in the saved plan and in its JSON rendering (which Terrakube keeps in storage and gives to policy checks as input), even when the variable is `sensitive`. Terrakube applies the saved plan, so the apply step would reuse the plan step's token instead of its own: it would apply with the read-only `WORKLOAD_IDENTITY_VAULT_ROLE_<TAG>_PLAN` role, and fail once the token's TTL has run out, for example while the run waits for approval.
+
+```terraform
+variable "terrakube_vault_token_shared" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+provider "vault" {
+  skip_child_token = true
+}
+
+provider "vault" {
+  alias            = "shared"
+  address          = "https://vault.shared.example.com"
+  namespace        = "shared"
+  token            = var.terrakube_vault_token_shared
+  skip_child_token = true
+}
+
+data "vault_kv_secret_v2" "password" {
+  mount = "shared"
+  name  = "kv/creds"
+}
+
+data "vault_kv_secret_v2" "shared_password" {
+  provider = vault.shared
+  mount    = "kv"
+  name     = "creds"
+}
+```

@@ -69,7 +69,23 @@ public class DynamicCredentialsService {
     @Value("${io.terrakube.dynamic.credentials.vault.deadline-seconds:20}")
     int vaultDeadlineSeconds;
 
+    // Bounds all the Vault logins of a step together (the default configuration and the tagged ones).
+    @Value("${io.terrakube.dynamic.credentials.vault.total-deadline-seconds:40}")
+    int vaultTotalDeadlineSeconds = 40;
+
     private static final int VAULT_MAX_ATTEMPTS = 2;
+
+    private static final String VAULT_LABEL = "Vault dynamic credentials";
+    private static final String VAULT_FLAG = "ENABLE_DYNAMIC_CREDENTIALS_VAULT";
+    // ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG> enables a tagged configuration. Upper case only, so that the lower-cased
+    // TF_VAR_terrakube_vault_token_<tag> is unique per tag, and never PLAN or *_PLAN, which would read as the plan
+    // variant of another setting (WORKLOAD_IDENTITY_VAULT_ROLE_<TAG>_PLAN).
+    private static final String VAULT_TAG_FLAG_PREFIX = VAULT_FLAG + "_";
+    private static final Pattern VAULT_TAG = Pattern.compile("[A-Z0-9][A-Z0-9_]{0,31}");
+    // Bounds the number of logins that share the total deadline while the scheduler holds the job execution lock.
+    static final int MAX_VAULT_TAGS = 10;
+    private static final int MAX_DISPLAYED_TAG_LENGTH = 40;
+    private static final Pattern NOT_TAG_CHARACTER = Pattern.compile("\\W");
 
     // The characters AWS allows in a session tag value, minus ':', and AWS's 256-character limit.
     private static final int MAX_SESSION_TAG_VALUE_LENGTH = 256;
@@ -194,61 +210,168 @@ public class DynamicCredentialsService {
         return workspaceEnvVariables;
     }
 
-    @Transactional
+    /**
+     * True when the workspace enables the default Vault configuration ({@code ENABLE_DYNAMIC_CREDENTIALS_VAULT}) or a
+     * tagged one ({@code ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>}).
+     */
+    public static boolean isVaultEnabled(Map<String, String> workspaceEnvVariables) {
+        return workspaceEnvVariables.keySet().stream()
+                .anyMatch(key -> VAULT_FLAG.equals(key) || key.startsWith(VAULT_TAG_FLAG_PREFIX));
+    }
+
+    /**
+     * Logs in to Vault once per enabled configuration: the default one ({@code VAULT_TOKEN}) when
+     * {@code ENABLE_DYNAMIC_CREDENTIALS_VAULT} is set, or when no tagged configuration is, and each tagged one
+     * ({@code VAULT_TOKEN_<TAG>} and {@code TF_VAR_terrakube_vault_token_<tag>}). Every configuration is resolved and
+     * checked, and its JWT generated, before the first login; the tokens are added only once every login succeeded.
+     *
+     * <p>Not transactional, unlike the other providers: the logins can take up to the Vault deadline each, and no
+     * database connection may be held meanwhile. Nothing here reads the database: the JWT only reads the job's
+     * organization, workspace and project, which are eager many-to-one associations of the job the scheduler loaded.
+     */
     public HashMap<String, String> generateDynamicCredentialsVault(Job job, HashMap<String, String> workspaceEnvVariables,
             String runPhase) {
         String effectiveRunPhase = normalizeRunPhase(runPhase);
-        String jwtToken = generateJwt(job, workspaceEnvVariables.get("WORKLOAD_IDENTITY_VAULT_AUDIENCE"), null,
-                effectiveRunPhase, isRunPhaseSubjectEnabled(workspaceEnvVariables));
+        List<VaultLoginRequest> logins = new ArrayList<>();
+        for (VaultConfiguration configuration : vaultConfigurations(workspaceEnvVariables)) {
+            logins.add(prepareVaultLogin(job, workspaceEnvVariables, configuration, effectiveRunPhase));
+        }
+        // One deadline for all the logins: the scheduler holds the job execution lock until they are done.
+        long totalDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(totalDeadlineSeconds());
+        Map<String, String> tokens = new LinkedHashMap<>();
+        for (VaultLoginRequest login : logins) {
+            String vaultToken = postVaultLogin(login, totalDeadlineNanos);
+            VaultConfiguration configuration = login.configuration();
+            tokens.put(configuration.key("VAULT_TOKEN"), vaultToken);
+            if (configuration.tag() != null) {
+                tokens.put("TF_VAR_terrakube_vault_token_" + configuration.tag().toLowerCase(Locale.ROOT), vaultToken);
+            }
+        }
+        workspaceEnvVariables.putAll(tokens);
+        return workspaceEnvVariables;
+    }
+
+    private static List<VaultConfiguration> vaultConfigurations(Map<String, String> workspaceEnvVariables) {
+        List<String> tags = workspaceEnvVariables.keySet().stream()
+                .filter(key -> key.startsWith(VAULT_TAG_FLAG_PREFIX))
+                .map(key -> key.substring(VAULT_TAG_FLAG_PREFIX.length()))
+                .sorted()
+                .toList();
+        if (tags.size() > MAX_VAULT_TAGS) {
+            throw new DynamicCredentialsException(String.format(
+                    "%s: %d tagged configurations are enabled, at most %d are allowed",
+                    VAULT_LABEL, tags.size(), MAX_VAULT_TAGS));
+        }
+        List<VaultConfiguration> configurations = new ArrayList<>();
+        if (workspaceEnvVariables.containsKey(VAULT_FLAG) || tags.isEmpty()) {
+            configurations.add(new VaultConfiguration(null));
+        }
+        for (String tag : tags) {
+            if (!VAULT_TAG.matcher(tag).matches() || "PLAN".equals(tag) || tag.endsWith("_PLAN")) {
+                String shown = displayTag(tag);
+                throw new DynamicCredentialsException(String.format(
+                        "%s: the tag '%s' of %s%s is not valid: it must be 1 to 32 upper-case letters, digits and _, "
+                                + "start with a letter or digit, and not be PLAN or end in _PLAN",
+                        VAULT_LABEL, shown, VAULT_TAG_FLAG_PREFIX, shown));
+            }
+            configurations.add(new VaultConfiguration(tag));
+        }
+        return configurations;
+    }
+
+    // Never shorter than one login's deadline, so an operator who raised that one keeps it for a single configuration.
+    private int totalDeadlineSeconds() {
+        return Math.max(vaultTotalDeadlineSeconds, vaultDeadlineSeconds);
+    }
+
+    // An invalid tag is any variable name suffix, so what the job output and logs show of it is bounded and plain.
+    private static String displayTag(String tag) {
+        String shown = tag.length() > MAX_DISPLAYED_TAG_LENGTH ? tag.substring(0, MAX_DISPLAYED_TAG_LENGTH) : tag;
+        shown = NOT_TAG_CHARACTER.matcher(shown).replaceAll("?");
+        return tag.length() > MAX_DISPLAYED_TAG_LENGTH ? shown + "..." : shown;
+    }
+
+    // The login request of a configuration: the default one reads VAULT_ADDR, WORKLOAD_IDENTITY_VAULT_ROLE and so on,
+    // a tagged one the same names suffixed with _<TAG>, with no fallback to the default ones. A tagged configuration
+    // also needs its own audience; the default one keeps sending the JWT without one when it is not set.
+    private VaultLoginRequest prepareVaultLogin(Job job, Map<String, String> workspaceEnvVariables,
+            VaultConfiguration configuration, String effectiveRunPhase) {
+        String label = configuration.label();
+        String audienceKey = configuration.key("WORKLOAD_IDENTITY_VAULT_AUDIENCE");
+        String jwtToken = generateJwt(job, workspaceEnvVariables.get(audienceKey), null, effectiveRunPhase,
+                isRunPhaseSubjectEnabled(workspaceEnvVariables));
         if (jwtToken.isEmpty()) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: could not generate the workload identity JWT, check the dynamic credentials key configuration");
+            throw new DynamicCredentialsException(label + ": could not generate the workload identity JWT, check the dynamic credentials key configuration");
         }
 
-        String vaultAddress = workspaceEnvVariables.get("VAULT_ADDR");
-        String vaultRole = forRunPhase(workspaceEnvVariables, "WORKLOAD_IDENTITY_VAULT_ROLE", effectiveRunPhase);
-        if (vaultAddress == null || vaultAddress.isBlank()) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: VAULT_ADDR is not set");
+        String addressKey = configuration.key("VAULT_ADDR");
+        String roleKey = configuration.key("WORKLOAD_IDENTITY_VAULT_ROLE");
+        String vaultAddress = workspaceEnvVariables.get(addressKey);
+        String vaultRole = forRunPhase(workspaceEnvVariables, roleKey, effectiveRunPhase);
+        requireSetting(label, addressKey, vaultAddress);
+        requireSetting(label, roleKey, vaultRole);
+        if (configuration.tag() != null) {
+            requireSetting(label, audienceKey, workspaceEnvVariables.get(audienceKey));
         }
-        if (vaultRole == null || vaultRole.isBlank()) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: WORKLOAD_IDENTITY_VAULT_ROLE is not set");
-        }
-        String vaultJwtPath = workspaceEnvVariables.getOrDefault("WORKLOAD_IDENTITY_VAULT_AUTH_PATH", "jwt");
+        String vaultJwtPath = workspaceEnvVariables.getOrDefault(configuration.key("WORKLOAD_IDENTITY_VAULT_AUTH_PATH"), "jwt");
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         // Find if vault have namespace then add special header to request
-        if (workspaceEnvVariables.containsKey("VAULT_NAMESPACE")) {
-            headers.add("X-Vault-Namespace", workspaceEnvVariables.get("VAULT_NAMESPACE"));
+        String namespaceKey = configuration.key("VAULT_NAMESPACE");
+        if (workspaceEnvVariables.containsKey(namespaceKey)) {
+            headers.add("X-Vault-Namespace", workspaceEnvVariables.get(namespaceKey));
         }
 
         String jsonPayload;
         try {
             jsonPayload = objectMapper.writeValueAsString(Map.of("role", vaultRole, "jwt", jwtToken));
         } catch (JsonProcessingException e) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: could not build the login request", e);
+            throw new DynamicCredentialsException(label + ": could not build the login request", e);
         }
         String url = String.format("%s/v1/auth/%s/login", vaultAddress, vaultJwtPath);
-
-        String vaultToken = loginToVault(url, headers, jsonPayload);
-        workspaceEnvVariables.put("VAULT_TOKEN", vaultToken);
-
-        return workspaceEnvVariables;
+        return new VaultLoginRequest(configuration, addressKey, url, headers, jsonPayload);
     }
 
-    // Everything here is bounded by vaultDeadlineSeconds in total. A connect or read timeout is
-    // per socket operation, so on their own they do not stop a slow responder from holding the
+    private static void requireSetting(String label, String key, String value) {
+        if (value == null || value.isBlank()) {
+            throw new DynamicCredentialsException(label + ": " + key + " is not set");
+        }
+    }
+
+    // The payload carries the JWT: never log it or put it in a message.
+    private record VaultLoginRequest(VaultConfiguration configuration, String addressKey, String url,
+            HttpHeaders headers, String jsonPayload) {
+    }
+
+    // A tag of null is the default configuration.
+    private record VaultConfiguration(String tag) {
+        String label() {
+            return tag == null ? VAULT_LABEL : VAULT_LABEL + " [" + tag + "]";
+        }
+
+        String key(String name) {
+            return tag == null ? name : name + "_" + tag;
+        }
+    }
+
+    // Everything here is bounded by the smaller of vaultDeadlineSeconds and what is left of the
+    // total deadline of all the logins. A connect or read timeout is per socket operation, so on their own they do not stop a slow responder from holding the
     // caller (the scheduler holds the job execution lock while this runs). The deadline is a
     // Reactor timeout, so when it expires the subscription is cancelled and the channel closed,
     // there is no abandoned thread left blocked on the socket. Transient failures (I/O errors,
     // 5xx) are retried inside the deadline; a 4xx is Vault saying no and is not. Nothing from
     // the request or response (JWT, client token, body) is logged or put in the exception message.
-    private String loginToVault(String url, HttpHeaders headers, String jsonPayload) {
+    private String postVaultLogin(VaultLoginRequest login, long totalDeadlineNanos) {
+        String label = login.configuration().label();
         WebClient webClient = webClientBuilder
                 .clone()
                 .clientConnector(ReactorNettyWebClientFactory.connector(
                         Duration.ofSeconds(vaultConnectTimeoutSeconds), Duration.ofSeconds(vaultReadTimeoutSeconds)))
                 .build();
-        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(vaultDeadlineSeconds);
+        long loginDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(vaultDeadlineSeconds);
+        boolean boundedByTotal = totalDeadlineNanos - loginDeadlineNanos < 0;
+        long deadlineNanos = boundedByTotal ? totalDeadlineNanos : loginDeadlineNanos;
         DynamicCredentialsException lastFailure = null;
         for (int attempt = 1; attempt <= VAULT_MAX_ATTEMPTS; attempt++) {
             long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
@@ -257,66 +380,79 @@ public class DynamicCredentialsService {
             }
             try {
                 ResponseEntity<String> response = webClient.post()
-                        .uri(url)
-                        .headers(h -> h.addAll(headers))
-                        .bodyValue(jsonPayload)
+                        .uri(login.url())
+                        .headers(h -> h.addAll(login.headers()))
+                        .bodyValue(login.jsonPayload())
                         .retrieve()
                         .toEntity(String.class)
                         .timeout(Duration.ofMillis(remainingMillis))
                         .block();
-                return extractVaultToken(response);
+                return extractVaultToken(response, label, login.addressKey());
             } catch (DynamicCredentialsException failure) {
                 throw failure;
             } catch (RuntimeException e) {
-                Throwable cause = Exceptions.unwrap(e);
-                if (cause instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                    throw new DynamicCredentialsException("Vault dynamic credentials: interrupted while waiting for Vault", cause);
-                }
-                if (cause instanceof TimeoutException) {
-                    lastFailure = new DynamicCredentialsException(String.format(
-                            "Vault dynamic credentials: no response from Vault within %d seconds", vaultDeadlineSeconds));
-                    break;
-                }
-                if (cause instanceof WebClientResponseException http && !http.getStatusCode().is5xxServerError()) {
-                    throw new DynamicCredentialsException(String.format(
-                            "Vault dynamic credentials: Vault rejected the login with HTTP %d, check the role, audience and auth path",
-                            http.getStatusCode().value()));
-                }
-                lastFailure = new DynamicCredentialsException(String.format(
-                        "Vault dynamic credentials: Vault login failed (%s)", describe(cause)));
-                log.warn("Vault login attempt {} of {} failed: {}", attempt, VAULT_MAX_ATTEMPTS, describe(cause));
+                lastFailure = vaultAttemptFailure(e, label, boundedByTotal, attempt);
             }
         }
-        throw lastFailure != null ? lastFailure : new DynamicCredentialsException(String.format(
-                "Vault dynamic credentials: no response from Vault within %d seconds", vaultDeadlineSeconds));
+        throw lastFailure != null ? lastFailure : vaultTimeout(label, boundedByTotal);
     }
 
-    private String extractVaultToken(ResponseEntity<String> response) {
+    // Throws immediately on non-retryable failures (interrupt, deadline timeout, 4xx);
+    // logs and returns the failure to record on retryable ones (I/O errors, 5xx).
+    private DynamicCredentialsException vaultAttemptFailure(RuntimeException e, String label,
+            boolean boundedByTotal, int attempt) {
+        Throwable cause = Exceptions.unwrap(e);
+        if (cause instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+            throw new DynamicCredentialsException(label + ": interrupted while waiting for Vault", cause);
+        }
+        if (cause instanceof TimeoutException) {
+            throw vaultTimeout(label, boundedByTotal);
+        }
+        if (cause instanceof WebClientResponseException http && !http.getStatusCode().is5xxServerError()) {
+            throw new DynamicCredentialsException(String.format(
+                    "%s: Vault rejected the login with HTTP %d, check the role, audience and auth path",
+                    label, http.getStatusCode().value()));
+        }
+        String failure = describe(cause);
+        log.warn("{}: Vault login attempt {} of {} failed: {}", label, attempt, VAULT_MAX_ATTEMPTS, failure);
+        return new DynamicCredentialsException(String.format("%s: Vault login failed (%s)", label, failure));
+    }
+
+    private DynamicCredentialsException vaultTimeout(String label, boolean boundedByTotal) {
+        if (boundedByTotal) {
+            return new DynamicCredentialsException(String.format(
+                    "%s: the Vault logins did not finish within %d seconds", VAULT_LABEL, totalDeadlineSeconds()));
+        }
+        return new DynamicCredentialsException(String.format(
+                "%s: no response from Vault within %d seconds", label, vaultDeadlineSeconds));
+    }
+
+    private String extractVaultToken(ResponseEntity<String> response, String label, String addressKey) {
         if (response == null) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: Vault returned an empty response");
+            throw new DynamicCredentialsException(label + ": Vault returned an empty response");
         }
         // Redirects are not followed, so a 3xx is Vault (or something in front of it) not
         // answering the login and must not be read as an empty or malformed body.
         HttpStatusCode status = response.getStatusCode();
         if (!status.is2xxSuccessful()) {
             throw new DynamicCredentialsException(String.format(
-                    "Vault dynamic credentials: Vault answered the login with HTTP %d, check VAULT_ADDR and the auth path",
-                    status.value()));
+                    "%s: Vault answered the login with HTTP %d, check %s and the auth path",
+                    label, status.value(), addressKey));
         }
         String vaultResponse = response.getBody();
         if (vaultResponse == null || vaultResponse.isBlank()) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: Vault returned an empty response");
+            throw new DynamicCredentialsException(label + ": Vault returned an empty response");
         }
         try {
             JsonNode token = objectMapper.readTree(vaultResponse).path("auth").path("client_token");
             if (token.isTextual() && !token.asText().isBlank()) {
                 return token.asText();
             }
-        } catch (JsonProcessingException e) {
-            throw new DynamicCredentialsException("Vault dynamic credentials: Vault returned a response that is not valid JSON");
+        } catch (JsonProcessingException _) {
+            throw new DynamicCredentialsException(label + ": Vault returned a response that is not valid JSON");
         }
-        throw new DynamicCredentialsException("Vault dynamic credentials: Vault response does not contain auth.client_token");
+        throw new DynamicCredentialsException(label + ": Vault response does not contain auth.client_token");
     }
 
     // Class name and HTTP status only, never getMessage(): a WebClientResponseException message

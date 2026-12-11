@@ -965,6 +965,73 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, never()).send(any(), any());
     }
 
+    @Test
+    void aTaggedVaultFlagAloneSetsTheRunPhaseAndLogsIn() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED");
+        enable.setValue("true");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+        when(dynamicCredentialsService.runPhase(eq(job), any())).thenReturn("plan");
+        when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), eq("plan")))
+                .thenAnswer(inv -> {
+                    HashMap<String, String> env = new HashMap<>(inv.<HashMap<String, String>>getArgument(1));
+                    env.put("VAULT_TOKEN_SHARED", "shared-token");
+                    return env;
+                });
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
+        verify(dynamicCredentialsService).runPhase(eq(job), any());
+        verify(dynamicCredentialsService).generateDynamicCredentialsVault(eq(job), any(), eq("plan"));
+        assertThat(captor.getValue().getEnvironmentVariables())
+                .containsEntry("TERRAKUBE_RUN_PHASE", "plan")
+                .containsEntry("VAULT_TOKEN_SHARED", "shared-token");
+    }
+
+    @Test
+    void theDefaultAndTaggedVaultFlagsLogInWithOneCall() throws Exception {
+        dispatchableJob();
+        Variable enableDefault = new Variable();
+        enableDefault.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT");
+        enableDefault.setValue("true");
+        enableDefault.setCategory(Category.ENV);
+        Variable enableTagged = new Variable();
+        enableTagged.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED");
+        enableTagged.setValue("true");
+        enableTagged.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableDefault, enableTagged)));
+        when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), isNull()))
+                .thenAnswer(inv -> new HashMap<>(inv.<HashMap<String, String>>getArgument(1)));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        verify(dynamicCredentialsService, times(1)).generateDynamicCredentialsVault(eq(job), any(), any());
+        verify(persistentExecutorService, times(1)).send(eq(job), any());
+    }
+
+    @Test
+    void aFailedTaggedVaultLoginStopsTheDispatchBeforeAnythingIsSubmitted() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED");
+        enable.setValue("true");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+        when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), isNull()))
+                .thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                        "Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set"));
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("[SHARED]: VAULT_ADDR_SHARED is not set");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
     // GHSA-46v9-49r4-cgrj: a workspace whose name makes the token subject ambiguous gets no AWS, Azure or GCP token
     // either, and the job stops before anything is submitted.
     @Test
