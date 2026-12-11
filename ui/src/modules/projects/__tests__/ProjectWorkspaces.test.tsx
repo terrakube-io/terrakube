@@ -123,7 +123,7 @@ describe("ProjectWorkspaces", () => {
     await screen.findByText("network-production");
 
     const header = document.querySelector(".workspace-list-header") as HTMLElement;
-    expect(header.textContent).toBe("NameStatusPolicyLast runVersionEst. Monthly CostSource");
+    expect(header.textContent).toBe("NameStatusPolicyLast runEst. Monthly Cost");
     expect(screen.queryByText("Payments")).not.toBeInTheDocument();
   });
 
@@ -164,7 +164,7 @@ describe("ProjectWorkspaces", () => {
     renderTab();
 
     await screen.findByText("cli-driven");
-    expect(screen.getAllByText("cli/api driven workflow")).toHaveLength(2);
+    expect(screen.getAllByText("CLI or API")).toHaveLength(2);
     expect(screen.queryByRole("link", { name: "acme/network" })).not.toBeInTheDocument();
   });
 

@@ -602,15 +602,15 @@ export const CreateWorkspace = () => {
           responsive
           items={(versionControlFlow
             ? [
-                { title: "Choose IaC type", description: "Terraform or OpenTofu" },
-                { title: "Choose type", description: "How runs are triggered" },
+                { title: "Choose engine", description: "Terraform or OpenTofu" },
+                { title: "Choose workflow", description: "How runs are triggered" },
                 { title: "Connect to VCS", description: "Pick a git provider" },
                 { title: "Choose a repository", description: "Select your source code" },
                 { title: "Configure settings", description: "Name, branch & defaults" },
               ]
             : [
-                { title: "Choose IaC type", description: "Terraform or OpenTofu" },
-                { title: "Choose type", description: "How runs are triggered" },
+                { title: "Choose engine", description: "Terraform or OpenTofu" },
+                { title: "Choose workflow", description: "How runs are triggered" },
                 { title: "Configure settings", description: "Name & defaults" },
               ]
           ).map((step, index) => ({ ...step, disabled: index >= current }))}
@@ -863,12 +863,13 @@ export const CreateWorkspace = () => {
             name="source"
             label="Git repo"
             tooltip="e.g. https://github.com/Terrakube/terraform-sample-repository.git or git@github.com:AzBuilder/terraform-azurerm-webapp-sample.git"
-            extra=" Git repo must be a valid git url using either https or ssh protocol."
+            extra="The Git repo must be a valid git URL, using either the https or the ssh protocol."
             hidden={repoPickerMode === "list"}
             rules={[
               {
                 required: true,
                 pattern: gitRepoUrlPattern,
+                message: "Enter a valid git URL that starts with https://, ssh:// or git@.",
               },
             ]}
           >
@@ -899,7 +900,7 @@ export const CreateWorkspace = () => {
                 message: "Only dashes, underscores, and alphanumeric characters are permitted.",
               },
             ]}
-            extra="The name of your workspace is unique and used in tools, routing, and UI. Dashes, underscores, and alphanumeric characters are permitted. Up to 128 characters."
+            extra="The name of your workspace is unique and used in tools, routing and addresses, so it has no spaces. Dashes, underscores and alphanumeric characters are permitted. Up to 128 characters."
           >
             <Input maxLength={128} />
           </Form.Item>
@@ -908,7 +909,7 @@ export const CreateWorkspace = () => {
             name="branch"
             label="VCS branch"
             extra="The branch from which the runs are kicked off, this is used for runs issued from the UI."
-            rules={[{ required: true }]}
+            rules={[{ required: true, message: "Enter the branch the runs start from." }]}
             hidden={!versionControlFlow}
           >
             <Input placeholder="Branch name" />
@@ -916,8 +917,8 @@ export const CreateWorkspace = () => {
           <Form.Item
             name="folder"
             label={iacType?.name + " Working Directory"}
-            extra=" Default workspace directory. Use / for the root folder"
-            rules={[{ required: true }]}
+            extra="The default workspace directory. Use / for the root folder."
+            rules={[{ required: true, message: "Enter the working directory. Use / for the root folder." }]}
             hidden={!versionControlFlow}
           >
             <Input placeholder="/" />
@@ -926,12 +927,16 @@ export const CreateWorkspace = () => {
             name="defaultTemplate"
             label="Default Template"
             tooltip="Template used for the terrakube apply PR comment command, and to pre-fill the template when manually creating a run."
-            rules={[{ required: requiredVcsPush }]}
+            rules={[{ required: requiredVcsPush, message: "Choose the default template." }]}
             hidden={!versionControlFlow}
           >
             <Select placeholder="Select Template" className="ws-create-field">
               {orgTemplates.map(function (template) {
-                return <Option key={template?.id}>{template?.attributes?.name}</Option>;
+                return (
+                  <Option key={template?.id} value={template?.id}>
+                    {template?.attributes?.name}
+                  </Option>
+                );
               })}
             </Select>
           </Form.Item>
@@ -962,7 +967,11 @@ export const CreateWorkspace = () => {
           >
             <Select placeholder="select SSH Key" className="ws-create-field">
               {sshKeys.map(function (sshKey) {
-                return <Option key={sshKey?.id}>{sshKey?.attributes?.name}</Option>;
+                return (
+                  <Option key={sshKey?.id} value={sshKey?.id}>
+                    {sshKey?.attributes?.name}
+                  </Option>
+                );
               })}
             </Select>
           </Form.Item>
@@ -978,9 +987,15 @@ export const CreateWorkspace = () => {
             }
           >
             <Select placeholder="(No project)" className="ws-create-field">
-              {!preselectedProjectId && <Option key="none">(No project)</Option>}
+              {!preselectedProjectId && (
+                <Option key="none" value="none">
+                  (No project)
+                </Option>
+              )}
               {projectList.map((p) => (
-                <Option key={p.id}>{p.name}</Option>
+                <Option key={p.id} value={p.id}>
+                  {p.name}
+                </Option>
               ))}
             </Select>
           </Form.Item>

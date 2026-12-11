@@ -1,5 +1,5 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Collapse, Form, message, Popconfirm, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Collapse, Flex, Form, message, Popconfirm, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { useState, type KeyboardEvent } from "react";
 import { ORGANIZATION_ARCHIVE, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
@@ -113,10 +113,11 @@ const COLLECTION_VARIABLES_COLUMNS = () => [
     defaultSortOrder: "ascend" as const,
     render: (_: string, record: any) => {
       return (
-        <div>
-          {record.key} &nbsp;&nbsp;&nbsp;&nbsp; {record.hcl && <Tag color="blue">HCL</Tag>}{" "}
+        <Flex gap={8} align="center" wrap>
+          {record.key}
+          {record.hcl && <Tag color="blue">HCL</Tag>}
           {record.sensitive && <Tag color="orange">Sensitive</Tag>}
-        </div>
+        </Flex>
       );
     },
   },
@@ -181,10 +182,11 @@ const GLOBAL_VARIABLES_COLUMNS = () => [
     defaultSortOrder: "ascend" as const,
     render: (_: string, record: FlatVariable) => {
       return (
-        <div>
-          {record.key} &nbsp;&nbsp;&nbsp;&nbsp; {record.hcl && <Tag color="blue">HCL</Tag>}{" "}
+        <Flex gap={8} align="center" wrap>
+          {record.key}
+          {record.hcl && <Tag color="blue">HCL</Tag>}
           {record.sensitive && <Tag color="orange">Sensitive</Tag>}
-        </div>
+        </Flex>
       );
     },
   },
