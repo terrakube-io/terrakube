@@ -14,6 +14,7 @@ import {
 } from "./projectSummaryService";
 import {
   listOrganizationTemplates,
+  listOrganizationTeamNames,
   applyProjectDefaultTags,
   listProjectPolicySets,
   listProjectDefaultTags,
@@ -239,6 +240,7 @@ const methods = {
   getDelivery,
   getProjectSummary,
   listOrganizationTemplates,
+  listOrganizationTeamNames,
   listProjectTeams,
   getWorkspaceVariableData,
   getDeletePreflight,

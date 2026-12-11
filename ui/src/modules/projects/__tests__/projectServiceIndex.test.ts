@@ -147,9 +147,14 @@ describe("getDelivery", () => {
     const capped = await projectService.getDelivery("org", "p1");
     expect(capped.data).toMatchObject({ runs: 500, partial: true });
 
-    post.mockResolvedValue(jobsResponse(499));
+    // Near the limit counts as cut: rows the caller may not read are left out after the limit was applied.
+    post.mockResolvedValue(jobsResponse(450));
+    const nearly = await projectService.getDelivery("org", "p1");
+    expect(nearly.data).toMatchObject({ runs: 450, partial: true });
+
+    post.mockResolvedValue(jobsResponse(449));
     const exact = await projectService.getDelivery("org", "p1");
-    expect(exact.data).toMatchObject({ runs: 499, partial: false });
+    expect(exact.data).toMatchObject({ runs: 449, partial: false });
   });
 
   it("quotes the project id", async () => {

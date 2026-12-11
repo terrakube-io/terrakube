@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate, useLocation } from "react-router-dom";
 import projectService from "../projectService";
 import { useManagedInCode } from "@/modules/organizations/managedInCode";
 import axiosInstance from "@/config/axiosConfig";
@@ -14,6 +14,7 @@ jest.mock("../projectService", () => ({
     getProjectSummary: jest.fn(),
     updateProject: jest.fn(),
     listOrganizationTemplates: jest.fn(),
+    listOrganizationTeamNames: jest.fn(() => Promise.resolve(["platform", "payments"])),
   },
 }));
 let mockOrgPermissions: any;
@@ -70,6 +71,15 @@ function renderAt(path: string) {
   );
 }
 
+function GoTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      go to {to}
+    </button>
+  );
+}
+
 const project = (overrides = {}) => ({
   isError: false,
   data: { id: "p1", name: "payments-prod", description: "Card processing", ...overrides },
@@ -110,7 +120,7 @@ describe("ProjectDetailPage", () => {
 
     expect(await screen.findByText("overview content")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "payments-prod" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New workspace" })).toBeEnabled();
     // The role is a chip in the header. A banner is only for someone who cannot change the project.
     expect(screen.getByRole("button", { name: "Your access in this project" })).toHaveTextContent("Write");
@@ -132,15 +142,13 @@ describe("ProjectDetailPage", () => {
     mockOrgPermissions = { manageWorkspace: false, manageCollection: false };
     mockProjectPermissions = { ...mockProjectPermissions, manageProject: false, manageWorkspace: false };
 
-    renderAt("/organizations/org/projects/p1");
+    renderAt("/organizations/org/projects/p1/teams");
 
     expect(
       await screen.findByText(/Editing the project, managing its access and deleting it need the Admin role/)
     ).toBeInTheDocument();
     expect(screen.queryByText(/You can see this project but not change it/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "New workspace" })).toBeDisabled();
-    expect(screen.getByLabelText(/Editing a project needs the Admin role/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Creating a workspace here needs write access/)).toBeInTheDocument();
   });
 
@@ -265,10 +273,45 @@ describe("ProjectDetailPage", () => {
       expect(service.updateProject).toHaveBeenLastCalledWith("org", "p1", expect.objectContaining({ ownerTeam: null }));
     });
 
+    it("warns when the owner is not a team of the organization, and still saves it", async () => {
+      service.getProject.mockResolvedValue(project({ ownerTeam: "platform" }) as never);
+      renderAt("/organizations/org/projects/p1/settings");
+
+      const owner = await screen.findByLabelText("Owner");
+      await waitFor(() => expect(owner).toHaveValue("platform"));
+      expect(screen.queryByText(/No team is named/)).not.toBeInTheDocument();
+
+      fireEvent.change(owner, { target: { value: "platfrom" } });
+
+      expect(await screen.findByText(/No team in this organization is named "platfrom"/)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
+      expect(service.updateProject.mock.calls[0][2]).toEqual(expect.objectContaining({ ownerTeam: "platfrom" }));
+    });
+
+    it("refuses a Terraform version that is neither a version nor a constraint", async () => {
+      renderAt("/organizations/org/projects/p1/settings");
+
+      const version = await screen.findByLabelText("Terraform version");
+      await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("payments-prod"));
+      fireEvent.change(version, { target: { value: "latest" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+      expect(await screen.findByText("Invalid version format")).toBeInTheDocument();
+      expect(service.updateProject).not.toHaveBeenCalled();
+
+      // What the workspace forms accept is kept here too, so a project that already stores `1.5.x` can still be saved.
+      fireEvent.change(version, { target: { value: "1.5.x" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
+    });
+
     it("sends no template when none is set", async () => {
       renderAt("/organizations/org/projects/p1/settings");
 
-      await screen.findByLabelText("Terraform version");
+      // The form is drawn before the project arrives; saving earlier would be saving a form with no name.
+      await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("payments-prod"));
       fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
 
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -297,9 +340,9 @@ describe("ProjectDetailPage", () => {
 
       await waitFor(() => expect(screen.getByRole("radio", { name: /Organization default/ })).toBeChecked());
       expect(screen.queryByRole("combobox", { name: "Agent pool" })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       expect(await screen.findByRole("combobox", { name: "Agent pool" })).toBeVisible();
-      fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Local, on their machines/ }));
       await waitFor(() => expect(screen.queryByRole("combobox", { name: "Agent pool" })).not.toBeInTheDocument());
     });
 
@@ -341,7 +384,7 @@ describe("ProjectDetailPage", () => {
 
       await waitFor(() => expect(screen.getByRole("radio", { name: /Organization default/ })).toBeChecked());
       await waitFor(() => expect(axiosInstance.get).toHaveBeenCalled());
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       await waitFor(() => expect(screen.getByText("Pool two")).toBeVisible());
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -363,7 +406,7 @@ describe("ProjectDetailPage", () => {
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("payments-prod"));
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       await act(async () => {
         resolvePools({ data: { data: [{ id: "pool-1", attributes: { name: "Pool one" } }] } });
       });
@@ -378,7 +421,7 @@ describe("ProjectDetailPage", () => {
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByRole("radio", { name: /Organization default/ })).toBeChecked());
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       await waitFor(() => expect(screen.getByText("Default executor")).toBeVisible());
       fireEvent.mouseDown(screen.getByRole("combobox", { name: "Agent pool" }));
       fireEvent.click(await screen.findByText("Pool one"));
@@ -417,7 +460,7 @@ describe("ProjectDetailPage", () => {
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByRole("radio", { name: /Organization default/ })).toBeChecked());
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       expect(await screen.findByRole("combobox", { name: "Agent pool" })).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -459,7 +502,7 @@ describe("ProjectDetailPage", () => {
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByRole("radio", { name: /Organization default/ })).toBeChecked());
-      fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Local, on their machines/ }));
       fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
@@ -472,10 +515,10 @@ describe("ProjectDetailPage", () => {
     });
 
     it.each([
-      ["agent", "named pool", "remote", /Agent \(custom\)/, "pool-1"],
-      ["agent", "default executor", "remote", /Agent \(custom\)/, null],
-      ["local", "named pool", "local", /Local \(custom\)/, "pool-1"],
-      ["local", "default executor", "local", /Local \(custom\)/, null],
+      ["agent", "named pool", "remote", /Remote, on Terrakube agents/, "pool-1"],
+      ["agent", "default executor", "remote", /Remote, on Terrakube agents/, null],
+      ["local", "named pool", "local", /Local, on their machines/, "pool-1"],
+      ["local", "default executor", "local", /Local, on their machines/, null],
     ])(
       "inherits mode and pool when selecting organization default from %s with %s",
       async (_modeLabel, _poolLabel, mode, radio, agentId) => {
@@ -503,9 +546,9 @@ describe("ProjectDetailPage", () => {
       );
       renderAt("/organizations/org/projects/p1/settings");
 
-      await waitFor(() => expect(screen.getByRole("radio", { name: /Agent \(custom\)/ })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ })).toBeChecked());
       fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -522,9 +565,9 @@ describe("ProjectDetailPage", () => {
       );
       renderAt("/organizations/org/projects/p1/settings");
 
-      await waitFor(() => expect(screen.getByRole("radio", { name: /Agent \(custom\)/ })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ })).toBeChecked());
       expect(screen.getByLabelText("Agent pool")).toBeVisible();
-      fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Local, on their machines/ }));
       expect(await screen.findByText("This project has an existing custom agent pool override.")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -541,10 +584,10 @@ describe("ProjectDetailPage", () => {
       );
       renderAt("/organizations/org/projects/p1/settings");
 
-      await waitFor(() => expect(screen.getByRole("radio", { name: /Agent \(custom\)/ })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ })).toBeChecked());
       fireEvent.click(screen.getByRole("radio", { name: /Organization default/ }));
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
-      fireEvent.click(screen.getByRole("radio", { name: /Local \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Local, on their machines/ }));
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
       await waitFor(() => expect(service.updateProject).toHaveBeenCalled());
@@ -560,7 +603,7 @@ describe("ProjectDetailPage", () => {
       renderAt("/organizations/org/projects/p1/settings");
 
       await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("payments-prod"));
-      fireEvent.click(screen.getByRole("radio", { name: /Agent \(custom\)/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /Remote, on Terrakube agents/ }));
       expect(await screen.findByText(/Currently inheriting org-pool from the organization/)).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
@@ -575,9 +618,36 @@ describe("ProjectDetailPage", () => {
     it("opens the delete dialog instead of deleting straight away", async () => {
       renderAt("/organizations/org/projects/p1/settings");
 
-      fireEvent.click(await screen.findByRole("button", { name: /Delete Project/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Delete project/ }));
 
       expect(screen.getByText("delete dialog")).toBeInTheDocument();
     });
+  });
+
+  it("does not keep showing the last project while the next one loads", async () => {
+    render(
+      <MemoryRouter initialEntries={["/organizations/org/projects/p1"]}>
+        <Routes>
+          <Route
+            path="/organizations/:orgid/projects/:id/:section?"
+            element={
+              <>
+                <ProjectDetailPage organizationName="acme" setOrganizationName={jest.fn()} />
+                <GoTo to="/organizations/org/projects/p2/settings" />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    await screen.findByRole("heading", { name: "payments-prod" });
+
+    // The page stays mounted when the address changes. The second project never arrives in this test.
+    service.getProject.mockReturnValue(new Promise(() => {}) as never);
+    fireEvent.click(screen.getByRole("button", { name: /go to/ }));
+
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "payments-prod" })).not.toBeInTheDocument());
+    // Nor the form: what was typed for the last one cannot be saved over this one.
+    expect(screen.queryByDisplayValue("payments-prod")).not.toBeInTheDocument();
   });
 });
