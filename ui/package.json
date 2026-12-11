@@ -57,6 +57,7 @@
     "preinstall": "node -e \"const want=require('./package.json').engines.node.split('.')[0]; if (process.versions.node.split('.')[0] !== want) { console.error('Terrakube UI needs Node ' + want + '.x (see .node-version), not ' + process.version); process.exit(1); }\"",
     "prestart": "chmod +x ./env.sh && ./env.sh && cp env-config.js ./public/",
     "api-types:generate": "node scripts/api-types/generate.mts",
+    "api-types:paths": "node scripts/api-types/generatePaths.mts",
     "api-types:test": "node --test \"scripts/api-types/__tests__/*.test.mts\""
   },
   "eslintConfig": {

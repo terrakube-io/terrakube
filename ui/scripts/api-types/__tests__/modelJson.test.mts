@@ -132,3 +132,33 @@ test("readModel keeps order and flags", () => {
   assert.equal(model.types[1]?.root, true);
   assert.equal(model.types[1]?.attributes[0]?.tsType, "string");
 });
+
+test("readModel refuses __proto__ as a type, attribute or relationship name", () => {
+  const widget = (extra: Partial<ModelJson["types"][number]>): ModelJson["types"][number] => ({
+    name: "widget",
+    root: true,
+    attributes: [],
+    relationships: [],
+    ...extra,
+  });
+  assert.throws(
+    () => readModel(json([widget({ name: "__proto__" })])),
+    /Type "__proto__" cannot be a generated object key/
+  );
+  assert.throws(
+    () =>
+      readModel(
+        json([
+          widget({ attributes: [{ name: "__proto__", type: { kind: "string" }, nullable: true, optional: true }] }),
+        ])
+      ),
+    /Attribute widget\.__proto__ cannot be a generated object key/
+  );
+  assert.throws(
+    () =>
+      readModel(
+        json([widget({ relationships: [{ name: "__proto__", target: "widget", many: true, required: false }] })])
+      ),
+    /Relationship widget\.__proto__ cannot be a generated object key/
+  );
+});

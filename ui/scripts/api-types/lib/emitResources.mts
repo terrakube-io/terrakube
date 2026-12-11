@@ -6,8 +6,16 @@ const isIdentifier = (name: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.tes
 
 const propertyKey = (name: string): string => (isIdentifier(name) ? name : JSON.stringify(name));
 
-// Code-unit order, as Java's String.compareTo sorts the export, so output never depends on the host's locale.
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** Code-unit order, as Java's String.compareTo sorts the export, so output never depends on the host's locale. */
+export const byCodeUnit = (a: string, b: string): number => {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+};
 
 const sameValues = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((value, index) => value === b[index]);

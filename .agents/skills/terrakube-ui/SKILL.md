@@ -24,8 +24,8 @@ Key module paths:
 - `src/components/`: Shared UI components (`display`, `feedback`, `forms`, `layout`, `modals`, `navigation`, `settings`)
 - `src/hooks/`: Custom hooks (including SSE/streaming hooks like `useEventStream` and `useStructuredOutputStream`)
 - `src/config/`, `src/context/`, `src/types/`: App configuration, auth/OIDC context, and shared TypeScript types
-- `src/domain/generated/`: Generated files, never hand-edited — `resource-model.json` (written by the API's `ResourceModelExportTest`) and `apiResources.ts` (rendered from it; see section 5)
-- `scripts/api-types/`: The `apiResources.ts` generator and its tests, run directly by Node (`.mts`, type stripping), not by Vite or Jest
+- `src/domain/generated/`: Generated files, never hand-edited — `resource-model.json` (written by the API's `ResourceModelExportTest`), `apiResources.ts` (rendered from it; see section 5) and `apiPaths.ts` (rendered from `apiResources.ts`)
+- `scripts/api-types/`: The `apiResources.ts` and `apiPaths.ts` generators and their tests, run directly by Node (`.mts`, type stripping), not by Vite or Jest
 
 ---
 
@@ -92,8 +92,8 @@ The test suite runs with Jest. By default in local environments, `yarn test` run
 
 `src/domain/generated/apiResources.ts` describes every JSON:API resource the API serves (attributes with their types and nullability, relationships, enums). It is rendered from `src/domain/generated/resource-model.json`, which the API exports; see the `terrakube-elide-api` skill for regenerating the JSON after an entity or migration change.
 
-- **Regenerate** after the JSON changes: `yarn api-types:generate`, then commit both files.
-- **Check** (CI and `yarn check` run it): `yarn api-types:test` runs `scripts/api-types/__tests__/*.test.mts` under `node --test`. It fails if the committed `apiResources.ts` is not an exact render of the committed JSON, so never hand-edit the generated file.
+- **Regenerate** after the JSON changes: `yarn api-types:generate` (writes `apiResources.ts` and `apiPaths.ts`), then commit all three files.
+- **Check** (CI and `yarn check` run it): `yarn api-types:test` runs `scripts/api-types/__tests__/*.test.mts` under `node --test`. It fails if the committed `apiResources.ts` and `apiPaths.ts` are not an exact render of the committed JSON, so never hand-edit the generated files.
 - **Scripts under `scripts/api-types/`** are type-checked by `yarn typecheck` (`tsconfig.node.json`). Node only strips types, so the config enforces `erasableSyntaxOnly`: no enums, namespaces or parameter properties in `.mts` files.
 
 ---
