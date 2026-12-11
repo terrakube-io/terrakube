@@ -673,7 +673,8 @@ public class ExecutorService {
         }
 
         boolean dynamicCredentials = DYNAMIC_CREDENTIALS_FLAGS.stream()
-                .anyMatch(workspaceEnvVariables::containsKey);
+                .anyMatch(workspaceEnvVariables::containsKey)
+                || DynamicCredentialsService.isVaultEnabled(workspaceEnvVariables);
         // Null when run-phase credentials are disabled globally or no dynamic credential provider is enabled.
         String runPhase = dynamicCredentials ? dynamicCredentialsService.runPhase(job, flow) : null;
         if (runPhase != null) {
@@ -691,7 +692,8 @@ public class ExecutorService {
                         workspaceEnvVariables, runPhase);
             }
 
-            if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
+            // The default Vault configuration and the tagged ones (ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>).
+            if (DynamicCredentialsService.isVaultEnabled(workspaceEnvVariables)) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsVault(job,
                         workspaceEnvVariables, runPhase);
             }
