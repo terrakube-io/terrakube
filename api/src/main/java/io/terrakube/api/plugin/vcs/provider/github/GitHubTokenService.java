@@ -17,10 +17,15 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -32,6 +37,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import io.terrakube.api.plugin.scheduler.ScheduleGitHubAppTokenService;
+import io.terrakube.api.plugin.security.encryption.EncryptionService;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.vcs.provider.GetAccessToken;
@@ -60,6 +66,14 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     // Treat a cached token as expired slightly before GitHub actually expires it,
     // so a request never races the real expiry.
     private static final Duration EXPIRY_SAFETY_BUFFER = Duration.ofMinutes(1);
+    // Scoped tokens are cached across API pods in encrypted Redis until 10 minutes before GitHub's expiry.
+    private static final Duration SCOPED_TOKEN_EXPIRY_BUFFER = Duration.ofMinutes(10);
+    private static final Duration INSTALLATION_ID_CACHE_TTL = Duration.ofMinutes(50);
+    static final String SCOPED_TOKEN_REDIS_PREFIX = "github-scoped-token:";
+    static final String INSTALLATION_ID_REDIS_PREFIX = "github-installation-id:";
+
+    @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
+    boolean scopeToSingleRepo = true;
 
     @Autowired
     ObjectMapper objectMapper;
@@ -69,6 +83,10 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     VcsRepository vcsRepository;
     @Autowired
     ScheduleGitHubAppTokenService scheduleGitHubAppTokenService;
+    @Autowired(required = false)
+    RedisTemplate<String, Object> redisTemplate;
+    @Autowired(required = false)
+    EncryptionService encryptionService;
 
     private final java.net.http.HttpClient httpClient = createHttpClient();
     private final RestClient restClient = createRestClient(httpClient);
@@ -266,6 +284,9 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
         headers.set("Accept", "application/vnd.github+json");
         headers.set("Authorization", "Bearer " + jws);
         headers.set("X-GitHub-Api-Version", "2022-11-28");
+        if (body != null && !body.isEmpty()) {
+            headers.setContentType(MediaType.APPLICATION_JSON);
+        }
         try {
             RestClient.RequestBodySpec request = restClient.method(method)
                     .uri(apiUrl)
@@ -277,6 +298,132 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
         } catch (RestClientException e) {
             throw GitHubHttpErrors.classify(e, owner);
         }
+    }
+
+    /**
+     * Obtains an ephemeral, read-only installation access token with permissions {"contents": "read"}.
+     * By default (scopeToSingleRepo=true), the token is restricted strictly to the single repository
+     * being cloned; operators who require cross-repository private Git submodules can set
+     * io.terrakube.vcs.github.scope-to-single-repo=false while keeping read-only contents permission.
+     * Tokens are cached across API pods in Redis encrypted via EncryptionService until 10 minutes before expiry.
+     */
+    public String getReadOnlyRepositoryAccessToken(Vcs vcs, String[] ownerAndRepo)
+            throws JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException,
+            VcsTokenAcquisitionException {
+        if (ownerAndRepo == null || ownerAndRepo.length < 2
+                || ownerAndRepo[0] == null || ownerAndRepo[0].isBlank()
+                || ownerAndRepo[1] == null || ownerAndRepo[1].isBlank()) {
+            throw new IllegalArgumentException("ownerAndRepo must contain both owner and repository name");
+        }
+        String owner = ownerAndRepo[0];
+        String repo = ownerAndRepo[1].replaceAll("\\.git$", "");
+        String ownerLower = owner.toLowerCase(Locale.ROOT);
+        String repoLower = repo.toLowerCase(Locale.ROOT);
+        log.debug("Getting scoped read-only access token for repository {}/{} and vcs {}", owner, repo, vcs.getId());
+
+        String jws = null;
+        String installationId = null;
+        GitHubAppToken existingAppToken = gitHubAppTokenRepository.findByAppIdAndOwner(vcs.getClientId(), owner);
+        if (existingAppToken != null && existingAppToken.getInstallationId() != null
+                && !existingAppToken.getInstallationId().isEmpty()) {
+            installationId = existingAppToken.getInstallationId();
+            log.debug("Reusing cached installation id {} for owner {}", installationId, owner);
+        }
+
+        String installationCacheKey = vcs.getId() != null
+                ? INSTALLATION_ID_REDIS_PREFIX + vcs.getId() + ":" + ownerLower + ":" + repoLower
+                : null;
+        if ((installationId == null || installationId.isEmpty()) && installationCacheKey != null && redisTemplate != null) {
+            try {
+                Object cachedInstallationId = redisTemplate.opsForValue().get(installationCacheKey);
+                if (cachedInstallationId instanceof String cachedId && !cachedId.isEmpty()) {
+                    installationId = cachedId;
+                    log.debug("Reusing Redis-cached installation id {} for {}/{}", installationId, owner, repo);
+                }
+            } catch (RuntimeException e) {
+                log.warn("Failed to read GitHub App installation id from Redis for {}/{}: {}", owner, repo, e.getMessage());
+            }
+        }
+
+        if (installationId == null || installationId.isEmpty()) {
+            jws = generateJWT(vcs.getClientId(), vcs.getPrivateKey());
+            String url = vcs.getApiUrl() + "/repos/" + owner + "/" + repo + "/installation";
+            log.debug("Fetching installation id for {}/{} using url {}", owner, repo, url);
+            ResponseEntity<String> tokenResponse = callGithubAPI("", url, HttpMethod.GET, jws, owner);
+            if (tokenResponse.getStatusCode().value() == 200) {
+                JsonNode rootNode = objectMapper.readTree(tokenResponse.getBody());
+                installationId = rootNode.path("id").asText();
+                if (installationId != null && !installationId.isEmpty() && installationCacheKey != null && redisTemplate != null) {
+                    try {
+                        redisTemplate.opsForValue().set(installationCacheKey, installationId, INSTALLATION_ID_CACHE_TTL);
+                    } catch (RuntimeException e) {
+                        log.warn("Failed to cache GitHub App installation id in Redis for {}/{}: {}", owner, repo, e.getMessage());
+                    }
+                }
+            }
+        }
+
+        if (installationId == null || installationId.isEmpty()) {
+            throw new VcsTokenAcquisitionException("Could not resolve GitHub App installation id for " + owner + "/" + repo, null, false);
+        }
+
+        String scopeSegment = scopeToSingleRepo ? repoLower : "*";
+        String tokenCacheKey = vcs.getId() != null
+                ? SCOPED_TOKEN_REDIS_PREFIX + vcs.getId() + ":" + installationId + ":" + ownerLower + ":" + scopeSegment
+                : null;
+        if (tokenCacheKey != null && redisTemplate != null && encryptionService != null) {
+            try {
+                Object cached = redisTemplate.opsForValue().get(tokenCacheKey);
+                if (cached instanceof String encrypted && !encrypted.isBlank()) {
+                    String decrypted = encryptionService.decrypt(encrypted);
+                    if (decrypted != null && !decrypted.isEmpty()) {
+                        log.debug("Reusing encrypted Redis-cached read-only token for {}/{} (vcs {})", owner, repo, vcs.getId());
+                        return decrypted;
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.warn("Failed to read/decrypt cached GitHub App token from Redis, minting fresh token: {}", e.getMessage());
+            }
+        }
+
+        if (jws == null) {
+            jws = generateJWT(vcs.getClientId(), vcs.getPrivateKey());
+        }
+
+        Map<String, Object> requestBodyMap = new HashMap<>();
+        if (scopeToSingleRepo) {
+            requestBodyMap.put("repositories", List.of(repo));
+        }
+        requestBodyMap.put("permissions", Map.of("contents", "read"));
+        String requestBody = objectMapper.writeValueAsString(requestBodyMap);
+
+        String accessTokensUrl = vcs.getApiUrl() + "/app/installations/" + installationId + "/access_tokens";
+        log.debug("Requesting read-only installation token for installation {} on repo {}/{} (singleRepoScope={})",
+                installationId, owner, repo, scopeToSingleRepo);
+        ResponseEntity<String> tokenResponse = callGithubAPI(requestBody, accessTokensUrl, HttpMethod.POST, jws, owner);
+        if (tokenResponse.getStatusCode().value() == 201) {
+            JsonNode rootNode = objectMapper.readTree(tokenResponse.getBody());
+            String token = rootNode.path("token").asText();
+            if (token != null && !token.isEmpty()) {
+                String expiresAtText = rootNode.path("expires_at").asText();
+                Instant expiresAt = expiresAtText.isEmpty() ? null : Instant.parse(expiresAtText);
+                if (tokenCacheKey != null && redisTemplate != null && encryptionService != null && expiresAt != null) {
+                    Duration ttl = Duration.between(Instant.now(), expiresAt).minus(SCOPED_TOKEN_EXPIRY_BUFFER);
+                    if (!ttl.isZero() && !ttl.isNegative()) {
+                        try {
+                            String encrypted = encryptionService.encrypt(token);
+                            redisTemplate.opsForValue().set(tokenCacheKey, encrypted, ttl);
+                        } catch (RuntimeException e) {
+                            log.warn("Failed to cache encrypted GitHub App token in Redis for {}/{}: {}", owner, repo, e.getMessage());
+                        }
+                    }
+                }
+                log.debug("Successfully acquired read-only token for {}/{}", owner, repo);
+                return token;
+            }
+        }
+
+        throw new VcsTokenAcquisitionException("Failed to acquire scoped GitHub App token for " + owner + "/" + repo, null, false);
     }
 
     // Generates the app-level JWT used to call GitHub App management endpoints (e.g. listing installations)

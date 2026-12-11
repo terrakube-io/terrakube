@@ -142,7 +142,8 @@ public class BashEngine implements CommandExecution {
         processLauncher.setEnvironmentVariable("source", terraformJob.getSource());
         processLauncher.setEnvironmentVariable("branch", terraformJob.getBranch());
         processLauncher.setEnvironmentVariable("vcsType", terraformJob.getVcsType() != null ? terraformJob.getVcsType() : "");
-        processLauncher.setEnvironmentVariable("accessToken", terraformJob.getAccessToken() != null ? terraformJob.getAccessToken() : "");
+        String accessTokenEnv = (!terraformJob.isSsh() && terraformJob.getAccessToken() != null) ? terraformJob.getAccessToken() : "";
+        processLauncher.setEnvironmentVariable("accessToken", accessTokenEnv);
         processLauncher.setEnvironmentVariable("terraformOutput", terraformJob.getTerraformOutput() != null ? terraformJob.getTerraformOutput() : "");
         processLauncher.setEnvironmentVariable("terrakubeApi", this.terrakubeApi);
         processLauncher.setEnvironmentVariable("terrakubeToken", workspaceSecurity.generateAccessToken(5,

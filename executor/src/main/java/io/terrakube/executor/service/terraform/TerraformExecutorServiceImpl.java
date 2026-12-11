@@ -1629,8 +1629,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
 
         File sshKeyFile = null;
 
-        if (terraformJob.getVcsType() != null
-                && terraformJob.getVcsType().startsWith("SSH")
+        if (terraformJob.isSsh()
                 && terraformJob.getModuleSshKey() != null
                 && !terraformJob.getModuleSshKey().isEmpty()) {
 
@@ -1639,8 +1638,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
             log.warn("1 - Using module SSH key from root workspace: {}",
                     sshKeyFile != null ? sshKeyFile.getAbsolutePath() : null);
 
-        } else if (terraformJob.getVcsType() != null
-                && terraformJob.getVcsType().startsWith("SSH")) {
+        } else if (terraformJob.isSsh()) {
 
             sshKeyFile = getSshFile(workspaceRootDirectory, terraformJob);
 

@@ -169,6 +169,15 @@ public class ExecutorJobImpl implements ExecutorJob {
                 }
                 return;
             }
+
+            // Mitigate accessToken risk:
+            // Once the workspace is prepared, accessToken is cleared unless the API platform setting
+            // explicitly opted in for a scoped GitHub App token.
+            // When using SSH, raw SSH private keys are never exposed.
+            boolean exposeToScripts = !terraformJob.isSsh() && terraformJob.isExposeVcsTokenToScripts();
+            if (!exposeToScripts) {
+                terraformJob.setAccessToken(null);
+            }
             try {
                 executeJob(terraformJob, terraformWorkingDir);
             } catch (Exception e) {
@@ -185,6 +194,11 @@ public class ExecutorJobImpl implements ExecutorJob {
                 }
             }
         } finally {
+            // Unconditionally scrub accessToken and private extension repo token from memory
+            terraformJob.setAccessToken(null);
+            if (terraformJob.getEnvironmentVariables() != null) {
+                terraformJob.getEnvironmentVariables().remove("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN");
+            }
             // After executeJob, so the structured-output drain has already minted every revision.
             ContextRevision.end(terraformJob.getJobId(), terraformJob.getExecutionEpoch());
             JobContextHolder.clear();

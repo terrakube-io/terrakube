@@ -68,4 +68,35 @@ class InfracostEnvSanitizerTest {
         assertFalse(env.containsKey("Infracost_Enable_Dashboard"));
         assertEquals("/usr/bin", env.get("PATH"));
     }
+
+    @Test
+    void testPrivateExtensionRepoTokenStrippedAcrossAllSanitizerMethods() throws Exception {
+        Map<String, String> source = new HashMap<>();
+        source.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "ext-secret");
+        source.put("TF_VAR_env", "prod");
+
+        HashMap<String, String> sanitized = InfracostEnvSanitizer.sanitizeForTerraform(source);
+        assertTrue(sanitized.containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertNull(sanitized.get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertEquals("ext-secret", source.get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+
+        Map<String, String> env = new HashMap<>(source);
+        InfracostEnvSanitizer.stripFromEnvironmentMap(env);
+        assertFalse(env.containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertEquals("prod", env.get("TF_VAR_env"));
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            io.terrakube.executor.service.scripts.bash.ProcessLauncher launcher =
+                    new io.terrakube.executor.service.scripts.bash.ProcessLauncher(pool, "true");
+            launcher.setEnvironmentVariable("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "ext-secret");
+            InfracostEnvSanitizer.stripFromProcessLauncher(launcher, source.keySet());
+            var builderField = io.terrakube.executor.service.scripts.bash.ProcessLauncher.class.getDeclaredField("builder");
+            builderField.setAccessible(true);
+            ProcessBuilder pb = (ProcessBuilder) builderField.get(launcher);
+            assertFalse(pb.environment().containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

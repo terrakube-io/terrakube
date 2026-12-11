@@ -15,7 +15,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,11 +25,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.SchedulerException;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 
 import io.terrakube.api.plugin.scheduler.ScheduleGitHubAppTokenService;
+import io.terrakube.api.plugin.security.encryption.EncryptionService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 import io.terrakube.api.repository.GitHubAppTokenRepository;
 import io.terrakube.api.repository.VcsRepository;
@@ -66,6 +72,7 @@ public class GitHubTokenServiceTest {
     private String privateKeyPem;
     private AtomicInteger accessTokenHits;
     private AtomicInteger installationHits;
+    private AtomicReference<String> lastAccessTokenRequestBody;
     private String tokenToReturn;
     private String expiresAtToReturn;
     private boolean includeExpiresAt;
@@ -91,6 +98,7 @@ public class GitHubTokenServiceTest {
 
         accessTokenHits = new AtomicInteger(0);
         installationHits = new AtomicInteger(0);
+        lastAccessTokenRequestBody = new AtomicReference<>();
         tokenToReturn = "ghs_refreshed-token";
         expiresAtToReturn = Instant.now().plus(1, ChronoUnit.HOURS).toString();
         includeExpiresAt = true;
@@ -102,6 +110,8 @@ public class GitHubTokenServiceTest {
         });
         httpServer.createContext("/app/installations/" + INSTALLATION_ID + "/access_tokens", exchange -> {
             accessTokenHits.incrementAndGet();
+            byte[] requestBytes = exchange.getRequestBody().readAllBytes();
+            lastAccessTokenRequestBody.set(new String(requestBytes, StandardCharsets.UTF_8));
             String body = includeExpiresAt
                     ? "{\"token\":\"" + tokenToReturn + "\",\"expires_at\":\"" + expiresAtToReturn + "\"}"
                     : "{\"token\":\"" + tokenToReturn + "\"}";
@@ -504,5 +514,186 @@ public class GitHubTokenServiceTest {
         service.closeHttpClient();
 
         assertTrue(service.httpClient().awaitTermination(Duration.ofSeconds(5)));
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_requestsScopedToken_withCachedInstallationId() throws Exception {
+        GitHubAppToken cached = new GitHubAppToken();
+        cached.setInstallationId(INSTALLATION_ID);
+        cached.setOwner(OWNER);
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+
+        Vcs vcs = createVcs();
+        String token = subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO });
+
+        assertEquals(tokenToReturn, token);
+        assertEquals(0, installationHits.get(), "Should reuse cached installation id without HTTP lookup");
+        assertEquals(1, accessTokenHits.get());
+        assertNotNull(lastAccessTokenRequestBody.get());
+        assertTrue(lastAccessTokenRequestBody.get().contains("\"repositories\":[\"" + REPO + "\"]"));
+        assertTrue(lastAccessTokenRequestBody.get().contains("\"contents\":\"read\""));
+        verify(gitHubAppTokenRepository, never()).save(any());
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_fetchesInstallationIdWhenNotCached_andStripsGitSuffix() throws Exception {
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(null);
+
+        Vcs vcs = createVcs();
+        String token = subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO + ".git" });
+
+        assertEquals(tokenToReturn, token);
+        assertEquals(1, installationHits.get(), "Should fetch installation id from GitHub when not cached");
+        assertEquals(1, accessTokenHits.get());
+        assertNotNull(lastAccessTokenRequestBody.get());
+        assertTrue(lastAccessTokenRequestBody.get().contains("\"repositories\":[\"" + REPO + "\"]"), "Should strip .git suffix");
+        assertFalse(lastAccessTokenRequestBody.get().contains(".git"));
+        assertTrue(lastAccessTokenRequestBody.get().contains("\"contents\":\"read\""));
+        verify(gitHubAppTokenRepository, never()).save(any());
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_invalidOwnerAndRepo_throwsException() {
+        Vcs vcs = createVcs();
+        assertThrows(IllegalArgumentException.class,
+                () -> subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER }));
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_whenScopeToSingleRepoFalse_omitsRepositoriesAndUsesWildcardCacheKey() throws Exception {
+        GitHubAppToken cached = new GitHubAppToken();
+        cached.setInstallationId(INSTALLATION_ID);
+        cached.setOwner(OWNER);
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+
+        Map<String, Object> redisStore = new ConcurrentHashMap<>();
+        configureEncryptedRedisCache(redisStore);
+        subject.scopeToSingleRepo = false;
+
+        Vcs vcs = createVcs();
+        String token = subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO });
+
+        assertEquals(tokenToReturn, token);
+        assertNotNull(lastAccessTokenRequestBody.get());
+        assertFalse(lastAccessTokenRequestBody.get().contains("\"repositories\""),
+                "Should omit repositories restriction when scopeToSingleRepo=false");
+        assertTrue(lastAccessTokenRequestBody.get().contains("\"contents\":\"read\""));
+        String expectedKey = GitHubTokenService.SCOPED_TOKEN_REDIS_PREFIX + vcs.getId() + ":" + INSTALLATION_ID + ":" + OWNER + ":*";
+        assertTrue(redisStore.containsKey(expectedKey), "Should cache under wildcard scope key");
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_cachesEncryptedTokenInRedisAcrossCallsAndIsolatesByVcsId() throws Exception {
+        GitHubAppToken cached = new GitHubAppToken();
+        cached.setInstallationId(INSTALLATION_ID);
+        cached.setOwner(OWNER);
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+
+        Map<String, Object> redisStore = new ConcurrentHashMap<>();
+        EncryptionService encryptionService = configureEncryptedRedisCache(redisStore);
+
+        Vcs vcs1 = createVcs();
+        String first = subject.getReadOnlyRepositoryAccessToken(vcs1, new String[] { OWNER, REPO });
+        String second = subject.getReadOnlyRepositoryAccessToken(vcs1, new String[] { OWNER, REPO });
+
+        assertEquals(tokenToReturn, first);
+        assertEquals(tokenToReturn, second);
+        assertEquals(1, accessTokenHits.get(), "Second call for same VCS must reuse encrypted Redis cache");
+
+        String expectedKeyVcs1 = GitHubTokenService.SCOPED_TOKEN_REDIS_PREFIX + vcs1.getId() + ":" + INSTALLATION_ID + ":" + OWNER + ":" + REPO;
+        Object storedValue = redisStore.get(expectedKeyVcs1);
+        assertNotNull(storedValue);
+        assertFalse(storedValue.toString().contains(tokenToReturn), "Token must be encrypted in Redis, never plaintext");
+        assertEquals(tokenToReturn, encryptionService.decrypt(storedValue.toString()));
+
+        // Different Vcs ID (another organization) must never share the cached token
+        Vcs vcs2 = createVcs();
+        String otherOrgToken = subject.getReadOnlyRepositoryAccessToken(vcs2, new String[] { OWNER, REPO });
+        assertEquals(tokenToReturn, otherOrgToken);
+        assertEquals(2, accessTokenHits.get(), "Different Vcs ID must mint its own scoped token");
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_doesNotCacheTokenWithinTenMinuteExpiryBuffer() throws Exception {
+        GitHubAppToken cached = new GitHubAppToken();
+        cached.setInstallationId(INSTALLATION_ID);
+        cached.setOwner(OWNER);
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+
+        Map<String, Object> redisStore = new ConcurrentHashMap<>();
+        configureEncryptedRedisCache(redisStore);
+        expiresAtToReturn = Instant.now().plus(5, ChronoUnit.MINUTES).toString();
+
+        Vcs vcs = createVcs();
+        subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO });
+        subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO });
+
+        assertTrue(redisStore.isEmpty(), "Token expiring within 10-minute safety buffer must not be cached");
+        assertEquals(2, accessTokenHits.get(), "Should mint fresh token when previous token is within expiry buffer");
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_fallsBackToDirectMintWhenRedisThrows() throws Exception {
+        GitHubAppToken cached = new GitHubAppToken();
+        cached.setInstallationId(INSTALLATION_ID);
+        cached.setOwner(OWNER);
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+
+        @SuppressWarnings("unchecked")
+        RedisTemplate<String, Object> failingRedis = mock(RedisTemplate.class);
+        when(failingRedis.opsForValue()).thenThrow(new RuntimeException("Redis unreachable"));
+        EncryptionService encryptionService = new EncryptionService();
+        ReflectionTestUtils.setField(encryptionService, "internalToken", "test-internal-secret-for-github-cache");
+        subject.redisTemplate = failingRedis;
+        subject.encryptionService = encryptionService;
+
+        Vcs vcs = createVcs();
+        String token = subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO });
+
+        assertEquals(tokenToReturn, token);
+        assertEquals(1, accessTokenHits.get());
+    }
+
+    @Test
+    public void getReadOnlyRepositoryAccessToken_whenInstallationCannotAccessRepo_throwsNonRetryableAndDoesNotCache() {
+        GitHubAppToken cached = new GitHubAppToken();
+        cached.setInstallationId(INSTALLATION_ID);
+        cached.setOwner(OWNER);
+        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+
+        httpServer.removeContext("/app/installations/" + INSTALLATION_ID + "/access_tokens");
+        httpServer.createContext("/app/installations/" + INSTALLATION_ID + "/access_tokens", exchange -> {
+            accessTokenHits.incrementAndGet();
+            writeJson(exchange, 422, "{\"message\":\"There are no repositories selected that match the request.\"}");
+        });
+
+        Map<String, Object> redisStore = new ConcurrentHashMap<>();
+        configureEncryptedRedisCache(redisStore);
+
+        Vcs vcs = createVcs();
+        VcsTokenAcquisitionException e = assertThrows(VcsTokenAcquisitionException.class,
+                () -> subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO }));
+
+        assertFalse(e.isRetryable());
+        assertTrue(redisStore.isEmpty());
+    }
+
+    private EncryptionService configureEncryptedRedisCache(Map<String, Object> backingMap) {
+        @SuppressWarnings("unchecked")
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, Object> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(any())).thenAnswer(inv -> backingMap.get(inv.getArgument(0)));
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            backingMap.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(valueOps).set(any(), any(), any(Duration.class));
+
+        EncryptionService encryptionService = new EncryptionService();
+        ReflectionTestUtils.setField(encryptionService, "internalToken", "test-internal-secret-for-github-cache");
+        subject.redisTemplate = redisTemplate;
+        subject.encryptionService = encryptionService;
+        return encryptionService;
     }
 }

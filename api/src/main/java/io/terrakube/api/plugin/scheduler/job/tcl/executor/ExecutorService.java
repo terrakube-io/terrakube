@@ -53,6 +53,7 @@ import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
 import io.terrakube.api.plugin.execution.ExecutionSettings;
+import io.terrakube.api.rs.vcs.VcsType;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.parameters.Category;
 import io.terrakube.api.rs.workspace.parameters.Variable;
@@ -77,6 +78,12 @@ public class ExecutorService {
 
     @Value("${io.terrakube.tools.repository}")
     String toolsRepository;
+
+    @Value("${io.terrakube.executor.expose-vcs-token-to-scripts:false}")
+    boolean exposeVcsTokenToScripts;
+
+    @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
+    boolean scopeToSingleRepo = true;
 
     @Autowired
     private JobVariablesService jobVariablesService;
@@ -152,8 +159,10 @@ public class ExecutorService {
             Vcs vcs = job.getWorkspace().getVcs();
             executorContext.setVcsType(vcs.getVcsType().toString());
             executorContext.setConnectionType(vcs.getConnectionType().toString());
+            executorContext.setExposeVcsTokenToScripts(
+                    exposeVcsTokenToScripts && scopeToSingleRepo && isScopedGitHubAppVcs(vcs));
             try {
-                executorContext.setAccessToken(tokenService.getAccessToken(job.getWorkspace().getSource(), vcs));
+                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), vcs));
             } catch (VcsTokenAcquisitionException e) {
                 // Previously this exception type could not even be thrown here (RestTemplate's
                 // unchecked HttpClientErrorException escaped uncaught); now it's classified and
@@ -709,7 +718,7 @@ public class ExecutorService {
             throw new ExecutionException(e.getMessage(), e);
         }
 
-        if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH")) {
+        if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH") && hasScriptCommands(flow)) {
             log.warn(
                     "Found PRIVATE_EXTENSION_VCS_ID_AUTH, adding authentication information for private extension repository");
 
@@ -729,7 +738,7 @@ public class ExecutorService {
                                 job.getId(), job.getWorkspace().getName());
                     } else {
                         try {
-                            String accessToken = tokenService.getAccessToken(toolsRepository, vcs.get());
+                            String accessToken = tokenService.getReadOnlyRepositoryAccessToken(toolsRepository, vcs.get());
                             workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", accessToken);
                         } catch (VcsTokenAcquisitionException | JsonProcessingException | NoSuchAlgorithmException
                                 | InvalidKeySpecException | URISyntaxException e) {
@@ -818,5 +827,19 @@ public class ExecutorService {
         });
 
         return workspaceData;
+    }
+
+    private static boolean isScopedGitHubAppVcs(Vcs vcs) {
+        return vcs != null
+                && vcs.getVcsType() == VcsType.GITHUB
+                && vcs.getConnectionType() == VcsConnectionType.STANDALONE
+                && (vcs.getAccessToken() == null || vcs.getAccessToken().isEmpty());
+    }
+
+    private static boolean hasScriptCommands(Flow flow) {
+        return flow != null && (
+                (flow.getCommands() != null && !flow.getCommands().isEmpty())
+                || (flow.getOnFailure() != null && !flow.getOnFailure().isEmpty())
+        );
     }
 }

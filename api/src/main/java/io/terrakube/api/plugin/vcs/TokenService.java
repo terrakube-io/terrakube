@@ -220,22 +220,34 @@ public class TokenService {
     // Get the access token for access to the supplied repository in full URL
     public String getAccessToken(String gitPath, Vcs vcs) throws URISyntaxException, JsonMappingException,
             JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException, VcsTokenAcquisitionException {
-        log.info("Getting access token for repository {} using vcs id: {}", gitPath, vcs.getId());
+        return getAccessToken(gitPath, vcs, false);
+    }
+
+    // Get the read-only scoped access token for access to the supplied repository in full URL
+    public String getReadOnlyRepositoryAccessToken(String gitPath, Vcs vcs) throws URISyntaxException, JsonMappingException,
+            JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException, VcsTokenAcquisitionException {
+        return getAccessToken(gitPath, vcs, true);
+    }
+
+    private String getAccessToken(String gitPath, Vcs vcs, boolean scoped) throws URISyntaxException, JsonMappingException,
+            JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException, VcsTokenAcquisitionException {
+        if (scoped) {
+            log.debug("Getting read-only access token for repository {} using vcs id: {}", gitPath, vcs.getId());
+        } else {
+            log.info("Getting access token for repository {} using vcs id: {}", gitPath, vcs.getId());
+        }
 
         String token = vcs.getAccessToken();
         // If the token is already set, return it, normally this is oAuth token
-        if (token!=null && !token.isEmpty()) return token;
-
-        log.info("No token found in VCS table, checking azure managed identity");
+        if (token != null && !token.isEmpty()) return token;
 
         // this is a special case for Azure DevOps with Managed Identity
         if (vcs.getVcsType().equals(VcsType.AZURE_SP_MI)) return "";
 
-        log.info("No azure manage identity token, generating github app token by default");
-
         URI uri = new URI(gitPath);
         String[] ownerAndRepo = Arrays.copyOfRange(uri.getPath().replaceAll("\\.git$", "").split("/"), 1, 3);
-        // Otherwise, get the token from other table, currently only GitHub is supported.
-        return  gitHubTokenService.getAccessToken(vcs, ownerAndRepo);
+        return scoped
+                ? gitHubTokenService.getReadOnlyRepositoryAccessToken(vcs, ownerAndRepo)
+                : gitHubTokenService.getAccessToken(vcs, ownerAndRepo);
     }
 }
