@@ -7,7 +7,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import org.springframework.http.HttpStatus;
 
@@ -31,7 +31,7 @@ class JobPlanArtifactsPermissionTest extends ServerApplicationTests {
 
     private Job job;
 
-    @MockitoSpyBean
+    @MockitoBean
     private StorageTypeService storageTypeService;
 
     @BeforeEach

@@ -185,8 +185,8 @@ public class ScheduleJob implements org.quartz.Job {
             try {
                 // No transaction wraps this call - see the execution lock comment above and
                 // this class's top-of-file comment for why that's safe for the execution lock's
-                // invariant. Every jobRepository/stepRepository/workspaceRepository.save() call
-                // doRunExecution (or something it calls) makes now runs, and commits, on its own.
+                // invariant. Repository writes doRunExecution (or something it calls) makes now
+                // run and commit at their own transaction boundaries.
                 shouldDeschedule = doRunExecution(job);
             } catch (LazyInitializationException e) {
                 // Safety net: doRunExecution's own extensive test suite (ScheduleJobTest) mocks
@@ -481,8 +481,10 @@ public class ScheduleJob implements org.quartz.Job {
                     log.warn("Update workspace deleted to true");
                     Workspace workspace = job.getWorkspace();
                     workspace.setDeleted(true);
-                    workspace.setName("DELETED_" + UUID.randomUUID());
-                    workspaceRepository.save(workspace);
+                    String deletedName = "DELETED_" + UUID.randomUUID();
+                    workspace.setName(deletedName);
+                    workspaceRepository.markDeletedAndRename(workspace.getId(), deletedName);
+                    softDeleteService.syncSharedWebhookOfDeletedWorkspace(workspace);
                     break;
                 case scheduleTemplates:
                     log.info("Creating new schedules for this workspace");
@@ -605,12 +607,28 @@ public class ScheduleJob implements org.quartz.Job {
                     job.getDispatchNextRetryAt());
             return false;
         }
+        boolean poolBypass = false;
         if (!isNextInDispatchOrder(job, stepId)) {
-            return false;
+            // The queue is the order in which jobs get a slot of the shared executor pool. A run on an
+            // ephemeral Kubernetes Job never takes one, so an older job waiting for a busy pool must not
+            // hold it back. This is only a guess made from the job's variables: ExecutorService asks the
+            // gate again if the step turns out to need the pool after all.
+            if (!isEphemeralCandidate(job, stepId, flow)) {
+                log.info("Job {} Step {} is not yet the oldest job waiting for the executor pool, will retry",
+                        job.getId(), stepId);
+                return false;
+            }
+            log.info("Job {} Step {} does not need the shared executor pool, dispatching it ahead of older queued jobs",
+                    job.getId(), stepId);
+            poolBypass = true;
         }
         try {
-            executorService.execute(job, stepId, flow);
-            return onDispatchSucceeded(job, stepId);
+            if (poolBypass) {
+                executorService.execute(job, stepId, flow, () -> isNextInDispatchOrder(job, stepId));
+            } else {
+                executorService.execute(job, stepId, flow);
+            }
+            return onDispatchSucceeded(job, stepId, !poolBypass);
         } catch (DispatchNotClaimedException e) {
             log.info("Job {} Step {} was not dispatched, will retry: {}", job.getId(), stepId, e.getMessage());
             return false;
@@ -696,7 +714,9 @@ public class ScheduleJob implements org.quartz.Job {
         return nextRetryAt != null && nextRetryAt.after(new Date());
     }
 
-    private boolean onDispatchSucceeded(Job job, String stepId) {
+    // wakeQueueHead is false for a run that went past the FIFO gate without a pool slot: it neither was the
+    // head of the queue nor frees anything, so waking the head again would only repeat its dispatch attempt.
+    private boolean onDispatchSucceeded(Job job, String stepId, boolean wakeQueueHead) {
         // Atomic CAS on (jobId, stepId): transitions to queue only while the job is still
         // pending/approved AND stepId is still pending. If cancelled or already progressed on
         // the executor, markDispatched matches 0 rows and reconcileProgressedDispatch recovers.
@@ -712,7 +732,9 @@ public class ScheduleJob implements org.quartz.Job {
         job.setDispatchLastError(null);
         job.setUpdatedDate(now);
         jobNotificationTrigger.notifyStatusChanged(job);
-        scheduleJobService.wakeQueueHead();
+        if (wakeQueueHead) {
+            scheduleJobService.wakeQueueHead();
+        }
         return true;
     }
 
@@ -745,6 +767,17 @@ public class ScheduleJob implements org.quartz.Job {
         return false;
     }
 
+    // Fails closed like isNextInDispatchOrder: when the variables cannot be read the job waits its turn.
+    private boolean isEphemeralCandidate(Job job, String stepId, Flow flow) {
+        try {
+            return executorService.isEphemeralCandidate(job, flow);
+        } catch (DataAccessException e) {
+            log.warn("Could not tell whether Job {} Step {} needs the shared executor pool, will retry: {}",
+                    job.getId(), stepId, e.getMessage());
+            return false;
+        }
+    }
+
     // Fails closed: if we can't determine dispatch order, treat it the same as losing the race
     // rather than risking a newer job jumping ahead of an older one.
     private boolean isNextInDispatchOrder(Job job, String stepId) {
@@ -756,11 +789,7 @@ public class ScheduleJob implements org.quartz.Job {
                     : admissionGuard
                         ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId())
                         : jobRepository.isJobNextInDispatchOrder(job.getId());
-            if (!oldest) {
-                log.info("Job {} Step {} is not yet the oldest job waiting for the executor pool, will retry", job.getId(), stepId);
-                return false;
-            }
-            return true;
+            return oldest;
         } catch (DataAccessException e) {
             log.warn("Could not determine dispatch order for Job {} Step {}, will retry: {}", job.getId(), stepId, e.getMessage());
             return false;
@@ -925,7 +954,7 @@ public class ScheduleJob implements org.quartz.Job {
                 Workspace workspace = job.getWorkspace();
                 workspace.setLocked(false);
                 workspace.setLockDescription(null);
-                workspaceRepository.save(workspace);
+                workspaceRepository.updateLockState(workspace.getId(), false, null);
                 log.info("Unlocked workspace {} after PR #{} apply completed", workspace.getName(), job.getPrNumber());
             } else {
                 prCommentService.postPlanResult(job);

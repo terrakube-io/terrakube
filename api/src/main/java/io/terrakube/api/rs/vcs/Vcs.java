@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.UUID;
 
 import com.yahoo.elide.annotation.*;
+import io.terrakube.api.rs.hooks.vcs.VcsCallbackHook;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
@@ -30,10 +32,14 @@ import io.terrakube.api.rs.workspace.Workspace;
 @CreatePermission(expression = "team manage vcs")
 @UpdatePermission(expression = "team manage vcs")
 @DeletePermission(expression = "team manage vcs")
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsCallbackHook.class)
 @Include(rootLevel = false)
 @Getter
 @Setter
 @Entity(name = "vcs")
+// Writes only the changed columns, so saving a loaded Vcs cannot put back an OAuth state or token that a concurrent
+// callback consumed or stored.
+@DynamicUpdate
 public class Vcs extends GenericAuditFields {
 
     @Id
@@ -54,6 +60,8 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "client_id")
     private String clientId;
 
+    // Checked only when it is set, so rows that shared a callback id before the check stay editable.
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsCallbackHook.class)
     @Column(name = "callback")
     private String callback;
 
@@ -95,6 +103,16 @@ public class Vcs extends GenericAuditFields {
 
     @Column(name = "redirect_url")
     private String redirectUrl;
+
+    // SHA-256 of the one-time OAuth state issued to a user who may manage this connection (VcsOAuthStateService).
+    @Exclude
+    @Column(name = "oauth_state_hash")
+    private String oauthStateHash;
+
+    @Exclude
+    @Temporal(TemporalType.TIMESTAMP)
+    @Column(name = "oauth_state_expiration")
+    private Date oauthStateExpiration;
 
     @ManyToOne
     private Organization organization;

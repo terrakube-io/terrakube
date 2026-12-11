@@ -4,10 +4,13 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -54,6 +57,47 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "      AND j.workspace.lockDescription = CONCAT('Locked by PR #', CAST(j.prNumber AS string), ' apply') ) )";
 
     List<Job> findAllByOrganizationAndStatusNotInOrderByIdAsc(Organization organization, List<JobStatus> status);
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000")})
+    @Query("select j.id from job j where j.organization.id = :organizationId and j.status in :statuses"
+            + " and j.workspace.inheritExecutionMode = true"
+            + " and not exists (select p.id from project p where p = j.workspace.project and p.defaultExecutionMode is not null)")
+    List<Integer> lockActiveInheritingOrganizationMode(@Param("organizationId") UUID organizationId,
+            @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000")})
+    @Query("select j.id from job j where j.workspace.project.id = :projectId"
+            + " and j.workspace.inheritExecutionMode = true and j.status in :statuses")
+    List<Integer> lockActiveInheritingProjectMode(@Param("projectId") UUID projectId,
+            @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000")})
+    @Query("select j.id from job j where j.organization.id = :organizationId and j.status in :statuses"
+            + " and j.workspace.inheritAgent = true"
+            + " and not exists (select p.id from project p where p = j.workspace.project and p.inheritAgent = false)")
+    List<Integer> lockActiveInheritingOrganizationAgent(@Param("organizationId") UUID organizationId,
+            @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000")})
+    @Query("select j.id from job j where j.workspace.project.id = :projectId"
+            + " and j.workspace.inheritAgent = true and j.status in :statuses")
+    List<Integer> lockActiveInheritingProjectAgent(@Param("projectId") UUID projectId,
+            @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "jakarta.persistence.query.timeout", value = "5000"),
+            @QueryHint(name = "org.hibernate.flushMode", value = "COMMIT")})
+    @Query("select j.id from job j where j.workspace.id = :workspaceId and j.status in :statuses")
+    List<Integer> lockActiveForWorkspace(@Param("workspaceId") UUID workspaceId,
+            @Param("statuses") Collection<JobStatus> statuses, Pageable pageable);
     List<Job> findAllByStatusInOrderByIdAsc(List<JobStatus> status);
     List<Job> findAllByOrganizationNameAndStatusInOrderByIdAsc(String organizationName, List<JobStatus> status);
 

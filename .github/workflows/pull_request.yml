@@ -10,14 +10,107 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its running build. Pushes to main each get their own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-jammy:
+  # Picks the test jobs the change needs (scripts/ci/backend-test-plan.py): a pull request that
+  # touches only the UI or the docs runs none. No check is required on main, so the skipped jobs
+  # don't block merging.
+  plan:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      # A pull request checks out its merge commit, whose first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Check single-domain route table
+        run: python3 scripts/check-route-table.py
+      - name: Pick test jobs
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python3 scripts/ci/backend-test-plan.py HEAD^1 HEAD
+          else
+            python3 scripts/ci/backend-test-plan.py all
+          fi
+
+  # The test suite is CPU-bound, so it is split across runners: the api tests in shards picked by
+  # scripts/ci/test-shard.py, and the other modules in one job. build-jammy then merges their
+  # coverage and runs the Sonar analysis.
+  test:
+    name: test (${{ matrix.name }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: ${{ needs.plan.outputs.run == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'liberica'
+      # One cache per kind of job: the job that saves a shared key would store only the
+      # dependencies it used (setup-java's single maven cache ended up without the api ones).
+      - name: Cache Maven packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-${{ matrix.cache }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-maven-${{ matrix.cache }}-
+      # Test output goes to target/surefire-reports/*-output.txt (uploaded below), so the job log
+      # keeps only the build, the test summaries and the failures. Two forks: on a 4-vCPU runner a
+      # third one only adds contention (measured on a 4-CPU container).
+      - name: Run tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          if [ "$SHARD" = 0 ]; then
+            mvn -B -T 1C verify -pl common,registry,executor -Dspring-boot.build-image.skip=true -Dmaven.test.redirectTestOutputToFile=true -Dterrakube.test.forkCount=2
+          else
+            python3 scripts/ci/test-shard.py api "$SHARD" "$SHARDS" > "$RUNNER_TEMP/api-tests.txt"
+            mvn -B verify -pl api -am -Dspring-boot.build-image.skip=true -Dmaven.test.redirectTestOutputToFile=true -Dterrakube.test.forkCount=2 -Dsurefire.includesFile="$RUNNER_TEMP/api-tests.txt"
+          fi
+      - name: Collect coverage and test reports
+        if: ${{ !cancelled() }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          for module in common api registry executor; do
+            mkdir -p "results/$module/target"
+            if [ -f "$module/target/jacoco.exec" ]; then
+              cp "$module/target/jacoco.exec" "results/$module/target/jacoco-shard-$SHARD.exec"
+            fi
+            if [ -d "$module/target/surefire-reports" ]; then
+              cp -R "$module/target/surefire-reports" "results/$module/target/"
+            fi
+          done
+      - name: Upload coverage and test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.shard }}
+          path: results/
+          retention-days: 7
+
+  # Runs only when every planned test job passed; skipped with them when the change needs none.
+  build-jammy:
+    needs: test
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,23 +121,29 @@ jobs:
         with:
           java-version: '25'
           distribution: 'liberica'
-      - name: Check single-domain route table
-        run: python3 scripts/check-route-table.py
+      # One cache per kind of job: the job that saves a shared key would store only the
+      # dependencies it used (setup-java's single maven cache ended up without the api ones).
+      - name: Cache Maven packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-analysis-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-maven-analysis-
+      - name: Download coverage and test reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-*
+          merge-multiple: true
       - name: Cache SonarCloud packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
-      - name: Cache Maven packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-          restore-keys: ${{ runner.os }}-m2
+      # The tests ran in the test jobs; this compiles the same sources and merges their coverage.
       - name: Build Terrakube
         if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
-        run: mvn -B verify --file pom.xml org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=AzBuilder_azb-server -Dspring-boot.build-image.skip=true
+        run: mvn -B -T 1C verify -DskipTests --file pom.xml org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=AzBuilder_azb-server -Dspring-boot.build-image.skip=true
         env:
           USER_NAME: ${{ secrets.USER_NAME }}
           ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
@@ -52,4 +151,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.ACCESS_TOKEN }}
       - name: Build Terrakube from Fork
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !github.event.pull_request.draft }}
-        run: mvn clean install -Dspring-boot.build-image.skip=true
+        run: mvn -B -T 1C verify -DskipTests -Dspring-boot.build-image.skip=true

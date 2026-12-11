@@ -40,4 +40,18 @@ public interface WebhookRepository extends JpaRepository<Webhook, UUID> {
             + "WHERE wh.migratedV2 = true AND (wh.syncError IS NOT NULL OR (wh.remoteHookId IS NOT NULL AND wh.remoteHookId <> '')) "
             + "AND v.vcsType IN :types ORDER BY wh.id")
     List<Webhook> findMigratedWebhooksNeedingRetry(@Param("types") Set<VcsType> types);
+
+    /**
+     * Counts the migrated v2 webhooks of a workspace, including one that was soft-deleted in the current
+     * transaction. A native query, because the {@code @SQLRestriction} on {@link Webhook} hides the webhook
+     * of a deleted workspace.
+     */
+    default long countMigratedV2ByWorkspaceId(UUID workspaceId) {
+        return countByWorkspaceIdIncludingDeleted(workspaceId.toString(), true);
+    }
+
+    @Query(value = "SELECT COUNT(*) FROM webhook WHERE workspace_id = :workspaceId AND migrated_v2 = :migratedV2",
+            nativeQuery = true)
+    long countByWorkspaceIdIncludingDeleted(@Param("workspaceId") String workspaceId,
+            @Param("migratedV2") boolean migratedV2);
 }

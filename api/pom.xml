@@ -15,6 +15,7 @@
     <description>Spring Boot Terrakube API</description>
     <properties>
         <java.version>25</java.version>
+        <terrakube.test.forkCount>3</terrakube.test.forkCount>
         <elide.version>7.2.0</elide.version>
         <handlebars.version>4.3.1</handlebars.version>
         <azure.version>6.6.0</azure.version>
@@ -29,8 +30,8 @@
         <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
-        <aws-sdk.version>2.59.11</aws-sdk.version>
-        <gcp-libraries-bom.version>26.94.0</gcp-libraries-bom.version>
+        <aws-sdk.version>2.60.0</aws-sdk.version>
+        <gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
         <commons-text.version>1.15.0</commons-text.version>
         <commons-lang3.version>3.22.0</commons-lang3.version>
@@ -74,10 +75,21 @@
                 <executions>
                     <execution>
                         <goals>
-                            <goal>build-image</goal>
+                            <goal>build-image-no-fork</goal>
                         </goals>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Local storage keys files by job id, and each fork's in-memory database numbers
+                         jobs from 1: a home per fork keeps forks out of each other's files. -->
+                    <systemPropertyVariables>
+                        <user.home>${project.build.directory}/test-home/fork-${surefire.forkNumber}</user.home>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

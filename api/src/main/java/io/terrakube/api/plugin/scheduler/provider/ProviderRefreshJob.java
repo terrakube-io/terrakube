@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler.provider;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.repository.ProviderImplementationRepository;
 import io.terrakube.api.repository.ProviderRepository;
 import io.terrakube.api.repository.ProviderVersionRepository;
@@ -68,6 +69,7 @@ public class ProviderRefreshJob implements Job {
                 .codecs(configurer -> configurer
                         .defaultCodecs()
                         .maxInMemorySize(16 * 1024 * 1024))
+                .clientConnector(ReactorNettyWebClientFactory.connector())
                 .build();
     }
 

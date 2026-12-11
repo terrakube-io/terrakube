@@ -5,6 +5,8 @@ import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.globalvar.Globalvar;
 import io.terrakube.api.rs.hooks.organization.OrganizationManageHook;
+import io.terrakube.api.rs.hooks.organization.OrganizationExecutionSettingsHook;
+import io.terrakube.api.rs.hooks.organization.OrganizationExecutionModeHook;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
@@ -17,12 +19,14 @@ import io.terrakube.api.rs.tag.Tag;
 import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.webhook.PrApplyRequirement;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 
@@ -34,12 +38,16 @@ import java.util.UUID;
 @CreatePermission(expression = "user is a superuser")
 @UpdatePermission(expression = "user is a superuser")
 @DeletePermission(expression = "user is a superuser")
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = OrganizationManageHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationExecutionSettingsHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationExecutionSettingsHook.class)
 @Include
 @Getter
 @Setter
 @Entity(name = "organization")
+@DynamicUpdate
 @SQLRestriction(value = "disabled = false")
 public class Organization {
 
@@ -50,7 +58,9 @@ public class Organization {
 
     // Update hooks are bound per field so the hook knows which field changed (a class-level binding gets no
     // ChangeSpec), and only a rename runs the name conflict check.
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = OrganizationManageHook.class)
+    @Size(max = 32, message = "Organization name must be 32 characters or fewer")
     @Column(name = "name")
     private String name;
 
@@ -116,9 +126,17 @@ public class Organization {
     @OneToMany(mappedBy = "organization")
     private List<Tag> tag;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationExecutionModeHook.class)
+    @UpdatePermission(expression = "user is a superuser OR team manage organization execution settings")
     @Column(name = "execution_mode")
     @Enumerated(EnumType.STRING)
     private ExecutionMode executionMode = ExecutionMode.remote;
+
+    @UpdatePermission(expression = "user is a superuser OR team manage organization execution settings")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = OrganizationExecutionSettingsHook.class)
+    @ManyToOne
+    @JoinColumn(name = "default_agent_id")
+    private Agent defaultAgent;
 
     @Column(name = "icon")
     private String icon;
@@ -143,6 +161,18 @@ public class Organization {
     @Column(name = "project_landing_tab")
     private String projectLandingTab;
 
+    /**
+     * The least a workspace may require before applying from a "terrakube apply" pull request comment.
+     * A workspace can raise it but not lower it.
+     */
+    @Column(name = "pr_apply_min_requirement")
+    @Enumerated(EnumType.STRING)
+    private PrApplyRequirement prApplyMinRequirement = PrApplyRequirement.WRITE;
+
+    /** A null from the API means the default; the column is NOT NULL. */
+    public void setPrApplyMinRequirement(PrApplyRequirement prApplyMinRequirement) {
+        this.prApplyMinRequirement = prApplyMinRequirement == null ? PrApplyRequirement.WRITE : prApplyMinRequirement;
+    }
 
     @UpdatePermission(expression = "user belongs organization")
     @OneToMany(mappedBy = "organization")

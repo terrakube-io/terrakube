@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -18,6 +19,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +41,7 @@ import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
+import io.terrakube.api.rs.webhook.PrApplyRequirement;
 import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.webhook.WebhookEvent;
 import io.terrakube.api.rs.webhook.WebhookEventPathType;
@@ -61,6 +64,7 @@ public class WebhookServiceTest {
     BitBucketWebhookService bitBucketWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     JobRepository jobRepository;
+    io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     ObjectMapper objectMapper;
     WorkspaceRepository workspaceRepository;
@@ -85,6 +89,10 @@ public class WebhookServiceTest {
         bitBucketWebhookService = mock(BitBucketWebhookService.class);
         azDevOpsWebhookService = mock(AzDevOpsWebhookService.class);
         jobRepository = mock(JobRepository.class);
+        jobCreationWriter = mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
+        org.mockito.Mockito.lenient().doAnswer(inv -> jobRepository.save(inv.getArgument(0)))
+                .when(jobCreationWriter).createPrApply(any(), any());
         scheduleJobService = mock(ScheduleJobService.class);
         objectMapper = new ObjectMapper();
         workspaceRepository = mock(WorkspaceRepository.class);
@@ -103,6 +111,7 @@ public class WebhookServiceTest {
                 bitBucketWebhookService,
                 azDevOpsWebhookService,
                 jobRepository,
+                jobCreationWriter,
                 scheduleJobService,
                 objectMapper,
                 workspaceRepository,
@@ -169,7 +178,7 @@ public class WebhookServiceTest {
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -184,7 +193,7 @@ public class WebhookServiceTest {
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         verify(jobRepository, times(2)).save(any());
-        verify(scheduleJobService, times(1)).createJobContext(any());
+        verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
     }
 
@@ -240,10 +249,26 @@ public class WebhookServiceTest {
 
         subject.handlePrCommentCommand(result, webhook, workspace);
 
-        assertTrue(workspace.isLocked());
-        verify(workspaceRepository, times(1)).save(workspace);
-        verify(scheduleJobService, times(1)).createJobContext(any());
+        var lockOrder = inOrder(jobCreationWriter, scheduleJobService);
+        ArgumentCaptor<Job> job = ArgumentCaptor.forClass(Job.class);
+        lockOrder.verify(jobCreationWriter).createPrApply(job.capture(), eq(WebhookService.buildPrApplyLockDescription(7)));
+        assertTrue(job.getValue().isAutoApply());
+        assertEquals(7, job.getValue().getPrNumber());
+        lockOrder.verify(scheduleJobService).createJobContextAfterCommit(any());
+        verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postApplyDisabledNotice(any(), any());
+    }
+
+    @Test
+    public void applyCommentDoesNotScheduleWhenAtomicCreationFails() throws Exception {
+        pullRequestEvent.setPrWorkflowEnabled(true);
+        pullRequestEvent.setPrApplyEnabled(true);
+        WebhookResult result = createCommentResult("apply", 7);
+        org.mockito.Mockito.doThrow(new IllegalStateException("lock write failed"))
+                .when(jobCreationWriter).createPrApply(any(), any());
+
+        assertThrows(IllegalStateException.class, () -> subject.handlePrCommentCommand(result, webhook, workspace));
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -253,16 +278,85 @@ public class WebhookServiceTest {
         WebhookResult result = createCommentResult("apply", 7);
         result.setCommentId("comment-7");
         doReturn(Optional.of("`reader` cannot apply")).when(prApplyAuthorizationService)
-                .refusalReason(workspace, result);
+                .refusalReason(workspace, result, PrApplyRequirement.WRITE);
 
         subject.handlePrCommentCommand(result, webhook, workspace);
 
         assertFalse(workspace.isLocked());
         verify(workspaceRepository, never()).save(any());
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
         verify(prCommentService).postApplyNotAuthorizedNotice(workspace, 7, "`reader` cannot apply");
         verify(prCommentService).acknowledgeRefusal(workspace, "comment-7", 7);
+    }
+
+    @Test
+    public void applyCommentIsCheckedAgainstTheTriggersApplyRequirement() throws Exception {
+        pullRequestEvent.setPrWorkflowEnabled(true);
+        pullRequestEvent.setPrApplyEnabled(true);
+        pullRequestEvent.setPrApplyRequirement(PrApplyRequirement.APPROVED);
+        WebhookResult result = createCommentResult("apply", 8);
+        result.setCommentId("comment-8");
+        doReturn(Optional.of("not approved")).when(prApplyAuthorizationService)
+                .refusalReason(workspace, result, PrApplyRequirement.APPROVED);
+
+        subject.handlePrCommentCommand(result, webhook, workspace);
+
+        assertFalse(workspace.isLocked());
+        verify(scheduleJobService, never()).createJobContext(any());
+        verify(prCommentService).postApplyNotAuthorizedNotice(workspace, 8, "not approved");
+    }
+
+    @Test
+    public void applyCommentIsCheckedAgainstTheStrictestApplyTriggerOfTheWorkspace() throws Exception {
+        // The comment matches pullRequestEvent (WRITE), but another trigger that allows apply requires approval:
+        // which trigger matches depends on the pull request's branch and files, so it must not lower the bar.
+        pullRequestEvent.setPrWorkflowEnabled(true);
+        pullRequestEvent.setPrApplyEnabled(true);
+        WebhookEvent stricter = new WebhookEvent();
+        stricter.setEvent(WebhookEventType.PULL_REQUEST);
+        stricter.setBranch("release/.*");
+        stricter.setPath("*");
+        stricter.setPathType(WebhookEventPathType.PATTERN);
+        stricter.setTemplateId("release-template-id");
+        stricter.setPrWorkflowEnabled(true);
+        stricter.setPrApplyEnabled(true);
+        stricter.setPrApplyRequirement(PrApplyRequirement.APPROVED);
+        WebhookEvent approvedWithoutApply = new WebhookEvent();
+        approvedWithoutApply.setEvent(WebhookEventType.PULL_REQUEST);
+        approvedWithoutApply.setPrApplyRequirement(PrApplyRequirement.APPROVED);
+        doReturn(List.of(pullRequestEvent, stricter, approvedWithoutApply))
+                .when(webhookEventRepository)
+                .findByWebhookAndEventOrderByPriorityAsc(webhook, WebhookEventType.PULL_REQUEST);
+        WebhookResult result = createCommentResult("apply", 9);
+        result.setCommentId("comment-9");
+        doReturn(Optional.of("not approved")).when(prApplyAuthorizationService)
+                .refusalReason(workspace, result, PrApplyRequirement.APPROVED);
+
+        subject.handlePrCommentCommand(result, webhook, workspace);
+
+        verify(prCommentService).postApplyNotAuthorizedNotice(workspace, 9, "not approved");
+        verify(scheduleJobService, never()).createJobContext(any());
+    }
+
+    @Test
+    public void applyRequirementOfATriggerWithoutApplyDoesNotCount() {
+        WebhookEvent approvedWithoutApply = new WebhookEvent();
+        approvedWithoutApply.setEvent(WebhookEventType.PULL_REQUEST);
+        approvedWithoutApply.setPrApplyRequirement(PrApplyRequirement.APPROVED);
+        // Apply on but the PR workflow off: an apply comment could not match it either.
+        WebhookEvent approvedWithoutWorkflow = new WebhookEvent();
+        approvedWithoutWorkflow.setEvent(WebhookEventType.PULL_REQUEST);
+        approvedWithoutWorkflow.setPrApplyEnabled(true);
+        approvedWithoutWorkflow.setPrApplyRequirement(PrApplyRequirement.APPROVED);
+        pullRequestEvent.setPrWorkflowEnabled(true);
+        pullRequestEvent.setPrApplyEnabled(true);
+        doReturn(List.of(pullRequestEvent, approvedWithoutApply, approvedWithoutWorkflow))
+                .when(webhookEventRepository)
+                .findByWebhookAndEventOrderByPriorityAsc(webhook, WebhookEventType.PULL_REQUEST);
+
+        assertEquals(PrApplyRequirement.WRITE,
+                WebhookEventMatcher.strictestPrApplyRequirement(webhook, webhookEventRepository));
     }
 
     @Test
@@ -275,8 +369,8 @@ public class WebhookServiceTest {
 
         subject.handlePrCommentCommand(result, webhook, workspace);
 
-        verify(prApplyAuthorizationService, never()).refusalReason(any(), any());
-        verify(scheduleJobService).createJobContext(any());
+        verify(prApplyAuthorizationService, never()).refusalReason(any(), any(), any());
+        verify(scheduleJobService).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -307,7 +401,9 @@ public class WebhookServiceTest {
 
         subject.handlePrCommentCommand(result, webhook, workspace);
 
-        assertEquals("112233", savedJob.getCommandCommentId());
+        ArgumentCaptor<Job> job = ArgumentCaptor.forClass(Job.class);
+        verify(jobCreationWriter).createPrApply(job.capture(), eq(WebhookService.buildPrApplyLockDescription(7)));
+        assertEquals("112233", job.getValue().getCommandCommentId());
     }
 
     @Test
@@ -335,7 +431,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -443,7 +539,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
         verify(prCommentService, never()).postBranchPolicyNotice(any(), any(), any());
     }
 
@@ -487,7 +583,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -509,7 +605,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, never()).save(any());
-        verify(scheduleJobService, never()).createJobContext(any());
+        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
     }
 
     @Test
@@ -538,7 +634,7 @@ public class WebhookServiceTest {
         assertDoesNotThrow(() -> subject.processWebhook(webhookId.toString(), "{}", Map.of()));
 
         verify(jobRepository, times(1)).save(any());
-        verify(scheduleJobService, times(1)).createJobContext(any());
+        verify(scheduleJobService, times(1)).createJobContextAfterCommit(any());
     }
 
     @Test

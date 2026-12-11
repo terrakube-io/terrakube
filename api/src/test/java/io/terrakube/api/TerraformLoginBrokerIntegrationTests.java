@@ -2,14 +2,9 @@ package io.terrakube.api;
 
 import io.restassured.http.Cookie;
 import io.restassured.response.Response;
-import io.terrakube.api.plugin.token.login.DexExchangeClient;
 import io.terrakube.api.plugin.token.login.DexIdentity;
 import io.terrakube.api.plugin.token.login.PkceUtil;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.Base64;
 import java.util.List;
@@ -19,17 +14,7 @@ import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test")
-@TestPropertySource(properties = {
-    "io.terrakube.token.login.enabled=true",
-    "io.terrakube.token.login.api-url=http://localhost:8080",
-    "io.terrakube.token.login.max-days=90"
-})
-class TerraformLoginBrokerIntegrationTests extends ServerApplicationTests {
-
-    @MockitoBean
-    DexExchangeClient dexExchangeClient;
+class TerraformLoginBrokerIntegrationTests extends LoginBrokerEnabledTestBase {
 
     @org.springframework.beans.factory.annotation.Autowired
     io.terrakube.api.repository.PatRepository patRepository;
@@ -74,7 +59,7 @@ class TerraformLoginBrokerIntegrationTests extends ServerApplicationTests {
 
         Response consent = given().redirects().follow(false)
             .cookie("tk_cli_login", session.getValue())
-            .header("Origin", "http://localhost:8080")
+            .header("Origin", "http://127.0.0.1:18080")
             .contentType("application/x-www-form-urlencoded")
             .formParam("decision", "authorize").formParam("days", "45").formParam("name", "work-laptop")
             .when().post("/oauth/consent");
@@ -129,7 +114,7 @@ class TerraformLoginBrokerIntegrationTests extends ServerApplicationTests {
             .queryParam("code", "c").queryParam("state", dexState).when().get("/oauth/callback");
         String cookie = cb.getDetailedCookie("tk_cli_login").getValue();
         Response consent = given().redirects().follow(false).cookie("tk_cli_login", cookie)
-            .header("Origin", "http://localhost:8080")
+            .header("Origin", "http://127.0.0.1:18080")
             .contentType("application/x-www-form-urlencoded")
             .formParam("decision", "authorize").formParam("days", "30")
             .when().post("/oauth/consent");

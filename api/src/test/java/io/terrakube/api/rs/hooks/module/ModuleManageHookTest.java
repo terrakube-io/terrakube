@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -134,11 +134,11 @@ class ModuleManageHookTest {
 
         ModuleManagementException createEx = assertThrows(ModuleManagementException.class, () ->
                 hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
-        assertEquals(HttpStatus.SC_BAD_REQUEST, createEx.getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST.value(), createEx.getStatus());
 
         ModuleManagementException updateEx = assertThrows(ModuleManagementException.class, () ->
                 hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
-        assertEquals(HttpStatus.SC_BAD_REQUEST, updateEx.getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST.value(), updateEx.getStatus());
     }
 
     @ParameterizedTest
@@ -163,7 +163,7 @@ class ModuleManageHookTest {
         ModuleManagementException ex = assertThrows(ModuleManagementException.class, () ->
                 hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
 
-        assertEquals(HttpStatus.SC_BAD_REQUEST, ex.getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST.value(), ex.getStatus());
         verifyNoInteractions(gitHubTokenService);
     }
 
@@ -175,7 +175,7 @@ class ModuleManageHookTest {
         ModuleManagementException ex = assertThrows(ModuleManagementException.class, () ->
                 hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
 
-        assertEquals(HttpStatus.SC_BAD_REQUEST, ex.getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST.value(), ex.getStatus());
     }
 
     @Test

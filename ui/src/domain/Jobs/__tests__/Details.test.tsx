@@ -9,6 +9,13 @@ beforeEach(() => {
   stepLogCache.clear();
 });
 
+// Details.tsx polls the job every 5s and re-checks context with a backoff of up to 8s. Tests that
+// wait for those turn on fake timers before rendering, so waitFor advances the clock instead of
+// the test sleeping through real seconds.
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 window._env_ = {
   REACT_APP_AUTHORITY: "http://localhost/authority",
   REACT_APP_CLIENT_ID: "client-id",
@@ -255,6 +262,7 @@ describe("DetailsJob terminal-status context reconciliation", () => {
   });
 
   it("loads the final structured diff after a terminal transition without a browser refresh", async () => {
+    jest.useFakeTimers();
     let jobStatus: "running" | "completed" = "running";
     let contextPersisted = false;
 
@@ -302,6 +310,7 @@ describe("DetailsJob terminal-status context reconciliation", () => {
   }, 12000);
 
   it("keeps the page and other steps usable when one archived step log returns 503", async () => {
+    jest.useFakeTimers();
     getMock.mockImplementation((url: string) => {
       if (url.includes("/context/v1/")) {
         return Promise.resolve({ data: { structuredOutputStatus: { state: "PERSISTED" } } });
@@ -345,6 +354,7 @@ describe("DetailsJob terminal-status context reconciliation", () => {
   }, 20000);
 
   it("keeps the page usable when context stays unavailable (503) - console shown, no spinner, never 'No changes'", async () => {
+    jest.useFakeTimers();
     let jobStatus: "running" | "completed" = "running";
 
     getMock.mockImplementation((url: string) => {
@@ -383,6 +393,7 @@ describe("DetailsJob SSE reconnect behavior", () => {
   });
 
   it("keeps Job Details rendered and HTTP polling delivering structured output while SSE is disconnected", async () => {
+    jest.useFakeTimers();
     // The SSE hook returns null the whole time (connection interrupted / never established).
     useStructuredOutputStreamMock.mockReturnValue(null);
     let contextHasData = false;
@@ -431,6 +442,7 @@ describe("DetailsJob SSE reconnect behavior", () => {
   }, 12000);
 
   it("keeps the last known structured output when the job leaves running and the live channel disables", async () => {
+    jest.useFakeTimers();
     let jobStatus: "running" | "completed" = "running";
 
     getMock.mockImplementation((url: string) => {
@@ -496,9 +508,7 @@ describe("DetailsJob SSE reconnect behavior", () => {
 
     jobStatus = "completed";
 
-    // Details.tsx polls the job every 5s (usePolling); real timers here (no fake-timer
-    // juggling with the interval that was already scheduled at mount) so wait past one cycle
-    // for the transition to actually happen.
+    // Details.tsx polls the job every 5s (usePolling): wait past one cycle for the transition.
     await waitFor(
       () => {
         expect(screen.getAllByText("Completed")).toHaveLength(2); // run header tag and Apply step
@@ -583,6 +593,7 @@ describe("DetailsJob no-change apply semantics", () => {
   });
 
   it("retains the no-change/no-op presentation when a later context read returns 503", async () => {
+    jest.useFakeTimers();
     let jobStatus = "running";
     let contextCalls = 0;
     getMock.mockImplementation((url: string) => {
@@ -1238,6 +1249,7 @@ describe("DetailsJob run diagnostics and output completeness (#3693)", () => {
   });
 
   it("keeps re-checking until the final output is acknowledged, then stops", async () => {
+    jest.useFakeTimers();
     let delivered = false;
     let contextCalls = 0;
     getMock.mockImplementation((url: string) => {
@@ -1259,13 +1271,18 @@ describe("DetailsJob run diagnostics and output completeness (#3693)", () => {
     });
 
     render(<DetailsJob jobId="1" />);
+    // Let the first loads settle before waitFor: it advances fake timers synchronously, which
+    // would fire the first re-check before those promises resolve.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
     await waitFor(() =>
       expect(screen.getByTestId("output-completeness")).toHaveAttribute("data-state", "awaiting-final")
     );
 
     // Several re-checks that find nothing new must not end the re-checking.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3500));
+      await jest.advanceTimersByTimeAsync(3500);
     });
     expect(screen.getByTestId("output-completeness")).toHaveAttribute("data-state", "awaiting-final");
 
@@ -1277,11 +1294,11 @@ describe("DetailsJob run diagnostics and output completeness (#3693)", () => {
 
     // Confirmed final: the re-checking has stopped.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await jest.advanceTimersByTimeAsync(1500);
     });
     const callsAfterSettling = contextCalls;
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3500));
+      await jest.advanceTimersByTimeAsync(3500);
     });
     expect(contextCalls).toBe(callsAfterSettling);
   }, 30000);

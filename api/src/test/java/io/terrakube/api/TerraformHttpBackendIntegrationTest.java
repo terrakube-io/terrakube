@@ -29,12 +29,15 @@ import static org.mockito.Mockito.when;
 class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
 
     private static final String ORG_ID = "d9b58bd3-f3fc-4056-a026-1163297e80a8";
-    private static final String WS_ID = "5ed411ca-7ab8-4d2f-b591-02d0d5788afc";
     private static final String OTHER_WS_ID = "11111111-1111-1111-1111-111111111111";
     private static final String OTHER_ORG_ID = "22222222-2222-2222-2222-222222222222";
-    private static final String BACKEND_URL = "/tfstate/v1/organization/" + ORG_ID + "/workspace/" + WS_ID + "/backend/terraform.tfstate";
     private static final String BACKEND_FILE_PATH = "%s/.terraform-spring-boot/local/backend/%s/%s/terraform.tfstate";
 
+    // A workspace of its own: the seeded one's backend file is also written by other test classes,
+    // which may run at the same time in another surefire fork.
+    private Workspace workspace;
+    private String wsId;
+    private String backendUrl;
     private Job activeJob;
     private Step activeStep;
 
@@ -42,10 +45,18 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
     void setupTest() {
         MockitoAnnotations.openMocks(this);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        cleanupBackendFile();
 
         Organization org = organizationRepository.findById(UUID.fromString(ORG_ID)).orElseThrow();
-        Workspace ws = workspaceRepository.findById(UUID.fromString(WS_ID)).orElseThrow();
+        Workspace ws = new Workspace();
+        ws.setName("http-backend-" + UUID.randomUUID().toString().substring(0, 8));
+        ws.setSource("https://github.com/example/repo.git");
+        ws.setBranch("main");
+        ws.setTerraformVersion("1.6.0");
+        ws.setOrganization(org);
+        workspace = workspaceRepository.save(ws);
+        wsId = workspace.getId().toString();
+        backendUrl = "/tfstate/v1/organization/" + ORG_ID + "/workspace/" + wsId + "/backend/terraform.tfstate";
+        cleanupBackendFile();
 
         Job job = new Job();
         job.setOrganization(org);
@@ -71,22 +82,25 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         if (activeJob != null) {
             jobRepository.deleteById(activeJob.getId());
         }
+        if (workspace != null) {
+            workspaceRepository.deleteById(workspace.getId());
+        }
     }
 
     private void cleanupBackendFile() {
-        File backendFile = new File(String.format(BACKEND_FILE_PATH, FileUtils.getUserDirectoryPath(), ORG_ID, WS_ID));
+        File backendFile = new File(String.format(BACKEND_FILE_PATH, FileUtils.getUserDirectoryPath(), ORG_ID, wsId));
         if (backendFile.exists()) {
             FileUtils.deleteQuietly(backendFile);
         }
     }
 
-    private String generateWorkspaceExecutorToken(String orgId, String wsId, String jobId, String stepId) {
+    private String generateWorkspaceExecutorToken(String orgId, String workspaceId, String jobId, String stepId) {
         Map<String, Object> claims = new HashMap<>();
         if (orgId != null) {
             claims.put("organizationId", orgId);
         }
-        if (wsId != null) {
-            claims.put("workspaceId", wsId);
+        if (workspaceId != null) {
+            claims.put("workspaceId", workspaceId);
         }
         if (jobId != null) {
             claims.put("jobId", jobId);
@@ -110,14 +124,14 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
     @Test
     void testHttpBackendStateFullLifecycleWithBasicAuth() throws Exception {
         String scopedToken = generateWorkspaceExecutorToken(
-                ORG_ID, WS_ID, String.valueOf(activeJob.getId()), activeStep.getId().toString());
+                ORG_ID, wsId, String.valueOf(activeJob.getId()), activeStep.getId().toString());
         String authHeader = basicAuthHeader("terraform", scopedToken);
 
         // 1. Initial GET when no state exists -> 204 No Content
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
 
@@ -132,7 +146,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
                 .contentType("application/json")
                 .body(stateV1Bytes)
                 .when()
-                .post(BACKEND_URL)
+                .post(backendUrl)
                 .then()
                 .statusCode(HttpStatus.OK.value());
 
@@ -140,7 +154,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.OK.value())
                 .body(equalTo(stateV1));
@@ -152,7 +166,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
                 .contentType("application/json")
                 .body(stateV2.getBytes(StandardCharsets.UTF_8))
                 .when()
-                .put(BACKEND_URL)
+                .put(backendUrl)
                 .then()
                 .statusCode(HttpStatus.OK.value());
 
@@ -160,7 +174,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.OK.value())
                 .body(equalTo(stateV2));
@@ -169,7 +183,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .delete(BACKEND_URL)
+                .delete(backendUrl)
                 .then()
                 .statusCode(HttpStatus.OK.value());
 
@@ -177,7 +191,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
     }
@@ -185,7 +199,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
     @Test
     void testHttpBackendPostRejectsInvalidContentMd5() {
         String scopedToken = generateWorkspaceExecutorToken(
-                ORG_ID, WS_ID, String.valueOf(activeJob.getId()), activeStep.getId().toString());
+                ORG_ID, wsId, String.valueOf(activeJob.getId()), activeStep.getId().toString());
         String authHeader = basicAuthHeader("terraform", scopedToken);
 
         String stateJson = "{\"version\":4,\"serial\":1}";
@@ -197,7 +211,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
                 .contentType("application/json")
                 .body(stateJson.getBytes(StandardCharsets.UTF_8))
                 .when()
-                .post(BACKEND_URL)
+                .post(backendUrl)
                 .then()
                 .statusCode(HttpStatus.BAD_REQUEST.value());
     }
@@ -206,21 +220,21 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
     void testHttpBackendRejectsMissingAndMalformedAuthWith401() {
         given()
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.UNAUTHORIZED.value());
 
         given()
                 .header("Authorization", "Basic !!!not-base64!!!")
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.UNAUTHORIZED.value());
 
         given()
                 .header("Authorization", basicAuthHeader("terraform", "not-a-valid-jwt"))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.UNAUTHORIZED.value());
     }
@@ -230,7 +244,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
     void testAllHttpMethodsRejectMissingTokenWith401(String method) {
         given()
                 .when()
-                .request(method, BACKEND_URL)
+                .request(method, backendUrl)
                 .then()
                 .statusCode(HttpStatus.UNAUTHORIZED.value());
     }
@@ -241,12 +255,12 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         stepRepository.save(activeStep);
 
         String scopedToken = generateWorkspaceExecutorToken(
-                ORG_ID, WS_ID, String.valueOf(activeJob.getId()), activeStep.getId().toString());
+                ORG_ID, wsId, String.valueOf(activeJob.getId()), activeStep.getId().toString());
 
         given()
                 .header("Authorization", basicAuthHeader("terraform", scopedToken))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.UNAUTHORIZED.value());
     }
@@ -259,17 +273,17 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", basicAuthHeader("terraform", wrongWsToken))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
         // 2. Mismatched organizationId
         String wrongOrgToken = generateWorkspaceExecutorToken(
-                OTHER_ORG_ID, WS_ID, String.valueOf(activeJob.getId()), activeStep.getId().toString());
+                OTHER_ORG_ID, wsId, String.valueOf(activeJob.getId()), activeStep.getId().toString());
         given()
                 .header("Authorization", basicAuthHeader("terraform", wrongOrgToken))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
@@ -277,7 +291,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", basicAuthHeader("terraform", generateExecutorToken()))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
@@ -285,7 +299,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", basicAuthHeader("terraform", generateRegistryToken()))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
@@ -294,7 +308,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", basicAuthHeader("terraform", adminPat))
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
@@ -304,7 +318,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
                 .contentType("application/json")
                 .body("{\"version\":4}".getBytes(StandardCharsets.UTF_8))
                 .when()
-                .post(BACKEND_URL)
+                .post(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
     }
@@ -317,14 +331,14 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         activeJob = jobRepository.save(activeJob);
 
         String scopedToken = generateWorkspaceExecutorToken(
-                ORG_ID, WS_ID, String.valueOf(activeJob.getId()), activeStep.getId().toString());
+                ORG_ID, wsId, String.valueOf(activeJob.getId()), activeStep.getId().toString());
         String authHeader = basicAuthHeader("terraform", scopedToken);
 
         // GET is allowed for terraformPlan -> 204 No Content
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .get(BACKEND_URL)
+                .get(backendUrl)
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
 
@@ -336,7 +350,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
                 .contentType("application/json")
                 .body(stateBytes)
                 .when()
-                .post(BACKEND_URL)
+                .post(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
@@ -346,7 +360,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
                 .contentType("application/json")
                 .body(stateBytes)
                 .when()
-                .put(BACKEND_URL)
+                .put(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
@@ -354,7 +368,7 @@ class TerraformHttpBackendIntegrationTest extends ServerApplicationTests {
         given()
                 .header("Authorization", authHeader)
                 .when()
-                .delete(BACKEND_URL)
+                .delete(backendUrl)
                 .then()
                 .statusCode(HttpStatus.FORBIDDEN.value());
     }

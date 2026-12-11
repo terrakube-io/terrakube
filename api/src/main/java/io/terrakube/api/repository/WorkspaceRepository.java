@@ -3,6 +3,7 @@ package io.terrakube.api.repository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.project.Project;
+import io.terrakube.api.rs.policy.PolicyComplianceStatus;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
@@ -25,6 +26,20 @@ import java.util.UUID;
 
 public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
+    @Query("select w.id from workspace w where w.id = :id")
+    Optional<UUID> lockWorkspaceId(@Param("id") UUID id);
+
+    @Query("select w.organization.id from workspace w where w.id = :id")
+    Optional<UUID> findOrganizationId(@Param("id") UUID id);
+
+    @Transactional
+    default Optional<UUID> lockOrganizationId(UUID id) {
+        // Lock the workspace itself: selecting w.organization.id with a lock targets the joined organization.
+        return lockWorkspaceId(id).isEmpty() ? Optional.empty() : findOrganizationId(id);
+    }
+
     /**
      * Counts the workspaces a person can still see in a project. Native so it is explicit about {@code deleted}. The
      * flag is compared as an integer because SQL Server has no boolean literals.
@@ -32,6 +47,13 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Query(value = "select count(w.id) from workspace w where w.project_id = :projectId and cast(w.deleted as integer) = 0",
             nativeQuery = true)
     long countLiveByProject(@Param("projectId") String projectId);
+
+    @Query(value = "select count(w.id) from workspace w where w.project_id = :projectId", nativeQuery = true)
+    long countAllByProject(@Param("projectId") String projectId);
+
+    // Include soft-deleted workspaces: their foreign keys still prevent deleting the agent.
+    @Query(value = "select count(w.id) from workspace w where w.agent_id = :agentId", nativeQuery = true)
+    long countAllByAgentId(@Param("agentId") String agentId);
 
     /**
      * Records a drift check on its own columns, so it cannot write back what a concurrent save of the entity changed,
@@ -97,6 +119,79 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                              @Param("newDate") Date newDate,
                              @Param("activeStatuses") List<JobStatus> activeStatuses);
 
+    // Bulk updates bypass auditing callbacks, so retain their timestamp and actor explicitly. The
+    // conditional audit assignments preserve the no-op behavior of a managed entity update. Use the
+    // JVM clock, like @UpdateTimestamp, rather than a database transaction-start timestamp. Callers
+    // holding a workspace must also update that instance: bulk updates do not refresh managed entities.
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.lastJobStatus = :status, w.lastJobDate = :date, "
+            + "w.updatedDate = case when w.lastJobStatus is distinct from :status or w.lastJobDate is distinct from :date "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.lastJobStatus is distinct from :status or w.lastJobDate is distinct from :date "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateLastJobStatus(@Param("id") UUID id, @Param("status") JobStatus status, @Param("date") Date date);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.policyHardViolations = :hard, w.policySoftViolations = :soft, "
+            + "w.policyComplianceStatus = :status, "
+            + "w.updatedDate = case when w.policyHardViolations is distinct from :hard "
+            + "or w.policySoftViolations is distinct from :soft or w.policyComplianceStatus is distinct from :status "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.policyHardViolations is distinct from :hard "
+            + "or w.policySoftViolations is distinct from :soft or w.policyComplianceStatus is distinct from :status "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updatePolicyCompliance(@Param("id") UUID id, @Param("hard") int hard, @Param("soft") int soft,
+                               @Param("status") PolicyComplianceStatus status);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.locked = :locked, w.lockDescription = :description, "
+            + "w.updatedDate = case when w.locked is distinct from :locked or w.lockDescription is distinct from :description "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.locked is distinct from :locked or w.lockDescription is distinct from :description "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateLockState(@Param("id") UUID id, @Param("locked") boolean locked, @Param("description") String description);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.deleted = true, w.name = :name, "
+            + "w.updatedDate = case when w.deleted = false or w.name is distinct from :name "
+            + "then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.deleted = false or w.name is distinct from :name "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int markDeletedAndRename(@Param("id") UUID id, @Param("name") String name);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.deleted = true, w.updatedDate = :#{new java.util.Date()}, "
+            + "w.updatedBy = coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) "
+            + "where w.id = :id")
+    int markDeleted(@Param("id") UUID id);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.source = :source, "
+            + "w.updatedDate = case when w.source is distinct from :source then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.source is distinct from :source "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateSource(@Param("id") UUID id, @Param("source") String source);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.terraformVersion = :version, "
+            + "w.updatedDate = case when w.terraformVersion is distinct from :version then :#{new java.util.Date()} else w.updatedDate end, "
+            + "w.updatedBy = case when w.terraformVersion is distinct from :version "
+            + "then coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) else w.updatedBy end "
+            + "where w.id = :id")
+    int updateTerraformVersion(@Param("id") UUID id, @Param("version") String version);
+
     Workspace getByOrganizationNameAndName(String organizationName, String workspaceName);
 
     // Duplicate workspace name checks. The comparison ignores case so that names like "Payments" and
@@ -119,6 +214,9 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
     @Query("SELECT w FROM workspace w JOIN w.webhook wh WHERE wh.migratedV2 = true")
     List<Workspace> findAllWithMigratedWebhook();
+
+    @Query("SELECT DISTINCT w.source FROM workspace w JOIN w.webhook wh WHERE wh.migratedV2 = true")
+    List<String> findSourcesWithMigratedWebhook();
 
     default List<Workspace> findByNormalizedSourceWithMigratedWebhook(String normalizedSource) {
         if (normalizedSource == null) {

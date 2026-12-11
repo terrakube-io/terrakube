@@ -1,0 +1,76 @@
+name: Apply Pull Request Labels
+
+# Privileged half of the labeler. `workflow_run` always executes the workflow file and scripts
+# from the default branch, so PR authors cannot change what runs here. The only input taken
+# from the PR workflow is the PR number, which is validated as an integer; all other PR
+# data is re-read through the GitHub API. Never check out or run PR code in this workflow.
+on:
+  # jactionlint ignore=dangerous-triggers
+  workflow_run:
+    workflows: ['Label Pull Requests']
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: read
+    concurrency:
+      group: pr-labeler-apply-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_repository.full_name }}
+      cancel-in-progress: true
+    steps:
+      # Default branch (the workflow_run default), never the PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/labeler.yml
+            .github/scripts
+
+      - name: Download PR number
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Read and validate PR number
+        id: pr
+        shell: bash
+        run: |
+          n=$(head -c 20 pr-number.txt | tr -d '[:space:]')
+          if ! [[ "$n" =~ ^[1-9][0-9]{0,8}$ ]]; then
+            echo "Invalid PR number" >&2
+            exit 1
+          fi
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure labels exist
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { ensureLabels } = require('./.github/scripts/pr-labels.js');
+            await ensureLabels({ github, context });
+
+      - name: Label by changed paths
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          pr-number: ${{ steps.pr.outputs.number }}
+          sync-labels: true
+
+      - name: Label by author, size, type, hygiene and priority
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const { run } = require('./.github/scripts/pr-labels.js');
+            await run({ github, context, core, prNumber: process.env.PR_NUMBER });

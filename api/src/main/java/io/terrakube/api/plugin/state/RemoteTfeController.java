@@ -293,9 +293,10 @@ public class RemoteTfeController {
     @Transactional
     @GetMapping(produces = "application/vnd.api+json", path = "/configuration-versions/{configurationId}")
     public ResponseEntity<ConfigurationData> getConfigurationVersion(
-            @PathVariable("configurationId") String configurationId) {
+            @PathVariable("configurationId") String configurationId, Principal principal) {
         log.info("Searching Configuration Version Id {}", configurationId);
-        return ResponseEntity.of(Optional.ofNullable(remoteTfeService.searchConfiguration(configurationId)));
+        return ResponseEntity.of(Optional.ofNullable(
+                remoteTfeService.getConfigurationVersion(configurationId, (JwtAuthenticationToken) principal)));
     }
 
     @Transactional
@@ -473,8 +474,9 @@ public class RemoteTfeController {
     }
 
     @GetMapping(value = "configuration-versions/{planId}/terraformContent.tar.gz", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
-    public @ResponseBody byte[] getTerraformPlanBinary(@PathVariable("planId") String planId) {
-        return remoteTfeService.getContentFile(planId);
+    public ResponseEntity<byte[]> getTerraformPlanBinary(@PathVariable("planId") String planId, Principal principal) {
+        return ResponseEntity.of(Optional.ofNullable(
+                remoteTfeService.getContentFile(planId, (JwtAuthenticationToken) principal)));
     }
 
     @Transactional

@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.quartz.JobBuilder;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
@@ -151,13 +151,18 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
     private void scheduleWebhookSync(String source) {
         String normalizedUrl = RepoUrlNormalizer.normalize(source);
         if (normalizedUrl != null && !normalizedUrl.isBlank()) {
-            repoWebhookSyncScheduler.scheduleSync(normalizedUrl, null);
+            try {
+                repoWebhookSyncScheduler.scheduleSync(normalizedUrl, null);
+            } catch (RuntimeException e) {
+                // POSTCOMMIT: the module change is saved, so a failed sync request must not fail the request.
+                log.error("Could not schedule the repository webhook sync for {}", normalizedUrl, e);
+            }
         }
     }
 
     private void validateRegistrySystem(Module module) {
         if (module.getProvider() == null || !module.getProvider().matches(VALID_REGISTRY_SYSTEM_PATTERN)) {
-            throw new ModuleManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new ModuleManagementException(HttpStatus.BAD_REQUEST.value(),
                     module.getProvider() + " is not a valid provider. Provider is the OpenTofu/Terraform module "
                             + "registry system (the last path segment of the module address, e.g. aws), not the "
                             + "repository name, and must match " + VALID_REGISTRY_SYSTEM_PATTERN + ".");
@@ -169,7 +174,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
         String folder = module.getFolder();
         if (folder != null && (folder.contains("\\") || folder.contains("\0")
                 || Arrays.asList(folder.split("/")).contains(".."))) {
-            throw new ModuleManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new ModuleManagementException(HttpStatus.BAD_REQUEST.value(),
                     "The module folder must be a path inside the repository, without '..' segments or backslashes.");
         }
     }
@@ -177,7 +182,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
     private void validateSource(Module module) {
         // The connection's token is sent to the module source, so the source must be on the connection's own host.
         if (module.getVcs() != null && !VcsApiUrlValidator.isAllowedGitSource(module.getVcs(), module.getSource())) {
-            throw new ModuleManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new ModuleManagementException(HttpStatus.BAD_REQUEST.value(),
                     "The module source must be a repository URL on the VCS connection's host ("
                             + String.join(", ", VcsApiUrlValidator.allowedGitHosts(module.getVcs())) + ").");
         }
@@ -188,7 +193,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
                 module.getOrganization().getId(), module.getName(), module.getProvider());
         boolean conflict = matches.stream().anyMatch(match -> !match.getId().equals(module.getId()));
         if (conflict) {
-            throw new ModuleManagementException(HttpStatus.SC_CONFLICT,
+            throw new ModuleManagementException(HttpStatus.CONFLICT.value(),
                     "Module " + module.getName() + " with provider " + module.getProvider()
                             + " already exists in this organization.");
         }
