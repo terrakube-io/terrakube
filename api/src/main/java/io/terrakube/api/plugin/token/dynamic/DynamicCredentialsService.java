@@ -85,7 +85,7 @@ public class DynamicCredentialsService {
     // Bounds the number of logins that share the total deadline while the scheduler holds the job execution lock.
     static final int MAX_VAULT_TAGS = 10;
     private static final int MAX_DISPLAYED_TAG_LENGTH = 40;
-    private static final Pattern NOT_TAG_CHARACTER = Pattern.compile("[^A-Za-z0-9_]");
+    private static final Pattern NOT_TAG_CHARACTER = Pattern.compile("\\W");
 
     // The characters AWS allows in a session tag value, minus ':', and AWS's 256-character limit.
     private static final int MAX_SESSION_TAG_VALUE_LENGTH = 256;
@@ -391,26 +391,32 @@ public class DynamicCredentialsService {
             } catch (DynamicCredentialsException failure) {
                 throw failure;
             } catch (RuntimeException e) {
-                Throwable cause = Exceptions.unwrap(e);
-                if (cause instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                    throw new DynamicCredentialsException(label + ": interrupted while waiting for Vault", cause);
-                }
-                if (cause instanceof TimeoutException) {
-                    lastFailure = vaultTimeout(label, boundedByTotal);
-                    break;
-                }
-                if (cause instanceof WebClientResponseException http && !http.getStatusCode().is5xxServerError()) {
-                    throw new DynamicCredentialsException(String.format(
-                            "%s: Vault rejected the login with HTTP %d, check the role, audience and auth path",
-                            label, http.getStatusCode().value()));
-                }
-                lastFailure = new DynamicCredentialsException(String.format(
-                        "%s: Vault login failed (%s)", label, describe(cause)));
-                log.warn("{}: Vault login attempt {} of {} failed: {}", label, attempt, VAULT_MAX_ATTEMPTS, describe(cause));
+                lastFailure = vaultAttemptFailure(e, label, boundedByTotal, attempt);
             }
         }
         throw lastFailure != null ? lastFailure : vaultTimeout(label, boundedByTotal);
+    }
+
+    // Throws immediately on non-retryable failures (interrupt, deadline timeout, 4xx);
+    // logs and returns the failure to record on retryable ones (I/O errors, 5xx).
+    private DynamicCredentialsException vaultAttemptFailure(RuntimeException e, String label,
+            boolean boundedByTotal, int attempt) {
+        Throwable cause = Exceptions.unwrap(e);
+        if (cause instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+            throw new DynamicCredentialsException(label + ": interrupted while waiting for Vault", cause);
+        }
+        if (cause instanceof TimeoutException) {
+            throw vaultTimeout(label, boundedByTotal);
+        }
+        if (cause instanceof WebClientResponseException http && !http.getStatusCode().is5xxServerError()) {
+            throw new DynamicCredentialsException(String.format(
+                    "%s: Vault rejected the login with HTTP %d, check the role, audience and auth path",
+                    label, http.getStatusCode().value()));
+        }
+        String failure = describe(cause);
+        log.warn("{}: Vault login attempt {} of {} failed: {}", label, attempt, VAULT_MAX_ATTEMPTS, failure);
+        return new DynamicCredentialsException(String.format("%s: Vault login failed (%s)", label, failure));
     }
 
     private DynamicCredentialsException vaultTimeout(String label, boolean boundedByTotal) {
