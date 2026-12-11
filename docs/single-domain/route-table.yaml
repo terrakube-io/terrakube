@@ -53,6 +53,7 @@ routes:
       - /tofu/index.json
       - /registry/v1
       - /module/v1
+      - /provider/v1
       - /proxy/v1
       - /notification/v1
       - /vcs/v1
