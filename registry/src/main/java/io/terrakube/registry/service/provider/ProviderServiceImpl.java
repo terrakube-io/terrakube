@@ -1,9 +1,16 @@
 package io.terrakube.registry.service.provider;
 
-import io.terrakube.client.TerrakubeClient;
-import io.terrakube.client.model.graphql.GraphQLRequest;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.controller.model.provider.*;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Connection;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Edge;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Implementation;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Organization;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Provider;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Query;
+import io.terrakube.registry.service.provider.RegistryProviderClient.SearchResponse;
+import io.terrakube.registry.service.provider.RegistryProviderClient.SigningKey;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Version;
 import io.terrakube.registry.service.search.RegistryPathValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,98 +21,120 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 @Slf4j
 @Service
 public class ProviderServiceImpl implements ProviderService {
 
     @Autowired
-    TerrakubeClient terrakubeClient;
+    RegistryProviderClient registryProviderClient;
 
     // Path values travel as GraphQL variables so they can never change the query itself.
-    private static final String SEARCH_PROVIDER_VERSIONS = "query ($organizationFilter: String, $providerFilter: String) { \n" +
-            "  organization(filter: $organizationFilter) {\n" +
-            "    edges {\n" +
-            "      node {\n" +
-            "        id\n" +
-            "        name\n" +
-            "        provider(filter: $providerFilter) {\n" +
-            "            edges{\n" +
-            "                node{\n" +
-            "                    id\n" +
-            "                    name\n" +
-            "                    version(filter: \"status!=removed\"){\n" +
-            "                        edges{\n" +
-            "                            node{\n" +
-            "                                id\n" +
-            "                                versionNumber\n" +
-            "                                protocols\n" +
-            "                                implementation{\n" +
-            "                                    edges{\n" +
-            "                                        node{\n" +
-            "                                            id\n" +
-            "                                            os\n" +
-            "                                            arch\n" +
-            "                                        }\n" +
-            "                                    }\n" +
-            "                                }\n" +
-            "                            }\n" +
-            "                        }\n" +
-            "                    }\n" +
-            "                }\n" +
-            "            }\n" +
-            "        }\n" +
-            "      }\n" +
-            "    }\n" +
-            "  }\n" +
-            "}";
+    private static final String SEARCH_PROVIDER_VERSIONS = """
+            query ($organizationFilter: String, $providerFilter: String) {
+              organization(filter: $organizationFilter) {
+                edges {
+                  node {
+                    id
+                    name
+                    provider(filter: $providerFilter) {
+                      edges {
+                        node {
+                          id
+                          name
+                          hosted
+                          version(filter: "status!=removed") {
+                            edges {
+                              node {
+                                id
+                                versionNumber
+                                protocols
+                                status
+                                verified
+                                implementation {
+                                  edges {
+                                    node {
+                                      id
+                                      os
+                                      arch
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
 
-    private static final String SEARCH_PROVIDER_IMPLEMENTATIONS = "query ($organizationFilter: String, $providerFilter: String, $versionFilter: String, $implementationFilter: String) { \n" +
-            "  organization(filter: $organizationFilter) {\n" +
-            "    edges {\n" +
-            "      node {\n" +
-            "        id\n" +
-            "        name\n" +
-            "        provider(filter: $providerFilter) {\n" +
-            "            edges{\n" +
-            "                node{\n" +
-            "                    id\n" +
-            "                    name\n" +
-            "                    version(filter: $versionFilter){\n" +
-            "                        edges{\n" +
-            "                            node{\n" +
-            "                                id\n" +
-            "                                versionNumber\n" +
-            "                                protocols\n" +
-            "                                implementation(filter: $implementationFilter){\n" +
-            "                                    edges{\n" +
-            "                                        node{\n" +
-            "                                            id\n" +
-            "                                            os\n" +
-            "                                            arch\n" +
-            "                                            filename\n" +
-            "                                            downloadUrl\n" +
-            "                                            shasumsUrl\n" +
-            "                                            shasumsSignatureUrl\n" +
-            "                                            shasum\n" +
-            "                                            keyId\n" +
-            "                                            asciiArmor\n" +
-            "                                            trustSignature\n" +
-            "                                            source\n" +
-            "                                            sourceUrl\n" +
-            "                                        }\n" +
-            "                                    }\n" +
-            "                                }\n" +
-            "                            }\n" +
-            "                        }\n" +
-            "                    }\n" +
-            "                }\n" +
-            "            }\n" +
-            "        }\n" +
-            "      }\n" +
-            "    }\n" +
-            "  }\n" +
-            "}";
+    private static final String SEARCH_PROVIDER_IMPLEMENTATIONS = """
+            query ($organizationFilter: String, $providerFilter: String, $versionFilter: String, $implementationFilter: String) {
+              organization(filter: $organizationFilter) {
+                edges {
+                  node {
+                    id
+                    name
+                    provider(filter: $providerFilter) {
+                      edges {
+                        node {
+                          id
+                          name
+                          hosted
+                          version(filter: $versionFilter) {
+                            edges {
+                              node {
+                                id
+                                versionNumber
+                                protocols
+                                status
+                                verified
+                                signingKey {
+                                  edges {
+                                    node {
+                                      id
+                                      keyId
+                                      asciiArmor
+                                    }
+                                  }
+                                }
+                                implementation(filter: $implementationFilter) {
+                                  edges {
+                                    node {
+                                      id
+                                      os
+                                      arch
+                                      filename
+                                      downloadUrl
+                                      shasumsUrl
+                                      shasumsSignatureUrl
+                                      shasum
+                                      keyId
+                                      asciiArmor
+                                      trustSignature
+                                      source
+                                      sourceUrl
+                                      sizeBytes
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
 
     private static final String SEARCH_DEPRECATED_PROVIDER_VERSIONS = """
             query ($organizationFilter: String, $providerFilter: String) {
@@ -115,10 +144,20 @@ public class ProviderServiceImpl implements ProviderService {
                     provider(filter: $providerFilter) {
                       edges {
                         node {
+                          hosted
                           version(filter: "status==deprecated") {
                             edges {
                               node {
                                 versionNumber
+                                status
+                                verified
+                                implementation {
+                                  edges {
+                                    node {
+                                      id
+                                    }
+                                  }
+                                }
                               }
                             }
                           }
@@ -144,20 +183,19 @@ public class ProviderServiceImpl implements ProviderService {
         log.info("Organization Provider: {} {}", organization, provider);
         List<VersionDTO> versionDTOList = new ArrayList<>();
 
-        GraphQLRequest query = new GraphQLRequest(SEARCH_PROVIDER_VERSIONS, Map.of(
+        search(SEARCH_PROVIDER_VERSIONS, Map.of(
                 "organizationFilter", "name==" + organization,
-                "providerFilter", "name==" + provider));
-        terrakubeClient.searchOrganizationProviders(query).getData().getOrganization().getEdges().forEach(organizationEdge -> {
-            organizationEdge.getNode().getProvider().getEdges().forEach(providerEdge -> {
-                providerEdge.getNode().getVersion().getEdges().forEach(versionEdge -> {
+                "providerFilter", "name==" + provider)).forEach(organizationNode -> {
+            nodes(organizationNode.provider()).forEach(providerNode -> {
+                nodes(providerNode.version()).filter(versionNode -> isListed(providerNode, versionNode)).forEach(versionNode -> {
                     VersionDTO versionDTO = new VersionDTO();
-                    versionDTO.setVersion(versionEdge.getNode().getVersionNumber());
-                    versionDTO.setProtocols(Arrays.asList(versionEdge.getNode().getProtocols().split(",")));
+                    versionDTO.setVersion(versionNode.versionNumber());
+                    versionDTO.setProtocols(Arrays.asList(versionNode.protocols().split(",")));
                     List<PlatformDTO> platformDTOList = new ArrayList<>();
-                    versionEdge.getNode().getImplementation().getEdges().forEach(implementationEdge -> {
+                    nodes(versionNode.implementation()).forEach(implementationNode -> {
                         PlatformDTO platformDTO = new PlatformDTO();
-                        platformDTO.setOs(implementationEdge.getNode().getOs());
-                        platformDTO.setArch(implementationEdge.getNode().getArch());
+                        platformDTO.setOs(implementationNode.os());
+                        platformDTO.setArch(implementationNode.arch());
                         platformDTOList.add(platformDTO);
                     });
                     versionDTO.setPlatforms(platformDTOList);
@@ -178,13 +216,12 @@ public class ProviderServiceImpl implements ProviderService {
                 || !RegistryPathValidator.isValidIdentifier(provider)) {
             return List.of();
         }
-        GraphQLRequest query = new GraphQLRequest(SEARCH_DEPRECATED_PROVIDER_VERSIONS, Map.of(
+        List<String> deprecated = search(SEARCH_DEPRECATED_PROVIDER_VERSIONS, Map.of(
                 "organizationFilter", "name==" + organization,
-                "providerFilter", "name==" + provider));
-        List<String> deprecated = terrakubeClient.searchOrganizationProviders(query).getData().getOrganization().getEdges().stream()
-                .flatMap(organizationEdge -> organizationEdge.getNode().getProvider().getEdges().stream())
-                .flatMap(providerEdge -> providerEdge.getNode().getVersion().getEdges().stream())
-                .map(versionEdge -> versionEdge.getNode().getVersionNumber())
+                "providerFilter", "name==" + provider))
+                .flatMap(organizationNode -> nodes(organizationNode.provider()))
+                .flatMap(providerNode -> nodes(providerNode.version()).filter(versionNode -> isListed(providerNode, versionNode)))
+                .map(Version::versionNumber)
                 .toList();
         if (deprecated.isEmpty()) {
             return List.of();
@@ -197,6 +234,11 @@ public class ProviderServiceImpl implements ProviderService {
                 + (deprecated.size() == 1 ? " is" : " are") + " deprecated. See the private registry for details.");
     }
 
+    /**
+     * For a provider that is not hosted the row is copied as before. For a hosted provider the result names the
+     * stored files and their ids but carries no URL: the controller adds ticketed URLs per request, so no ticket is
+     * ever cached.
+     */
     @Cacheable(cacheNames = CacheConfig.PROVIDER_FILE_CACHE, sync = true)
     @Override
     public FileDTO getFileInformation(String organization, String provider, String version, String os, String arch) {
@@ -210,41 +252,99 @@ public class ProviderServiceImpl implements ProviderService {
                     organization, provider, version, os, arch);
             return fileDTO;
         }
-        GraphQLRequest query = new GraphQLRequest(SEARCH_PROVIDER_IMPLEMENTATIONS, Map.of(
+        search(SEARCH_PROVIDER_IMPLEMENTATIONS, Map.of(
                 "organizationFilter", "name==" + organization,
                 "providerFilter", "name==" + provider,
                 "versionFilter", "versionNumber==" + version + ";status!=removed",
-                "implementationFilter", "os==" + os + ";arch==" + arch));
-        terrakubeClient.searchOrganizationProviders(query).getData().getOrganization().getEdges().forEach(organizationEdge -> {
-            organizationEdge.getNode().getProvider().getEdges().forEach(providerEdge -> {
-                providerEdge.getNode().getVersion().getEdges().forEach(versionEdge -> {
-                    fileDTO.setProtocols(Arrays.asList(versionEdge.getNode().getProtocols().split(",")));
-                    versionEdge.getNode().getImplementation().getEdges().forEach(implementationEdge -> {
-
-                        fileDTO.setOs(implementationEdge.getNode().getOs());
-                        fileDTO.setArch(implementationEdge.getNode().getArch());
-                        fileDTO.setFilename(implementationEdge.getNode().getFilename());
-                        fileDTO.setDownload_url(implementationEdge.getNode().getDownloadUrl());
-                        fileDTO.setShasums_url(implementationEdge.getNode().getShasumsUrl());
-                        fileDTO.setShasums_signature_url(implementationEdge.getNode().getShasumsSignatureUrl());
-                        fileDTO.setShasum(implementationEdge.getNode().getShasum());
-
-                        GpgPublicKeys gpgPublicKeys = new GpgPublicKeys();
-                        gpgPublicKeys.setKey_id(implementationEdge.getNode().getKeyId());
-                        gpgPublicKeys.setAscii_armor(implementationEdge.getNode().getAsciiArmor());
-                        gpgPublicKeys.setTrust_signature(implementationEdge.getNode().getTrustSignature());
-                        gpgPublicKeys.setSource(implementationEdge.getNode().getSource());
-                        gpgPublicKeys.setSource_url(implementationEdge.getNode().getSourceUrl());
-
-                        SigningKeys signingKeys = new SigningKeys();
-                        signingKeys.setGpg_public_keys(List.of(gpgPublicKeys));
-
-                        fileDTO.setSigning_keys(signingKeys);
-                    });
+                "implementationFilter", "os==" + os + ";arch==" + arch)).forEach(organizationNode -> {
+            nodes(organizationNode.provider()).forEach(providerNode -> {
+                nodes(providerNode.version()).forEach(versionNode -> {
+                    if (providerNode.hosted()) {
+                        setHostedFile(fileDTO, organizationNode, providerNode, versionNode);
+                    } else {
+                        setFile(fileDTO, versionNode);
+                    }
                 });
             });
         });
 
         return fileDTO;
+    }
+
+    private static void setFile(FileDTO fileDTO, Version versionNode) {
+        fileDTO.setProtocols(Arrays.asList(versionNode.protocols().split(",")));
+        nodes(versionNode.implementation()).forEach(implementationNode -> {
+            fileDTO.setOs(implementationNode.os());
+            fileDTO.setArch(implementationNode.arch());
+            fileDTO.setFilename(implementationNode.filename());
+            fileDTO.setDownload_url(implementationNode.downloadUrl());
+            fileDTO.setShasums_url(implementationNode.shasumsUrl());
+            fileDTO.setShasums_signature_url(implementationNode.shasumsSignatureUrl());
+            fileDTO.setShasum(implementationNode.shasum());
+
+            GpgPublicKeys gpgPublicKeys = new GpgPublicKeys();
+            gpgPublicKeys.setKey_id(implementationNode.keyId());
+            gpgPublicKeys.setAscii_armor(implementationNode.asciiArmor());
+            gpgPublicKeys.setTrust_signature(implementationNode.trustSignature());
+            gpgPublicKeys.setSource(implementationNode.source());
+            gpgPublicKeys.setSource_url(implementationNode.sourceUrl());
+            fileDTO.setSigning_keys(signingKeys(gpgPublicKeys));
+        });
+    }
+
+    // Without its signing key the CLIs cannot check a hosted release, so such a version is not offered.
+    private static void setHostedFile(FileDTO fileDTO, Organization organizationNode, Provider providerNode, Version versionNode) {
+        SigningKey signingKey = nodes(versionNode.signingKey()).findFirst().orElse(null);
+        Implementation implementationNode = nodes(versionNode.implementation()).findFirst().orElse(null);
+        if (!isListed(providerNode, versionNode) || signingKey == null || implementationNode == null) {
+            return;
+        }
+        fileDTO.setHosted(true);
+        fileDTO.setOrganizationId(organizationNode.id());
+        fileDTO.setProviderId(providerNode.id());
+        fileDTO.setVersionId(versionNode.id());
+        fileDTO.setShasumsFilename("terraform-provider-" + providerNode.name() + "_" + versionNode.versionNumber() + "_SHA256SUMS");
+        fileDTO.setProtocols(Arrays.asList(versionNode.protocols().split(",")));
+        fileDTO.setOs(implementationNode.os());
+        fileDTO.setArch(implementationNode.arch());
+        fileDTO.setFilename(implementationNode.filename());
+        fileDTO.setShasum(implementationNode.shasum());
+
+        GpgPublicKeys gpgPublicKeys = new GpgPublicKeys();
+        gpgPublicKeys.setKey_id(signingKey.keyId());
+        gpgPublicKeys.setAscii_armor(signingKey.asciiArmor());
+        fileDTO.setSigning_keys(signingKeys(gpgPublicKeys));
+    }
+
+    private static SigningKeys signingKeys(GpgPublicKeys gpgPublicKeys) {
+        SigningKeys signingKeys = new SigningKeys();
+        signingKeys.setGpg_public_keys(List.of(gpgPublicKeys));
+        return signingKeys;
+    }
+
+    /** Every version of a provider that is not hosted; a hosted one only when verified, published and not removed. */
+    private static boolean isListed(Provider providerNode, Version versionNode) {
+        if (!providerNode.hosted()) {
+            return true;
+        }
+        return versionNode.verified()
+                && !"removed".equals(versionNode.status())
+                && nodes(versionNode.implementation()).findAny().isPresent();
+    }
+
+    // A GraphQL error comes back without data. Failing keeps an empty answer out of the provider caches.
+    private Stream<Organization> search(String query, Map<String, String> variables) {
+        SearchResponse response = registryProviderClient.search(new Query(query, variables));
+        if (response == null || response.data() == null) {
+            throw new IllegalStateException("The API returned no provider data");
+        }
+        return nodes(response.data().organization());
+    }
+
+    private static <T> Stream<T> nodes(Connection<T> connection) {
+        if (connection == null || connection.edges() == null) {
+            return Stream.empty();
+        }
+        return connection.edges().stream().filter(Objects::nonNull).map(Edge::node).filter(Objects::nonNull);
     }
 }

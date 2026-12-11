@@ -58,6 +58,8 @@ public class DexWebSecurityAdapter {
                         .requestMatchers("/terraform/modules/v1/download/**").permitAll()
                         // Mirror archives only; the controller requires a ticket or an authorized token.
                         .requestMatchers(HttpMethod.GET, "/terraform/providers/mirror/v1/*/*/*/*/*/*.zip").permitAll()
+                        // Hosted provider release files; the CLIs send no credentials, the controller requires a ticket.
+                        .requestMatchers(HttpMethod.GET, "/terraform/providers/v1/files/*/*/*/*").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .anyRequest().authenticated()
                 )
