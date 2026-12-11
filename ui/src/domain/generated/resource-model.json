@@ -857,11 +857,28 @@
           "optional": false
         },
         {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "downloadUrl",
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -877,7 +894,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -901,7 +918,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -909,7 +926,15 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "sizeBytes",
+          "type": {
+            "kind": "number"
+          },
+          "nullable": true,
           "optional": false
         },
         {
@@ -917,7 +942,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -925,7 +950,7 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -933,7 +958,24 @@
           "type": {
             "kind": "string"
           },
-          "nullable": false,
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
           "optional": false
         }
       ],
@@ -2053,6 +2095,18 @@
         {
           "name": "provider",
           "target": "provider",
+          "many": true,
+          "required": false
+        },
+        {
+          "name": "providerPublishEvent",
+          "target": "provider_publish_event",
+          "many": true,
+          "required": false
+        },
+        {
+          "name": "providerSigningKey",
+          "target": "provider_signing_key",
           "many": true,
           "required": false
         },
@@ -3213,11 +3267,36 @@
       "root": false,
       "attributes": [
         {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "description",
           "type": {
             "kind": "string"
           },
           "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "hosted",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
           "optional": false
         },
         {
@@ -3243,6 +3322,23 @@
           },
           "nullable": true,
           "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
         }
       ],
       "relationships": [
@@ -3257,6 +3353,338 @@
           "target": "version",
           "many": true,
           "required": false
+        }
+      ]
+    },
+    {
+      "name": "provider_documentation",
+      "root": false,
+      "attributes": [
+        {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "navigation",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "pageCount",
+          "type": {
+            "kind": "number"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "totalBytes",
+          "type": {
+            "kind": "number"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "page",
+          "target": "provider_documentation_page",
+          "many": true,
+          "required": false
+        },
+        {
+          "name": "version",
+          "target": "version",
+          "many": false,
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "provider_documentation_page",
+      "root": false,
+      "attributes": [
+        {
+          "name": "content",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "description",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "enum",
+            "name": "ProviderDocumentationKind",
+            "values": [
+              "overview",
+              "resource",
+              "data_source",
+              "ephemeral_resource",
+              "list_resource",
+              "action",
+              "function",
+              "guide"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "slug",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "subcategory",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "documentation",
+          "target": "provider_documentation",
+          "many": false,
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "provider_publish_event",
+      "root": false,
+      "attributes": [
+        {
+          "name": "action",
+          "type": {
+            "kind": "enum",
+            "name": "ProviderPublishAction",
+            "values": [
+              "provider_created",
+              "provider_deleted",
+              "version_verified",
+              "platform_published",
+              "platform_deleted",
+              "version_deleted",
+              "documentation_published",
+              "documentation_deleted",
+              "signing_key_added",
+              "signing_key_deleted"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "actor",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "detail",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "providerName",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "versionNumber",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "organization",
+          "target": "organization",
+          "many": false,
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "provider_signing_key",
+      "root": false,
+      "attributes": [
+        {
+          "name": "algorithm",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "asciiArmor",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "description",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "expiresDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "fingerprint",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "identity",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "keyId",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "organization",
+          "target": "organization",
+          "many": false,
+          "required": true
         }
       ]
     },
@@ -4177,6 +4605,23 @@
       "root": false,
       "attributes": [
         {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "deprecationMessage",
           "type": {
             "kind": "string"
@@ -4207,6 +4652,31 @@
           "optional": false
         },
         {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "verified",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "versionNumber",
           "type": {
             "kind": "string"
@@ -4216,6 +4686,12 @@
         }
       ],
       "relationships": [
+        {
+          "name": "documentation",
+          "target": "provider_documentation",
+          "many": false,
+          "required": false
+        },
         {
           "name": "implementation",
           "target": "implementation",
@@ -4227,6 +4703,12 @@
           "target": "provider",
           "many": false,
           "required": true
+        },
+        {
+          "name": "signingKey",
+          "target": "provider_signing_key",
+          "many": false,
+          "required": false
         }
       ]
     },
