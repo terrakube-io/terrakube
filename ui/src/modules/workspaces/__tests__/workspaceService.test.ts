@@ -152,6 +152,22 @@ describe("workspaceService.listWorkspaces", () => {
 describe("workspaceService.listWorkspacePage", () => {
   beforeEach(() => mockApiPost.mockReset());
 
+  it("filters by drift and counts the drifted workspaces only when the list asks for it", async () => {
+    mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
+    const request = { organizationId: "org", first: 20, after: 0, sort: "name_asc" as const, projectId: "p1" };
+
+    await workspaceService.listWorkspacePage({ ...request, drift: true });
+    const withDrift = mockApiPost.mock.calls[0][1];
+    expect(withDrift.variables.filter).toContain("driftStatus==drifted");
+    expect(withDrift.query).toContain("drifted: workspace(");
+
+    mockApiPost.mockClear();
+    await workspaceService.listWorkspacePage({ ...request });
+    const without = mockApiPost.mock.calls[0][1];
+    expect(without.query).not.toContain("drifted: workspace(");
+    expect(without.variables.filter).not.toContain("driftStatus");
+  });
+
   it("matches the full request exercised by the API integration test", async () => {
     mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
     await workspaceService.listWorkspacePage({

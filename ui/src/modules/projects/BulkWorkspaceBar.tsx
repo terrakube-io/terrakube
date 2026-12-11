@@ -1,5 +1,19 @@
-import { Alert, Button, Flex, Input, Modal, Popconfirm, Select, Skeleton, Typography, message } from "antd";
-import { useEffect, useState } from "react";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Dropdown,
+  Flex,
+  Input,
+  Modal,
+  Select,
+  Skeleton,
+  Typography,
+  message,
+  notification,
+} from "antd";
+import { DownOutlined } from "@ant-design/icons";
+import { useEffect, useRef, useState } from "react";
 import { ProjectSummaryModel } from "@/domain/types";
 import { TagModel } from "@/modules/organizations/types";
 import { WorkspaceListItem } from "@/modules/workspaces/types";
@@ -15,32 +29,37 @@ import {
   findWaitingRuns,
   planWorkspaces,
   moveWorkspaces,
+  onBulkProgress,
   planTotals,
   removeWorkspacesFromProject,
   setWorkspacesLocked,
 } from "./bulkWorkspaceActions";
+import { nameList, reportBulkOutcome } from "./bulkOutcomeReport";
+
+// The verbs a toast with an Undo can carry.
+const UNDO_VERBS = ["Removed", "Locked", "Unlocked", "Moved", "Put back", "Moved back", "Locked again"];
 
 type Props = {
   orgid: string;
   projectId: string;
-  /** The selected rows. Selection only ever covers the page being shown. */
+  /** The selected rows: the ones ticked on the page, or, in the "all" scope, every workspace the filters match. */
   selected: WorkspaceListItem[];
   total: number;
+  /** "page": only rows that are on screen. "all": every workspace matching the filters, whatever page it is on. */
+  scope?: "page" | "all";
+  /** Given when the whole page is ticked and more match the filters: selects all of them. */
+  onSelectAll?: () => void;
+  /** Why selecting every match is not possible, when it is not. */
+  selectAllDisabledReason?: string;
+  selectingAll?: boolean;
   tags: TagModel[];
   /** Taking a workspace out of every project needs the organization level right; a project admin cannot. */
   canRemove?: boolean;
   onClear: () => void;
+  /** Given the ids that failed, so they can stay selected for another try. Without it the selection is cleared. */
+  onKeepSelected?: (ids: string[]) => void;
   onDone: () => void;
 };
-
-function report(verb: string, outcome: BulkOutcome) {
-  const done = outcome.succeeded.length;
-  if (outcome.failed.length === 0) {
-    message.success(`${verb} ${done} workspace${done === 1 ? "" : "s"}`);
-    return;
-  }
-  message.warning(`${verb} ${done}, ${outcome.failed.length} failed: ${outcome.failed[0].reason}`);
-}
 
 /** Actions on the workspaces ticked in the project workspace list. Hidden until something is selected. */
 export default function BulkWorkspaceBar({
@@ -49,8 +68,13 @@ export default function BulkWorkspaceBar({
   selected,
   total,
   tags,
+  scope = "page",
+  onSelectAll,
+  selectAllDisabledReason,
+  selectingAll = false,
   canRemove = false,
   onClear,
+  onKeepSelected,
   onDone,
 }: Props) {
   const [moveOpen, setMoveOpen] = useState(false);
@@ -60,10 +84,32 @@ export default function BulkWorkspaceBar({
   const [tagId, setTagId] = useState<string>();
   const [tagValue, setTagValue] = useState("");
   const [working, setWorking] = useState(false);
+  // The state is stale inside an Undo that was handed out earlier, so the guard is a ref.
+  const busy = useRef(false);
+  const mounted = useRef(true);
+  const begin = () => {
+    busy.current = true;
+    setWorking(true);
+  };
+  // An Undo toast outlives the action, but not the page it would refresh.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      UNDO_VERBS.forEach((verb) => {
+        message.destroy(`bulk-undo-${verb}`);
+        notification.destroy(`bulk-failure-${verb}`);
+      });
+    };
+  }, []);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  useEffect(() => onBulkProgress((done, total) => setProgress({ done, total })), []);
   const [planOpen, setPlanOpen] = useState(false);
   const [templates, setTemplates] = useState<OrganizationTemplate[]>([]);
   const [templateId, setTemplateId] = useState<string>();
   const [approveOpen, setApproveOpen] = useState(false);
+  // Approving runs that destroy resources is confirmed by name, not by one click.
+  const [destroyAcknowledged, setDestroyAcknowledged] = useState(false);
   const [waiting, setWaiting] = useState<WaitingRun[] | null>(null);
 
   const searchTargets = (search: string) =>
@@ -87,6 +133,7 @@ export default function BulkWorkspaceBar({
   useEffect(() => {
     if (!approveOpen) return;
     setWaiting(null);
+    setDestroyAcknowledged(false);
     // The answer for an earlier selection or a closed dialog is dropped.
     let current = true;
     findWaitingRuns(orgid, selectedIds)
@@ -101,15 +148,43 @@ export default function BulkWorkspaceBar({
     };
   }, [approveOpen, orgid, selectedIds.join(",")]);
 
-  // Keep the row's height when nothing is ticked so the table does not jump down on the first selection.
+  // Nothing ticked: nothing is drawn. The bar is sticky, so it does not push the table down once it appears.
   if (selected.length === 0) return <div className="project-bulk-bar project-bulk-bar-idle" aria-hidden />;
   const count = selected.length;
   const noun = `${count} workspace${count === 1 ? "" : "s"}`;
   const ids = selected.map((workspace) => workspace.id);
-  const anyUnlocked = selected.some((workspace) => !workspace.locked);
+  const toLock = selected.filter((workspace) => !workspace.locked);
+  const toUnlock = selected.filter((workspace) => workspace.locked);
 
-  const finish = (verb: string, outcome: BulkOutcome) => {
-    report(verb, outcome);
+  // Taken now: Undo runs later, when the rows may be gone from the selection and an id alone would be shown.
+  const names = new Map(selected.map((workspace) => [workspace.id, workspace.name]));
+  const nameFor = (id: string) => names.get(id) ?? id;
+
+  // Undo is a bulk action too: it waits for one in flight, reports what it could not undo, and never throws.
+  const undoWith = (verb: string, action: () => Promise<BulkOutcome>) => {
+    if (busy.current) {
+      message.warning("Another bulk action is still running. Try Undo again when it has finished.");
+      return;
+    }
+    busy.current = true;
+    if (mounted.current) setWorking(true);
+    action()
+      .then((back) => {
+        reportBulkOutcome(verb, back, nameFor);
+        notifyProjectChanged();
+        onDone();
+      })
+      .catch((err: any) => message.error(err?.message ?? "The change could not be undone"))
+      .finally(() => {
+        busy.current = false;
+        if (mounted.current) setWorking(false);
+      });
+  };
+
+  const finish = (verb: string, outcome: BulkOutcome, undo?: () => void) => {
+    setProgress(null);
+    reportBulkOutcome(verb, outcome, nameFor, undo);
+    busy.current = false;
     setWorking(false);
     setMoveOpen(false);
     setTagOpen(false);
@@ -119,7 +194,8 @@ export default function BulkWorkspaceBar({
     setTarget(undefined);
     setTagId(undefined);
     setTagValue("");
-    onClear();
+    if (outcome.failed.length > 0 && onKeepSelected) onKeepSelected(outcome.failed.map((each) => each.id));
+    else onClear();
     onDone();
     notifyProjectChanged();
   };
@@ -127,31 +203,60 @@ export default function BulkWorkspaceBar({
   const confirmRemove = () =>
     Modal.confirm({
       title: `Remove ${noun} from this project?`,
-      content:
-        "The workspaces stay in the organization but are no longer in a project. Teams that only had access through this project lose it.",
+      content: (
+        <>
+          <p>{nameList(selected.map((workspace) => workspace.name))}</p>
+          <p>
+            They stay in the organization but are no longer in a project. Teams that only had access through this
+            project lose it. You can undo this right afterwards.
+          </p>
+        </>
+      ),
       okText: "Remove",
       okButtonProps: { danger: true },
       onOk: async () => {
-        setWorking(true);
-        finish("Removed", await removeWorkspacesFromProject(orgid, ids));
+        begin();
+        const outcome = await removeWorkspacesFromProject(orgid, ids);
+        finish("Removed", outcome, () =>
+          undoWith("Put back", () => moveWorkspaces(orgid, outcome.succeeded, projectId))
+        );
       },
     });
 
-  const doLock = async () => {
-    setWorking(true);
-    finish(anyUnlocked ? "Locked" : "Unlocked", await setWorkspacesLocked(orgid, ids, anyUnlocked));
+  // Lock and Unlock are separate: each acts on the part of the selection it applies to, and says how many.
+  const confirmLock = (lock: boolean) => {
+    const group = lock ? toLock : toUnlock;
+    const groupNoun = `${group.length} workspace${group.length === 1 ? "" : "s"}`;
+    Modal.confirm({
+      title: `${lock ? "Lock" : "Unlock"} ${groupNoun}?`,
+      content: lock
+        ? "No new run can start on a locked workspace until it is unlocked."
+        : "Runs waiting on these workspaces can start again.",
+      okText: lock ? "Lock" : "Unlock",
+      onOk: async () => {
+        begin();
+        const outcome = await setWorkspacesLocked(
+          orgid,
+          group.map((workspace) => workspace.id),
+          lock
+        );
+        finish(lock ? "Locked" : "Unlocked", outcome, () =>
+          undoWith(lock ? "Unlocked" : "Locked again", () => setWorkspacesLocked(orgid, outcome.succeeded, !lock))
+        );
+      },
+    });
   };
 
   const doTag = async () => {
     if (!tagId) return;
-    setWorking(true);
+    begin();
     finish("Tagged", await addTagToWorkspaces(orgid, selected, tagId, tagValue));
   };
 
   const doPlan = async () => {
     if (!templateId) return;
-    setWorking(true);
-    finish("Started a run on", await planWorkspaces(orgid, ids, templateId));
+    begin();
+    finish("Planned", await planWorkspaces(orgid, ids, templateId));
   };
 
   // A run whose policy check found violations is never approved from here: it is looked at on its own page.
@@ -166,7 +271,7 @@ export default function BulkWorkspaceBar({
 
   const doApprove = async () => {
     if (clear.length === 0) return;
-    setWorking(true);
+    begin();
     finish(
       "Approved a run on",
       await approveRuns(
@@ -178,8 +283,10 @@ export default function BulkWorkspaceBar({
 
   const doMove = async () => {
     if (!target) return;
-    setWorking(true);
-    finish("Moved", await moveWorkspaces(orgid, ids, target));
+    begin();
+    const outcome = await moveWorkspaces(orgid, ids, target);
+    // Moving is the one bulk change that has a plain way back: put them where they were.
+    finish("Moved", outcome, () => undoWith("Moved back", () => moveWorkspaces(orgid, outcome.succeeded, projectId)));
   };
 
   return (
@@ -187,48 +294,95 @@ export default function BulkWorkspaceBar({
       <Typography.Text strong>
         {count} of {total} selected
       </Typography.Text>
-      <Typography.Text type="secondary">(this page only)</Typography.Text>
-      <Button onClick={() => setPlanOpen(true)}>Plan</Button>
+      <Typography.Text type="secondary">{scope === "all" ? "(across all pages)" : "(this page only)"}</Typography.Text>
+      {onSelectAll && (
+        <DisabledReason disabled={!!selectAllDisabledReason} reason={selectAllDisabledReason ?? ""}>
+          <Button
+            type="link"
+            onClick={onSelectAll}
+            loading={selectingAll}
+            disabled={!!selectAllDisabledReason}
+          >{`Select all ${total} matching`}</Button>
+        </DisabledReason>
+      )}
+      {working && progress && progress.total > 1 && (
+        <Typography.Text role="status">
+          Working: {progress.done} of {progress.total}
+        </Typography.Text>
+      )}
+      <Button onClick={() => setPlanOpen(true)} disabled={working}>
+        Plan
+      </Button>
       <DisabledReason
         disabled={!selected.some((item) => item.lastStatus === "waitingApproval")}
         reason="None of the selected workspaces has a run waiting for approval."
       >
         <Button
           onClick={() => setApproveOpen(true)}
-          disabled={!selected.some((item) => item.lastStatus === "waitingApproval")}
+          disabled={working || !selected.some((item) => item.lastStatus === "waitingApproval")}
         >
           Approve
         </Button>
       </DisabledReason>
-      <Button onClick={() => setTagOpen(true)}>Add tag</Button>
-      <Button onClick={() => setMoveOpen(true)}>Move to project</Button>
-      <Popconfirm
-        title={`${anyUnlocked ? "Lock" : "Unlock"} ${noun}?`}
-        description={
-          anyUnlocked
-            ? "No new run can start on a locked workspace until it is unlocked."
-            : "Runs waiting on these workspaces can start again."
-        }
-        okText={anyUnlocked ? "Lock" : "Unlock"}
-        onConfirm={doLock}
+      <Button onClick={() => setMoveOpen(true)} disabled={working}>
+        Move to project
+      </Button>
+      <Dropdown
+        trigger={["click"]}
+        menu={{
+          items: [
+            { key: "tag", label: "Add tag", onClick: () => setTagOpen(true) },
+            ...(toLock.length > 0
+              ? [
+                  {
+                    key: "lock",
+                    label: `Lock ${toLock.length} workspace${toLock.length === 1 ? "" : "s"}`,
+                    onClick: () => confirmLock(true),
+                  },
+                ]
+              : []),
+            ...(toUnlock.length > 0
+              ? [
+                  {
+                    key: "unlock",
+                    label: `Unlock ${toUnlock.length} workspace${toUnlock.length === 1 ? "" : "s"}`,
+                    onClick: () => confirmLock(false),
+                  },
+                ]
+              : []),
+            { type: "divider" as const },
+            {
+              key: "remove",
+              danger: true,
+              disabled: !canRemove,
+              onClick: confirmRemove,
+              label: canRemove ? (
+                "Remove from project"
+              ) : (
+                <>
+                  Remove from project
+                  <br />
+                  <Typography.Text type="secondary">Needs Manage Workspaces in the organization</Typography.Text>
+                </>
+              ),
+            },
+          ],
+        }}
       >
-        <Button loading={working}>{anyUnlocked ? "Lock" : "Unlock"}</Button>
-      </Popconfirm>
-      {canRemove && (
-        <Button danger onClick={confirmRemove} loading={working}>
-          Remove from project
+        <Button loading={working} aria-haspopup="menu">
+          More <DownOutlined />
         </Button>
-      )}
+      </Dropdown>
       <Button type="link" onClick={onClear}>
         Clear
       </Button>
 
       <Modal
-        title={`Start a run on ${noun}`}
+        title={`Plan ${noun}`}
         open={planOpen}
         onCancel={() => setPlanOpen(false)}
         onOk={doPlan}
-        okText={`Start ${count === 1 ? "1 run" : `${count} runs`}`}
+        okText={`Plan ${noun}`}
         okButtonProps={{ disabled: !templateId }}
         confirmLoading={working}
       >
@@ -241,14 +395,15 @@ export default function BulkWorkspaceBar({
           value={templateId}
           onChange={setTemplateId}
           options={templates.map((template) => ({ value: template.id, label: template.name }))}
+          notFoundContent="No template that only plans. Create one under Templates in the organization settings."
         />
         <Typography.Paragraph type="secondary" className="project-bulk-impact">
-          {selected.map((workspace) => workspace.name).join(", ")}
+          {nameList(selected.map((workspace) => workspace.name))}
         </Typography.Paragraph>
         <Alert
           type="info"
           showIcon
-          message="One plan starts on each workspace, using the workspace's own branch."
+          title="One plan starts on each workspace, using the workspace's own branch."
           description="Only templates that plan are offered here, so nothing is applied. To apply, start the run on each workspace."
         />
       </Modal>
@@ -259,19 +414,24 @@ export default function BulkWorkspaceBar({
         onCancel={() => setApproveOpen(false)}
         onOk={doApprove}
         okText={clear.length > 0 ? `Approve ${clear.length} run${clear.length === 1 ? "" : "s"}` : "Approve"}
-        okButtonProps={{ disabled: clear.length === 0 }}
+        okButtonProps={{
+          disabled: clear.length === 0 || (totals.destroy > 0 && !destroyAcknowledged),
+          danger: totals.destroy > 0,
+        }}
         confirmLoading={working}
       >
         {waiting === null ? (
           <Skeleton active paragraph={{ rows: 2 }} />
         ) : waiting.length === 0 ? (
-          <Alert type="info" showIcon message="None of the selected workspaces has a run waiting for approval." />
+          <Alert type="info" showIcon title="None of the selected workspaces has a run waiting for approval." />
         ) : (
           <>
             <Typography.Paragraph>
               {waiting.length} run{waiting.length === 1 ? " is" : "s are"} waiting for approval on{" "}
-              {new Set(waiting.map((run) => run.workspaceId)).size} of the selected workspaces. Approving lets{" "}
-              {waiting.length === 1 ? "it" : "them"} go ahead.
+              {new Set(waiting.map((run) => run.workspaceId)).size} of the selected workspaces.{" "}
+              {heldBack.length === 0
+                ? `Approving lets ${waiting.length === 1 ? "it" : "them"} go ahead.`
+                : `${clear.length} can be approved here; ${heldBack.length} need${heldBack.length === 1 ? "s" : ""} a closer look first.`}
             </Typography.Paragraph>
             <ul className="project-bulk-runs" aria-label="Runs to approve">
               {clear.map((run) => (
@@ -285,7 +445,7 @@ export default function BulkWorkspaceBar({
               <Alert
                 type={totals.destroy > 0 || totals.withoutSummary > 0 ? "warning" : "info"}
                 showIcon
-                message={
+                title={
                   totals.destroy > 0
                     ? `Approving will destroy ${totals.withoutSummary > 0 ? "at least " : ""}${totals.destroy} resource${totals.destroy === 1 ? "" : "s"}`
                     : totals.withoutSummary > 0
@@ -299,11 +459,20 @@ export default function BulkWorkspaceBar({
                 }`}
               />
             )}
+            {clear.length > 0 && totals.destroy > 0 && (
+              <Checkbox
+                className="project-bulk-acknowledge"
+                checked={destroyAcknowledged}
+                onChange={(event) => setDestroyAcknowledged(event.target.checked)}
+              >
+                {`I understand ${totals.withoutSummary > 0 ? "at least " : ""}${totals.destroy} resource${totals.destroy === 1 ? "" : "s"} will be destroyed`}
+              </Checkbox>
+            )}
             {heldBack.length > 0 && (
               <Alert
                 type="warning"
                 showIcon
-                message={`${heldBack.length} run${heldBack.length === 1 ? " is" : "s are"} held back: the policy check found violations`}
+                title={`${heldBack.length} run${heldBack.length === 1 ? " is" : "s are"} held back: the policy check found violations`}
                 description={`${heldBack.map(nameOf).filter(Boolean).join(", ")}. Open the run to review the findings and approve it there.`}
               />
             )}
@@ -367,7 +536,7 @@ export default function BulkWorkspaceBar({
           options={targets.map((project) => ({ value: project.id, label: project.name }))}
         />
         <Typography.Paragraph type="secondary" className="project-bulk-impact">
-          {selected.map((workspace) => workspace.name).join(", ")}
+          {nameList(selected.map((workspace) => workspace.name))}
         </Typography.Paragraph>
         {target && (
           <MoveImpact

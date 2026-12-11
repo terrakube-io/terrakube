@@ -62,6 +62,8 @@ export type WorkspacePageRequest = {
   search?: string;
   status?: string;
   policyStatus?: string;
+  /** Only the workspaces whose last drift check found changes. */
+  drift?: boolean;
   tagFilters?: WorkspaceTagFilter[];
   projectId?: string | null;
   sort:
