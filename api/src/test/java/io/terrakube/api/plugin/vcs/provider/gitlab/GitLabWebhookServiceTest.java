@@ -2,21 +2,25 @@ package io.terrakube.api.plugin.vcs.provider.gitlab;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
@@ -32,6 +36,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.terrakube.api.plugin.http.RawHttpTestServer;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.rs.job.JobStatus;
 
@@ -335,7 +341,7 @@ public class GitLabWebhookServiceTest {
             wireMockServer = new WireMockServer(options().dynamicPort());
             wireMockServer.start();
             subject = spy(newService());
-            subject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+            subject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
             doReturn("42").when(subject).getGitlabProjectId(anyString(), anyString(), anyString());
 
             Vcs vcs = new Vcs();
@@ -451,7 +457,7 @@ public class GitLabWebhookServiceTest {
             wireMockServer = new WireMockServer(options().dynamicPort());
             wireMockServer.start();
             subject = spy(newService());
-            subject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+            subject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
             doReturn("42").when(subject).getGitlabProjectId(anyString(), anyString(), anyString());
 
             Vcs vcs = new Vcs();
@@ -728,7 +734,7 @@ public class GitLabWebhookServiceTest {
             server.start();
             try {
                 GitLabWebhookService localSubject = newService();
-                localSubject.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
+                localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
                 Vcs vcs = new Vcs();
                 vcs.setApiUrl(server.baseUrl() + "/api/v4");
                 vcs.setAccessToken("gl-token");
@@ -763,6 +769,116 @@ public class GitLabWebhookServiceTest {
             } finally {
                 server.stop();
             }
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
+    class CreateOrUpdateWebhook {
+
+        static final String HOOKS = "/projects/42/hooks";
+
+        WireMockServer wireMockServer;
+        GitLabWebhookService subject;
+        Workspace workspace;
+        Webhook webhook;
+
+        @org.junit.jupiter.api.BeforeEach
+        void setUp() throws Exception {
+            wireMockServer = new WireMockServer(options().dynamicPort());
+            wireMockServer.start();
+            subject = spy(newService());
+            doReturn("42").when(subject).getGitlabProjectId(anyString(), anyString(), anyString());
+
+            Vcs vcs = new Vcs();
+            vcs.setApiUrl("http://localhost:" + wireMockServer.port());
+            vcs.setAccessToken("token");
+            Organization organization = new Organization();
+            organization.setName("org");
+            workspace = new Workspace();
+            workspace.setId(UUID.randomUUID());
+            workspace.setName("ws");
+            workspace.setSource("https://gitlab.com/group/repo");
+            workspace.setVcs(vcs);
+            workspace.setOrganization(organization);
+            webhook = new Webhook();
+            webhook.setId(UUID.randomUUID());
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void tearDown() {
+            wireMockServer.stop();
+        }
+
+        @Test
+        void createsTheHookWithTheSameRequestAndReturnsItsId() {
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS)).willReturn(aResponse().withStatus(201)
+                    .withHeader("Content-Type", "application/json").withBody("{\"id\":777}")));
+
+            assertEquals("777", subject.createOrUpdateWebhook(workspace, webhook));
+
+            String secret = Base64.getEncoder()
+                    .encodeToString(workspace.getId().toString().getBytes(StandardCharsets.UTF_8));
+            String expectedBody = "{\"url\":\"https://localhost/webhook/v1/" + webhook.getId()
+                    + "\",\"push_events\":\"true\", \"merge_requests_events\": \"true\", \"releases_events\": true"
+                    + ", \"enable_ssl_verification\":\"false\",\"token\":\"" + secret + "\"}";
+            wireMockServer.verify(postRequestedFor(urlEqualTo(HOOKS))
+                    .withHeader("Authorization", equalTo("Bearer token"))
+                    .withHeader("Accept", equalTo("application/json"))
+                    .withHeader("Content-Type", equalTo("application/json"))
+                    .withRequestBody(equalTo(expectedBody)));
+        }
+
+        @Test
+        void updatesAnExistingHookWithPut() {
+            webhook.setRemoteHookId("111");
+            wireMockServer.stubFor(put(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(200)));
+
+            assertEquals("111", subject.createOrUpdateWebhook(workspace, webhook));
+
+            wireMockServer.verify(putRequestedFor(urlEqualTo(HOOKS + "/111"))
+                    .withHeader("Authorization", equalTo("Bearer token")));
+        }
+
+        @Test
+        void aStalledCreateIsReportedAsAnIoError() throws Exception {
+            // HttpURLConnection reads a POST's status lazily; the timeout must still surface as the
+            // ResourceAccessException ("I/O error on POST request ...") RestTemplate raised.
+            GitLabWebhookService shortTimeout = spy(new GitLabWebhookService(new ObjectMapper(), "https://localhost",
+                    "http://localhost", WebClient.builder(), 1, 25));
+            doReturn("42").when(shortTimeout).getGitlabProjectId(anyString(), anyString(), anyString());
+            try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.NONE)) {
+                workspace.getVcs().setApiUrl(stalled.url(""));
+
+                ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                        () -> shortTimeout.createOrUpdateWebhook(workspace, webhook));
+
+                assertTrue(e.getMessage().startsWith("I/O error on POST request"), e.getMessage());
+            }
+        }
+
+        @Test
+        void aRedirectOnCreateIsNotFollowedAndFailsTheCall() {
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(302).withHeader("Location", "/elsewhere")));
+
+            ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                    () -> subject.createOrUpdateWebhook(workspace, webhook));
+
+            assertEquals("GitLab answered POST with redirect status 302; the hook was not saved", e.getMessage());
+            wireMockServer.verify(0, anyRequestedFor(urlEqualTo("/elsewhere")));
+        }
+
+        @Test
+        void aRedirectOnUpdateIsNotFollowedAndFailsTheCall() {
+            webhook.setRemoteHookId("111");
+            wireMockServer.stubFor(put(urlEqualTo(HOOKS + "/111"))
+                    .willReturn(aResponse().withStatus(301).withHeader("Location", "/elsewhere")));
+
+            ResourceAccessException e = assertThrows(ResourceAccessException.class,
+                    () -> subject.createOrUpdateWebhook(workspace, webhook));
+
+            assertEquals("GitLab answered PUT with redirect status 301; the hook was not saved", e.getMessage());
+            wireMockServer.verify(0, anyRequestedFor(urlEqualTo("/elsewhere")));
         }
     }
 

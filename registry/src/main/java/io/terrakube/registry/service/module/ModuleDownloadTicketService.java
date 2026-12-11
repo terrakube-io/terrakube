@@ -52,6 +52,23 @@ public class ModuleDownloadTicketService {
         return validate(ticket, mirrorPath(organization, hostname, namespace, type, version, platform));
     }
 
+    /**
+     * Ticket for one stored release file of a hosted provider. The signed string starts with
+     * {@code provider-file/} and has five parts plus the expiry, so it never validates as a module or mirror ticket.
+     */
+    public String createProviderFileTicket(String organizationId, String providerId, String versionId, String filename) {
+        return generate(providerFilePath(organizationId, providerId, versionId, filename));
+    }
+
+    public boolean validateProviderFileTicket(String ticket, String organizationId, String providerId, String versionId,
+            String filename) {
+        return validate(ticket, providerFilePath(organizationId, providerId, versionId, filename));
+    }
+
+    private static String providerFilePath(String organizationId, String providerId, String versionId, String filename) {
+        return String.join("/", "provider-file", organizationId, providerId, versionId, filename);
+    }
+
     private static String mirrorPath(String organization, String hostname, String namespace, String type,
             String version, String platform) {
         return String.join("/", "mirror", organization, hostname, namespace, type, version, platform);

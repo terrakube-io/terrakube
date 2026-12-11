@@ -22,6 +22,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -43,6 +44,8 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
     private static final String LOCAL_BACKEND_DIRECTORY = "/.terraform-spring-boot/local/backend/%s/%s/terraform.tfstate";
     private static final String LOCAL_HISTORY_BACKEND_DIRECTORY = "/.terraform-spring-boot/local/state/%s/%s/state/%s.raw.json";
     private static final String CONTEXT_SPOOL_DIRECTORY = "/.terraform-spring-boot/local/context-spool/%s/%s/%s-%s.json.gz";
+    private static final String WRITE_OPERATION = "write";
+    private static final String WRITE_COMPLETED = "Write file {} completed";
 
     @NonNull
     private StorageRetryMetrics storageRetryMetrics;
@@ -63,11 +66,11 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
     // configuration tarball) - a failed write now fails the caller instead of logging and
     // returning as if it succeeded (#3671).
     private void writeFile(String path, byte[] data) {
-        storageRetryMetrics.withRetry("local", "write", () -> {
+        storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> {
             File file = new File(FileUtils.getUserDirectoryPath().concat(FilenameUtils.separatorsToSystem(path)));
             FileUtils.forceMkdir(file.getParentFile());
             FileUtils.writeByteArrayToFile(file, data);
-            log.info("Write file {} completed", path);
+            log.info(WRITE_COMPLETED, path);
             return null;
         });
     }
@@ -226,8 +229,8 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
         }
         Path spooled = UploadSpool.spool(contentId, inputStream, target.getParent());
         try {
-            storageRetryMetrics.withRetry("local", "write", () -> Files.move(spooled, target, StandardCopyOption.REPLACE_EXISTING));
-            log.info("Write file {} completed", contentFile);
+            storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> Files.move(spooled, target, StandardCopyOption.REPLACE_EXISTING));
+            log.info(WRITE_COMPLETED, contentFile);
         } finally {
             UploadSpool.delete(spooled);
         }
@@ -253,6 +256,66 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
             FileUtils.cleanDirectory(new File(registryPath));
         } catch (IOException e) {
             log.error(e.getMessage());
+        }
+    }
+
+    /** Where the registry service's local storage reads {@code readObject(key)}: {@code ~/.terraform-spring-boot/local/}. */
+    static Path registryBase() {
+        return Path.of(FileUtils.getUserDirectoryPath(), ".terraform-spring-boot", "local").toAbsolutePath().normalize();
+    }
+
+    private static Path registryPath(String key) {
+        Path base = registryBase();
+        Path resolved = base.resolve(key).normalize();
+        if (!resolved.startsWith(base) || resolved.equals(base)) {
+            throw new IllegalArgumentException("Registry key escapes the storage directory: " + key);
+        }
+        return resolved;
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        Path target = registryPath(StorageTypeService.requireRegistryKey(key, false));
+        try {
+            Files.createDirectories(target.getParent());
+            // Copied next to the target, then renamed over it: a reader never sees a partial file.
+            Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
+            try {
+                Files.copy(file, temporary, StandardCopyOption.REPLACE_EXISTING);
+                storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> moveIntoPlace(temporary, target));
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+            log.info(WRITE_COMPLETED, target);
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to write " + key, e);
+        }
+    }
+
+    /** Renames atomically where the file system can; elsewhere (some network or overlay mounts) replaces in place. */
+    static Path moveIntoPlace(Path temporary, Path target) throws IOException {
+        try {
+            return Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException _) {
+            return Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        return Files.isRegularFile(registryPath(StorageTypeService.requireRegistryKey(key, false)));
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        Path directory = registryPath(StorageTypeService.requireRegistryPrefix(keyPrefix));
+        try {
+            if (Files.exists(directory)) {
+                FileUtils.deleteDirectory(directory.toFile());
+                log.warn("Deleted folder {}", directory);
+            }
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to delete " + keyPrefix, e);
         }
     }
 

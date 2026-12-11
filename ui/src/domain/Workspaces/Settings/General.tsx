@@ -392,7 +392,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 <Alert
                   type="warning"
                   showIcon
-                  message={
+                  title={
                     selectedAgent === "default"
                       ? "This workspace explicitly uses the default executor."
                       : "This workspace has an existing custom agent pool override."
@@ -403,7 +403,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             <Alert
               type="warning"
               showIcon
-              message="An execution mode or agent pool change is blocked while this workspace has active runs."
+              title="An execution mode or agent pool change is blocked while this workspace has active runs."
             />
           </SettingsSection>
 

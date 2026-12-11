@@ -67,8 +67,8 @@ public class ProviderRefreshService extends ScheduleServiceBase {
                 continue;
             }
 
-            // Only refresh imported providers that have a registryNamespace
-            if (!provider.isImported() || provider.getRegistryNamespace() == null || provider.getRegistryNamespace().isEmpty()) {
+            // Only refresh imported providers that have a registryNamespace; never a hosted one
+            if (provider.isHosted() || !provider.isImported() || provider.getRegistryNamespace() == null || provider.getRegistryNamespace().isEmpty()) {
                 log.debug("Provider '{}' is not an imported provider, skipping refresh",
                         provider.getName());
                 continue;

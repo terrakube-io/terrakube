@@ -13,24 +13,27 @@ import WorkspaceTagChips from "@/modules/workspaces/components/WorkspaceTagChips
 import { TagModel } from "@/modules/organizations/types";
 import { ORGANIZATION_ARCHIVE } from "@/config/actionTypes";
 import IacTypeLogo from "./IacTypeLogo";
-import { relativeTime } from "@/modules/utils/dates";
+import { relativeTime, NEVER_RUN_LABEL } from "@/modules/utils/dates";
 import "./WorkspaceCard.css";
 
 type Props = {
   item: WorkspaceListItem;
   tags: TagModel[];
   organizationId?: string;
+  /** Left out where every card is in the same project, as on the project's own page. */
+  hideProject?: boolean;
 };
-export default function WorkspaceCard({ item, tags, organizationId }: Props) {
+export default function WorkspaceCard({ item, tags, organizationId, hideProject = false }: Props) {
   const orgId = organizationId || sessionStorage.getItem(ORGANIZATION_ARCHIVE) || undefined;
   return (
     <Card hoverable className="workspace-card">
       <div className="workspace-card-head">
-        <Typography.Title level={3} className="workspace-card-title" title={item.name}>
+        {/* Not a heading: a page of cards would otherwise be a page of identical outline entries. */}
+        <Typography.Text strong className="workspace-card-title" title={item.name}>
           {item.name}
-        </Typography.Title>
+        </Typography.Text>
         <Flex justify="end" wrap gap="small" className="workspace-card-tags">
-          {item.projectName && (
+          {!hideProject && item.projectName && (
             <Tag icon={<FolderOutlined />} color="blue">
               {item.projectName}
             </Tag>
@@ -39,7 +42,7 @@ export default function WorkspaceCard({ item, tags, organizationId }: Props) {
         </Flex>
       </div>
       <Typography.Paragraph type="secondary" className="workspace-card-description" ellipsis={{ rows: 2 }}>
-        {item.description || "No description provided for this workspace"}
+        {item.description}
       </Typography.Paragraph>
       <div className="workspace-card-statuses">
         <WorkspaceStatusTag status={item.lastStatus} />
@@ -48,7 +51,7 @@ export default function WorkspaceCard({ item, tags, organizationId }: Props) {
       <div className="workspace-card-meta">
         <Space>
           <ClockCircleOutlined />
-          <Typography.Text>{relativeTime(item.lastRun) ?? "Never executed"}</Typography.Text>
+          <Typography.Text>{relativeTime(item.lastRun) ?? NEVER_RUN_LABEL}</Typography.Text>
         </Space>
         <Space>
           <IacTypeLogo type={item.iacType} />
@@ -63,6 +66,11 @@ export default function WorkspaceCard({ item, tags, organizationId }: Props) {
           </Tooltip>
         )}
       </div>
+      {item.driftStatus === "drifted" && (
+        <Tag color="warning" className="workspace-drift-tag">
+          Drifted
+        </Tag>
+      )}
       <div className="workspace-card-source">
         {item.branch !== "remote-content" && item.normalizedSource ? (
           <>
@@ -83,7 +91,7 @@ export default function WorkspaceCard({ item, tags, organizationId }: Props) {
             <IconContext.Provider value={{ size: "1.4em" }}>
               <BiTerminal />
             </IconContext.Provider>
-            &nbsp;&nbsp;cli/api driven workflow
+            &nbsp;&nbsp;CLI or API
           </Typography.Text>
         )}
       </div>

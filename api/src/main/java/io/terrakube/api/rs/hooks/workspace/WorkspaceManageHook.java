@@ -7,7 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 
 import io.terrakube.api.plugin.softdelete.SoftDeleteService;
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
@@ -77,6 +77,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             } else if ("deleted".equals(fieldName)) {
                                 if (workspace.isDeleted()) {
                                     softDeleteService.disableWorkspaceSchedules(workspace);
+                                    softDeleteService.syncSharedWebhookOfDeletedWorkspace(workspace);
                                 }
                             }
                         } else {
@@ -85,6 +86,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             validateStateSharing(workspace);
                             if (workspace.isDeleted()) {
                                 softDeleteService.disableWorkspaceSchedules(workspace);
+                                softDeleteService.syncSharedWebhookOfDeletedWorkspace(workspace);
                             }
                         }
                         break;
@@ -126,7 +128,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
 
     private void validateStateSharing(Workspace workspace) {
         if (workspace.isGlobalRemoteState() && workspace.isProjectRemoteState()) {
-            throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                     "Organization-wide and project-wide state sharing cannot both be enabled");
         }
     }
@@ -134,7 +136,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
     private void validateProjectForStateSharing(Workspace workspace) {
         if (workspace.isProjectRemoteState()
                 && (workspace.getProject() == null || workspace.getProject().getId() == null)) {
-            throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                     "Project-wide state sharing requires the workspace to belong to a project");
         }
     }
@@ -156,7 +158,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                         && consumer.getOrganization() != null
                         && workspace.getOrganization().getId().equals(consumer.getOrganization().getId()));
         if (alreadyCovered) {
-            throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                     "A workspace with project access cannot also be added individually");
         }
     }
@@ -170,7 +172,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
 
     private void validateWorkspaceName(Workspace workspace) {
         ResourceNameValidator.validateWorkspaceName(workspace.getName()).ifPresent(error -> {
-            throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST, error);
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(), error);
         });
     }
 
@@ -184,7 +186,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                 : workspaceRepository.existsByOrganizationIdAndNameIgnoreCaseAndIdNot(
                         organizationId, workspace.getName(), workspace.getId());
         if (conflict) {
-            throw new WorkspaceManagementException(HttpStatus.SC_CONFLICT,
+            throw new WorkspaceManagementException(HttpStatus.CONFLICT.value(),
                     "A workspace named " + workspace.getName() + " already exists in this organization.");
         }
     }
@@ -199,7 +201,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                     ? workspace.getAgent().getOrganization().getId()
                     : null;
             if (agentOrgId == null || !orgId.equals(agentOrgId)) {
-                throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,
+                throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                         "Agent does not belong to the workspace organization");
             }
         }
@@ -208,7 +210,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                     ? workspace.getVcs().getOrganization().getId()
                     : null;
             if (vcsOrgId == null || !orgId.equals(vcsOrgId)) {
-                throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,
+                throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                         "VCS does not belong to the workspace organization");
             }
         }
@@ -217,7 +219,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                     ? workspace.getSsh().getOrganization().getId()
                     : null;
             if (sshOrgId == null || !orgId.equals(sshOrgId)) {
-                throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,
+                throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                         "SSH does not belong to the workspace organization");
             }
         }
@@ -226,7 +228,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
             // cannot move across organizations while the workspace remains attached.
             UUID projectOrgId = projectRepository.findOrganizationId(workspace.getProject().getId()).orElse(null);
             if (projectOrgId == null || !orgId.equals(projectOrgId)) {
-                throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,
+                throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                         "Project does not belong to the workspace organization");
             }
         }

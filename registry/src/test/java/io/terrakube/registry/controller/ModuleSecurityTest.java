@@ -398,7 +398,7 @@ class ModuleSecurityTest {
                 new ReadMeWebServiceImpl(moduleService, readMeService, storageService, realAuthService)
         ).build();
         MockMvc realAuthProviderMvc = MockMvcBuilders.standaloneSetup(
-                new ProviderWebServiceImpl(providerService, realAuthService)
+                new ProviderWebServiceImpl(providerService, realAuthService, storageService, null)
         ).build();
 
         Authentication userAuth = createJwtToken("any-team");
@@ -432,7 +432,7 @@ class ModuleSecurityTest {
                 "DEX"
         );
         MockMvc realAuthProviderMvc = MockMvcBuilders.standaloneSetup(
-                new ProviderWebServiceImpl(providerService, realAuthService)
+                new ProviderWebServiceImpl(providerService, realAuthService, storageService, null)
         ).build();
 
         String awsOrgId = "11111111-1111-1111-1111-111111111111";

@@ -1,8 +1,16 @@
 import axiosInstance, { axiosRegistry } from "../../config/axiosConfig";
+import { apiUrl } from "../../config/apiUrls";
 import {
+  DocsKind,
+  DocumentationUploadResult,
+  ProviderDocumentationModel,
+  ProviderDocumentationPageModel,
   ProviderModel,
+  ProviderPublishEventModel,
+  ProviderSigningKeyModel,
   ProviderVersionModel,
   ProviderImplementationModel,
+  ReleaseUploadResult,
   TerraformRegistrySearchResult,
   TerraformRegistryProviderVersions,
   TerraformRegistryProviderDownload,
@@ -24,9 +32,22 @@ export const getProvider = async (
   providerId: string
 ): Promise<{
   data: ProviderModel;
-  included?: (ProviderVersionModel | ProviderImplementationModel)[];
+  included?: (ProviderVersionModel | ProviderImplementationModel | ProviderSigningKeyModel)[];
 }> => {
-  const response = await axiosInstance.get(`organization/${orgId}/provider/${providerId}?include=version`);
+  // Platforms and signing keys only with the fields the page shows: an imported platform carries a whole public key.
+  // Once any fields[...] is given, Elide returns no attributes or relationships for the types it does not list,
+  // so the provider and its versions list theirs too.
+  const response = await axiosInstance.get(`organization/${orgId}/provider/${providerId}`, {
+    params: {
+      include: "version,version.implementation,version.signingKey",
+      "fields[provider]":
+        "name,description,hosted,imported,registryNamespace,createdBy,createdDate,updatedBy,updatedDate,version",
+      "fields[version]":
+        "versionNumber,protocols,status,deprecationMessage,verified,createdBy,createdDate,updatedBy,updatedDate,implementation,signingKey,documentation",
+      "fields[implementation]": "os,arch,sizeBytes,createdBy,createdDate",
+      "fields[provider_signing_key]": "keyId,fingerprint,identity",
+    },
+  });
   return response.data;
 };
 
@@ -34,7 +55,7 @@ export const createProvider = async (
   orgId: string,
   name: string,
   description: string,
-  options?: { imported?: boolean; registryNamespace?: string }
+  options?: { imported?: boolean; registryNamespace?: string; hosted?: boolean }
 ): Promise<{ data: ProviderModel }> => {
   const attributes: Record<string, unknown> = {
     name,
@@ -42,6 +63,9 @@ export const createProvider = async (
   };
   if (options?.imported !== undefined) {
     attributes.imported = options.imported;
+  }
+  if (options?.hosted) {
+    attributes.hosted = true;
   }
   if (options?.registryNamespace) {
     attributes.registryNamespace = options.registryNamespace;
@@ -74,6 +98,186 @@ export const updateVersionStatus = async (
     `organization/${orgId}/provider/${providerId}/version/${versionId}`,
     { data: { type: "version", id: versionId, attributes } },
     { headers: { "Content-Type": JSON_API_CONTENT_TYPE } }
+  );
+};
+
+export const updateVersionProtocols = async (
+  orgId: string,
+  providerId: string,
+  versionId: string,
+  protocols: string
+): Promise<void> => {
+  await axiosInstance.patch(
+    `organization/${orgId}/provider/${providerId}/version/${versionId}`,
+    { data: { type: "version", id: versionId, attributes: { protocols } } },
+    { headers: { "Content-Type": JSON_API_CONTENT_TYPE } }
+  );
+};
+
+export const findVersion = async (
+  orgId: string,
+  providerId: string,
+  versionNumber: string
+): Promise<{ id: string; protocols: string } | undefined> => {
+  const response = await axiosInstance.get(`organization/${orgId}/provider/${providerId}/version`, {
+    params: { "filter[version]": `versionNumber=='${versionNumber}'`, "fields[version]": "versionNumber,protocols" },
+  });
+  const version = (response.data.data as ProviderVersionModel[] | undefined)?.[0];
+  return version && { id: version.id, protocols: version.attributes.protocols };
+};
+
+// Deletes the version with its platforms; for a hosted provider the server also deletes its files and documentation.
+export const deleteVersion = async (orgId: string, providerId: string, versionId: string): Promise<void> => {
+  await axiosInstance.delete(`organization/${orgId}/provider/${providerId}/version/${versionId}`);
+};
+
+export const deleteImplementation = async (
+  orgId: string,
+  providerId: string,
+  versionId: string,
+  implementationId: string
+): Promise<void> => {
+  await axiosInstance.delete(
+    `organization/${orgId}/provider/${providerId}/version/${versionId}/implementation/${implementationId}`
+  );
+};
+
+// A hosted provider is deleted with its versions, platforms, files, and documentation in one request.
+export const deleteHostedProvider = async (orgId: string, providerId: string): Promise<void> => {
+  await axiosInstance.delete(`organization/${orgId}/provider/${providerId}`);
+};
+
+const publishUrl = (organizationName: string, providerName: string, version: string, rest: string) =>
+  apiUrl(
+    `/provider/v1/organization/${encodeURIComponent(organizationName)}/provider/${encodeURIComponent(providerName)}` +
+      `/version/${encodeURIComponent(version)}/${rest}`
+  );
+
+const progressHandler =
+  (onProgress?: (percent: number) => void) =>
+  ({ loaded, total }: { loaded: number; total?: number }) => {
+    if (onProgress && total) onProgress(Math.round((loaded / total) * 100));
+  };
+
+/** Uploads one release file. The organization name, not its id, is part of the publish URL. */
+export const uploadReleaseFile = async (
+  organizationName: string,
+  providerName: string,
+  version: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<ReleaseUploadResult> => {
+  const response = await axiosInstance.put(
+    publishUrl(organizationName, providerName, version, `file/${encodeURIComponent(file.name)}`),
+    file,
+    { headers: { "Content-Type": "application/octet-stream" }, onUploadProgress: progressHandler(onProgress) }
+  );
+  return response.data.data;
+};
+
+// Signing keys
+
+export const listSigningKeys = async (orgId: string): Promise<ProviderSigningKeyModel[]> => {
+  const response = await axiosInstance.get(`organization/${orgId}/providerSigningKey`);
+  return response.data.data ?? [];
+};
+
+export const createSigningKey = async (
+  orgId: string,
+  asciiArmor: string,
+  description?: string
+): Promise<ProviderSigningKeyModel> => {
+  const response = await axiosInstance.post(
+    `organization/${orgId}/providerSigningKey`,
+    { data: { type: "provider_signing_key", attributes: { asciiArmor, description } } },
+    { headers: { "Content-Type": JSON_API_CONTENT_TYPE } }
+  );
+  return response.data.data;
+};
+
+export const updateSigningKeyDescription = async (orgId: string, keyId: string, description: string) => {
+  await axiosInstance.patch(
+    `organization/${orgId}/providerSigningKey/${keyId}`,
+    { data: { type: "provider_signing_key", id: keyId, attributes: { description } } },
+    { headers: { "Content-Type": JSON_API_CONTENT_TYPE } }
+  );
+};
+
+// Refused with 409 while versions use the key; the detail names them.
+export const deleteSigningKey = async (orgId: string, keyId: string) => {
+  await axiosInstance.delete(`organization/${orgId}/providerSigningKey/${keyId}`);
+};
+
+// Publish events, newest first
+
+export const listPublishEvents = async (orgId: string, providerName: string): Promise<ProviderPublishEventModel[]> => {
+  const response = await axiosInstance.get(`organization/${orgId}/providerPublishEvent`, {
+    params: { "filter[provider_publish_event]": `providerName=='${providerName}'`, sort: "-createdDate" },
+  });
+  return response.data.data ?? [];
+};
+
+// Documentation
+
+/** The documentation set of a version without its pages, or null when the version has none. */
+export const getDocumentation = async (
+  orgId: string,
+  providerId: string,
+  versionId: string
+): Promise<ProviderDocumentationModel | null> => {
+  const response = await axiosInstance.get(
+    `organization/${orgId}/provider/${providerId}/version/${versionId}/documentation`,
+    {
+      params: {
+        "fields[provider_documentation]": "navigation,pageCount,totalBytes,createdBy,createdDate,updatedBy,updatedDate",
+      },
+    }
+  );
+  return response.data.data ?? null;
+};
+
+/** One page, looked up by kind and slug. Pages are never listed: each carries its whole text. */
+export const getDocumentationPage = async (
+  orgId: string,
+  providerId: string,
+  versionId: string,
+  documentationId: string,
+  kind: DocsKind,
+  slug: string
+): Promise<ProviderDocumentationPageModel | null> => {
+  const response = await axiosInstance.get(
+    `organization/${orgId}/provider/${providerId}/version/${versionId}/documentation/${documentationId}/page`,
+    { params: { "filter[provider_documentation_page]": `kind==${kind};slug=='${slug.replace(/'/g, "\\'")}'` } }
+  );
+  return (response.data.data as ProviderDocumentationPageModel[] | undefined)?.[0] ?? null;
+};
+
+export const uploadDocumentation = async (
+  organizationName: string,
+  providerName: string,
+  version: string,
+  archive: File,
+  onProgress?: (percent: number) => void
+): Promise<DocumentationUploadResult> => {
+  const response = await axiosInstance.put(
+    publishUrl(organizationName, providerName, version, "documentation"),
+    archive,
+    {
+      headers: { "Content-Type": "application/zip" },
+      onUploadProgress: progressHandler(onProgress),
+    }
+  );
+  return response.data.data;
+};
+
+export const deleteDocumentation = async (
+  orgId: string,
+  providerId: string,
+  versionId: string,
+  documentationId: string
+): Promise<void> => {
+  await axiosInstance.delete(
+    `organization/${orgId}/provider/${providerId}/version/${versionId}/documentation/${documentationId}`
   );
 };
 
@@ -140,8 +344,8 @@ export const createImplementation = async (
 };
 
 /**
- * Delete a provider and all its children (implementations, then versions).
- * The backend has no cascade delete, so we must delete children first.
+ * Delete an imported provider and all its children (implementations, then versions).
+ * Hosted providers are deleted with one request: see deleteHostedProvider.
  */
 export const deleteProviderCascade = async (orgId: string, providerId: string): Promise<void> => {
   // 1. Get provider with versions and implementations
@@ -184,9 +388,6 @@ export const deleteProviderCascade = async (orgId: string, providerId: string): 
   // 4. Delete the provider itself
   await axiosInstance.delete(`organization/${orgId}/provider/${providerId}`);
 };
-
-// Keep simple delete for backward compatibility
-export const deleteProvider = deleteProviderCascade;
 
 // Terraform Registry API functions (via backend proxy to avoid CORS)
 

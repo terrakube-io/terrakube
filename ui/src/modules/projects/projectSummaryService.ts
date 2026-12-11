@@ -35,7 +35,8 @@ export function chipFilter(chip: ProjectSummaryQuery["chip"], groups: string[] =
     case "empty":
       return "workspaceCount==0";
     case "stale":
-      return `lastRunAt=lt=${new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000).toISOString()}`;
+      // A project whose workspaces never ran has no last run at all, and `lt` does not match a NULL.
+      return `(lastRunAt=lt=${new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000).toISOString()},lastRunAt=isnull=true);workspaceCount=gt=0`;
     default:
       return undefined;
   }
@@ -279,12 +280,22 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
 
 // The runs a project's workspaces started in the last days, for the delivery numbers. Job's read permission is
 // evaluated in memory, so Elide rejects first/after ("Cannot paginate job"): the window and its default cap bound it.
+const NEAR_CAP = 0.9;
+
+export type DeliveryWithPrevious = Delivery & {
+  /** The same numbers for the window before this one, or null when it was not read whole. */
+  previous: Delivery | null;
+};
+
 export async function getDelivery(
   organizationId: string,
   projectId: string,
   days = 30
-): Promise<ApiResponse<Delivery>> {
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+): Promise<ApiResponse<DeliveryWithPrevious>> {
+  // Two windows are read at once: the one asked for, and the one before it, so the numbers have a baseline.
+  const dayMs = 24 * 60 * 60 * 1000;
+  const windowStart = Date.now() - days * dayMs;
+  const since = new Date(windowStart - days * dayMs).toISOString();
   const body = {
     query: `query ($orgId: String!, $filter: String) {
       organization(ids: [$orgId]) { edges { node {
@@ -306,12 +317,25 @@ export async function getDelivery(
     return { isError: true, responseCode: result.responseCode, error: result.error, data: undefined as never };
   }
   const connection = result.data?.organization?.edges?.[0]?.node?.job;
-  const jobs: DeliveryJob[] = (connection?.edges ?? []).map((edge: any) => edge.node);
+  const all: DeliveryJob[] = (connection?.edges ?? []).map((edge: any) => edge.node);
+  // A run without a usable start is in neither window: it must not pad the earlier one.
+  const windows = all.map((job) => ({ job, at: job.createdDate ? new Date(job.createdDate).getTime() : NaN }));
+  const jobs = windows.filter(({ at }) => Number.isFinite(at) && at >= windowStart).map(({ job }) => job);
+  const earlier = windows
+    .filter(({ at }) => Number.isFinite(at) && at < windowStart && at >= windowStart - days * dayMs)
+    .map(({ job }) => job);
+  // Job cannot be paged, and the newest runs come first. A read that came back with the cap's worth of rows was cut
+  // short at its oldest end: that is the earlier window, unless it did not even reach back to it.
+  // Elide checks who may read a job after the rows are read, so a read that was cut at the cap can come back with a few
+  // rows less than the cap. Anything near the cap is therefore treated as cut. The exact answer is a count from the
+  // server, and Job cannot give one.
+  const capped = all.length >= JOB_READ_CAP * NEAR_CAP;
+  const current = summarizeDelivery(jobs, jobs.length, capped && earlier.length === 0 ? jobs.length : undefined);
   return {
     isError: false,
     responseCode: result.responseCode,
-    // Job cannot be paged, so a read that came back with the cap's worth of rows may have been cut short.
-    data: summarizeDelivery(jobs, jobs.length, JOB_READ_CAP),
+    // A window with no runs is a result too: 40 runs against none is the comparison that matters.
+    data: { ...current, previous: capped ? null : summarizeDelivery(earlier, earlier.length) },
   };
 }
 

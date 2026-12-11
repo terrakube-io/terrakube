@@ -15,6 +15,7 @@
 	<description>Terrakube Spring Boot Executor</description>
 	<properties>
 		<java.version>25</java.version>
+		<terrakube.test.forkCount>3</terrakube.test.forkCount>
 		<azure.version>6.6.0</azure.version>
 		<msal4j.version>1.26.1</msal4j.version>
 		<commons-text.version>1.15.0</commons-text.version>
@@ -29,7 +30,7 @@
 		<groovy.version>6.0.1</groovy.version>
 		<ivy.version>2.6.0</ivy.version>
 		<jcolor.version>6.0.2</jcolor.version>
-		<aws-sdk.version>2.60.0</aws-sdk.version>
+		<aws-sdk.version>2.59.16</aws-sdk.version>
 		<google-storage.version>1.17.0</google-storage.version>
 		<slf4j.version>2.0.20</slf4j.version>
 		<gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
@@ -266,7 +267,7 @@
 				<executions>
                     <execution>
                         <goals>
-                            <goal>build-image</goal>
+                            <goal>build-image-no-fork</goal>
                         </goals>
                     </execution>
                 </executions>

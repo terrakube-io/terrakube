@@ -1,3 +1,23 @@
+/* A card that is a link: the link is a sibling layered over the card, never its parent, so the card can hold links of its own. */
+.workspace-card-cell {
+  position: relative;
+  min-width: 0;
+}
+
+/* The checkbox sits above the stretched link, so ticking a card does not open it. */
+.workspace-card-select {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+}
+
+.workspace-card-link {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
 /* Every card has the same parts in the same places, so a row of cards lines up whatever the names and statuses are. */
 .ant-card.workspace-card {
   width: 100%;
@@ -24,7 +44,9 @@
 
 /* One line, cut with an ellipsis: the full name is the tooltip. */
 .ant-typography.workspace-card-title {
+  display: block;
   margin: 0;
+  font-size: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

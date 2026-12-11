@@ -5,6 +5,7 @@ name: Apply Pull Request Labels
 # from the PR workflow is the PR number, which is validated as an integer; all other PR
 # data is re-read through the GitHub API. Never check out or run PR code in this workflow.
 on:
+  # jactionlint ignore=dangerous-triggers
   workflow_run:
     workflows: ['Label Pull Requests']
     types: [completed]
@@ -16,6 +17,7 @@ jobs:
   label:
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
@@ -26,7 +28,7 @@ jobs:
       cancel-in-progress: true
     steps:
       # Default branch (the workflow_run default), never the PR head.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -34,7 +36,7 @@ jobs:
             .github/scripts
 
       - name: Download PR number
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pr-number
           run-id: ${{ github.event.workflow_run.id }}
@@ -42,6 +44,7 @@ jobs:
 
       - name: Read and validate PR number
         id: pr
+        shell: bash
         run: |
           n=$(head -c 20 pr-number.txt | tr -d '[:space:]')
           if ! [[ "$n" =~ ^[1-9][0-9]{0,8}$ ]]; then

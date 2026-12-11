@@ -385,9 +385,8 @@ public class AzDevOpsWebhookServiceTest {
             try {
                 AzDevOpsWebhookService localSubject = new AzDevOpsWebhookService(
                         new ObjectMapper(), null, new WebhookProperties());
-                localSubject.setWebhookRestTemplate(
-                        new org.springframework.web.client.RestTemplate(
-                                new org.springframework.http.client.HttpComponentsClientHttpRequestFactory()));
+                localSubject.setWebhookRestClient(io.terrakube.api.plugin.http.RestClientFactory.builder(
+                        new org.springframework.http.client.HttpComponentsClientHttpRequestFactory()).build());
                 Vcs vcs = new Vcs();
                 vcs.setVcsType(io.terrakube.api.rs.vcs.VcsType.AZURE_DEVOPS);
                 vcs.setAccessToken("pat-token");

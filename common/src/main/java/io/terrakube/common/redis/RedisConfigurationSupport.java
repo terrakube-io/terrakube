@@ -3,11 +3,13 @@ package io.terrakube.common.redis;
 import javax.net.ssl.SSLParameters;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisConnectionDetails;
 import org.springframework.boot.data.redis.autoconfigure.JedisClientConfigurationBuilderCustomizer;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslOptions;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 
@@ -55,5 +57,35 @@ public abstract class RedisConfigurationSupport {
             parameters.setEndpointIdentificationAlgorithm("HTTPS");
             builder.useSsl().sslParameters(parameters);
         };
+    }
+
+    /**
+     * Supplies dynamic SigV4 IAM tokens for Amazon ElastiCache (via IRSA, EKS Pod Identity, or the AWS
+     * default credential chain) when {@code TerrakubeRedisAwsIamAuth=true}.
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = RedisEnvironmentPostProcessorSupport.AWS_IAM_AUTH_ENABLED, havingValue = "true")
+    public ElastiCacheAwsIamCredentialsProvider elastiCacheAwsIamCredentialsProvider(Environment environment) {
+        String username = environment.getProperty(RedisEnvironmentPostProcessorSupport.AWS_IAM_AUTH_USERNAME);
+        String cacheName = environment.getProperty(RedisEnvironmentPostProcessorSupport.AWS_IAM_AUTH_CACHE_NAME);
+        String region = environment.getProperty(RedisEnvironmentPostProcessorSupport.AWS_IAM_AUTH_REGION);
+        boolean serverless = Boolean.TRUE.equals(environment.getProperty(
+                RedisEnvironmentPostProcessorSupport.AWS_IAM_AUTH_SERVERLESS, Boolean.class, false));
+        return ElastiCacheAwsIamCredentialsProvider.create(username, cacheName, region, serverless);
+    }
+
+    /**
+     * Wires the dynamic ElastiCache IAM {@code RedisCredentialsProvider} into Jedis when IAM authentication is
+     * active. No-op when IAM authentication is disabled.
+     */
+    @Bean
+    public JedisClientConfigurationBuilderCustomizer redisAwsIamAuth(
+            ObjectProvider<ElastiCacheAwsIamCredentialsProvider> credentialsProvider) {
+        ElastiCacheAwsIamCredentialsProvider provider = credentialsProvider.getIfAvailable();
+        if (provider == null) {
+            return builder -> {
+            };
+        }
+        return builder -> builder.customizeClientConfig(config -> config.credentialsProvider(provider));
     }
 }

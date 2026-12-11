@@ -20,12 +20,18 @@ on:
 permissions:
   contents: read
 
+# One release at a time, and never cancel one that is publishing images.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
 
 jobs:
   prepare-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -41,7 +47,7 @@ jobs:
           set -euo pipefail
 
           normalize_version() {
-            echo "$1" | sed 's/^v//'
+            echo "${1#v}"
           }
 
           validate_version() {
@@ -92,6 +98,7 @@ jobs:
   build-and-push-images:
     needs: prepare-release
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -144,19 +151,10 @@ jobs:
         working-directory: ./ui
         run: |
           docker build \
-            --build-arg REACT_APP_TERRAKUBE_VERSION=v${VERSION} \
-            -t ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION} \
-            -t ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest \
+            --build-arg "REACT_APP_TERRAKUBE_VERSION=v${VERSION}" \
+            -t "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}" \
+            -t "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest" \
             --push .
-
-      - name: Cache Maven packages
-        if: matrix.type != 'ui'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('pom.xml') }}
-          restore-keys: |
-            ${{ runner.os }}-m2
 
       - name: Set up JDK 25
         if: matrix.type != 'ui'
@@ -167,39 +165,40 @@ jobs:
 
       - name: Update POM version
         if: matrix.type != 'ui'
-        run: mvn versions:set-property -Dproperty=revision -DnewVersion=${VERSION} -DgenerateBackupPoms=false
+        run: mvn versions:set-property -Dproperty=revision -DnewVersion="${VERSION}" -DgenerateBackupPoms=false
 
       - name: Build component image with Maven
         if: matrix.type == 'maven' || matrix.type == 'executor'
-        run: mvn -pl "${{ matrix.module }}" -am spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+        run: mvn -pl "${{ matrix.module }}" -am package -B --file pom.xml -Dmaven.test.skip=true
 
       - name: Tag and push component image
         if: matrix.type == 'maven'
         run: |
-          IMAGE_ID="$(docker images ${{ matrix.local_image }}:${VERSION} -q)"
-          docker tag "${IMAGE_ID}" ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}
-          docker tag "${IMAGE_ID}" ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest
-          docker push ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}
-          docker push ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest
+          IMAGE_ID="$(docker images "${{ matrix.local_image }}:${VERSION}" -q)"
+          docker tag "${IMAGE_ID}" "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}"
+          docker tag "${IMAGE_ID}" "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest"
+          docker push "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}"
+          docker push "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest"
 
       - name: Tag and push Executor image
         if: matrix.type == 'executor'
         run: |
-          IMAGE_ID="$(docker images executor:${VERSION} -q)"
+          IMAGE_ID="$(docker images "executor:${VERSION}" -q)"
           docker run --user="root" --entrypoint launcher "${IMAGE_ID}" "apt-get update && apt-get install git jq curl -y"
           docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER cnb' "$(docker ps -lq)" executortemp
 
           EXECUTOR_IMAGE_ID="$(docker images executortemp -q)"
-          docker tag "${EXECUTOR_IMAGE_ID}" ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}
-          docker tag "${EXECUTOR_IMAGE_ID}" ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest
-          docker push ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}
-          docker push ${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest
+          docker tag "${EXECUTOR_IMAGE_ID}" "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}"
+          docker tag "${EXECUTOR_IMAGE_ID}" "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest"
+          docker push "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:${VERSION}"
+          docker push "${REGISTRY}/${OWNER_LC}/${{ matrix.image_name }}:latest"
 
   create-release:
     needs:
       - prepare-release
       - build-and-push-images
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     env:

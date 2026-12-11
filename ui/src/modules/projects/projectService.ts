@@ -14,6 +14,7 @@ import {
 } from "./projectSummaryService";
 import {
   listOrganizationTemplates,
+  listOrganizationTeamNames,
   applyProjectDefaultTags,
   listProjectPolicySets,
   listProjectDefaultTags,
@@ -88,7 +89,11 @@ async function listProjects(organizationId: string): Promise<ApiResponse<Project
   };
 }
 
-async function createProject(organizationId: string, data: { name: string; description?: string }): Promise<void> {
+/** Returns the id of the new project, when the server sends it back. */
+async function createProject(
+  organizationId: string,
+  data: { name: string; description?: string }
+): Promise<string | undefined> {
   const body = {
     data: {
       type: "project",
@@ -99,9 +104,10 @@ async function createProject(organizationId: string, data: { name: string; descr
     },
   };
 
-  await axiosInstance.post(`organization/${organizationId}/project`, body, {
+  const response = await axiosInstance.post(`organization/${organizationId}/project`, body, {
     headers: { "Content-Type": "application/vnd.api+json" },
   });
+  return response?.data?.data?.id;
 }
 
 async function updateProject(
@@ -234,6 +240,7 @@ const methods = {
   getDelivery,
   getProjectSummary,
   listOrganizationTemplates,
+  listOrganizationTeamNames,
   listProjectTeams,
   getWorkspaceVariableData,
   getDeletePreflight,

@@ -9,6 +9,7 @@ import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventPollerJob;
 import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventRetentionJob;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookDeliveryPollerJob;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookDeliveryRetentionJob;
+import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookOrphanSweepJob;
 import org.quartz.CronScheduleBuilder;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
@@ -34,6 +35,7 @@ public class FixedScheduleJobsConfiguration {
     private static final String RUN_TRIGGER_EVENT_RETENTION = "TerrakubeV2_RunTriggerEventRetention";
     private static final String REPO_WEBHOOK_DELIVERY_POLLER = "TerrakubeV2_RepoWebhookDeliveryPoller";
     private static final String REPO_WEBHOOK_DELIVERY_RETENTION = "TerrakubeV2_RepoWebhookDeliveryRetention";
+    private static final String REPO_WEBHOOK_ORPHAN_SWEEP = "TerrakubeV2_RepoWebhookOrphanSweep";
     private static final String DELETE_JOB_LOG_STREAM = "TerrakubeV2_DeleteJobLogStream";
     private static final String POLICY_DRIFT_EVALUATION = "TerrakubeV2_PolicyDriftEvaluation";
     private static final String POLICY_EVALUATION_RETENTION = "TerrakubeV2_PolicyEvaluationRetention";
@@ -108,6 +110,20 @@ public class FixedScheduleJobsConfiguration {
     @Bean
     public Trigger repoWebhookDeliveryRetentionTrigger() {
         return trigger(repoWebhookDeliveryRetentionJobDetail(), CronScheduleBuilder.cronSchedule("0 30 3 * * ?"));
+    }
+
+    @Bean
+    public JobDetail repoWebhookOrphanSweepJobDetail() {
+        return jobDetail(RepoWebhookOrphanSweepJob.class, REPO_WEBHOOK_ORPHAN_SWEEP,
+                "RepoWebhookOrphanSweepV1", "RepoWebhookOrphanSweep");
+    }
+
+    // Hourly by default: an unused repo webhook blocks deleting its VCS connection until the sweep finds it.
+    @Bean
+    public Trigger repoWebhookOrphanSweepTrigger(
+            @Value("${io.terrakube.webhook.orphan-sweep.cron:0 20 * * * ?}") String cron) {
+        return trigger(repoWebhookOrphanSweepJobDetail(),
+                CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
     }
 
     @Bean

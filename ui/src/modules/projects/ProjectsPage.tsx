@@ -1,8 +1,31 @@
-import { Button, Flex, Form, Input, Modal, Pagination, Segmented, Select, Table, Tooltip, message } from "antd";
+import { NEVER_RUN_LABEL } from "@/modules/utils/dates";
+import {
+  Button,
+  Alert,
+  Flex,
+  Form,
+  Input,
+  Modal,
+  Pagination,
+  Popover,
+  Segmented,
+  Select,
+  Spin,
+  Table,
+  Tooltip,
+  message,
+  Typography,
+} from "antd";
 import type { InputRef, TableProps } from "antd";
-import { AppstoreOutlined, PlusOutlined, SearchOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import {
+  AppstoreOutlined,
+  InfoCircleOutlined,
+  PlusOutlined,
+  SearchOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import projectService, { ProjectIndexCounts } from "./projectService";
 import useApiRequest from "@/modules/api/useApiRequest";
@@ -17,7 +40,7 @@ import ProjectFilterChips from "./ProjectFilterChips";
 import SavedViews from "./SavedViews";
 import { viewQuery } from "./viewStore";
 import { CountsUnavailable, NoMatch, NoProjects, ProjectsSkeleton } from "./ProjectStates";
-import { ProjectChip, attentionTone, defaultView, policyRollup, shortAgo } from "./projectHealth";
+import { POLICY_HINT, ProjectChip, attentionTone, defaultView, policyRollup, shortAgo } from "./projectHealth";
 import { attentionFilter, projectWorkspacesLink, readChoice, readPositiveInt, withViewState } from "./projectLinks";
 import DisabledReason from "./DisabledReason";
 import { useSlashToFocus } from "./useSlashToFocus";
@@ -37,7 +60,7 @@ type ProjectForm = {
 type ViewMode = "table" | "cards";
 
 const PROJECT_SORT_PRESETS = [
-  { value: "-attentionCount,+name", label: "Needs attention first" },
+  { value: "-attentionCount,+name", label: "Attention first" },
   { value: "+name", label: "Name A to Z" },
   { value: "-lastRunAt,+name", label: "Recently run" },
   { value: "-workspaceCount,+name", label: "Most workspaces" },
@@ -86,8 +109,12 @@ function storedView(): ViewMode | null {
   }
 }
 
+// Below this width the table scrolls sideways instead of squeezing its seven columns.
+const TABLE_MIN_WIDTH = 900;
+
 export default function ProjectsPage({ organizationName, setOrganizationName }: Props) {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { permissions } = useOrgPermissions(id);
   const [projects, setProjects] = useState<ProjectSummaryModel[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -227,12 +254,34 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
     try {
       const values = await form.validateFields();
       setSubmitting(true);
-      await projectService.createProject(id!, values);
+      const createdId = await projectService.createProject(id!, values);
       setSearch("");
       setDebouncedSearch("");
       setChip("all");
       setCurrentPage(1);
-      message.success("Project created");
+      // The static message renders outside the router, so the link navigates with the hook's function, not a <Link>.
+      const toastKey = `project-created-${createdId ?? Date.now()}`;
+      message.success({
+        key: toastKey,
+        content: (
+          <span>
+            Project created.{" "}
+            {createdId && (
+              <Button
+                type="link"
+                size="small"
+                className="projects-toast-link"
+                onClick={() => {
+                  message.destroy(toastKey);
+                  navigate(`/organizations/${id}/projects/${createdId}`);
+                }}
+              >
+                Open project
+              </Button>
+            )}
+          </span>
+        ),
+      });
       setModalOpen(false);
       execute();
       loadCounts(groups);
@@ -295,7 +344,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
 
   const sorter = (columnKey: string) => ({ sorter: true, sortOrder: sortFor(columnKey), key: columnKey });
 
-  const columns: TableProps<ProjectSummaryModel>["columns"] = [
+  const allColumns: NonNullable<TableProps<ProjectSummaryModel>["columns"]> = [
     {
       title: "Project",
       dataIndex: "name",
@@ -313,9 +362,15 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
         ),
     },
     {
-      title: "Health",
+      title: (
+        <Popover title="Health colours" content={<HealthLegend />} trigger="click">
+          <Button type="text" size="small" className="projects-health-key" icon={<InfoCircleOutlined />}>
+            Health
+          </Button>
+        </Popover>
+      ),
       key: "health",
-      render: (_: unknown, record) => <ProjectHealthBar summary={record} />,
+      render: (_: unknown, record) => <ProjectHealthBar summary={record} caption />,
     },
     { title: "Workspaces", dataIndex: "workspaceCount", ...sorter("workspaceCount") },
     {
@@ -324,12 +379,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
       ...sorter("attentionCount"),
       render: (count: number, record) => {
         const pill = (
-          <StatusPill
-            tone={
-              attentionTone(count) === "danger" ? "danger" : attentionTone(count) === "warning" ? "warning" : "neutral"
-            }
-            icon={false}
-          >
+          <StatusPill tone={attentionTone(record)} icon={count > 0}>
             {count}
           </StatusPill>
         );
@@ -338,7 +388,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
         return (
           <Link
             to={projectWorkspacesLink(id!, record.id, attentionFilter(record))}
-            aria-label={`${count} need attention in ${record.name}, show them`}
+            aria-label={`${count} ${count === 1 ? "needs" : "need"} attention in ${record.name}, show them`}
           >
             {pill}
           </Link>
@@ -346,13 +396,24 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
       },
     },
     {
-      title: "Policy",
+      // What hard and soft mean is read once, with the column name, and not on every row.
+      title: (
+        <>
+          Policy<span className="project-sr-only"> ({POLICY_HINT})</span>
+        </>
+      ),
       key: "policy",
       sorter: true,
       sortOrder: sortFor("policy"),
       render: (_: unknown, record) => {
         const rollup = policyRollup(record);
-        const pill = <StatusPill tone={rollup.tone}>{rollup.text}</StatusPill>;
+        const pill = (
+          <Tooltip title={POLICY_HINT}>
+            <span>
+              <StatusPill tone={rollup.tone}>{rollup.text}</StatusPill>
+            </span>
+          </Tooltip>
+        );
         if (record.id === "unassigned" || record.nonCompliantCount === 0) return pill;
         return (
           <Link
@@ -368,34 +429,27 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
       title: "Teams",
       dataIndex: "teamCount",
       ...sorter("teamCount"),
-      render: (count: number, record) =>
-        record.id === "unassigned" ? (
-          "-"
-        ) : permissions.manageWorkspace ? (
-          count
-        ) : (
-          <Tooltip
-            title={`Only users who manage project access can see team names. Total: ${count} team${count === 1 ? "" : "s"}.`}
-          >
-            <span role="img" aria-label={`${count} teams, names hidden`}>
-              -
-            </span>
-          </Tooltip>
-        ),
+      render: (count: number, record) => (record.id === "unassigned" ? "n/a" : count),
     },
     {
       title: "Last run",
       dataIndex: "lastRunAt",
       ...sorter("lastRunAt"),
-      render: (value?: string) => shortAgo(value),
+      render: (value?: string) => (value ? shortAgo(value) : NEVER_RUN_LABEL),
     },
   ];
+  // Someone who cannot see who has access gets no Teams column at all, rather than "Hidden" on every row.
+  // Fixed widths, so the Unassigned row (a table of its own under the page) lines up with the columns above it.
+  const columns = allColumns
+    .filter((column) => column.title !== "Teams" || permissions.manageWorkspace)
+    .map((column, index) => (index === 0 ? column : { width: column.key === "health" ? 220 : 140, ...column }));
 
   const filtersActive = debouncedSearch.trim() !== "" || chip !== "all";
   const showUnassigned = unassigned !== null && !filtersActive && currentPage === 1;
   const firstLoad = !hasLoadedOnce.current && loading;
   const noProjectsAtAll = hasLoadedOnce.current && !loading && totalRecords === 0 && !filtersActive && !unassigned;
-  const rows = showUnassigned ? [...projects, unassigned as ProjectSummaryModel] : projects;
+  // In the cards the workspaces in no project come first, where nobody has to look for them.
+  const rows = showUnassigned ? [unassigned as ProjectSummaryModel, ...projects] : projects;
 
   return (
     <PageWrapper
@@ -404,7 +458,8 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
       subTitle={`Projects in the ${organizationName} organization`}
       loadingText="Loading projects..."
       loading={false}
-      error={error}
+      // Once a list has shown, a failed refetch must not take the toolbar with it: it is how a bad filter is cleared.
+      error={hasLoadedOnce.current ? undefined : error}
       breadcrumbs={[
         { label: organizationName, path: "/" },
         { label: "Projects", path: `/organizations/${id}/projects` },
@@ -426,11 +481,30 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
         </Flex>
       ) : (
         <>
+          {error && hasLoadedOnce.current && (
+            <Alert
+              type="error"
+              showIcon
+              className="projects-load-error"
+              title={error.title}
+              description={error.message}
+              action={
+                <Flex gap={8}>
+                  <Button size="small" onClick={() => execute()}>
+                    Try again
+                  </Button>
+                  <Button size="small" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                </Flex>
+              }
+            />
+          )}
           <Flex gap={12} wrap align="center" className="projects-toolbar">
             <Input
               ref={searchRef}
               suffix={search ? undefined : <kbd className="search-shortcut">/</kbd>}
-              aria-label="Search projects by name"
+              aria-label="Search projects by name or description"
               placeholder="Search name or description"
               prefix={<SearchOutlined />}
               value={search}
@@ -441,7 +515,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
             <Select
               aria-label="Sort projects"
               value={PROJECT_SORT_PRESETS.some((preset) => preset.value === sort) ? sort : undefined}
-              placeholder="Custom order"
+              placeholder="Sorted by a column"
               options={PROJECT_SORT_PRESETS}
               onChange={(value) => {
                 setSort(value);
@@ -460,12 +534,21 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
               )}
               onApply={applySavedView}
             />
+            {effectiveView === "cards" && (
+              <Popover title="Health colours" content={<HealthLegend />} trigger="click">
+                <Button type="text" className="projects-health-key" icon={<InfoCircleOutlined />}>
+                  Health colours
+                </Button>
+              </Popover>
+            )}
             <Segmented
+              aria-label="How to list projects"
+              style={effectiveView === "cards" ? undefined : { marginLeft: "auto" }}
               value={effectiveView}
               onChange={(value) => changeView(value as ViewMode)}
               options={[
                 { value: "cards", icon: <AppstoreOutlined />, label: "Cards" },
-                { value: "table", icon: <UnorderedListOutlined />, label: "Table" },
+                { value: "table", icon: <UnorderedListOutlined />, label: "Compact" },
               ]}
             />
           </Flex>
@@ -477,8 +560,13 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
             }}
             counts={counts}
           />
+          {debouncedSearch.trim() && counts && (
+            <Typography.Text type="secondary" className="projects-chip-note">
+              The counts on the chips are for the whole organization, not only what matches the search.
+            </Typography.Text>
+          )}
           {countsFailed && <CountsUnavailable onRetry={() => loadCounts(groups)} />}
-          {filtersActive && !firstLoad && (
+          {filtersActive && !firstLoad && !error && (
             <div className="projects-results-summary" role="status" aria-live="polite">
               Showing {totalRecords} of {counts ? counts.all : totalRecords} project{totalRecords === 1 ? "" : "s"}
               {debouncedSearch.trim() ? ` matching "${debouncedSearch.trim()}"` : ""}.{" "}
@@ -488,70 +576,77 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
             </div>
           )}
 
-          {firstLoad ? (
-            <ProjectsSkeleton view={effectiveView} />
-          ) : rows.length === 0 ? (
-            <NoMatch search={debouncedSearch.trim()} onClear={clearFilters} />
-          ) : effectiveView === "table" ? (
-            <>
-              {/* The Unassigned entry is not part of the server page. Inside the paged table antd would cut it off
+          <div className={error ? "projects-results projects-results-stale" : "projects-results"}>
+            {firstLoad ? (
+              <ProjectsSkeleton view={effectiveView} />
+            ) : rows.length === 0 ? (
+              <NoMatch search={debouncedSearch.trim()} onClear={clearFilters} />
+            ) : effectiveView === "table" ? (
+              <>
+                {/* The Unassigned entry is not part of the server page. Inside the paged table antd would cut it off
                   whenever the page is full, so it is a table of its own under the page. */}
-              {(projects.length > 0 || !showUnassigned) && (
-                <Table<ProjectSummaryModel>
-                  className="projects-table"
-                  dataSource={projects}
-                  columns={columns}
-                  rowKey="id"
-                  loading={loading}
-                  onChange={handleTableChange}
-                  pagination={{
-                    showSizeChanger: true,
-                    pageSizeOptions: [24, 50, 100],
-                    pageSize: effectivePageSize,
-                    current: currentPage,
-                    total: totalRecords,
+                {(projects.length > 0 || !showUnassigned) && (
+                  <Table<ProjectSummaryModel>
+                    className="projects-table"
+                    tableLayout="fixed"
+                    dataSource={projects}
+                    columns={columns}
+                    rowKey="id"
+                    loading={loading}
+                    scroll={{ x: TABLE_MIN_WIDTH }}
+                    onChange={handleTableChange}
+                    pagination={{
+                      showSizeChanger: true,
+                      pageSizeOptions: [24, 50, 100],
+                      pageSize: effectivePageSize,
+                      current: currentPage,
+                      total: totalRecords,
+                    }}
+                  />
+                )}
+                {showUnassigned && (
+                  <Table<ProjectSummaryModel>
+                    className="projects-table project-unassigned-table"
+                    tableLayout="fixed"
+                    dataSource={[unassigned as ProjectSummaryModel]}
+                    columns={columns}
+                    rowKey="id"
+                    showHeader={false}
+                    scroll={{ x: TABLE_MIN_WIDTH }}
+                    pagination={false}
+                    rowClassName="project-unassigned-row"
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <Spin spinning={loading}>
+                  <div className="projects-card-grid" aria-busy={loading}>
+                    {rows.map((project) => (
+                      <ProjectCard
+                        key={project.id}
+                        orgid={id!}
+                        project={project}
+                        unassigned={project.id === "unassigned"}
+                        canSeeTeams={permissions.manageWorkspace}
+                      />
+                    ))}
+                  </div>
+                </Spin>
+                <Pagination
+                  current={currentPage}
+                  pageSize={effectivePageSize}
+                  total={totalRecords}
+                  showSizeChanger
+                  pageSizeOptions={[24, 50, 100]}
+                  onChange={(page, size) => {
+                    setCurrentPage(page);
+                    setPageSize(size);
                   }}
                 />
-              )}
-              {showUnassigned && (
-                <Table<ProjectSummaryModel>
-                  className="projects-table project-unassigned-table"
-                  dataSource={[unassigned as ProjectSummaryModel]}
-                  columns={columns}
-                  rowKey="id"
-                  showHeader={false}
-                  pagination={false}
-                  rowClassName="project-unassigned-row"
-                />
-              )}
-            </>
-          ) : (
-            <>
-              <div className="projects-card-grid">
-                {rows.map((project) => (
-                  <ProjectCard
-                    key={project.id}
-                    orgid={id!}
-                    project={project}
-                    unassigned={project.id === "unassigned"}
-                    canSeeTeams={permissions.manageWorkspace}
-                  />
-                ))}
-              </div>
-              <Pagination
-                current={currentPage}
-                pageSize={effectivePageSize}
-                total={totalRecords}
-                showSizeChanger
-                pageSizeOptions={[24, 50, 100]}
-                onChange={(page, size) => {
-                  setCurrentPage(page);
-                  setPageSize(size);
-                }}
-              />
-            </>
-          )}
-          {!firstLoad && rows.length > 0 && <HealthLegend />}
+              </>
+            )}
+          </div>
         </>
       )}
       <Modal

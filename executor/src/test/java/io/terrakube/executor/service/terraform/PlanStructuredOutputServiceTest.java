@@ -778,4 +778,48 @@ class PlanStructuredOutputServiceTest {
         List<Map<String, Object>> changes = subject().buildChangesFromPlanJson(json);
         assertFalse(new ObjectMapper().writeValueAsString(changes).contains("private-variable-value"));
     }
+
+    @Test
+    void showPlanJsonAndHumanTextStripPrivateExtensionRepoTokenWithoutMutatingJob() throws Exception {
+        TerraformClient terraformClient = Mockito.mock(TerraformClient.class);
+        Mockito.when(terraformClient.showPlanJson(Mockito.any(), Mockito.<Consumer<String>>any(), Mockito.<Consumer<String>>any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        Mockito.when(terraformClient.showPlan(Mockito.any(), Mockito.<Consumer<String>>any(), Mockito.<Consumer<String>>any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+
+        PlanStructuredOutputService service = new PlanStructuredOutputService(
+                Mockito.mock(JobContextService.class),
+                new ObjectMapper(),
+                terraformClient);
+
+        TerraformJob job = new TerraformJob();
+        job.setJobId("1");
+        job.setStepId("step-1");
+        job.setTerraformVersion("1.11.5");
+        HashMap<String, String> environmentVariables = new HashMap<>();
+        environmentVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "secret-extension-token");
+        environmentVariables.put("AWS_ACCESS_KEY_ID", "backend-key");
+        job.setEnvironmentVariables(environmentVariables);
+
+        service.getPlanAsJson(job, new File("/tmp"));
+        service.streamPlanAsHumanText(job, new File("/tmp"), line -> { });
+
+        ArgumentCaptor<TerraformProcessData> jsonCaptor = ArgumentCaptor.forClass(TerraformProcessData.class);
+        Mockito.verify(terraformClient).showPlanJson(jsonCaptor.capture(), Mockito.any(), Mockito.any());
+        Map<String, String> jsonEnv = jsonCaptor.getValue().getTerraformEnvironmentVariables();
+        assertTrue(jsonEnv.containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertNull(jsonEnv.get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertEquals("backend-key", jsonEnv.get("AWS_ACCESS_KEY_ID"));
+
+        ArgumentCaptor<TerraformProcessData> humanCaptor = ArgumentCaptor.forClass(TerraformProcessData.class);
+        Mockito.verify(terraformClient).showPlan(humanCaptor.capture(), Mockito.any(), Mockito.any());
+        Map<String, String> humanEnv = humanCaptor.getValue().getTerraformEnvironmentVariables();
+        assertTrue(humanEnv.containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertNull(humanEnv.get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertEquals("backend-key", humanEnv.get("AWS_ACCESS_KEY_ID"));
+
+        // Job map retains the token so post-operation script hooks can still clone toolsRepository
+        assertEquals("secret-extension-token",
+                job.getEnvironmentVariables().get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+    }
 }

@@ -2,7 +2,7 @@ package io.terrakube.api.rs.hooks.webhook;
 
 import java.util.Optional;
 
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding.Operation;
@@ -42,7 +42,7 @@ public class WebhookV1RevertGuardHook implements LifeCycleHook<Webhook> {
                 .map(change -> Boolean.TRUE.equals(change.getOriginal()) && Boolean.FALSE.equals(change.getModified()))
                 .orElse(false);
         if (revertingToV1 && WebhookManageHook.isSharedWebhookProvider(elideEntity)) {
-            throw new WebhookManagementException(HttpStatus.SC_BAD_REQUEST,
+            throw new WebhookManagementException(HttpStatus.BAD_REQUEST.value(),
                     "Webhook v1 is disabled; switching to webhook v1 is not allowed");
         }
     }

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.vcs.TokenService;
@@ -47,6 +48,7 @@ import io.terrakube.api.plugin.execution.JobVariablesService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.PersistentExecutorService;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.StepRepository;
+import io.terrakube.api.repository.VcsRepository;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -70,6 +72,7 @@ class ExecutorServiceTest {
     @Mock private GlobalVarRepository globalVarRepository;
     @Mock private CollectionResolutionService collectionResolutionService;
     @Mock private StepRepository stepRepository;
+    @Mock private VcsRepository vcsRepository;
     @Mock private PersistentExecutorService persistentExecutorService;
     @Mock private io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral.EphemeralExecutorService ephemeralExecutorService;
     @Mock private io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService dynamicCredentialsService;
@@ -577,7 +580,7 @@ class ExecutorServiceTest {
     @Test
     void shouldRethrowTerminalVcsTokenFailureAsExecutionException() throws Exception {
         Job vcsJob = jobWithVcsWorkspace();
-        when(tokenService.getAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
                 .thenThrow(new VcsTokenAcquisitionException("GitHub App cannot access 'example/repo' (404).", null, false));
 
         assertThatThrownBy(() -> executorService.execute(vcsJob, "step-1", flow(FlowType.terraformPlan)))
@@ -593,7 +596,7 @@ class ExecutorServiceTest {
     void shouldRethrowRetryableVcsTokenFailureAsDispatchRetryableExceptionWithHint() throws Exception {
         Job vcsJob = jobWithVcsWorkspace();
         Duration retryAfter = Duration.ofSeconds(30);
-        when(tokenService.getAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
                 .thenThrow(new VcsTokenAcquisitionException("GitHub rate-limited this request (429). Will retry.",
                         null, true, retryAfter));
 
@@ -742,6 +745,180 @@ class ExecutorServiceTest {
 
         verify(ephemeralExecutorService).send(eq(job), any());
         verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    private Variable ephemeralFlag(Category category, String value) {
+        Variable enable = new Variable();
+        enable.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        enable.setValue(value);
+        enable.setCategory(category);
+        return enable;
+    }
+
+    private void workspaceFlag(String value) {
+        when(variableRepository.findFirstByWorkspaceAndCategoryAndKey(workspace, Category.ENV,
+                "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR")).thenReturn(Optional.of(ephemeralFlag(Category.ENV, value)));
+    }
+
+    private void organizationFlag(String key, String value) {
+        io.terrakube.api.rs.globalvar.Globalvar global = new io.terrakube.api.rs.globalvar.Globalvar();
+        global.setKey(key);
+        global.setValue(value);
+        global.setCategory(Category.ENV);
+        when(globalVarRepository.getGlobalvarByOrganizationAndCategoryAndKey(job.getOrganization(), Category.ENV, key))
+                .thenReturn(global);
+    }
+
+    private io.terrakube.api.rs.collection.Collection collectionWithFlag(String value) {
+        io.terrakube.api.rs.collection.item.Item item = new io.terrakube.api.rs.collection.item.Item();
+        item.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        item.setValue(value);
+        item.setCategory(Category.ENV);
+        io.terrakube.api.rs.collection.Collection collection = new io.terrakube.api.rs.collection.Collection();
+        collection.setItem(List.of(item));
+        return collection;
+    }
+
+    @Test
+    void aWorkspaceVariableMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        workspaceFlag("1");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+    }
+
+    @Test
+    void anOrganizationGlobalVariableMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "1");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+        verify(variableRepository, never()).findByWorkspace(any());
+        verify(globalVarRepository, never()).findByOrganization(any());
+    }
+
+    @Test
+    void aWorkspaceVariableSetToZeroWinsOverAnEnabledGlobalVariable() {
+        dispatchableJob();
+        workspaceFlag("0");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(globalVarRepository, never()).getGlobalvarByOrganizationAndCategoryAndKey(any(), any(), any());
+    }
+
+    @Test
+    void aCollectionItemMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of(collectionWithFlag("1")));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+    }
+
+    @Test
+    void anOrganizationGlobalVariableSetToZeroWinsOverAnEnabledCollection() {
+        dispatchableJob();
+        organizationFlag("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "0");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(collectionResolutionService, never()).resolve(any(), any());
+    }
+
+    @Test
+    void aJobWithoutTheFlagIsNotAnEphemeralCandidate() {
+        dispatchableJob();
+        when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of());
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+    }
+
+    @Test
+    void aTemplateWithInputsEnvIgnoresTheOrganizationDefaultsAndCollections() {
+        dispatchableJob();
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("SOME_OTHER_VARIABLE", "$SOME_GLOBAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isFalse();
+        verify(collectionResolutionService, never()).resolve(any(), any());
+        verify(globalVarRepository, never()).getGlobalvarByOrganizationAndCategoryAndKey(any(), any(),
+                eq("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR"));
+    }
+
+    @Test
+    void aTemplateThatMapsTheFlagFromAGlobalVariableIsAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isTrue();
+    }
+
+    @Test
+    void aTemplateThatImportsTheFlagIsAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands imported =
+                new io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands();
+        imported.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setImportCommands(imported);
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isTrue();
+    }
+
+    @Test
+    void aWorkspaceVariableStillWinsOverTheInputsOfATemplate() {
+        dispatchableJob();
+        workspaceFlag("0");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isFalse();
+    }
+
+    @Test
+    void aSelectedAgentIsNeverAnEphemeralCandidate() {
+        dispatchableJob();
+        workspace.setInheritAgent(true);
+        workspace.getOrganization().setDefaultAgent(new Agent());
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(variableRepository, never()).findFirstByWorkspaceAndCategoryAndKey(any(), any(), any());
+    }
+
+    @Test
+    void anEphemeralStepIsSentWithoutAskingForAPoolSlot() throws Exception {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace))
+                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "1"))));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> {
+            throw new AssertionError("an ephemeral step must not wait for the shared executor pool");
+        });
+
+        verify(ephemeralExecutorService).send(eq(job), any());
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aStepThatNeedsThePoolStaysQueuedWhileAnOlderJobIsWaitingForIt() throws Exception {
+        dispatchableJob();
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> false))
+                .isInstanceOf(DispatchNotClaimedException.class)
+                .hasMessageContaining("older job is waiting");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aStepThatNeedsThePoolIsSentOnceItIsTheOldestOneWaiting() throws Exception {
+        dispatchableJob();
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> true);
+
+        verify(persistentExecutorService).send(eq(job), any());
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -1110,5 +1287,90 @@ class ExecutorServiceTest {
         ArgumentCaptor<ExecutorContext> payload = ArgumentCaptor.forClass(ExecutorContext.class);
         verify(persistentExecutorService).send(eq(job), payload.capture());
         assertThat(payload.getValue().getOrganizationName()).isEqualTo("acme");
+    }
+
+    @Test
+    void exposeVcsTokenToScriptsRequiresPlatformFlagAndScopedGitHubAppVcs() throws Exception {
+        Job vcsJob = jobWithVcsWorkspace();
+        vcsJob.getWorkspace().setTerraformVersion("1.9.0");
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+                .thenReturn("ghs_scoped");
+
+        // Default platform flag (false): must not expose token to scripts
+        executorService.execute(vcsJob, "step-default", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> defaultCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(vcsJob), defaultCaptor.capture());
+        assertThat(defaultCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+
+        // Platform flag enabled: GitHub App (STANDALONE, no static token) -> true
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "exposeVcsTokenToScripts", true);
+        executorService.execute(vcsJob, "step-github-app", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> appCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(2)).send(eq(vcsJob), appCaptor.capture());
+        assertThat(appCaptor.getValue().isExposeVcsTokenToScripts()).isTrue();
+
+        // Platform flag enabled, but scopeToSingleRepo=false -> must remain false so scripts never receive an org-wide token
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "scopeToSingleRepo", false);
+        executorService.execute(vcsJob, "step-org-wide", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> orgWideCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(3)).send(eq(vcsJob), orgWideCaptor.capture());
+        assertThat(orgWideCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+
+        // Platform flag and single-repo scope enabled, but OAuth / static accessToken VCS -> must remain false
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "scopeToSingleRepo", true);
+        vcsJob.getWorkspace().getVcs().setConnectionType(VcsConnectionType.OAUTH);
+        vcsJob.getWorkspace().getVcs().setAccessToken("oauth-full-token");
+        executorService.execute(vcsJob, "step-oauth", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> oauthCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(4)).send(eq(vcsJob), oauthCaptor.capture());
+        assertThat(oauthCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+    }
+
+    @Test
+    void privateExtensionRepoTokenOnlyAddedWhenFlowHasScripts() throws Exception {
+        Job vcsJob = jobWithVcsWorkspace();
+        vcsJob.getWorkspace().setTerraformVersion("1.9.0");
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+                .thenReturn("ghs_ws_scoped");
+
+        UUID extensionVcsId = UUID.randomUUID();
+        Vcs extVcs = new Vcs();
+        extVcs.setId(extensionVcsId);
+        extVcs.setVcsType(VcsType.GITHUB);
+        extVcs.setConnectionType(VcsConnectionType.STANDALONE);
+        when(vcsRepository.findById(extensionVcsId)).thenReturn(Optional.of(extVcs));
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "toolsRepository", "https://github.com/example/extensions.git");
+        when(tokenService.getReadOnlyRepositoryAccessToken("https://github.com/example/extensions.git", extVcs))
+                .thenReturn("ghs_ext_scoped");
+
+        Variable extAuth = new Variable();
+        extAuth.setCategory(Category.ENV);
+        extAuth.setKey("PRIVATE_EXTENSION_VCS_ID_AUTH");
+        extAuth.setValue(extensionVcsId.toString());
+        when(variableRepository.findByWorkspace(vcsJob.getWorkspace())).thenReturn(Optional.of(List.of(extAuth)));
+
+        // Step with no scripts: must NOT attach TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN
+        Flow noScriptFlow = flow(FlowType.terraformPlan);
+        executorService.execute(vcsJob, "step-no-scripts", noScriptFlow);
+
+        ArgumentCaptor<ExecutorContext> noScriptCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(vcsJob), noScriptCaptor.capture());
+        assertThat(noScriptCaptor.getValue().getEnvironmentVariables())
+                .doesNotContainKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN");
+        verify(tokenService, never()).getReadOnlyRepositoryAccessToken("https://github.com/example/extensions.git", extVcs);
+
+        // Step with scripts: attaches scoped TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN
+        Flow scriptFlow = flow(FlowType.terraformPlan);
+        Command cmd = new Command();
+        cmd.setRuntime("BASH");
+        cmd.setScript("echo hi");
+        cmd.setBefore(true);
+        scriptFlow.setCommands(List.of(cmd));
+        executorService.execute(vcsJob, "step-with-scripts", scriptFlow);
+
+        ArgumentCaptor<ExecutorContext> withScriptCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(2)).send(eq(vcsJob), withScriptCaptor.capture());
+        assertThat(withScriptCaptor.getValue().getEnvironmentVariables())
+                .containsEntry("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "ghs_ext_scoped");
     }
 }

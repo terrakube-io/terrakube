@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.storage;
 
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.List;
 
 public interface StorageTypeService {
@@ -63,6 +64,55 @@ public interface StorageTypeService {
     byte[] getContentFile(String contentId);
 
     void deleteModuleStorage(String organizationName, String moduleName, String providerName);
+
+    /** Prefix of every object a hosted provider stores; see {@link #requireRegistryPrefix}. */
+    String HOSTED_PROVIDER_PREFIX = "providers/";
+
+    /**
+     * Writes one object where the registry service reads it with {@code readObject(key)}: the bucket root for AWS and
+     * GCP, the {@code registry} container for Azure, {@code ~/.terraform-spring-boot/local/} for local storage.
+     * Replaces an existing object. Fails the caller (with {@link StorageUnavailableException} where the backend can
+     * tell) instead of returning as if it had stored the file.
+     */
+    void writeRegistryObject(String key, Path file, String contentType);
+
+    /** Whether {@link #writeRegistryObject} stored {@code key}. Throws when storage cannot answer. */
+    boolean registryObjectExists(String key);
+
+    /** Deletes every registry object under a hosted provider prefix (see {@link #requireRegistryPrefix}). */
+    void deleteRegistryObjects(String keyPrefix);
+
+    /**
+     * Guards the registry object methods. A key is {@code providers/{org}/{provider}/{version}/{file}}; a prefix is
+     * {@code providers/{org}/{provider}/} or {@code providers/{org}/{provider}/{version}/}, ending with a slash. No
+     * segment may be empty, {@code .} or {@code ..}. A bad prefix could otherwise delete the modules, another
+     * provider's files, or every hosted provider at once.
+     */
+    static String requireRegistryKey(String key, boolean prefix) {
+        if (key == null || !key.startsWith(HOSTED_PROVIDER_PREFIX) || key.contains("\\")
+                || prefix != key.endsWith("/")) {
+            throw notARegistryKey(key, prefix);
+        }
+        String[] segments = (prefix ? key.substring(0, key.length() - 1) : key).split("/", -1);
+        boolean depthOk = prefix ? segments.length == 3 || segments.length == 4 : segments.length == 5;
+        if (!depthOk) {
+            throw notARegistryKey(key, prefix);
+        }
+        for (String segment : segments) {
+            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+                throw notARegistryKey(key, prefix);
+            }
+        }
+        return key;
+    }
+
+    private static IllegalArgumentException notARegistryKey(String key, boolean prefix) {
+        return new IllegalArgumentException("Not a hosted provider " + (prefix ? "prefix" : "key") + ": " + key);
+    }
+
+    static String requireRegistryPrefix(String keyPrefix) {
+        return requireRegistryKey(keyPrefix, true);
+    }
 
     void deleteWorkspaceOutputData(String organizationId, List<Integer> jobList);
 

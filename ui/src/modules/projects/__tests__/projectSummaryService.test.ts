@@ -1,5 +1,10 @@
 import { apiPost } from "@/modules/api/apiWrapper";
-import { buildProjectSummaryFilter, getProjectIndexCounts, listProjectSummaries } from "../projectSummaryService";
+import {
+  buildProjectSummaryFilter,
+  getDelivery,
+  getProjectIndexCounts,
+  listProjectSummaries,
+} from "../projectSummaryService";
 
 jest.mock("@/modules/api/apiWrapper", () => ({ apiPost: jest.fn() }));
 
@@ -81,5 +86,83 @@ describe("listProjectSummaries sort", () => {
     await listProjectSummaries("org-1", { sort: "-attentionCount,+name", page: 1, pageSize: 24 });
 
     expect(post.mock.calls[post.mock.calls.length - 1][1].variables.sort).toBe("-attentionCount,+name");
+  });
+});
+
+describe("getDelivery", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const job = (daysAgo: number, status = "completed") => ({
+    node: {
+      status,
+      createdDate: new Date(Date.now() - daysAgo * day).toISOString(),
+      updatedDate: new Date(Date.now() - daysAgo * day + 60_000).toISOString(),
+      approvedAt: null,
+    },
+  });
+  const respond = (edges: unknown[]) =>
+    post.mockResolvedValue({
+      isError: false,
+      responseCode: 200,
+      data: { organization: { edges: [{ node: { job: { edges } } }] } },
+    });
+
+  beforeEach(() => jest.resetAllMocks());
+
+  it("reads two windows at once and splits the runs between this one and the one before", async () => {
+    respond([job(2), job(10), job(40, "failed"), job(50)]);
+
+    const result = await getDelivery("org", "p1", 30);
+
+    expect(result.data!.runs).toBe(2);
+    expect(result.data!.previous?.runs).toBe(2);
+    expect(result.data!.previous?.succeededPercent).toBe(50);
+    const since = new Date(post.mock.calls[0][1].variables.filter.split("=ge=")[1]).getTime();
+    expect(Date.now() - since).toBeGreaterThan(59 * day);
+  });
+
+  it("does not count a run without a usable start in the earlier window", async () => {
+    const broken = (createdDate: string | null) => ({ node: { ...job(0).node, createdDate } });
+    respond([job(2), job(40), broken(null), broken("not a date"), job(80)]);
+
+    const result = await getDelivery("org", "p1", 30);
+
+    expect(result.data!.runs).toBe(1);
+    expect(result.data!.previous?.runs).toBe(1);
+  });
+
+  it("gives no baseline when the read came back full, because the earlier window was cut short first", async () => {
+    respond(Array.from({ length: 500 }, (_, index) => job(index / 20)));
+
+    const result = await getDelivery("org", "p1", 30);
+
+    expect(result.data!.previous).toBeNull();
+  });
+
+  it("gives no baseline when the read came back nearly full, since rows the caller may not read are left out of it", async () => {
+    // 460 of 500: a read cut at the limit with some rows hidden looks like this.
+    respond([
+      ...Array.from({ length: 400 }, (_, index) => job(index / 20)),
+      ...Array.from({ length: 60 }, () => job(40)),
+    ]);
+
+    expect((await getDelivery("org", "p1", 30)).data!.previous).toBeNull();
+  });
+
+  it("gives a baseline when the read was well below the limit, with runs in both windows", async () => {
+    respond([
+      ...Array.from({ length: 300 }, (_, index) => job(index / 20)),
+      ...Array.from({ length: 100 }, () => job(40)),
+    ]);
+
+    const result = await getDelivery("org", "p1", 30);
+
+    expect(result.data!.runs).toBe(300);
+    expect(result.data!.previous?.runs).toBe(100);
+  });
+
+  it("gives a baseline of no runs when the window before had none, so that 40 against 0 shows", async () => {
+    respond([job(2)]);
+
+    expect((await getDelivery("org", "p1", 30)).data!.previous?.runs).toBe(0);
   });
 });

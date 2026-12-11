@@ -2502,4 +2502,28 @@ class TerraformExecutorServiceImplTest {
                 argThat(file -> file.exists() && "plan.json".equals(file.getName())),
                 eq(infracostOpaDataFile), any());
     }
+
+    @Test
+    void planStripsPrivateExtensionRepoTokenFromTerraformEnvironmentWithoutMutatingJob() throws Exception {
+        TerraformExecutorServiceImpl subject = subject();
+        TerraformJob terraformJob = createJob();
+        terraformJob.getEnvironmentVariables().put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "secret-extension-token");
+        terraformJob.getEnvironmentVariables().put("NORMAL_VAR", "visible-value");
+
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(false));
+
+        subject.plan(terraformJob, tempDir.toFile(), false);
+
+        ArgumentCaptor<TerraformProcessData> dataCaptor = ArgumentCaptor.forClass(TerraformProcessData.class);
+        verify(terraformClient).init(dataCaptor.capture(), any(), any());
+        Map<String, String> tfEnv = dataCaptor.getValue().getTerraformEnvironmentVariables();
+        assertTrue(tfEnv.containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertNull(tfEnv.get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"),
+                "TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN must be mapped to null so ProcessLauncher unsets it");
+        assertEquals("visible-value", tfEnv.get("NORMAL_VAR"));
+        // Job's map stays intact during execution so post-operation (after/onFailure) script hooks can still clone toolsRepository
+        assertEquals("secret-extension-token",
+                terraformJob.getEnvironmentVariables().get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+    }
 }

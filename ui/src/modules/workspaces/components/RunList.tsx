@@ -1,11 +1,11 @@
-import { Avatar, Button, message, Modal, Pagination, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, message, Modal, Pagination, Tag, Tooltip, Typography } from "antd";
 import { PolicyResult } from "../runPolicyService";
 import RunPolicyTag from "./RunPolicyTag";
-import { FieldTimeOutlined, UserOutlined, WarningOutlined } from "@ant-design/icons";
+import { FieldTimeOutlined, WarningOutlined } from "@ant-design/icons";
 import { FiGitCommit } from "react-icons/fi";
 import { Link, useParams } from "react-router-dom";
 import { FlatJob, formatJobVia, JobStatus } from "../../../domain/types";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import axiosInstance from "../../../config/axiosConfig";
 import { ORGANIZATION_ARCHIVE } from "../../../config/actionTypes";
 import RunFilter, { ALL_RUNS } from "./RunFilter";
@@ -14,14 +14,17 @@ import PlanSummaryText from "./PlanSummaryText";
 import { EmptyState } from "@/components/feedback/EmptyState";
 import { formatDateTime, formatDuration } from "@/modules/utils/dates";
 import { approveRuns } from "@/modules/projects/bulkWorkspaceActions";
+import DisabledReason from "@/modules/projects/DisabledReason";
 import { isTerminalStatus } from "@/domain/Jobs/stepStatus";
 import "@/domain/Jobs/runTokens.css";
 import "./RunList.css";
 
-// Storage keys for persisting pagination and filter state
+// Storage keys for persisting pagination and filter state. Each workspace has its own, so a filter set
+// on one workspace never hides the runs of another.
 const RUNS_PAGE_KEY = "runsCurrentPage";
 const RUNS_FILTER_KEY = "runsFilterValue";
 const RUNS_TEMPLATE_FILTER_KEY = "runsTemplateFilter";
+const scopedKey = (key: string, workspaceId?: string) => (workspaceId ? `${key}:${workspaceId}` : key);
 const PAGE_SIZE = 10;
 
 // Safely parse JSON with a fallback value
@@ -36,6 +39,8 @@ const safeJsonParse = (jsonString: string | null, fallback: any): any => {
 };
 
 type Props = {
+  /** The workspace the runs belong to. The filters and the page are remembered per workspace. */
+  workspaceId?: string;
   jobs: FlatJob[];
   onRunClick: (id: string) => void;
   runLink: (id: string) => string;
@@ -43,30 +48,121 @@ type Props = {
   canApprove?: boolean;
   /** The policy result of each run by id, for the runs that were evaluated. Rows without one show nothing. */
   policyByRun?: Record<string, PolicyResult>;
+  /** Whether those results are known. While they are being read a run cannot be approved, and if they could not be read the approval says so. */
+  policyState?: PolicyReadState;
   /** Called after a run was approved, so the page can load the run again. */
   onApproved?: () => void;
 };
 
-export default function RunList({ jobs, onRunClick, runLink, canApprove = false, policyByRun, onApproved }: Props) {
-  const [currentPage, setCurrentPage] = useState<number>(parseInt(sessionStorage.getItem(RUNS_PAGE_KEY) || "1"));
+// Only a failed policy check holds a run back, as in the bulk approval: advisory warnings do not block approval.
+const heldBack = (policy?: PolicyResult) => policy === "FAILED";
+
+/** Whether the policy results of the runs have been read, are still being read, or could not be read. */
+export type PolicyReadState = "loading" | "failed" | "ready";
+
+const POLICY_WARNING: Partial<Record<PolicyResult, string>> = {
+  FAILED: "The policy check found violations on this run. Open the run to read the findings before you approve it.",
+  WARNING: "The policy check found advisory warnings on this run. They do not block approval.",
+  OVERRIDDEN: "A policy violation on this run was overridden.",
+};
+
+/** What approving one run does, as the bulk approval says it: the plan's totals, a warning for a destroy, the policy. */
+function ApprovalImpact({
+  item,
+  policy,
+  policyState,
+}: {
+  item: FlatJob;
+  policy?: PolicyResult;
+  policyState?: PolicyReadState;
+}) {
+  const known = item.planAdd != null && item.planChange != null && item.planDestroy != null;
+  const destroys = known && (item.planDestroy ?? 0) > 0;
+  const policyWarning = policy
+    ? POLICY_WARNING[policy]
+    : policyState === "failed"
+      ? "The policy result could not be read. Terrakube still refuses to approve a run that its policy blocks."
+      : undefined;
+  return (
+    <div className="run-approval-impact">
+      <p>Approving lets the run go ahead.</p>
+      <Alert
+        type={destroys || !known ? "warning" : "info"}
+        showIcon
+        title={
+          !known
+            ? "What approving destroys is not known: the run has no plan summary"
+            : destroys
+              ? `Approving will destroy ${item.planDestroy} resource${item.planDestroy === 1 ? "" : "s"}`
+              : "Approving will not destroy anything"
+        }
+        description={
+          known ? `${item.planAdd} to add, ${item.planChange} to change, ${item.planDestroy} to destroy.` : undefined
+        }
+      />
+      {policyWarning && <Alert type="warning" showIcon title={policyWarning} />}
+    </div>
+  );
+}
+
+/** Only "clean" is no drift: a check that did not finish says so and is not reported as clean. */
+function driftLabel(result: string) {
+  if (result === "drift") return "Drift detected";
+  if (result === "clean") return "No drift";
+  return "Drift check did not finish";
+}
+
+/** As in the bulk approval, a run whose policy check failed is read before it is approved, and not approved from here. */
+function ApproveButton({ held, reading, onApprove }: { held: boolean; reading: boolean; onApprove: () => void }) {
+  const disabled = held || reading;
+  return (
+    <DisabledReason
+      disabled={disabled}
+      reason={
+        held
+          ? "The policy check failed on this run. Open the run and read the findings: a run with soft violations can be approved after they are overridden, and one with hard violations cannot."
+          : "The policy result of this run is still being read."
+      }
+    >
+      <Button size="small" type="primary" disabled={disabled} onClick={onApprove}>
+        Approve
+      </Button>
+    </DisabledReason>
+  );
+}
+
+export default function RunList({
+  workspaceId,
+  jobs,
+  onRunClick,
+  runLink,
+  canApprove = false,
+  policyByRun,
+  policyState = "ready",
+  onApproved,
+}: Props) {
+  const pageKey = scopedKey(RUNS_PAGE_KEY, workspaceId);
+  const filterKey = scopedKey(RUNS_FILTER_KEY, workspaceId);
+  const templateFilterKey = scopedKey(RUNS_TEMPLATE_FILTER_KEY, workspaceId);
+  const [currentPage, setCurrentPage] = useState<number>(parseInt(sessionStorage.getItem(pageKey) || "1"));
   const [templateNames, setTemplateNames] = useState<{ [key: string]: string }>({});
   const { orgid } = useParams();
   // A deep link has the organization in the URL before anything has put it in sessionStorage.
   const organizationId = orgid ?? sessionStorage.getItem(ORGANIZATION_ARCHIVE);
-  const [status, setStatus] = useState<string>(sessionStorage.getItem(RUNS_FILTER_KEY) || ALL_RUNS);
+  const [status, setStatus] = useState<string>(sessionStorage.getItem(filterKey) || ALL_RUNS);
   const [templateIds, setTemplateIds] = useState<string[]>(
-    safeJsonParse(sessionStorage.getItem(RUNS_TEMPLATE_FILTER_KEY), [])
+    safeJsonParse(sessionStorage.getItem(templateFilterKey), [])
   );
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    sessionStorage.setItem(RUNS_PAGE_KEY, currentPage.toString());
-  }, [currentPage]);
+    sessionStorage.setItem(pageKey, currentPage.toString());
+  }, [pageKey, currentPage]);
 
   useEffect(() => {
-    sessionStorage.setItem(RUNS_FILTER_KEY, status);
-    sessionStorage.setItem(RUNS_TEMPLATE_FILTER_KEY, JSON.stringify(templateIds));
-  }, [status, templateIds]);
+    sessionStorage.setItem(filterKey, status);
+    sessionStorage.setItem(templateFilterKey, JSON.stringify(templateIds));
+  }, [filterKey, templateFilterKey, status, templateIds]);
 
   // Load all templates to map template IDs to names
   useEffect(() => {
@@ -127,10 +223,17 @@ export default function RunList({ jobs, onRunClick, runLink, canApprove = false,
     }
   }, [sortedJobs.length, currentPage]);
 
-  const approve = (item: FlatJob) =>
+  // A second click while the dialog is open would stack another one, and approve the run twice.
+  const confirming = useRef(false);
+  const approve = (item: FlatJob) => {
+    if (confirming.current) return;
+    confirming.current = true;
     Modal.confirm({
+      afterClose: () => {
+        confirming.current = false;
+      },
       title: `Approve run #${item.id}?`,
-      content: "Approving lets the run go ahead.",
+      content: <ApprovalImpact item={item} policy={policyByRun?.[String(item.id)]} policyState={policyState} />,
       okText: "Approve",
       onOk: async () => {
         if (!organizationId) return;
@@ -145,6 +248,7 @@ export default function RunList({ jobs, onRunClick, runLink, canApprove = false,
         onApproved?.();
       },
     });
+  };
 
   const clearFilters = () => {
     setStatus(ALL_RUNS);
@@ -171,6 +275,15 @@ export default function RunList({ jobs, onRunClick, runLink, canApprove = false,
             search={search}
             onSearchChange={setSearch}
           />
+          {/* The filters are remembered for the session, so a list that looks short says why. */}
+          {sortedJobs.length > 0 && (status !== ALL_RUNS || templateIds.length > 0 || search.trim() !== "") && (
+            <div className="run-list-filter-note">
+              Showing {sortedJobs.length} of {jobs.length} runs.{" "}
+              <Button type="link" size="small" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            </div>
+          )}
           {sortedJobs.length === 0 ? (
             <EmptyState description="No runs match these filters.">
               <Button onClick={clearFilters}>Clear filters</Button>
@@ -185,7 +298,6 @@ export default function RunList({ jobs, onRunClick, runLink, canApprove = false,
                   : null;
                 return (
                   <li key={item.id} className="run-row">
-                    <Avatar size={20} shape="square" icon={<UserOutlined />} />
                     <div className="run-row-body">
                       <div className="run-row-title">
                         <Link
@@ -212,9 +324,7 @@ export default function RunList({ jobs, onRunClick, runLink, canApprove = false,
                           via {formatJobVia(item.via)}
                           {item.prNumber ? ` PR #${item.prNumber}` : ""}
                         </span>
-                        {item.driftResult && (
-                          <span>Drift check: {item.driftResult === "drift" ? "drift" : "clean"}</span>
-                        )}
+                        {item.driftResult && <span>{driftLabel(item.driftResult)}</span>}
                         {item.planAdd != null && (
                           <PlanSummaryText add={item.planAdd} change={item.planChange} destroy={item.planDestroy} />
                         )}
@@ -238,9 +348,11 @@ export default function RunList({ jobs, onRunClick, runLink, canApprove = false,
                         </Tooltip>
                       )}
                       {canApprove && item.status === JobStatus.WaitingApproval && (
-                        <Button size="small" type="primary" onClick={() => approve(item)}>
-                          Approve
-                        </Button>
+                        <ApproveButton
+                          held={heldBack(policyByRun?.[String(item.id)])}
+                          reading={policyState === "loading"}
+                          onApprove={() => approve(item)}
+                        />
                       )}
                       {policyByRun?.[String(item.id)] && <RunPolicyTag result={policyByRun[String(item.id)]} />}
                       <WorkspaceStatusTag status={item.status} />

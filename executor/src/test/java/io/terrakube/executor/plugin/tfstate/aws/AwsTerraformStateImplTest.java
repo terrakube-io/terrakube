@@ -87,6 +87,30 @@ class AwsTerraformStateImplTest {
     }
 
     @Test
+    void testGetBackendStateFile_OmitsBlankKeysEvenWhenIncludeBackendKeysIsTrue(@TempDir Path tempDir) throws IOException {
+        awsTerraformState.setIncludeBackendKeys(true);
+        awsTerraformState.setAccessKey("");
+        awsTerraformState.setSecretKey(null);
+
+        awsTerraformState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.10.0");
+
+        String content = FileUtils.readFileToString(new File(tempDir.toFile(), "aws_backend_override.tf"), Charset.defaultCharset());
+        assertFalse(content.contains("access_key"), "IRSA / Pod Identity deployments must never write empty or null access_key");
+        assertFalse(content.contains("secret_key"), "IRSA / Pod Identity deployments must never write empty or null secret_key");
+    }
+
+    @Test
+    void testGetBackendStateFile_OmitsRegionWhenUnset(@TempDir Path tempDir) throws IOException {
+        awsTerraformState.setRegion(null);
+
+        awsTerraformState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.10.0");
+
+        String content = FileUtils.readFileToString(new File(tempDir.toFile(), "aws_backend_override.tf"), Charset.defaultCharset());
+        assertTrue(content.contains("bucket     = \"test-bucket\""));
+        assertFalse(content.contains("region     ="));
+    }
+
+    @Test
     void testGetBackendStateFile_NoLockfileByDefault(@TempDir Path tempDir) throws IOException {
         awsTerraformState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.13.0");
 

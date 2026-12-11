@@ -889,6 +889,7 @@ public class ScheduleJobTest {
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         // An older job elsewhere is still waiting for the pool - this job must not even attempt
         // dispatch, so an older job never loses a race to a newer one.
@@ -899,6 +900,72 @@ public class ScheduleJobTest {
         verify(stepRepository, times(0)).save(any());
         verify(gitLabWebhookService, times(0)).sendCommitStatus(any(), any(), any());
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
+    }
+
+    @Test
+    public void ephemeralJobIsDispatchedAheadOfAnOlderJobWaitingForTheSharedPool() throws Exception {
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+        stubPendingDispatch(job);
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
+        doNothing().when(executorService).execute(any(), any(), any(), any());
+
+        Assert.assertTrue(subject().runExecution(job));
+
+        verify(executorService, times(1)).execute(any(), any(), any(), any());
+        verify(executorService, times(0)).execute(any(), any(), any());
+        // It was not the head of the queue and frees no pool slot, so the head is not woken for it.
+        verify(scheduleJobService, times(0)).wakeQueueHead();
+    }
+
+    @Test
+    public void jobThatTurnsOutToNeedThePoolIsAskedAgainWhenItWasLetPastTheGate() throws Exception {
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+        stubPendingDispatch(job);
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
+        doNothing().when(executorService).execute(any(), any(), any(), any());
+
+        subject().runExecution(job);
+
+        ArgumentCaptor<java.util.function.BooleanSupplier> admission =
+                ArgumentCaptor.forClass(java.util.function.BooleanSupplier.class);
+        verify(executorService).execute(any(), any(), any(), admission.capture());
+        // ExecutorService calls this only for a step that needs the shared pool: the same FIFO gate answers.
+        Assert.assertFalse(admission.getValue().getAsBoolean());
+        doReturn(true).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        Assert.assertTrue(admission.getValue().getAsBoolean());
+    }
+
+    @Test
+    public void jobWaitsItsTurnWhenTheVariablesCannotBeReadToTellIfItIsEphemeral() throws Exception {
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+        stubPendingDispatch(job);
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"))
+                .when(executorService).isEphemeralCandidate(any(), any());
+
+        Assert.assertFalse(subject().runExecution(job));
+
+        verify(executorService, times(0)).execute(any(), any(), any());
+        verify(executorService, times(0)).execute(any(), any(), any(), any());
+        Assertions.assertEquals(JobStatus.pending, job.getStatus());
+    }
+
+    private void stubPendingDispatch(Job job) {
+        Flow flow = new Flow();
+        flow.setType(FlowType.terraformPlan.name());
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList()))
+                .when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(flow).when(tclService).getNextFlow(any());
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
     }
 
     @Test
@@ -1105,10 +1172,12 @@ public class ScheduleJobTest {
         doReturn(1).when(workspaceRepository).markDeletedAndRename(any(), anyString());
         doReturn(job).when(jobRepository).save(any());
         doNothing().when(softDeleteService).disableWorkspaceSchedules(any());
+        doNothing().when(softDeleteService).syncSharedWebhookOfDeletedWorkspace(any());
 
         Assert.assertTrue(subject().runExecution(job));
 
         verify(softDeleteService, times(1)).disableWorkspaceSchedules(job.getWorkspace());
+        verify(softDeleteService).syncSharedWebhookOfDeletedWorkspace(job.getWorkspace());
         verify(workspaceRepository).markDeletedAndRename(eq(job.getWorkspace().getId()), anyString());
         Assertions.assertEquals(JobStatus.completed, job.getStatus());
         Assertions.assertEquals(true, job.getWorkspace().isDeleted());
@@ -1303,6 +1372,7 @@ public class ScheduleJobTest {
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId());
+        doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         Assert.assertFalse(subject().runExecution(job));
 

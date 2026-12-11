@@ -1,7 +1,7 @@
 package io.terrakube.api.plugin.scheduler.trigger;
 
 import com.yahoo.elide.core.exceptions.HttpStatusException;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 
 /**
  * Raised when a run trigger would close a loop in the organization's dependency graph.
@@ -10,6 +10,6 @@ import org.apache.hc.core5.http.HttpStatus;
 public class CyclicDependencyException extends HttpStatusException {
 
     public CyclicDependencyException(String message) {
-        super(HttpStatus.SC_BAD_REQUEST, message);
+        super(HttpStatus.BAD_REQUEST.value(), message);
     }
 }

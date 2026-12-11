@@ -3,8 +3,9 @@ package io.terrakube.api.plugin.importer.tfcloud.services;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import io.terrakube.api.plugin.execution.WorkspaceBranches;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.importer.tfcloud.StateVersion;
 import io.terrakube.api.plugin.importer.tfcloud.TagResponse;
 import io.terrakube.api.plugin.importer.tfcloud.TagResponse.TagData;
@@ -69,7 +70,7 @@ public class WorkspaceService {
     private record VariableImportSummary(int importedCount, int incompleteSensitiveCount, int discardedSensitiveCount) {
     }
 
-    private final RestTemplate restTemplate;
+    private final RestClient restClient;
     WorkspaceRepository workspaceRepository;
     HistoryRepository historyRepository;
     VcsRepository vcsRepository;
@@ -94,7 +95,11 @@ public class WorkspaceService {
             TagRepository tagRepository,
             CollectionRepository collectionRepository,
             ReferenceRepository referenceRepository) {
-        this.restTemplate = new RestTemplate();
+        // HttpURLConnection's default redirect handling, as with the RestTemplate this replaces: GET
+        // requests (all of this importer's calls, including the state download) follow redirects
+        // within the same protocol. The timeouts are new; the previous client had none.
+        this.restClient = RestClientFactory.builder(RestClientFactory.simple(
+                RestClientFactory.DEFAULT_CONNECT_TIMEOUT, RestClientFactory.DEFAULT_READ_TIMEOUT)).build();
         this.workspaceRepository = workspaceRepository;
         this.historyRepository = historyRepository;
         this.storageTypeService = storageTypeService;
@@ -118,11 +123,15 @@ public class WorkspaceService {
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "Bearer " + apiToken);
         headers.setContentType(MediaType.valueOf("application/vnd.api+json"));
-        HttpEntity<String> entity = new HttpEntity<>(headers);
 
         for (int attempt = 1; attempt <= MAX_RATE_LIMIT_ATTEMPTS; attempt++) {
             try {
-                ResponseEntity<T> response = restTemplate.exchange(url, HttpMethod.GET, entity, responseType);
+                ResponseEntity<T> response = restClient.get()
+                        .uri(url)
+                        .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_JSON_OBJECT)
+                        .headers(requestHeaders -> requestHeaders.putAll(headers))
+                        .retrieve()
+                        .toEntity(responseType);
                 return response.getBody();
             } catch (HttpClientErrorException.TooManyRequests exception) {
                 if (attempt == MAX_RATE_LIMIT_ATTEMPTS) {
@@ -332,11 +341,12 @@ public class WorkspaceService {
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "Bearer " + apiToken);
 
-        ResponseEntity<Resource> response = restTemplate.exchange(
-                stateUrl,
-                HttpMethod.GET,
-                new HttpEntity<>(headers),
-                Resource.class);
+        ResponseEntity<Resource> response = restClient.get()
+                .uri(stateUrl)
+                .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_RESOURCE)
+                .headers(requestHeaders -> requestHeaders.putAll(headers))
+                .retrieve()
+                .toEntity(Resource.class);
 
         if (response != null && response.getBody() != null) {
             return response.getBody();

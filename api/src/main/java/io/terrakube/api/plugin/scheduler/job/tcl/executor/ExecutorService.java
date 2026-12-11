@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,8 @@ import io.terrakube.api.rs.job.address.AddressType;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
+import io.terrakube.api.plugin.execution.ExecutionSettings;
+import io.terrakube.api.rs.vcs.VcsType;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.parameters.Category;
 import io.terrakube.api.rs.workspace.parameters.Variable;
@@ -75,6 +78,12 @@ public class ExecutorService {
 
     @Value("${io.terrakube.tools.repository}")
     String toolsRepository;
+
+    @Value("${io.terrakube.executor.expose-vcs-token-to-scripts:false}")
+    boolean exposeVcsTokenToScripts;
+
+    @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
+    boolean scopeToSingleRepo = true;
 
     @Autowired
     private JobVariablesService jobVariablesService;
@@ -115,6 +124,18 @@ public class ExecutorService {
     private io.terrakube.api.plugin.policy.PolicyResolutionService policyResolutionService;
 
     public void execute(Job job, String stepId, Flow flow) throws ExecutionException {
+        execute(job, stepId, flow, null);
+    }
+
+    /**
+     * Dispatches one step. {@code persistentPoolAdmission} is only given for a job the scheduler let past
+     * the global FIFO gate because it looked like an ephemeral run (see {@link #isEphemeralCandidate}). The
+     * real executor choice is only known once the job's variables and credentials are resolved, so if the
+     * step turns out to need the shared executor pool the gate is asked again just before submission and
+     * the step stays queued when it is not the oldest one waiting for the pool.
+     */
+    public void execute(Job job, String stepId, Flow flow, BooleanSupplier persistentPoolAdmission)
+            throws ExecutionException {
         log.info("Pending Job: {} WorkspaceId: {}", job.getId(), job.getWorkspace().getId());
 
         ExecutorContext executorContext = ExecutorContext.builder().build();
@@ -138,8 +159,10 @@ public class ExecutorService {
             Vcs vcs = job.getWorkspace().getVcs();
             executorContext.setVcsType(vcs.getVcsType().toString());
             executorContext.setConnectionType(vcs.getConnectionType().toString());
+            executorContext.setExposeVcsTokenToScripts(
+                    exposeVcsTokenToScripts && scopeToSingleRepo && isScopedGitHubAppVcs(vcs));
             try {
-                executorContext.setAccessToken(tokenService.getAccessToken(job.getWorkspace().getSource(), vcs));
+                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), vcs));
             } catch (VcsTokenAcquisitionException e) {
                 // Previously this exception type could not even be thrown here (RestTemplate's
                 // unchecked HttpClientErrorException escaped uncaught); now it's classified and
@@ -272,13 +295,22 @@ public class ExecutorService {
             executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
-        sendClaimed(job, stepId, executorContext);
+        sendClaimed(job, stepId, executorContext, persistentPoolAdmission);
     }
 
     // Credential preparation above can take a while. Before anything leaves for an executor, the
     // scheduler's execution lock must still be this worker's and the step must not have been
     // claimed by an earlier attempt; otherwise another worker may already have submitted it.
-    private void sendClaimed(Job job, String stepId, ExecutorContext executorContext) throws ExecutionException {
+    private void sendClaimed(Job job, String stepId, ExecutorContext executorContext,
+            BooleanSupplier persistentPoolAdmission) throws ExecutionException {
+        boolean ephemeral = ExecutionSettings.agent(job.getWorkspace()) == null
+                && isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables());
+        // Checked before the claim so a step that stays queued leaves nothing to release.
+        if (!ephemeral && persistentPoolAdmission != null && !persistentPoolAdmission.getAsBoolean()) {
+            throw new DispatchNotClaimedException(String.format(
+                    "Job %s step %s was not submitted: it needs the shared executor pool and an older job is waiting for it",
+                    job.getId(), stepId));
+        }
         ExecutionLease lease = ExecutionLeaseContext.current();
         if (lease != null && !lease.claimDispatch(stepId)) {
             throw new DispatchNotClaimedException(String.format(
@@ -286,8 +318,7 @@ public class ExecutorService {
                     job.getId(), stepId));
         }
         try {
-            if (io.terrakube.api.plugin.execution.ExecutionSettings.agent(job.getWorkspace()) == null
-                    && isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
+            if (ephemeral) {
                 ephemeralExecutorService.send(job, executorContext);
             } else {
                 persistentExecutorService.send(job, executorContext);
@@ -317,6 +348,77 @@ public class ExecutorService {
         }
         String value = environmentVariables.get(PLAN_ARTIFACTS_VARIABLE);
         return value == null || value.isBlank() ? List.of() : List.of(value);
+    }
+
+    /**
+     * Cheap, side-effect-free guess whether the job will run as an ephemeral Kubernetes Job, so the
+     * scheduler does not hold it behind older jobs that are waiting for the shared executor pool (an
+     * ephemeral run never takes a pool slot). It looks the flag up the way {@link #execute} would load it,
+     * one key at a time: the workspace variable first, then, for a template that declares {@code inputsEnv}
+     * (or imports them), only the organization global variables those inputs map to, otherwise every
+     * organization global variable and then the collections. It does not resolve credentials or tokens. A
+     * wrong answer is safe: see {@link #execute(Job, String, Flow, BooleanSupplier)}.
+     */
+    public boolean isEphemeralCandidate(Job job, Flow flow) {
+        Workspace workspace = job.getWorkspace();
+        if (ExecutionSettings.agent(workspace) != null) {
+            return false;
+        }
+        Optional<Variable> workspaceFlag = variableRepository.findFirstByWorkspaceAndCategoryAndKey(workspace,
+                Category.ENV, EPHEMERAL_EXECUTOR_FLAG);
+        if (workspaceFlag.isPresent()) {
+            return isEnabled(workspaceFlag.get().getValue());
+        }
+        if (declaresEnvInputs(flow)) {
+            // loadOtherEnvironmentVariables skips the organization defaults and the collections for such a
+            // template and only maps the declared inputs, so the flag is only set if one of them maps it.
+            return isEnabled(declaredEnvInput(job, flow));
+        }
+        Optional<Globalvar> globalFlag = Optional.ofNullable(globalVarRepository
+                .getGlobalvarByOrganizationAndCategoryAndKey(job.getOrganization(), Category.ENV,
+                        EPHEMERAL_EXECUTOR_FLAG));
+        if (globalFlag.isPresent()) {
+            return isEnabled(globalFlag.get().getValue());
+        }
+        for (Collection collection : collectionResolutionService.resolve(workspace, job.getOrganization())) {
+            for (Item item : collection.getItem()) {
+                if (item.getCategory() == Category.ENV && EPHEMERAL_EXECUTOR_FLAG.equals(item.getKey())) {
+                    return isEnabled(item.getValue());
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean declaresEnvInputs(Flow flow) {
+        return flow.getInputsEnv() != null
+                || (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null);
+    }
+
+    // Same order as loadOtherEnvironmentVariables: imported inputs first, then the step's own, first one wins.
+    private String declaredEnvInput(Job job, Flow flow) {
+        List<Map<String, String>> inputs = new ArrayList<>();
+        if (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null) {
+            inputs.add(flow.getImportCommands().getInputsEnv());
+        }
+        if (flow.getInputsEnv() != null) {
+            inputs.add(flow.getInputsEnv());
+        }
+        for (Map<String, String> mapping : inputs) {
+            String source = mapping.get(EPHEMERAL_EXECUTOR_FLAG);
+            if (source != null) {
+                Globalvar globalvar = globalVarRepository.getGlobalvarByOrganizationAndCategoryAndKey(
+                        job.getOrganization(), Category.ENV, source.replace("$", ""));
+                if (globalvar != null) {
+                    return globalvar.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isEnabled(String value) {
+        return value != null && !"0".equals(value);
     }
 
     static boolean isEphemeralExecutorEnabled(Map<String, String> environmentVariables) {
@@ -616,7 +718,7 @@ public class ExecutorService {
             throw new ExecutionException(e.getMessage(), e);
         }
 
-        if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH")) {
+        if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH") && hasScriptCommands(flow)) {
             log.warn(
                     "Found PRIVATE_EXTENSION_VCS_ID_AUTH, adding authentication information for private extension repository");
 
@@ -636,7 +738,7 @@ public class ExecutorService {
                                 job.getId(), job.getWorkspace().getName());
                     } else {
                         try {
-                            String accessToken = tokenService.getAccessToken(toolsRepository, vcs.get());
+                            String accessToken = tokenService.getReadOnlyRepositoryAccessToken(toolsRepository, vcs.get());
                             workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", accessToken);
                         } catch (VcsTokenAcquisitionException | JsonProcessingException | NoSuchAlgorithmException
                                 | InvalidKeySpecException | URISyntaxException e) {
@@ -725,5 +827,19 @@ public class ExecutorService {
         });
 
         return workspaceData;
+    }
+
+    private static boolean isScopedGitHubAppVcs(Vcs vcs) {
+        return vcs != null
+                && vcs.getVcsType() == VcsType.GITHUB
+                && vcs.getConnectionType() == VcsConnectionType.STANDALONE
+                && (vcs.getAccessToken() == null || vcs.getAccessToken().isEmpty());
+    }
+
+    private static boolean hasScriptCommands(Flow flow) {
+        return flow != null && (
+                (flow.getCommands() != null && !flow.getCommands().isEmpty())
+                || (flow.getOnFailure() != null && !flow.getOnFailure().isEmpty())
+        );
     }
 }

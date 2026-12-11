@@ -44,6 +44,7 @@ public class ExecutorContext {
     private boolean ignoreError;
     private boolean requireSavedPlan;
     private String accessToken;
+    private boolean exposeVcsTokenToScripts;
     private String moduleSshKey;
     private String commitId;
     // The branch the checked-out commit must be on before this apply or destroy step runs, set when the workspace

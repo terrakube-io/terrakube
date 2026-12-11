@@ -666,4 +666,28 @@ public class EphemeralExecutorServiceTest {
                 e.getLevel() == Level.WARN && e.getFormattedMessage().contains("emptyDirSecret is disabled")),
                 "Must log a warning when emptyDirSecret is false");
     }
+
+    @Test
+    public void usesDefaultServiceAccountNameWhenWorkspaceDoesNotOverrideIt() throws ExecutionException {
+        config.setServiceAccountName("terrakube-executor-irsa");
+
+        subject().send(job(), context());
+
+        verify(namespaced, times(1)).resource(job.capture());
+        PodSpec podSpec = job.getValue().getSpec().getTemplate().getSpec();
+        assertEquals("terrakube-executor-irsa", podSpec.getServiceAccountName());
+    }
+
+    @Test
+    public void workspaceServiceAccountOverridesConfiguredDefault() throws ExecutionException {
+        config.setServiceAccountName("terrakube-executor-default");
+        ExecutorContext ctx = context();
+        ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_SERVICE_ACCOUNT", "workspace-custom-sa");
+
+        subject().send(job(), ctx);
+
+        verify(namespaced, times(1)).resource(job.capture());
+        PodSpec podSpec = job.getValue().getSpec().getTemplate().getSpec();
+        assertEquals("workspace-custom-sa", podSpec.getServiceAccountName());
+    }
 }

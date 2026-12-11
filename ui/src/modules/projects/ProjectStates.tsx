@@ -1,3 +1,4 @@
+import DisabledReason from "./DisabledReason";
 import { Alert, Button, Skeleton } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { EmptyState } from "@/components/feedback/EmptyState";
@@ -27,9 +28,11 @@ export function ProjectsSkeleton({ view }: { view: "cards" | "table" }) {
 export function NoProjects({ canCreate, onCreate }: { canCreate: boolean; onCreate: () => void }) {
   return (
     <EmptyState description="A project groups workspaces so a team shares access, policy and configuration.">
-      <Button type="primary" icon={<PlusOutlined />} onClick={onCreate} disabled={!canCreate}>
-        New project
-      </Button>
+      <DisabledReason disabled={!canCreate} reason="You need the Manage Workspaces permission to create projects.">
+        <Button type="primary" icon={<PlusOutlined />} onClick={onCreate} disabled={!canCreate}>
+          New project
+        </Button>
+      </DisabledReason>
     </EmptyState>
   );
 }
@@ -49,7 +52,7 @@ export function CountsUnavailable({ onRetry }: { onRetry: () => void }) {
       type="warning"
       showIcon
       className="project-overview-alert"
-      message="Counts unavailable."
+      title="Counts unavailable."
       action={
         <Button size="small" onClick={onRetry}>
           Retry

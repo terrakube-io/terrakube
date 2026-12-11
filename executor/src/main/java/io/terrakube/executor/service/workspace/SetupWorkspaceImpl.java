@@ -181,7 +181,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         // over the network, and nothing caches it between calls.
         CredentialsProvider credentialsProvider = credentialsProvider(terraformJob);
         String branchRef = resolveBranchRef(gitCloneFolder, terraformJob, credentialsProvider);
-        if (isSsh(terraformJob)) {
+        if (terraformJob.isSsh()) {
             CloneCommand cloneCommand = Git.cloneRepository()
                     .setURI(terraformJob.getSource())
                     .setDirectory(gitCloneFolder)
@@ -209,7 +209,24 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
 
             cloneCommand.setDepth(1);
             cloneCommand.setBranchesToClone(List.of(branchRef));
-            cloneCommand.call();
+            try {
+                cloneCommand.call();
+            } catch (GitAPIException e) {
+                if ("GITHUB".equals(terraformJob.getVcsType())
+                        && "STANDALONE".equals(terraformJob.getConnectionType())
+                        && new File(gitCloneFolder, ".gitmodules").exists()) {
+                    throw new IOException(
+                            "Failed to clone Git submodules for " + terraformJob.getSource()
+                                    + ". If io.terrakube.vcs.github.scope-to-single-repo is enabled (the default), "
+                                    + "GitHub App job tokens are scoped read-only to the workspace repository only and "
+                                    + "cannot clone private submodules in other repositories. Use SSH keys, Terrakube "
+                                    + "Registry modules, verify the GitHub App installation has access to the submodule "
+                                    + "repositories, or configure io.terrakube.vcs.github.scope-to-single-repo=false "
+                                    + "if cross-repository read-only submodule access is required.",
+                            e);
+                }
+                throw e;
+            }
         }
 
         if (terraformJob.getCommitId() != null && !terraformJob.getCommitId().isBlank()) {
@@ -260,16 +277,12 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         }
     }
 
-    private static boolean isSsh(TerraformJob terraformJob) {
-        return terraformJob.getVcsType().startsWith("SSH");
-    }
-
     private SshdSessionFactory sshSessionFactory(File sshFolder, TerraformJob terraformJob) throws IOException {
-        return isSsh(terraformJob) ? getSshdSessionFactory(sshFolder, terraformJob.getAccessToken()) : null;
+        return terraformJob.isSsh() ? getSshdSessionFactory(sshFolder, terraformJob.getAccessToken()) : null;
     }
 
     private CredentialsProvider credentialsProvider(TerraformJob terraformJob) {
-        return isSsh(terraformJob) ? null
+        return terraformJob.isSsh() ? null
                 : setupCredentials(terraformJob.getVcsType(), terraformJob.getConnectionType(),
                         terraformJob.getAccessToken());
     }
