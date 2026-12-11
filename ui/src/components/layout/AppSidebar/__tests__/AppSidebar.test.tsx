@@ -219,7 +219,7 @@ describe("workspace-detail context", () => {
   });
 
   const rememberOrigin = (workspaceId: string, origin: { kind: string; path: string }) =>
-    sessionStorage.setItem("terrakube.workspaceOrigin", JSON.stringify({ workspaceId, origin }));
+    sessionStorage.setItem("terrakube.workspaceOrigin", JSON.stringify({ [workspaceId]: origin }));
 
   it("goes back to the inbox, with its filters, when the workspace was opened from there", async () => {
     rememberOrigin(workspacePath.split("/")[4], { kind: "inbox", path: "/inbox?kind=failed" });

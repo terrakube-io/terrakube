@@ -4,9 +4,11 @@ import { ErrorState } from "@/components/feedback/ErrorState";
 import "./PageWrapper.css";
 import { NavLink, useLocation } from "react-router-dom";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import clsx from "classnames";
 import { getOrgIdFromPathname } from "@/config/orgId";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
+import { useWorkspaceTab } from "@/modules/workspaces/tabs/WorkspaceTabContext";
 
 const { Content } = Layout;
 
@@ -43,38 +45,48 @@ export default function PageWrapper({
 }: Props) {
   const orgId = getOrgIdFromPathname(useLocation().pathname);
   const orgName = useOrganizationName(orgId);
+  // In a workspace tab, only the tab on screen names the browser tab and shows its path, above the tab bar.
+  const tab = useWorkspaceTab();
+  const onScreen = tab?.active ?? true;
 
   useEffect(() => {
+    if (!onScreen) return;
     document.title = title ? `${title} · Terrakube` : "Terrakube";
     return () => {
       document.title = "Terrakube";
     };
-  }, [title]);
+  }, [title, onScreen]);
+
+  useEffect(() => {
+    tab?.setTitle(title);
+  }, [tab, title]);
 
   const errorInfo: ErrorInformation | undefined =
     typeof error === "string" ? { title: "Something went wrong", message: error } : error;
 
+  const crumbs = breadcrumbs && (
+    <Breadcrumb
+      className="page-wrapper-crumbs"
+      items={breadcrumbs.map((bc, index) => {
+        const isOrgCrumb = orgId && index === 0;
+        if (isOrgCrumb && !orgName) {
+          return {
+            key: "organization",
+            title: <Skeleton.Input active size="small" className="page-wrapper-crumb-skeleton" />,
+          };
+        }
+        const label = isOrgCrumb ? orgName! : bc.label;
+        return {
+          key: bc.path ?? label,
+          title: bc.path ? <NavLink to={bc.path}>{label}</NavLink> : label,
+        };
+      })}
+    />
+  );
+
   return (
     <Content className="page-wrapper">
-      {breadcrumbs && (
-        <Breadcrumb
-          className="page-wrapper-crumbs"
-          items={breadcrumbs.map((bc, index) => {
-            const isOrgCrumb = orgId && index === 0;
-            if (isOrgCrumb && !orgName) {
-              return {
-                key: "organization",
-                title: <Skeleton.Input active size="small" className="page-wrapper-crumb-skeleton" />,
-              };
-            }
-            const label = isOrgCrumb ? orgName! : bc.label;
-            return {
-              key: bc.path ?? label,
-              title: bc.path ? <NavLink to={bc.path}>{label}</NavLink> : label,
-            };
-          })}
-        />
-      )}
+      {breadcrumbs && onScreen && (tab?.crumbSlot ? createPortal(crumbs, tab.crumbSlot) : crumbs)}
       <div className="page-wrapper-content">
         <div className={clsx("page-wrapper-inner", `page-wrapper-inner-${width}`)}>
           {(showTitle || actions) && (
