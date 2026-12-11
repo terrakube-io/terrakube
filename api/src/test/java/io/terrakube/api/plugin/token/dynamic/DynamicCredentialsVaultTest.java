@@ -448,10 +448,11 @@ class DynamicCredentialsVaultTest {
         noRole.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
         noRole.put("VAULT_ADDR_SHARED", vault.baseUrl());
 
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), noAddress, null))
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, noAddress, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessage("Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set");
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), noRole, null))
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, noRole, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessage("Vault dynamic credentials [SHARED]: WORKLOAD_IDENTITY_VAULT_ROLE_SHARED is not set");
 
@@ -470,7 +471,8 @@ class DynamicCredentialsVaultTest {
         tagged.remove("WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED");
         tagged.put("WORKLOAD_IDENTITY_VAULT_AUDIENCE", "vault.example.com");
 
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), tagged, null))
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, tagged, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessage("Vault dynamic credentials [SHARED]: WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED is not set");
         assertThat(vault.getAllServeEvents()).isEmpty();
@@ -506,7 +508,8 @@ class DynamicCredentialsVaultTest {
         env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
         putTag(env, "SHARED", vault.baseUrl(), "shared-role");
 
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env, null))
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageStartingWith("Vault dynamic credentials [SHARED]: could not generate the workload identity JWT");
         assertThat(vault.getAllServeEvents()).isEmpty();
@@ -526,8 +529,9 @@ class DynamicCredentialsVaultTest {
             putTag(env, tag, vault.baseUrl(), "role-" + tag);
         }
 
+        Job job = job();
         long start = System.nanoTime();
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env, null))
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessage("Vault dynamic credentials: the Vault logins did not finish within 3 seconds");
 
@@ -557,12 +561,13 @@ class DynamicCredentialsVaultTest {
         HashMap<String, String> controlCharacters = env();
         controlCharacters.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_a\nb$c", "true");
 
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env, null))
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageContaining("the tag '" + "X".repeat(40) + "...'")
                 .hasMessageNotContaining("X".repeat(41))
                 .hasMessageNotContaining("$(id)");
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), controlCharacters, null))
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, controlCharacters, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageContaining("the tag 'a?b?c'")
                 .hasMessageNotContaining("\n");
@@ -577,7 +582,8 @@ class DynamicCredentialsVaultTest {
             env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_" + tag, "true");
             putTag(env, tag, vault.baseUrl(), "shared-role");
 
-            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env, null))
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                     .as("tag '%s'", tag)
                     .isInstanceOf(DynamicCredentialsException.class)
                     .hasMessageContaining("the tag '" + tag.replace('-', '?') + "'");
@@ -602,7 +608,8 @@ class DynamicCredentialsVaultTest {
         vault.resetRequests();
         env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_T11", "true");
         putTag(env, "T11", vault.baseUrl(), "role-11");
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env, null))
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageContaining("11 tagged configurations")
                 .hasMessageContaining("at most 10");
@@ -622,7 +629,8 @@ class DynamicCredentialsVaultTest {
         env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
         env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true");
 
-        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job(), env, null))
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
                 .hasMessageStartingWith("Vault dynamic credentials [OPS]: ")
                 .hasMessageContaining("HTTP 403")
