@@ -18,9 +18,66 @@ Use the key ARN, not an alias. The API uses the AWS SDK default credential chain
 
 All API replicas must use the same key and `DynamicCredentialId` (the JWT key ID). Only one key is published at a time. For a cutover from PEM or a KMS key replacement, use a new key ID and coordinate the rollout with in-flight token expiry and verifier JWKS caches.
 
-After the API is ready, a best-effort background warm-up loads and validates the KMS public key without delaying readiness. If the key has not loaded yet, JWKS or signing can initiate the lookup. Successful results are cached for the lifetime of the signer. Signing waits up to 3 seconds for an in-flight lookup, avoiding dispatch retries during a normal cold start. A failed lookup is cached for 10 seconds before another request may retry; only one lookup runs at a time and public JWKS requests fail promptly rather than queue behind it. Warm-up failures are logged; subsequent requests retry after the cache expires. This keeps a KMS outage or missing `kms:GetPublicKey` permission from taking down the API. Affected dynamic-credential jobs cannot dispatch until key loading and signing succeed; other API operations remain available. Warm-up checks `kms:GetPublicKey` access and RS512 compatibility; `kms:Sign` permission is exercised when issuing a token. Each KMS call has a 10-second total timeout (including SDK retries) and a 3-second timeout per attempt. Transient signing failures such as throttling, 5xx responses, network I/O errors, and timeouts use the bounded job dispatch retry policy; access denial and invalid key configuration fail dispatch immediately.
+### KMS availability and failure handling
 
-An unset or blank `DynamicCredentialSigningProvider` selects PEM; unknown values produce an explicit startup error. Workspace `ENABLE_DYNAMIC_CREDENTIALS_AZURE`, `ENABLE_DYNAMIC_CREDENTIALS_AWS`, `ENABLE_DYNAMIC_CREDENTIALS_GCP`, and `ENABLE_DYNAMIC_CREDENTIALS_VAULT` flags enable credentials whenever present, except when explicitly set to `false` (case-insensitive, ignoring surrounding whitespace). Use `true` for new configurations; legacy values such as `1` and empty strings remain enabled. **Upgrade behavior:** enabled dynamic credentials now fail dispatch when the private PEM signing key is missing or invalid, instead of proceeding with an empty token. PEM discovery retains its HTTP 200 empty-key response when the public-key file is missing or unreadable. Review the [release notes and migration steps](../../docs/release-notes/kms-dynamic-credentials.md) before upgrading.
+- After `ApplicationReadyEvent`, a best-effort background task loads and validates
+  the KMS public key. It does not delay readiness or fail startup, and logs lookup
+  failures. JWKS or signing can also initiate a lookup if the key is not loaded.
+  Successful results are cached for the lifetime of the signer. Failed lookups
+  are cached for 10 seconds, including access-denied and throttling responses.
+- Only one key lookup runs at a time. Signing and JWKS wait up to 3 seconds for
+  an in-flight lookup and reuse its result. Interrupted or timed-out signing
+  waits remain retryable. Transient failures return HTTP 503 with `Retry-After: 10`.
+  Permanent failures, such as access denied or invalid keys, return HTTP 500
+  without a retry header. Both responses use `Cache-Control: no-store`; no failed
+  response or empty KMS key set is cached by the controller. Lookup failures
+  are logged without raw SDK messages or key material, once per actual KMS
+  lookup rather than per cached retry. Timed-out or interrupted waiters do not
+  emit additional log messages.
+- Warm-up validates `kms:GetPublicKey` access and RS512 compatibility; it does
+  not exercise `kms:Sign`, whose permission is checked when issuing a token.
+- Missing `kms:GetPublicKey` permission, unsupported keys, or an unavailable KMS
+  service affect JWKS and dynamic-credential jobs, while the rest of the API
+  remains available. Key loading retries after the failure cache expires, so
+  recovery does not require an API restart.
+- KMS calls have a 10-second total timeout, including SDK retries, and a 3-second
+  timeout per attempt.
+- Key lookup and signing failures caused by throttling, service 5xx responses, network I/O, or
+  SDK call timeouts use the existing bounded dispatch retry policy. The executor
+  is not submitted until credentials have been generated successfully. Access
+  denial, invalid keys, and missing AWS credentials fail dispatch immediately.
+- Retry errors include the KMS error code and HTTP status without service messages
+  or request/response bodies.
+- An unset or blank `DynamicCredentialSigningProvider` selects PEM. Unknown
+  values stop startup with an error listing `pem` and `aws-kms` as supported values.
+
+### Upgrading existing installations
+
+When dynamic credentials are enabled, a missing or invalid private PEM signing key now
+fails job dispatch. Previously, Azure, AWS, and GCP jobs could proceed with an empty
+token when no key was configured. This change intentionally prevents execution
+without the requested workload identity.
+
+Before upgrading, either configure valid public and PKCS#8 private PEM keys, select
+and configure AWS KMS signing, or disable dynamic credentials for workspaces that
+do not use them. Valid PEM configurations retain the same RS512 token format.
+
+The `ENABLE_DYNAMIC_CREDENTIALS_AZURE`, `ENABLE_DYNAMIC_CREDENTIALS_AWS`,
+`ENABLE_DYNAMIC_CREDENTIALS_GCP`, and `ENABLE_DYNAMIC_CREDENTIALS_VAULT` environment
+variables retain presence-based opt-in, except that an explicit `false` now
+turns credentials off (case-insensitive, with surrounding whitespace ignored).
+Legacy values such as `1`, empty strings, and other non-`false` values remain
+enabled; these jobs must still obtain credentials before dispatch. Use `true`
+for new configurations. Upgrade the API and executor together so both honor
+explicitly disabled AWS/GCP flags and preserve existing credential file paths.
+
+PEM JWKS discovery retains HTTP 200 with an empty key set when the public-key
+file is missing or unreadable. Malformed key data remains an error; missing or
+invalid private keys still prevent credential issuance.
+
+PEM public-key read and parse failures are cached for 10 seconds. Concurrent
+requests share the failure and its single log entry; after the cache expires,
+the next lookup can read a repaired key. Parser errors never log key material.
 
 ### Workload identity setup
 

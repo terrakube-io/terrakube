@@ -79,7 +79,7 @@ class AwsKmsDynamicCredentialWarmUpTest {
                     } else {
                         String error = outcome.equals("throttled") ? "ThrottlingException" : "does not support RS512";
                         await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> {
-                            assertThat(output.getOut()).contains("warm-up did not complete", error);
+                            assertThat(output.getOut()).contains("public key lookup failed", error);
                             assertThatThrownBy(provider::publicKey).hasMessageContaining(error);
                         });
                     }

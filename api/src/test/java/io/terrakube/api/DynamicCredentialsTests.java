@@ -452,6 +452,23 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
                 .body("keys", anyOf(nullValue(), hasSize(0)));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void jwksSignalsUnavailableKeysWithoutCachingOrExposingTheFailure(boolean retryable) {
+        var signer = org.mockito.Mockito.mock(io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner.class);
+        when(signer.publicKey()).thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                "private failure details", null, retryable)).thenReturn(
+                        new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString()).publicKey());
+        ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
+        given().when().get("/.well-known/jwks").then()
+                .statusCode(retryable ? HttpStatus.SERVICE_UNAVAILABLE.value() : HttpStatus.INTERNAL_SERVER_ERROR.value())
+                .header("Retry-After", retryable ? org.hamcrest.Matchers.equalTo("10") : nullValue())
+                .header("Cache-Control", "no-store")
+                .body(org.hamcrest.Matchers.equalTo(""));
+        given().when().get("/.well-known/jwks").then()
+                .statusCode(HttpStatus.OK.value()).body("keys", hasSize(1));
+    }
+
     @Test
     void testOpenIdConfigurationContainsTerrakubeClaims() {
         given()

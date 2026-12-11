@@ -253,36 +253,52 @@ class AwsKmsDynamicCredentialSignerTest {
         verify(kms, never()).close();
     }
 
-    @Test
-    void concurrentJwksRequestsDoNotQueueOrRepeatAFailedLookup() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentJwksRequestsShareTheLookupAndCacheItsResult(boolean denied) throws Exception {
         KmsClient kms = mock(KmsClient.class);
         var started = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenAnswer(call -> {
             started.countDown();
             assertThat(release.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            throw kmsFailure(429, "ThrottlingException");
+            if (denied) {
+                throw kmsFailure(403, "AccessDeniedException");
+            }
+            return GetPublicKeyResponse.builder().publicKey(SdkBytes.fromByteArray(keys.getPublic().getEncoded()))
+                    .signingAlgorithms(SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512).build();
         });
         var provider = new AwsKmsDynamicCredentialSigner("key", kms);
         var jwks = new JwksController();
         jwks.signingProvider = provider;
         jwks.kid = "test-key";
+        var expectedStatus = denied ? org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR
+                : org.springframework.http.HttpStatus.OK;
         try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = workers.submit(() -> assertThatThrownBy(jwks::jwksEndpoint)
-                    .hasMessageContaining("ThrottlingException"));
+            var first = workers.submit(jwks::jwksEndpoint);
             try {
                 assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-                var concurrent = workers.submit(() -> assertThatThrownBy(jwks::jwksEndpoint)
-                        .hasMessageContaining("lookup is in progress"));
-                concurrent.get(1, java.util.concurrent.TimeUnit.SECONDS);
+                var concurrent = workers.submit(jwks::jwksEndpoint);
+                assertThatThrownBy(() -> concurrent.get(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                release.countDown();
+                assertThat(first.get(2, java.util.concurrent.TimeUnit.SECONDS).getStatusCode()).isEqualTo(expectedStatus);
+                assertThat(concurrent.get(2, java.util.concurrent.TimeUnit.SECONDS).getStatusCode()).isEqualTo(expectedStatus);
             } finally {
                 release.countDown();
             }
-            first.get(2, java.util.concurrent.TimeUnit.SECONDS);
             var calls = new java.util.ArrayList<java.util.concurrent.Callable<Void>>();
             for (int i = 0; i < 32; i++) {
                 calls.add(() -> {
-                    assertThatThrownBy(jwks::jwksEndpoint).hasMessageContaining("ThrottlingException");
+                    var result = jwks.jwksEndpoint();
+                    assertThat(result.getStatusCode()).isEqualTo(expectedStatus);
+                    if (denied) {
+                        assertThat(result.getHeaders().getFirst("Retry-After")).isNull();
+                        assertThat(result.getHeaders().getCacheControl()).isEqualTo("no-store");
+                        assertThat(result.getBody()).isNull();
+                    } else {
+                        assertThat(result.getBody().getKeys().getFirst().getKid()).isEqualTo("test-key");
+                    }
                     return null;
                 });
             }
@@ -291,6 +307,27 @@ class AwsKmsDynamicCredentialSignerTest {
             }
         }
         verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
+    }
+
+    @Test
+    void jwksRecoversAfterTheFailureCacheExpires() {
+        KmsClient kms = mock(KmsClient.class);
+        var ticks = new java.util.concurrent.atomic.AtomicLong();
+        when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenThrow(kmsFailure(429, "ThrottlingException"))
+                .thenReturn(GetPublicKeyResponse.builder().publicKey(SdkBytes.fromByteArray(keys.getPublic().getEncoded()))
+                        .signingAlgorithms(SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512).build());
+        var jwks = new JwksController();
+        jwks.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms, ticks::get);
+        jwks.kid = "test-key";
+        assertThat(jwks.jwksEndpoint().getStatusCode().value()).isEqualTo(503);
+        assertThat(jwks.jwksEndpoint().getStatusCode().value()).isEqualTo(503);
+        verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
+        ticks.set(java.time.Duration.ofSeconds(10).toNanos());
+        var recovered = jwks.jwksEndpoint();
+        assertThat(recovered.getStatusCode().value()).isEqualTo(200);
+        assertThat(recovered.getBody().getKeys().getFirst().getKid()).isEqualTo("test-key");
+        assertThat(recovered.getHeaders().getFirst("Retry-After")).isNull();
+        verify(kms, times(2)).getPublicKey(any(GetPublicKeyRequest.class));
     }
 
     @ParameterizedTest
@@ -350,8 +387,9 @@ class AwsKmsDynamicCredentialSignerTest {
         verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
     }
 
-    @Test
-    void signingWaitIsBoundedWhileWarmUpIsStalled() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void signingAndJwksWaitsAreBoundedWhileWarmUpIsStalled(boolean jwksRequest) throws Exception {
         KmsClient kms = kmsWithPublicKey();
         var response = kms.getPublicKey(GetPublicKeyRequest.builder().build());
         org.mockito.Mockito.clearInvocations(kms);
@@ -367,10 +405,18 @@ class AwsKmsDynamicCredentialSignerTest {
         try {
             assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
             long start = System.nanoTime();
-            assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]))
-                    .isInstanceOf(DynamicCredentialsException.class)
-                    .hasMessageContaining("Timed out waiting")
-                    .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isTrue());
+            if (jwksRequest) {
+                var jwks = new JwksController();
+                jwks.signingProvider = provider;
+                var responseEntity = jwks.jwksEndpoint();
+                assertThat(responseEntity.getStatusCode().value()).isEqualTo(503);
+                assertThat(responseEntity.getHeaders().getFirst("Retry-After")).isEqualTo("10");
+            } else {
+                assertThatThrownBy(() -> provider.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[0]))
+                        .isInstanceOf(DynamicCredentialsException.class)
+                        .hasMessageContaining("Timed out waiting")
+                        .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isTrue());
+            }
             assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
                     .isBetween(java.time.Duration.ofMillis(2500), java.time.Duration.ofSeconds(5));
             verify(kms, never()).sign(any(SignRequest.class));

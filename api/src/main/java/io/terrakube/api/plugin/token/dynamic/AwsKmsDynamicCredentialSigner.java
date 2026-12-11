@@ -41,7 +41,7 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
 
     private static final SigningAlgorithmSpec KMS_ALGORITHM = SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512;
     private static final long FAILURE_CACHE_NANOS = Duration.ofSeconds(10).toNanos();
-    private static final long SIGNING_KEY_WAIT_SECONDS = 3;
+    private static final long KEY_LOOKUP_WAIT_SECONDS = 3;
 
     private final String keyArn;
     private final KmsClient kmsClient;
@@ -74,11 +74,6 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
         return this;
     }
 
-    @Override
-    public RSAPublicKey publicKey() {
-        return publicKey(false);
-    }
-
     @EventListener(ApplicationReadyEvent.class)
     public synchronized void warmUp() {
         if (closed || warmUpThread != null) {
@@ -89,21 +84,21 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
             try {
                 publicKey();
             } catch (DynamicCredentialsException e) {
-                log.warn("AWS KMS public key warm-up did not complete: {}", e.getMessage());
+                // publicKey logs failures at their source, including lazy lookups after warm-up.
             }
         });
     }
 
-    private RSAPublicKey publicKey(boolean waitForLookup) {
+    @Override
+    public RSAPublicKey publicKey() {
         if (publicKey != null) {
             return publicKey;
         }
         throwCachedKeyFailure();
-        // Public JWKS traffic stays nonblocking; signing can share a normal cold-start lookup.
+        // Signing and JWKS share a cold-start lookup, but never wait indefinitely behind KMS.
         boolean acquired;
         try {
-            acquired = waitForLookup ? publicKeyLock.tryLock(SIGNING_KEY_WAIT_SECONDS, TimeUnit.SECONDS)
-                    : publicKeyLock.tryLock();
+            acquired = publicKeyLock.tryLock(KEY_LOOKUP_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new DynamicCredentialsException("Interrupted while waiting for the AWS KMS public key", e, true);
@@ -112,9 +107,7 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
             if (publicKey != null) {
                 return publicKey;
             }
-            throw new DynamicCredentialsException(waitForLookup
-                    ? "Timed out waiting for the AWS KMS public key lookup"
-                    : "AWS KMS public key lookup is in progress", null, true);
+            throw new DynamicCredentialsException("Timed out waiting for the AWS KMS public key lookup", null, true);
         }
         try {
             if (publicKey != null) {
@@ -126,6 +119,12 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
                 publicKeyFailure = null;
                 return publicKey;
             } catch (DynamicCredentialsException e) {
+                // Log the safe wrapper once per lookup, never the SDK cause or cached retries.
+                if (e.isRetryable()) {
+                    log.warn("AWS KMS public key lookup failed: {}", e.getMessage());
+                } else {
+                    log.error("AWS KMS public key lookup failed: {}", e.getMessage());
+                }
                 publicKeyFailure = new KeyLookupFailure(e, nanoTime.getAsLong());
                 throw e;
             }
@@ -162,7 +161,7 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
             throw new JOSEException("The AWS KMS signer only supports RS512");
         }
         // Never issue credentials unless their verification key can be published.
-        publicKey(true);
+        publicKey();
         try {
             byte[] digest = MessageDigest.getInstance("SHA-512").digest(signingInput);
             var request = SignRequest.builder().keyId(keyArn)

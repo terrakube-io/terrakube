@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.kms.KmsClient;
 
@@ -36,11 +37,14 @@ class AwsKmsDynamicCredentialTimeoutTest {
                             + "\",\"SigningAlgorithms\":[\"RSASSA_PKCS1_V1_5_SHA_512\"]}")));
             server.stubFor(post(urlEqualTo("/"))
                     .withHeader("X-Amz-Target", equalTo("TrentService." + operation))
-                    .willReturn(okJson("{}").withFixedDelay(20_000)));
+                    .willReturn(okJson("{}").withFixedDelay(5_000)));
             var kms = KmsClient.builder().region(Region.US_EAST_1)
                     .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("test", "test")))
                     .endpointOverride(URI.create(server.baseUrl()))
-                    .overrideConfiguration(AwsKmsDynamicCredentialSigner.clientOverrideConfiguration()).build();
+                    // Production's 10s/3s values are asserted by the real-client configuration test.
+                    .overrideConfiguration(ClientOverrideConfiguration.builder()
+                            .apiCallTimeout(Duration.ofSeconds(1))
+                            .apiCallAttemptTimeout(Duration.ofMillis(250)).build()).build();
             var signer = new AwsKmsDynamicCredentialSigner("key", kms);
             server.verify(0, postRequestedFor(urlEqualTo("/")));
             try {
@@ -48,7 +52,9 @@ class AwsKmsDynamicCredentialTimeoutTest {
                 assertThatThrownBy(() -> signer.sign(new JWSHeader(DynamicCredentialSigner.ALGORITHM), new byte[16]))
                         .isInstanceOf(DynamicCredentialsException.class)
                         .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isTrue());
-                assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(15));
+                assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
+                server.verify(moreThanOrExactly(1), postRequestedFor(urlEqualTo("/"))
+                        .withHeader("X-Amz-Target", equalTo("TrentService." + operation)));
             } finally {
                 signer.close();
             }
