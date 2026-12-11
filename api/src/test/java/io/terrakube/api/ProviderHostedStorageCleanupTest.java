@@ -39,7 +39,7 @@ class ProviderHostedStorageCleanupTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void deletingAVersionDeletesItsFilesAfterTheCommit() throws Exception {
+    void deletingAVersionDeletesItsFilesAfterTheCommit() {
         Provider provider = hostedProvider();
         Version deleted = publish(provider, "1.0.0", "linux_amd64");
         Version kept = publish(provider, "1.1.0", "linux_amd64");
@@ -53,7 +53,7 @@ class ProviderHostedStorageCleanupTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void deletingAProviderDeletesAllItsFiles() throws Exception {
+    void deletingAProviderDeletesAllItsFiles() {
         Provider provider = hostedProvider();
         Version version = publish(provider, "1.0.0", "linux_amd64", "darwin_arm64");
         Path providerDirectory = versionDirectory(provider, version).getParent();
@@ -67,7 +67,7 @@ class ProviderHostedStorageCleanupTest extends ProviderPublishTestBase {
     }
 
     @Test
-    void deletingAPlatformKeepsItsFile() throws Exception {
+    void deletingAPlatformKeepsItsFile() {
         Provider provider = hostedProvider();
         Version version = publish(provider, "1.0.0", "linux_amd64", "darwin_arm64");
         Implementation platform = implementationRepository.findByVersionIdAndOsAndArch(version.getId(), "linux", "amd64").orElseThrow();

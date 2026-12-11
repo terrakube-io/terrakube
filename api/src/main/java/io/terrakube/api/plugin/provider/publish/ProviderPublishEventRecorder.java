@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 
 /**
  * Writes one {@link ProviderPublishEvent} in the caller's transaction, with the same actor the audit columns get.
@@ -32,7 +33,7 @@ public class ProviderPublishEventRecorder {
         event.setVersionNumber(versionNumber);
         event.setDetail(detail == null || detail.length() <= MAX_DETAIL ? detail : detail.substring(0, MAX_DETAIL));
         event.setActor(auditorProvider.getCurrentAuditor().orElse("Internal"));
-        event.setCreatedDate(new java.util.Date());
+        event.setCreatedDate(java.util.Date.from(Instant.now()));
         repository.save(event);
     }
 }
