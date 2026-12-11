@@ -6,8 +6,10 @@ import lombok.Setter;
 import lombok.ToString;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
 
+import io.terrakube.common.credentials.AwsWebIdentity;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Builder(toBuilder = true)
 @ToString
@@ -51,6 +53,8 @@ public class ExecutorContext {
     // restricts apply to its configured branch. Null otherwise, and for executors that do not read it.
     private String requireCommitOnBranch;
     private boolean tofu;
+    @ToString.Exclude
+    private Map<String, AwsWebIdentity> awsProviderIdentities;
     @ToString.Exclude
     private HashMap<String, String> environmentVariables;
     @ToString.Exclude

@@ -15,6 +15,7 @@ import io.terrakube.common.credentials.DynamicCredentialFlags;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.azure.core.credential.AccessToken;
 import com.azure.core.credential.TokenRequestContext;
 import com.azure.core.http.ProxyOptions;
@@ -88,8 +89,9 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
 
     @Override
     public File prepareWorkspace(TerraformJob terraformJob) throws WorkspaceException {
+        File workspaceCloneFolder = null;
         try {
-            File workspaceCloneFolder = setupWorkspaceDirectory(terraformJob.getOrganizationId(),
+            workspaceCloneFolder = setupWorkspaceDirectory(terraformJob.getOrganizationId(),
                     terraformJob.getWorkspaceId());
             if ("policyEvaluation".equals(terraformJob.getType())) {
                 log.info("policyEvaluation job detected: bypassing workspace git clone and tar.gz download (headless compliance evaluation)");
@@ -124,8 +126,33 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                         workspaceCloneFolder,
                         terraformJob.getEnvironmentVariables().get("TERRAKUBE_AWS_CREDENTIALS_FILE"));
             }
+            var identities = terraformJob.getAwsProviderIdentities();
+            if (identities != null && !identities.isEmpty() && !"policyEvaluation".equals(terraformJob.getType())) {
+                Path root = workspaceCloneFolder.toPath().toRealPath();
+                String folder = terraformJob.getFolder() == null ? "/" : terraformJob.getFolder().split(",")[0];
+                Path workingDir = Path.of(root.toString(), folder).toRealPath();
+                if (!workingDir.startsWith(root)) {
+                    throw new IOException("AWS provider configuration directory is outside the workspace");
+                }
+                var credentials = AwsProviderConfigFiles.write(workingDir, identities);
+                var env = terraformJob.getEnvironmentVariables();
+                env.put("TF_VAR_tfc_aws_dynamic_credentials", new ObjectMapper().writeValueAsString(credentials));
+                if (identities.size() == 1 && identities.containsKey("")) {
+                    env.put("AWS_CONFIG_FILE", workingDir.resolve(AwsProviderConfigFiles.DIRECTORY)
+                            .resolve("default.config").toString());
+                }
+                terraformJob.setAwsProviderIdentities(null);
+            }
             return workspaceCloneFolder;
         } catch (Exception e) {
+            // The caller only knows the clone path after a successful return.
+            if (workspaceCloneFolder != null) {
+                try {
+                    FileUtils.deleteDirectory(workspaceCloneFolder);
+                } catch (IOException cleanupFailure) {
+                    e.addSuppressed(cleanupFailure);
+                }
+            }
             throw new WorkspaceException(e);
         }
     }

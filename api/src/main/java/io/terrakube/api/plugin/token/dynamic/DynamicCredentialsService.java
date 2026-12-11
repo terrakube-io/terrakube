@@ -7,6 +7,8 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import io.terrakube.common.credentials.AwsWebIdentity;
+import io.terrakube.common.credentials.DynamicCredentialFlags;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.Exceptions;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -365,6 +367,31 @@ public class DynamicCredentialsService {
             }
             throw new DynamicCredentialsException("Could not sign the workload identity JWT", e);
         }
+    }
+
+    @Transactional
+    public Map<String, AwsWebIdentity> generateTfcAwsCredentials(Job job, HashMap<String, String> env,
+            Set<String> tags, String runPhase) {
+        String phase = normalizeRunPhase(runPhase);
+        Map<String, Object> claims = Boolean.parseBoolean(env.get("ENABLE_AWS_SESSION_TAGS"))
+                ? Map.of("https://aws.amazon.com/tags", buildAwsSessionTags(job, phase)) : null;
+        Map<String, AwsWebIdentity> identities = new LinkedHashMap<>();
+        for (String tag : tags) {
+            TfcAwsCredentials config = TfcAwsCredentials.resolve(env, tag, phase);
+            String token = generateJwt(job, config.audience(), claims, phase, true);
+            identities.put(tag, new AwsWebIdentity(config.roleArn(), token));
+        }
+        if (!tags.contains("") && DynamicCredentialFlags.isEnabled(env, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+            // A workspace can keep its existing native default provider while adding tagged aliases.
+            var legacy = generateDynamicCredentialsAws(job, new HashMap<>(env), phase);
+            String role = legacy.get("AWS_ROLE_ARN");
+            String token = legacy.get("TERRAKUBE_AWS_CREDENTIALS_FILE");
+            if (role == null || role.isBlank() || token == null || token.isBlank()) {
+                throw new DynamicCredentialsException("Missing AWS role or token for the default provider");
+            }
+            identities.put("", new AwsWebIdentity(role, token));
+        }
+        return identities;
     }
 
     @Transactional

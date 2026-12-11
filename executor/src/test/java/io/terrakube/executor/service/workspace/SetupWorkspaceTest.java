@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -67,6 +68,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.terrakube.executor.service.executor.ExecutorJobResult;
+import io.terrakube.common.credentials.AwsWebIdentity;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.terraform.TerraformExecutor;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
@@ -1192,6 +1194,34 @@ public class SetupWorkspaceTest {
         Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
                 "https://terrakube-api.example.com/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz?foo=bar",
                 internalApiUrl, publicHost));
+    }
+
+    @Test
+    public void preparesSeparateAwsProviderConfigsInTheWorkspace() throws Exception {
+        byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
+        HttpServer server = startServer(200, tarBytes, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            job.setFolder("/");
+            job.setAwsProviderIdentities(Map.of(
+                    "", new AwsWebIdentity("arn:aws:iam::111111111111:role/default", "default-token"),
+                    "hub", new AwsWebIdentity("arn:aws:iam::222222222222:role/hub", "hub-token")));
+            Path root = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity()).prepareWorkspace(job).toPath();
+            var env = job.getEnvironmentVariables();
+            var input = new com.fasterxml.jackson.databind.ObjectMapper().readTree(env.get("TF_VAR_tfc_aws_dynamic_credentials"));
+            Path hubConfig = root.resolve(input.at("/aliases/hub/shared_config_file").textValue());
+            Path defaultConfig = root.resolve(input.at("/default/shared_config_file").textValue());
+            Assertions.assertNotEquals(defaultConfig, hubConfig);
+            Assertions.assertTrue(Files.readString(defaultConfig).contains("arn:aws:iam::111111111111:role/default"));
+            String[] hub = Files.readString(hubConfig).split("\\n");
+            Assertions.assertEquals("[default]", hub[0]);
+            Assertions.assertEquals("role_arn = arn:aws:iam::222222222222:role/hub", hub[1]);
+            Assertions.assertEquals("hub-token", Files.readString(Path.of(hub[2].substring("web_identity_token_file = ".length()))));
+            Assertions.assertFalse(env.containsKey("AWS_ROLE_ARN"));
+            Assertions.assertFalse(env.containsKey("AWS_CONFIG_FILE"));
+        } finally {
+            server.stop(0);
+        }
     }
 
     @org.junit.jupiter.params.ParameterizedTest

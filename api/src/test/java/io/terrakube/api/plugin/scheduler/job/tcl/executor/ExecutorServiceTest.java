@@ -35,6 +35,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -1059,7 +1060,7 @@ class ExecutorServiceTest {
     void planStepSetsRunPhaseVariablesAndOverwritesStaleWorkspaceValues() throws Exception {
         dispatchableJob();
         Variable enableAws = new Variable();
-        enableAws.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        enableAws.setKey("TFC_AWS_PROVIDER_AUTH_central_dev");
         enableAws.setValue("true");
         enableAws.setCategory(Category.ENV);
         Variable staleEnv = new Variable();
@@ -1072,15 +1073,17 @@ class ExecutorServiceTest {
         staleTfVar.setCategory(Category.ENV);
         when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableAws, staleEnv, staleTfVar)));
         when(dynamicCredentialsService.runPhase(eq(job), any())).thenReturn("plan");
-        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), eq("plan")))
-                .thenAnswer(inv -> new HashMap<>(inv.<HashMap<String, String>>getArgument(1)));
+        var identities = Map.of("central_dev", new io.terrakube.common.credentials.AwsWebIdentity("role", "token"));
+        when(dynamicCredentialsService.generateTfcAwsCredentials(eq(job), any(), eq(Set.of("central_dev")), eq("plan")))
+                .thenReturn(identities);
 
         executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
 
         ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
         verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
-        verify(dynamicCredentialsService).generateDynamicCredentialsAws(eq(job), any(), eq("plan"));
+        assertThat(captor.getValue().getAwsProviderIdentities()).isEqualTo(identities);
         assertThat(captor.getValue().getEnvironmentVariables())
+                .doesNotContainKeys("ENABLE_DYNAMIC_CREDENTIALS_AWS", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE")
                 .containsEntry("TERRAKUBE_RUN_PHASE", "plan")
                 .containsEntry("TF_VAR_terrakube_run_phase", "plan");
     }
