@@ -32,6 +32,7 @@ Metrics to check (Prometheus names):
 | `terrakube_scheduler_executor_queue_depth` | jobs currently eligible for the pool |
 | `terrakube_scheduler_executor_queue_head_age_seconds` | age of the eligible FIFO head |
 | `terrakube_scheduler_executor_queue_head_job` | numeric id of the eligible FIFO head (`-1` = empty) |
+| `terrakube_scheduler_executor_target_queue_head_age_seconds{target}` | per-target FIFO only: age of the head of each executor queue (`agent:<id>`, `org:<id>`, `default`), refreshed every 30s |
 | `terrakube_scheduler_quartz_trigger_recreated_total` | sweep re-created a missing trigger |
 | `terrakube_scheduler_quartz_trigger_races_total` | concurrent trigger create/delete contention |
 | `quartz_jobs_executing` | Quartz jobs running on this instance right now |
@@ -70,6 +71,11 @@ increase(terrakube_scheduler_zero_pending_nonterminal_total[15m]) > 0
 terrakube_scheduler_executor_queue_head_age_seconds > 300
   and max_over_time(quartz_jobs_executing[10m]) == 0
 
+# Per-target FIFO: one executor queue is stuck while the others drain (an agent is down).
+# The global head age above stays pinned to that queue and quartz_jobs_executing stays > 0,
+# so the rule above does not fire; this one names the target.
+max by (target) (terrakube_scheduler_executor_target_queue_head_age_seconds) > 300
+
 # The routine keeps hitting cases it cannot resolve.
 increase(terrakube_scheduler_reconciliation_anomalies_total[1h]) > 0
 ```
@@ -81,7 +87,7 @@ increase(terrakube_scheduler_reconciliation_anomalies_total[1h]) > 0
 | `sweep-enabled` | `SchedulerReconciliationSweepEnabled` | `true` | 30s sweep runs the routine; admin `POST` may apply. Off = trigger/heartbeat repair only. |
 | `auto-remediate` | `SchedulerReconciliationAutoRemediate` | `true` | Sweep applies deterministic transitions. Off = dry-run (metrics + logs only). |
 | `admission-guard-enabled` | `SchedulerReconciliationAdmissionGuardEnabled` | `true` | Guarded FIFO-admission queries (a job with steps but none pending stops being a blocker). |
-| `per-target-fifo-enabled` | `SchedulerReconciliationPerTargetFifoEnabled` | `true` | One FIFO queue per executor target (agent, organization `TERRAKUBE_DEFAULT_EXECUTOR`, or the cluster default executor): a job waiting for one executor no longer blocks jobs bound for another. Off = one global queue. The `queue_head_*` gauges still report the oldest eligible job overall. |
+| `per-target-fifo-enabled` | `SchedulerReconciliationPerTargetFifoEnabled` | `true` | One FIFO queue per executor target (agent, organization `TERRAKUBE_DEFAULT_EXECUTOR`, or the cluster default executor): a job waiting for one executor no longer blocks jobs bound for another. Off = one global queue. The `queue_head_*` gauges still report the oldest eligible job overall; `target_queue_head_age_seconds{target}` reports each queue. |
 | `anomaly-grace-seconds` | `SchedulerReconciliationAnomalyGraceSeconds` | `300` | Stale threshold for the report / alerts. |
 
 The scheduler inline path (a live run that finds no next step reconciles itself) is always on.

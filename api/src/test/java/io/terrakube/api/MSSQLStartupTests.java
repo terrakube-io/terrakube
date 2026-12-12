@@ -253,5 +253,10 @@ class MSSQLStartupTests {
         assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(newer.getId(), true)).isTrue();
         assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), false)).isFalse();
         assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(older.getId(), newer.getId());
+        // The grouped head queries (a derived table grouped by the computed key) and the key lookup.
+        assertThat(jobRepository.findPerTargetQueueHeads(true, true)).containsExactly(
+                new JobRepository.QueueHead(older.getId(), "default"),
+                new JobRepository.QueueHead(newer.getId(), "agent:" + agent.getId()));
+        assertThat(jobRepository.findExecutorTarget(newer.getId())).contains("agent:" + agent.getId());
     }
 }

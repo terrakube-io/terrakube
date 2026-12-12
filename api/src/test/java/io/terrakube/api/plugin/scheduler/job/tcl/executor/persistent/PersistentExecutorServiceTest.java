@@ -195,6 +195,8 @@ public class PersistentExecutorServiceTest {
                 () -> subject().send(jobOnDefaultExecutor(), context()));
 
         assertFalse(ex.mayHaveBeenAccepted());
+        // The executor answered: it is full, not gone, and rings the doorbell when a slot frees up.
+        assertFalse(ex.targetUnreachable());
         verify(requestHeadersSpec, times(1)).retrieve();
     }
 
@@ -209,6 +211,7 @@ public class PersistentExecutorServiceTest {
         ExecutorUnavailableException ex = assertThrows(ExecutorUnavailableException.class,
                 () -> subject().send(jobOnDefaultExecutor(), context()));
         assertTrue(ex.mayHaveBeenAccepted());
+        assertTrue(ex.targetUnreachable());
     }
 
     @Test
@@ -220,6 +223,7 @@ public class PersistentExecutorServiceTest {
         ExecutorUnavailableException ex = assertThrows(ExecutorUnavailableException.class,
                 () -> subject().send(jobOnDefaultExecutor(), context()));
         assertTrue(ex.mayHaveBeenAccepted());
+        assertTrue(ex.targetUnreachable());
     }
 
     @Test
@@ -321,14 +325,18 @@ public class PersistentExecutorServiceTest {
         WebClientRequestException refused = new WebClientRequestException(
                 new ConnectException("Connection refused"), HttpMethod.POST, uri, HttpHeaders.EMPTY);
         doReturn(Mono.error(refused)).when(responseSpec).toBodilessEntity();
-        assertFalse(assertThrows(ExecutorUnavailableException.class,
-                () -> subject().send(jobOnDefaultExecutor(), context())).mayHaveBeenAccepted());
+        ExecutorUnavailableException refusedEx = assertThrows(ExecutorUnavailableException.class,
+                () -> subject().send(jobOnDefaultExecutor(), context()));
+        assertFalse(refusedEx.mayHaveBeenAccepted());
+        assertTrue(refusedEx.targetUnreachable());
 
         WebClientRequestException readTimedOut = new WebClientRequestException(
                 ReadTimeoutException.INSTANCE, HttpMethod.POST, uri, HttpHeaders.EMPTY);
         doReturn(Mono.error(readTimedOut)).when(responseSpec).toBodilessEntity();
-        assertTrue(assertThrows(ExecutorUnavailableException.class,
-                () -> subject().send(jobOnDefaultExecutor(), context())).mayHaveBeenAccepted());
+        ExecutorUnavailableException timedOutEx = assertThrows(ExecutorUnavailableException.class,
+                () -> subject().send(jobOnDefaultExecutor(), context()));
+        assertTrue(timedOutEx.mayHaveBeenAccepted());
+        assertTrue(timedOutEx.targetUnreachable());
     }
 
     @Test
@@ -374,6 +382,7 @@ public class PersistentExecutorServiceTest {
         ExecutorUnavailableException ex = assertThrows(ExecutorUnavailableException.class,
                 () -> service.send(jobOnDefaultExecutor(), context()));
         assertTrue(ex.mayHaveBeenAccepted());
+        assertTrue(ex.targetUnreachable());
         assertTrue(ex.getCause() instanceof IllegalStateException);
     }
 

@@ -4,9 +4,10 @@ import java.text.ParseException;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.quartz.CronExpression;
 import org.quartz.CronScheduleBuilder;
@@ -46,12 +47,8 @@ public class ScheduleJobService {
     public static final String PREFIX_JOB_CONTEXT = "TerrakubeV2_Job_";
     public static final int JOB_CONTEXT_INTERVAL = 30;
     static final int MAX_QUEUE_HEADS_WOKEN = 50;
-
-    // Queue heads whose executor just refused them (down or full), until their own next 30s tick.
-    // Per-target FIFO wakes every queue head on each dispatch and doorbell, so without this a head
-    // stuck on a dead executor would redo its whole dispatch preparation (VCS token, variables,
-    // dynamic credentials) every time another executor makes progress. Node-local and best effort.
-    private final Map<Integer, Long> executorRefusedUntil = new ConcurrentHashMap<>();
+    // Marks the one-shot runs started by wakeQueueHead, so ScheduleJob clears their pending wake.
+    public static final String QUEUE_HEAD_WAKE = "queueHeadWake";
 
     Scheduler scheduler;
 
@@ -65,6 +62,11 @@ public class ScheduleJobService {
     DispatchRetryProperties dispatchRetryProperties;
 
     PlatformTransactionManager transactionManager;
+
+    QueueWakeSignals queueWakeSignals;
+
+    // Where the next wake of more than MAX_QUEUE_HEADS_WOKEN queue heads starts, so each gets its turn.
+    private final AtomicInteger queueHeadRotation = new AtomicInteger();
 
     public void createJobTrigger(String cronExpression, String triggerId) throws ParseException, SchedulerException {
 
@@ -147,21 +149,75 @@ public class ScheduleJobService {
 
     /**
      * Immediately wakes the job at the front of the FIFO dispatch queue instead of waiting for its
-     * next 30s trigger. Called when capacity frees up (a job was dispatched, an executor signalled)
-     * and when a locked workspace is unlocked. Best effort and never throws: the job's own
-     * recurring trigger still covers it if this fails, and callers may be post-commit hooks that
-     * must not fail an already committed request.
+     * next 30s trigger. Called when capacity frees up (an executor signalled) and when a locked
+     * workspace is unlocked. Best effort and never throws: the job's own recurring trigger still
+     * covers it if this fails, and callers may be post-commit hooks that must not fail an already
+     * committed request.
      *
      * <p>With per-target FIFO there is one queue per executor, and the executor doorbell does not
-     * say which executor freed up, so this wakes the head of every queue. A head whose executor is
-     * still busy just fails its dispatch and keeps waiting.
+     * say which executor freed up (an executor does not know which agent or organization it serves),
+     * so this wakes the head of every queue, except the queues of executors that did not answer their
+     * last dispatch (see {@link QueueWakeSignals}). A head whose executor is still busy just fails
+     * its dispatch and keeps waiting.
      */
     public void wakeQueueHead() {
+        wakeQueueHeads(null);
+    }
+
+    /**
+     * A job of this executor target was dispatched: the executor answered, and the next job of the
+     * same queue may now be the head. Other queues did not move, so with per-target FIFO only this
+     * one is woken.
+     */
+    public void onDispatched(int jobId) {
+        if (!reconciliationProperties.isPerTargetFifoEnabled()) {
+            wakeQueueHeads(null);
+            return;
+        }
+        Optional<String> target = executorTarget(jobId);
+        if (target.isEmpty()) {
+            wakeQueueHeads(null);
+            return;
+        }
+        queueWakeSignals.markReachable(target.get());
+        wakeQueueHeads(target.get());
+    }
+
+    /**
+     * The executor of this job refused or missed its dispatch. Remembers, for every API replica, an
+     * executor that did not answer, so that waking queue heads leaves its head to its own trigger
+     * until then. Any other refusal changes nothing: an executor that answered 503 is full, not
+     * gone, and will ring the doorbell, and an ephemeral run's Kubernetes error says nothing about
+     * the persistent executor of the same target.
+     */
+    public void onExecutorUnavailable(int jobId, boolean targetUnreachable) {
+        if (!targetUnreachable || !reconciliationProperties.isPerTargetFifoEnabled()) {
+            return;
+        }
+        executorTarget(jobId).ifPresent(queueWakeSignals::markUnreachable);
+    }
+
+    /** A wake started by {@link #wakeQueueHead} is running: the next signal may wake this job again. */
+    public void onQueueHeadWakeStarted(int jobId) {
+        queueWakeSignals.releaseWake(jobId);
+    }
+
+    private Optional<String> executorTarget(int jobId) {
+        try {
+            return jobRepository.findExecutorTarget(jobId);
+        } catch (RuntimeException e) {
+            log.warn("Could not read the executor target of job {}: {}", jobId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    // target null wakes every queue.
+    private void wakeQueueHeads(String target) {
         try {
             boolean admissionGuard = reconciliationProperties.isAdmissionGuardEnabled();
             boolean deferralGuard = dispatchRetryProperties.isAdmissionDeferralActive(admissionGuard);
             if (reconciliationProperties.isPerTargetFifoEnabled()) {
-                wakePerTargetQueueHeads(admissionGuard, deferralGuard);
+                wakePerTargetQueueHeads(admissionGuard, deferralGuard, target);
                 return;
             }
             Integer nextJobId = deferralGuard
@@ -170,52 +226,59 @@ public class ScheduleJobService {
                         ? jobRepository.findNextDispatchableExecutableJobId()
                         : jobRepository.findNextDispatchableJobId();
             if (nextJobId != null) {
-                createJobContextNow(jobRepository.getReferenceById(nextJobId));
+                wakeQueueHeadJob(nextJobId);
             }
-        } catch (RuntimeException | SchedulerException e) {
+        } catch (RuntimeException e) {
             log.warn("Could not wake the next dispatchable job: {}", e.getMessage());
         }
     }
 
-    private List<Integer> perTargetQueueHeads(boolean admissionGuard, boolean deferralGuard) {
-        if (deferralGuard) {
-            return jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds();
+    private void wakePerTargetQueueHeads(boolean admissionGuard, boolean deferralGuard, String target) {
+        List<JobRepository.QueueHead> heads = jobRepository.findPerTargetQueueHeads(admissionGuard, deferralGuard);
+        if (target != null) {
+            heads = heads.stream().filter(head -> target.equals(head.target())).toList();
         }
-        if (admissionGuard) {
-            return jobRepository.findPerTargetQueueHeadExecutableJobIds();
+        Set<String> unreachable = queueWakeSignals.unreachable(heads.stream().map(JobRepository.QueueHead::target).toList());
+        List<JobRepository.QueueHead> wakeable = heads.stream().filter(head -> !unreachable.contains(head.target())).toList();
+        int count = wakeable.size();
+        if (count == 0) {
+            return;
         }
-        return jobRepository.findPerTargetQueueHeadJobIds();
-    }
-
-    private void wakePerTargetQueueHeads(boolean admissionGuard, boolean deferralGuard) {
-        List<Integer> heads = perTargetQueueHeads(admissionGuard, deferralGuard);
-        long now = System.currentTimeMillis();
-        executorRefusedUntil.values().removeIf(until -> until <= now);
-        List<Integer> wakeable = heads.stream().filter(jobId -> !executorRefusedUntil.containsKey(jobId)).toList();
-        // A bound for a pathological backlog spread over many executors: the rest still get their 30s tick.
-        for (Integer jobId : wakeable.subList(0, Math.min(wakeable.size(), MAX_QUEUE_HEADS_WOKEN))) {
-            try {
-                createJobContextNow(jobRepository.getReferenceById(jobId));
-            } catch (RuntimeException | SchedulerException e) {
-                log.warn("Could not wake queue head job {}: {}", jobId, e.getMessage());
-            }
+        // A bound for a pathological backlog spread over many executors: the rest keep their 30s tick,
+        // and the window moves on each time so every queue gets woken in turn.
+        int woken = Math.min(count, MAX_QUEUE_HEADS_WOKEN);
+        int start = count > MAX_QUEUE_HEADS_WOKEN ? Math.floorMod(queueHeadRotation.getAndAdd(woken), count) : 0;
+        for (int i = 0; i < woken; i++) {
+            wakeQueueHeadJob(wakeable.get((start + i) % count).jobId());
         }
     }
 
-    /**
-     * Records that the executor of this job refused its dispatch, so {@link #wakeQueueHead} leaves
-     * it to its own recurring trigger instead of waking it again right away.
-     */
-    public void executorUnavailable(int jobId) {
-        executorRefusedUntil.put(jobId, System.currentTimeMillis() + JOB_CONTEXT_INTERVAL * 1000L);
+    private void wakeQueueHeadJob(int jobId) {
+        if (!queueWakeSignals.claimWake(jobId)) {
+            log.debug("Job {} already has a pending wake", jobId);
+            return;
+        }
+        try {
+            createJobContextNow(jobRepository.getReferenceById(jobId), true);
+        } catch (RuntimeException | SchedulerException e) {
+            queueWakeSignals.releaseWake(jobId);
+            log.warn("Could not wake queue head job {}: {}", jobId, e.getMessage());
+        }
     }
 
     public void createJobContextNow(Job job) throws SchedulerException {
+        createJobContextNow(job, false);
+    }
+
+    private void createJobContextNow(Job job, boolean queueHeadWake) throws SchedulerException {
 
         String random = UUID.randomUUID().toString();
         JobDataMap jobDataMap = new JobDataMap();
         jobDataMap.put(ScheduleJob.JOB_ID, job.getId());
         jobDataMap.put("isTriggerFromStatusChange", "true");
+        if (queueHeadWake) {
+            jobDataMap.put(QUEUE_HEAD_WAKE, "true");
+        }
         jobDataMap.put("identity", PREFIX_JOB_CONTEXT + job.getId() + "_" + random);
 
         JobDetail jobDetail = JobBuilder.newJob().ofType(ScheduleJob.class)

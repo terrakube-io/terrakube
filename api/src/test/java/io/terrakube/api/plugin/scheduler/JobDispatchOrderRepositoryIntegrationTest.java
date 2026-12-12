@@ -899,4 +899,112 @@ class JobDispatchOrderRepositoryIntegrationTest {
         assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(inBackoff.getId());
         assertThat(jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()).containsExactly(ready.getId());
     }
+
+    @Test
+    void everyQueueHeadIsLabelledWithTheExecutorItGoesTo() {
+        Agent agent = newAgent(organization);
+        Organization withOwnExecutor = newOrganization();
+        Globalvar defaultExecutor = new Globalvar();
+        defaultExecutor.setKey("TERRAKUBE_DEFAULT_EXECUTOR");
+        defaultExecutor.setValue("http://org-executor:8090");
+        defaultExecutor.setDescription("executor for this organization");
+        defaultExecutor.setCategory(Category.ENV);
+        defaultExecutor.setOrganization(withOwnExecutor);
+        globalVarRepository.save(defaultExecutor);
+
+        Job onAgent = newJob(withAgent(newWorkspace(), agent), JobStatus.pending);
+        Job onClusterDefault = newJob(newWorkspace(), JobStatus.pending);
+        Job onOrganizationExecutor = newJobIn(withOwnExecutor, newWorkspaceIn(withOwnExecutor));
+
+        String agentTarget = "agent:" + agent.getId();
+        String organizationTarget = "org:" + withOwnExecutor.getId();
+        assertThat(jobRepository.findExecutorTargets(java.util.List.of(onAgent.getId(), onClusterDefault.getId(), onOrganizationExecutor.getId())))
+                .containsExactlyInAnyOrderEntriesOf(java.util.Map.of(
+                        onAgent.getId(), agentTarget,
+                        onClusterDefault.getId(), "default",
+                        onOrganizationExecutor.getId(), organizationTarget));
+        assertThat(jobRepository.findPerTargetQueueHeads(true, true)).containsExactly(
+                new JobRepository.QueueHead(onAgent.getId(), agentTarget),
+                new JobRepository.QueueHead(onClusterDefault.getId(), "default"),
+                new JobRepository.QueueHead(onOrganizationExecutor.getId(), organizationTarget));
+    }
+
+    @Test
+    void executorTargetsAreReadInBatchesOfIds() {
+        Job job = newJob(newWorkspace(), JobStatus.pending);
+        jobRepository.flush();
+        java.util.List<Integer> ids = new java.util.ArrayList<>(java.util.stream.IntStream
+                .range(-2 * JobRepository.ID_BATCH - 500, 0).boxed().toList());
+        ids.add(job.getId());
+
+        assertThat(jobRepository.findExecutorTargets(ids)).containsExactly(java.util.Map.entry(job.getId(), "default"));
+        assertThat(jobRepository.findCreatedDateRows(java.util.List.of(job.getId()))).hasSize(1);
+    }
+
+    @Test
+    void aJobWhoseWorkspaceIsGoneHasNoExecutorTarget() {
+        Workspace gone = newWorkspace();
+        Job job = newJob(gone, JobStatus.pending);
+        gone.setDeleted(true);
+        workspaceRepository.saveAndFlush(gone);
+
+        assertThat(jobRepository.findExecutorTarget(job.getId())).isEmpty();
+    }
+
+    @Test
+    void aCandidateWhoseWorkspaceIsGoneWaitsBehindEveryEarlierJob() {
+        // Its target cannot be read, so it falls back to the global queue instead of skipping it.
+        Job waitingForA = newJob(withAgent(newWorkspace(), newAgent(organization)), JobStatus.pending);
+        Workspace gone = withAgent(newWorkspace(), newAgent(organization));
+        Job candidate = newJob(gone, JobStatus.pending);
+        gone.setDeleted(true);
+        workspaceRepository.saveAndFlush(gone);
+
+        assertBlockedPerTarget(candidate);
+        assertThat(jobRepository.isJobNextInDispatchOrder(waitingForA.getId(), true)).isTrue();
+    }
+
+    @Test
+    void aJobOlderThanTheHeadOfItsQueueIsAHeadEvenWithoutAPlaceInIt() {
+        Agent agent = newAgent(organization);
+        Workspace shared = withAgent(newWorkspace(), agent);
+        Workspace other = withAgent(newWorkspace(), agent);
+        // Pending, but its only step is done: it holds no place in the guarded queues, yet it is
+        // still open, so the job after it in the same workspace holds none either.
+        Job spent = newJob(shared, JobStatus.pending);
+        newStep(spent, 100, JobStatus.completed);
+        Job behindSpent = newJob(shared, JobStatus.pending);
+        newStep(behindSpent, 100, JobStatus.pending);
+        Job elsewhere = newJob(other, JobStatus.pending);
+        newStep(elsewhere, 100, JobStatus.pending);
+        jobRepository.flush();
+        stepRepository.flush();
+
+        // The guarded admission check lets both through, and the heads match it.
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(behindSpent.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(elsewhere.getId(), true)).isTrue();
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(behindSpent.getId(), elsewhere.getId());
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()).containsExactly(behindSpent.getId(), elsewhere.getId());
+        // Unguarded, the spent job still holds its place and is the only head.
+        assertThat(jobRepository.isJobNextInDispatchOrder(elsewhere.getId(), true)).isFalse();
+        assertThat(jobRepository.findPerTargetQueueHeadJobIds()).containsExactly(spent.getId());
+    }
+
+    @Test
+    void aJobWithoutAPlaceBehindTheHeadOfItsQueueIsNotAHead() {
+        Agent agent = newAgent(organization);
+        Workspace shared = withAgent(newWorkspace(), agent);
+        Workspace other = withAgent(newWorkspace(), agent);
+        Job head = newJob(other, JobStatus.pending);
+        newStep(head, 100, JobStatus.pending);
+        Job spent = newJob(shared, JobStatus.pending);
+        newStep(spent, 100, JobStatus.completed);
+        Job behindSpent = newJob(shared, JobStatus.pending);
+        newStep(behindSpent, 100, JobStatus.pending);
+        jobRepository.flush();
+        stepRepository.flush();
+
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(behindSpent.getId(), true)).isFalse();
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(head.getId());
+    }
 }

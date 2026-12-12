@@ -169,7 +169,9 @@ public class ScheduleJobTest {
         lenient().doReturn(Optional.empty()).when(jobRepository).findById(anyInt());
         lenient().doReturn(Optional.empty()).when(stepRepository).findById(any());
         lenient().doNothing().when(scheduleJobService).wakeQueueHead();
-        lenient().doNothing().when(scheduleJobService).executorUnavailable(anyInt());
+        lenient().doNothing().when(scheduleJobService).onDispatched(anyInt());
+        lenient().doNothing().when(scheduleJobService).onExecutorUnavailable(anyInt(), anyBoolean());
+        lenient().doNothing().when(scheduleJobService).onQueueHeadWakeStarted(anyInt());
 
         jobReconciliationService = mock(
                 io.terrakube.api.plugin.scheduler.reconciliation.JobReconciliationService.class,
@@ -651,8 +653,8 @@ public class ScheduleJobTest {
         // No free executor should leave the job in place for the next Quartz retry
         // (JOB_CONTEXT_INTERVAL), not fail it outright.
         Assert.assertFalse(subject().runExecution(job));
-        // ...and keep the queue-head wake from retrying it before that tick.
-        verify(scheduleJobService, times(1)).executorUnavailable(job.getId());
+        // ...and tell the queue-head wake whether the executor answered (it did not here).
+        verify(scheduleJobService, times(1)).onExecutorUnavailable(job.getId(), false);
 
         verify(jobRepository, times(0)).save(any());
         verify(stepRepository, times(0)).save(any());
@@ -910,6 +912,20 @@ public class ScheduleJobTest {
     }
 
     @Test
+    public void anExecutorThatDidNotAnswerIsReportedAsUnreachable() throws Exception {
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+        stubPendingDispatch(job);
+        doThrow(new ExecutorUnavailableException("connection refused", null, false, true))
+                .when(executorService).execute(any(), any(), any());
+
+        Assert.assertFalse(subject().runExecution(job));
+
+        verify(scheduleJobService, times(1)).onExecutorUnavailable(job.getId(), true);
+        verify(scheduleJobService, never()).onDispatched(anyInt());
+    }
+
+    @Test
     public void ephemeralJobIsDispatchedAheadOfAnOlderJobWaitingForTheSharedPool() throws Exception {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
@@ -924,6 +940,7 @@ public class ScheduleJobTest {
         verify(executorService, times(0)).execute(any(), any(), any());
         // It was not the head of the queue and frees no pool slot, so the head is not woken for it.
         verify(scheduleJobService, times(0)).wakeQueueHead();
+        verify(scheduleJobService, times(0)).onDispatched(anyInt());
     }
 
     @Test
@@ -1002,7 +1019,7 @@ public class ScheduleJobTest {
         Assert.assertTrue(subject().runExecution(job));
 
         verify(executorService, times(1)).execute(any(), any(), any());
-        verify(scheduleJobService, times(1)).wakeQueueHead();
+        verify(scheduleJobService, times(1)).onDispatched(job.getId());
         Assertions.assertEquals(JobStatus.queue, job.getStatus());
     }
 
@@ -1671,6 +1688,44 @@ public class ScheduleJobTest {
         Assertions.assertDoesNotThrow(() -> subject().execute(context));
 
         verify(scheduler, times(1)).deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + 4711));
+    }
+
+    @Test
+    public void aQueueHeadWakeReleasesItsPendingWakeWhenItStarts() throws Exception {
+        JobDetail jobDetail = mock(JobDetail.class);
+        JobDataMap dataMap = new JobDataMap();
+        dataMap.put(ScheduleJob.JOB_ID, 4711);
+        dataMap.put("isTriggerFromStatusChange", "true");
+        dataMap.put("identity", ScheduleJobService.PREFIX_JOB_CONTEXT + "4711_wake");
+        dataMap.put(ScheduleJobService.QUEUE_HEAD_WAKE, "true");
+        Scheduler scheduler = mock(Scheduler.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        doReturn(jobDetail).when(context).getJobDetail();
+        doReturn(dataMap).when(jobDetail).getJobDataMap();
+        doReturn(scheduler).when(context).getScheduler();
+        doReturn(Optional.empty()).when(jobRepository).findById(4711);
+
+        subject().execute(context);
+
+        verify(scheduleJobService, times(1)).onQueueHeadWakeStarted(4711);
+    }
+
+    @Test
+    public void otherRunsLeaveThePendingWakeAlone() throws Exception {
+        JobDetail jobDetail = mock(JobDetail.class);
+        JobDataMap dataMap = new JobDataMap();
+        dataMap.put(ScheduleJob.JOB_ID, 4711);
+        dataMap.put("isTriggerFromStatusChange", "false");
+        Scheduler scheduler = mock(Scheduler.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        doReturn(jobDetail).when(context).getJobDetail();
+        doReturn(dataMap).when(jobDetail).getJobDataMap();
+        doReturn(scheduler).when(context).getScheduler();
+        doReturn(Optional.empty()).when(jobRepository).findById(4711);
+
+        subject().execute(context);
+
+        verify(scheduleJobService, never()).onQueueHeadWakeStarted(anyInt());
     }
 
     @Test
