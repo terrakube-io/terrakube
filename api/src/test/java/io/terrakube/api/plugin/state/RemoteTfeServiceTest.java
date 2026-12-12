@@ -300,6 +300,31 @@ class RemoteTfeServiceTest {
         assertEquals("1.6.0", result.getData().get(0).getAttributes().get("terraform-version"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"100", "200"})
+    void cliReadsSchedulerDispatchErrorWithoutExecutorLogs(int stepNumber) {
+        RemoteTfeService service = remoteTfeService();
+        String message = "Error sending to executor: Missing AWS dynamic credentials role for tag staging during plan";
+        Step step = new Step();
+        step.setStepNumber(stepNumber);
+        step.setStatus(JobStatus.failed);
+        step.setName(message);
+        Job job = new Job();
+        job.setId(123);
+        job.setStatus(JobStatus.failed);
+        job.setStep(List.of(step));
+        when(encryptionService.decrypt("token")).thenReturn("123");
+        when(jobRepository.findById(123)).thenReturn(Optional.of(job));
+
+        java.util.function.BiFunction<Integer, Integer, byte[]> read = stepNumber == 100
+                ? (offset, limit) -> service.getPlanLogs("token", offset, limit)
+                : (offset, limit) -> service.getApplyLogs("token", offset, limit);
+        assertEquals(message.substring(0, 16), new String(read.apply(0, 16), StandardCharsets.UTF_8));
+        assertEquals(message.substring(16) + "\n", new String(read.apply(16, Integer.MAX_VALUE), StandardCharsets.UTF_8));
+        assertEquals(0, read.apply(message.length() + 1, 16).length);
+        Mockito.verifyNoInteractions(redisTemplate, storageTypeService);
+    }
+
     // The CLI renders `tofu plan` output straight from the bytes this returns. The executor now
     // writes a diagnostic's full rendering (header + `on <file> line <n>` + snippet + detail) to
     // the job's step-100 log stream as several lines; getPlanLogs must hand all of them back, not

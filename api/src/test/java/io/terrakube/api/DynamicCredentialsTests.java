@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
+import io.terrakube.api.plugin.token.dynamic.TfcAwsCredentials;
 import io.terrakube.api.plugin.token.dynamic.JwksController;
 import io.terrakube.api.plugin.token.dynamic.PemDynamicCredentialSigner;
 import io.terrakube.api.plugin.token.dynamic.OpenIdConfigurationController;
@@ -27,6 +29,9 @@ import java.nio.file.Path;
 import java.security.*;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -761,6 +766,55 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertFalse(claims.has("terrakube_run_phase"));
         assertFalse(claims.get("sub").asText().contains(":run_phase:"));
         assertFalse(claims.get("https://aws.amazon.com/tags").get("principal_tags").has("terrakube:run_phase"));
+    }
+
+    @Test
+    void taggedAwsProvidersResolveRolesAndIssueTokensPerAudience() throws IOException {
+        Job job = createMockJob();
+        var env = Map.of(
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "false",
+                "TFC_AWS_PROVIDER_AUTH_hub", "true",
+                "TFC_AWS_PROVIDER_AUTH_central_dev", "true",
+                "TFC_AWS_PROVIDER_AUTH_unused", "false",
+                "TFC_AWS_PLAN_ROLE_ARN_hub", "hub-plan",
+                "TFC_AWS_APPLY_ROLE_ARN_hub", "hub-apply",
+                "TFC_DEFAULT_AWS_RUN_ROLE_ARN", "shared",
+                "TFC_AWS_WORKLOAD_IDENTITY_AUDIENCE_hub", "hub-audience",
+                "TFC_DEFAULT_AWS_WORKLOAD_IDENTITY_AUDIENCE", "shared-audience");
+        var tags = TfcAwsCredentials.enabledTags(env);
+        assertEquals(Set.of("hub", "central_dev"), tags);
+        for (String phase : List.of("plan", "apply")) {
+            var identities = dynamicCredentialsService.generateTfcAwsCredentials(job, new HashMap<>(env), tags, phase);
+            assertEquals(tags, identities.keySet());
+            assertEquals("hub-" + phase, identities.get("hub").roleArn());
+            assertEquals("shared", identities.get("central_dev").roleArn());
+            var hub = decodeJwtClaims(identities.get("hub").token());
+            assertEquals("hub-audience", hub.get("aud").asText());
+            assertTrue(hub.get("sub").asText().endsWith(":run_phase:" + phase));
+            assertEquals("shared-audience", decodeJwtClaims(identities.get("central_dev").token()).get("aud").asText());
+        }
+    }
+
+    @Test
+    void taggedAwsProviderCoexistsWithNativeDefault() throws IOException {
+        var env = new HashMap<>(Map.of("ENABLE_DYNAMIC_CREDENTIALS_AWS", "true",
+                "WORKLOAD_IDENTITY_ROLE_AWS_PLAN", "native-plan",
+                "WORKLOAD_IDENTITY_AUDIENCE_AWS", "native-audience",
+                "TFC_AWS_PROVIDER_AUTH_production", "true", "TFC_AWS_RUN_ROLE_ARN_production", "production"));
+        var identities = dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), env, TfcAwsCredentials.enabledTags(env), "plan");
+        assertEquals("native-plan", identities.get("").roleArn());
+        assertEquals("production", identities.get("production").roleArn());
+        assertEquals("native-audience", decodeJwtClaims(identities.get("").token()).get("aud").asText());
+        assertFalse(env.containsKey("AWS_ROLE_ARN"));
+    }
+
+    @Test
+    void taggedAwsProviderCannotInheritTheUntaggedProvidersRole() {
+        var env = Map.of("TFC_AWS_PROVIDER_AUTH", "true", "TFC_AWS_RUN_ROLE_ARN", "default-role",
+                "TFC_AWS_PROVIDER_AUTH_hub", "true", "TFC_AWS_APPLY_ROLE_ARN_hub", "hub-apply");
+        assertThrows(DynamicCredentialsException.class, () -> dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), new HashMap<>(env), TfcAwsCredentials.enabledTags(env), "plan"));
     }
 
     @Test

@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.state;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.scheduler.ScheduleJob;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.security.encryption.EncryptionService;
@@ -2761,6 +2762,12 @@ public class RemoteTfeService {
         for (Step step : job.get().getStep()) {
             if (step.getStepNumber() == stepNumber) {
                 log.debug("Checking logs for step: {}", step.getId());
+                // Dispatch failed before an executor could produce a log. The scheduler persists
+                // its diagnostic as the failing step's name; downstream steps also have failed status.
+                String name = step.getName();
+                if (step.getStatus() == JobStatus.failed && name != null && name.startsWith(ScheduleJob.DISPATCH_ERROR_PREFIX)) {
+                    return sliceBytes((name + "\n").getBytes(StandardCharsets.UTF_8), offset, limit);
+                }
                 try {
                     TextStringBuilder logsOutput = new TextStringBuilder();
                     @SuppressWarnings("unchecked")
@@ -2862,7 +2869,7 @@ public class RemoteTfeService {
         if (bytes == null || offset < 0 || limit <= 0 || offset >= bytes.length) {
             return new byte[0];
         }
-        int endIndex = Math.min(bytes.length, offset + limit);
+        int endIndex = offset + Math.min(bytes.length - offset, limit);
         return Arrays.copyOfRange(bytes, offset, endIndex);
     }
 

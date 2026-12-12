@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 
+import io.terrakube.common.credentials.AwsWebIdentity;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,8 @@ public class TerraformJob {
     private String requireCommitOnBranch;
     private boolean tofu;
     private String agentUrl;
+    @ToString.Exclude
+    private Map<String, AwsWebIdentity> awsProviderIdentities;
     @ToString.Exclude
     private HashMap<String, String> environmentVariables;
     @ToString.Exclude

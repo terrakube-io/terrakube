@@ -85,6 +85,7 @@ public class ScheduleJob implements org.quartz.Job {
     private final TemplateRepository templateRepository;
 
     public static final String JOB_ID = "jobId";
+    public static final String DISPATCH_ERROR_PREFIX = "Error sending to executor: ";
     private final GitLabWebhookService gitLabWebhookService;
 
     // Guarantees only one worker (in this pod or any other replica) processes a given job id at a
@@ -813,7 +814,7 @@ public class ScheduleJob implements org.quartz.Job {
         Step step = findStep(stepId);
         if (step != null && step.getStatus() == JobStatus.pending) {
             String rawMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            String formatted = String.format("Error sending to executor: %s", rawMessage);
+            String formatted = DISPATCH_ERROR_PREFIX + rawMessage;
             String message = formatted.substring(0, Math.min(formatted.length(), 127));
             step.setName(message);
             stepRepository.save(step);
