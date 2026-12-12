@@ -17,7 +17,9 @@ import io.terrakube.api.rs.workspace.Workspace;
 
 import java.util.Collection;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,6 +57,52 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     String JOB_NOT_LOCKED_OUT = "( j.workspace.locked = false" +
             " OR ( j.autoApply = true AND j.prNumber IS NOT NULL" +
             "      AND j.workspace.lockDescription = CONCAT('Locked by PR #', CAST(j.prNumber AS string), ' apply') ) )";
+
+    // The executor a job is sent to, as a string key, for the per-target FIFO admission below
+    // (TK-49). It mirrors PersistentExecutorService.getExecutorUrl: the workspace's effective agent
+    // (ExecutionSettings.agent - its own agent, else its project's default agent unless the project
+    // inherits too, else its organization's default agent) is 'agent:<id>'. Without an agent the job
+    // goes to the organization's TERRAKUBE_DEFAULT_EXECUTOR ('org:<id>') when that global variable
+    // is set, else to the cluster's default executor ('default'). Two agents or organizations
+    // configured with the same URL count as different targets, so they may only lose a little
+    // ordering between them, never block each other.
+    //
+    // Each expression reads the columns of a job and of its joined workspace, project and
+    // organization (TARGET_JOINS_* below, LEFT JOINs so a missing project or an organization hidden
+    // by its @SQLRestriction cannot drop the row), so a query computes every job's target in the
+    // same pass that reads the job instead of in a correlated subquery per pair of jobs.
+    String TARGET_JOINS_J = " JOIN j.workspace jw LEFT JOIN jw.project jp LEFT JOIN jw.organization jo";
+    String TARGET_JOINS_EARLIER = " JOIN earlier.workspace ew LEFT JOIN ew.project ep LEFT JOIN ew.organization eo";
+    String AGENT_J = "( CASE WHEN jw.inheritAgent = false THEN jw.agent.id" +
+            " WHEN jp.id IS NOT NULL AND jp.inheritAgent = false THEN jp.defaultAgent.id ELSE jo.defaultAgent.id END )";
+    String AGENT_EARLIER = "( CASE WHEN ew.inheritAgent = false THEN ew.agent.id" +
+            " WHEN ep.id IS NOT NULL AND ep.inheritAgent = false THEN ep.defaultAgent.id ELSE eo.defaultAgent.id END )";
+    String AGENT_CANDIDATE = "( CASE WHEN cw.inheritAgent = false THEN cw.agent.id" +
+            " WHEN cp.id IS NOT NULL AND cp.inheritAgent = false THEN cp.defaultAgent.id ELSE co.defaultAgent.id END )";
+    String JOB_TARGET = "( CASE WHEN " + AGENT_J + " IS NOT NULL THEN CONCAT('agent:', CAST(" + AGENT_J + " AS string))" +
+            " WHEN EXISTS (SELECT 1 FROM globalvar jgv WHERE jgv.organization = j.organization AND jgv.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
+            " THEN CONCAT('org:', CAST(j.organization.id AS string)) ELSE 'default' END )";
+    String EARLIER_TARGET = "( CASE WHEN " + AGENT_EARLIER + " IS NOT NULL THEN CONCAT('agent:', CAST(" + AGENT_EARLIER + " AS string))" +
+            " WHEN EXISTS (SELECT 1 FROM globalvar egv WHERE egv.organization = earlier.organization AND egv.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
+            " THEN CONCAT('org:', CAST(earlier.organization.id AS string)) ELSE 'default' END )";
+    // A scalar subquery that does not depend on the outer row, so the database evaluates it once
+    // per admission check. It is null when the candidate job or its workspace is gone.
+    String CANDIDATE_TARGET = "(SELECT CASE WHEN " + AGENT_CANDIDATE + " IS NOT NULL THEN CONCAT('agent:', CAST(" + AGENT_CANDIDATE + " AS string))" +
+            " WHEN EXISTS (SELECT 1 FROM globalvar cgv WHERE cgv.organization = cand.organization AND cgv.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
+            " THEN CONCAT('org:', CAST(cand.organization.id AS string)) ELSE 'default' END" +
+            " FROM job cand JOIN cand.workspace cw LEFT JOIN cw.project cp LEFT JOIN cw.organization co" +
+            " WHERE cand.id = :candidateJobId)";
+
+    // With perTarget, an earlier job blocks the candidate only when both go to the same executor,
+    // so one executor that is down or saturated no longer stalls jobs bound for another. Without it
+    // the queue stays global. A candidate whose target cannot be read fails closed to the global
+    // queue: every earlier job blocks it, as with the flag off.
+    String EARLIER_SAME_TARGET_AS_CANDIDATE = "( :perTarget = false OR " + CANDIDATE_TARGET + " IS NULL" +
+            " OR " + EARLIER_TARGET + " = " + CANDIDATE_TARGET + " )";
+
+    /** The head of one executor's FIFO queue, and the executor target key it waits for. */
+    record QueueHead(int jobId, String target) {
+    }
 
     List<Job> findAllByOrganizationAndStatusNotInOrderByIdAsc(Organization organization, List<JobStatus> status);
     @Lock(LockModeType.PESSIMISTIC_READ)
@@ -241,12 +289,13 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
      * this.
      */
     @Query("SELECT CASE WHEN NOT EXISTS (" +
-            "  SELECT 1 FROM job earlier" +
+            "  SELECT 1 FROM job earlier" + TARGET_JOINS_EARLIER +
             "  WHERE earlier.id < :candidateJobId" +
             "    AND earlier.status IN (" + ACTIVE_JOB_STATUSES + ")" +
             "    AND earlier.deleted = false" +
             "    AND earlier.workspace.deleted = false" +
             "    AND " + EARLIER_NOT_LOCKED_OUT +
+            "    AND " + EARLIER_SAME_TARGET_AS_CANDIDATE +
             "    AND NOT EXISTS (" +
             "      SELECT 1 FROM job blocker" +
             "      WHERE blocker.workspace = earlier.workspace" +
@@ -255,7 +304,12 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
             "    )" +
             ") THEN true ELSE false END")
-    boolean isJobNextInDispatchOrder(@Param("candidateJobId") int candidateJobId);
+    boolean isJobNextInDispatchOrder(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
+
+    /** {@link #isJobNextInDispatchOrder(int, boolean)} with one global queue across every executor. */
+    default boolean isJobNextInDispatchOrder(int candidateJobId) {
+        return isJobNextInDispatchOrder(candidateJobId, false);
+    }
 
     /**
      * The oldest pending/approved, workspace-unblocked job id waiting for the shared executor
@@ -296,7 +350,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
 
     /** Guarded variant of {@link #isJobNextInDispatchOrder}. */
     @Query("SELECT CASE WHEN NOT EXISTS (" +
-            "  SELECT 1 FROM job earlier" +
+            "  SELECT 1 FROM job earlier" + TARGET_JOINS_EARLIER +
             "  WHERE earlier.id < :candidateJobId" +
             "    AND earlier.status IN (" + ACTIVE_JOB_STATUSES + ")" +
             "    AND earlier.deleted = false" +
@@ -304,6 +358,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "    AND " + EARLIER_NOT_LOCKED_OUT +
             "    AND ( NOT EXISTS (SELECT 1 FROM step s WHERE s.job = earlier)" +
             "          OR EXISTS (SELECT 1 FROM step s WHERE s.job = earlier AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "    AND " + EARLIER_SAME_TARGET_AS_CANDIDATE +
             "    AND NOT EXISTS (" +
             "      SELECT 1 FROM job blocker" +
             "      WHERE blocker.workspace = earlier.workspace" +
@@ -312,7 +367,12 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
             "    )" +
             ") THEN true ELSE false END")
-    boolean isJobNextInDispatchOrderExecutable(@Param("candidateJobId") int candidateJobId);
+    boolean isJobNextInDispatchOrderExecutable(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
+
+    /** {@link #isJobNextInDispatchOrderExecutable(int, boolean)} with one global queue across every executor. */
+    default boolean isJobNextInDispatchOrderExecutable(int candidateJobId) {
+        return isJobNextInDispatchOrderExecutable(candidateJobId, false);
+    }
 
     /** Guarded variant of {@link #findNextDispatchableJobId}. */
     @Query("SELECT MIN(j.id) FROM job j" +
@@ -358,7 +418,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
 
     /** Guarded + dispatch-retry-aware variant of {@link #isJobNextInDispatchOrder}. */
     @Query("SELECT CASE WHEN NOT EXISTS (" +
-            "  SELECT 1 FROM job earlier" +
+            "  SELECT 1 FROM job earlier" + TARGET_JOINS_EARLIER +
             "  WHERE earlier.id < :candidateJobId" +
             "    AND earlier.status IN (" + ACTIVE_JOB_STATUSES + ")" +
             "    AND earlier.deleted = false" +
@@ -368,6 +428,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "          OR EXISTS (SELECT 1 FROM step s WHERE s.job = earlier AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
             "    AND ( earlier.workspace = (SELECT c.workspace FROM job c WHERE c.id = :candidateJobId)" +
             "          OR earlier.dispatchNextRetryAt IS NULL OR earlier.dispatchNextRetryAt <= CURRENT_TIMESTAMP )" +
+            "    AND " + EARLIER_SAME_TARGET_AS_CANDIDATE +
             "    AND NOT EXISTS (" +
             "      SELECT 1 FROM job blocker" +
             "      WHERE blocker.workspace = earlier.workspace" +
@@ -376,7 +437,12 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
             "    )" +
             ") THEN true ELSE false END")
-    boolean isJobNextInDispatchOrderExecutableNotDeferred(@Param("candidateJobId") int candidateJobId);
+    boolean isJobNextInDispatchOrderExecutableNotDeferred(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
+
+    /** {@link #isJobNextInDispatchOrderExecutableNotDeferred(int, boolean)} with one global queue across every executor. */
+    default boolean isJobNextInDispatchOrderExecutableNotDeferred(int candidateJobId) {
+        return isJobNextInDispatchOrderExecutableNotDeferred(candidateJobId, false);
+    }
 
     /** Guarded + dispatch-retry-aware variant of {@link #findNextDispatchableJobId}. */
     @Query("SELECT MIN(j.id) FROM job j" +
@@ -410,4 +476,143 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "         OR EXISTS (SELECT 1 FROM step s WHERE s.job = j AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
             "   AND ( j.dispatchNextRetryAt IS NULL OR j.dispatchNextRetryAt <= CURRENT_TIMESTAMP )")
     int countDispatchEligibleNotDeferredJobs();
+
+    // --- Per-target queue heads (TK-49) ----------------------------------------------------
+    // With per-target FIFO each executor has its own queue. Its head is what the matching
+    // isJobNextInDispatchOrder* check admits: a dispatchable job (same eligibility as the matching
+    // findNextDispatchable*JobId) with no earlier job bound for the same executor that holds a
+    // place in the queue.
+    //
+    // The jobs that hold a place (the "earlier" side of the admission check) are a subset of the
+    // dispatchable ones, so the head of each queue is the oldest job holding a place in it, found
+    // with one GROUP BY over the target computed per job (linear in the backlog, where comparing the
+    // target of every pair of jobs was quadratic). The guarded variants add the rare dispatchable
+    // job that holds no place because an earlier job of its workspace is still open but has nothing
+    // left to run; it is a head too when it is older than the head of its queue.
+
+    String PLACE_HOLDER_FROM = " FROM job j" + TARGET_JOINS_J +
+            " WHERE j.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "   AND j.deleted = false" +
+            "   AND jw.deleted = false" +
+            "   AND " + JOB_NOT_LOCKED_OUT +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job blocker" +
+            "     WHERE blocker.workspace = j.workspace" +
+            "       AND blocker.id < j.id" +
+            "       AND blocker.deleted = false" +
+            "       AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "   )";
+    String JOB_EXECUTABLE = " ( NOT EXISTS (SELECT 1 FROM step s WHERE s.job = j)" +
+            "   OR EXISTS (SELECT 1 FROM step s WHERE s.job = j AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )";
+    String JOB_NOT_DEFERRED = " ( j.dispatchNextRetryAt IS NULL OR j.dispatchNextRetryAt <= CURRENT_TIMESTAMP )";
+    // Dispatchable (as in findNextDispatchableExecutable*JobId) without holding a place: an earlier
+    // open job of the same workspace exists, but every one of them is pending/approved with no step
+    // left to run.
+    String EXECUTABLE_WITHOUT_PLACE_FROM = " FROM job j" + TARGET_JOINS_J +
+            " WHERE j.status IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "   AND j.deleted = false" +
+            "   AND jw.deleted = false" +
+            "   AND " + JOB_NOT_LOCKED_OUT +
+            "   AND " + JOB_EXECUTABLE +
+            "   AND EXISTS (" +
+            "     SELECT 1 FROM job prev" +
+            "     WHERE prev.workspace = j.workspace" +
+            "       AND prev.id < j.id" +
+            "       AND prev.deleted = false" +
+            "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "   )" +
+            "   AND NOT EXISTS (" +
+            "     SELECT 1 FROM job prev" +
+            "     WHERE prev.workspace = j.workspace" +
+            "       AND prev.id < j.id" +
+            "       AND prev.deleted = false" +
+            "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND ( prev.status NOT IN (" + ACTIVE_JOB_STATUSES + ")" +
+            "             OR NOT EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev)" +
+            "             OR EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev AND s2.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
+            "   )";
+
+    /** Oldest place-holding job per executor target, as rows of (target, job id). */
+    @Query("SELECT q.target, MIN(q.id) FROM (SELECT j.id AS id, " + JOB_TARGET + " AS target" +
+            PLACE_HOLDER_FROM + ") AS q GROUP BY q.target")
+    List<Object[]> findQueueHeadRowsPerTarget();
+
+    /** {@link #findQueueHeadRowsPerTarget()} counting only jobs with a step left to run. */
+    @Query("SELECT q.target, MIN(q.id) FROM (SELECT j.id AS id, " + JOB_TARGET + " AS target" +
+            PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + ") AS q GROUP BY q.target")
+    List<Object[]> findQueueHeadRowsPerTargetExecutable();
+
+    /** {@link #findQueueHeadRowsPerTargetExecutable()} without the jobs in dispatch-retry backoff. */
+    @Query("SELECT q.target, MIN(q.id) FROM (SELECT j.id AS id, " + JOB_TARGET + " AS target" +
+            PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + " AND " + JOB_NOT_DEFERRED + ") AS q GROUP BY q.target")
+    List<Object[]> findQueueHeadRowsPerTargetExecutableNotDeferred();
+
+    /** Dispatchable jobs that hold no place in their queue, as rows of (target, job id). */
+    @Query("SELECT " + JOB_TARGET + ", j.id" + EXECUTABLE_WITHOUT_PLACE_FROM)
+    List<Object[]> findExecutableWithoutPlaceRows();
+
+    /** {@link #findExecutableWithoutPlaceRows()} without the jobs in dispatch-retry backoff. */
+    @Query("SELECT " + JOB_TARGET + ", j.id" + EXECUTABLE_WITHOUT_PLACE_FROM + " AND " + JOB_NOT_DEFERRED)
+    List<Object[]> findExecutableNotDeferredWithoutPlaceRows();
+
+    /**
+     * The heads of every executor queue, oldest first: per target, the jobs the matching
+     * isJobNextInDispatchOrder* check would admit. Usually one job per executor that has work waiting.
+     *
+     * @param admissionGuard only jobs with a step left to run hold a place (the *Executable* variants)
+     * @param deferralGuard  jobs in dispatch-retry backoff do not either (the *NotDeferred variants); implies admissionGuard
+     */
+    default List<QueueHead> findPerTargetQueueHeads(boolean admissionGuard, boolean deferralGuard) {
+        if (deferralGuard) {
+            return QueueHeads.merge(findQueueHeadRowsPerTargetExecutableNotDeferred(), findExecutableNotDeferredWithoutPlaceRows());
+        }
+        if (admissionGuard) {
+            return QueueHeads.merge(findQueueHeadRowsPerTargetExecutable(), findExecutableWithoutPlaceRows());
+        }
+        // Unguarded, a job is dispatchable exactly when it holds a place.
+        return QueueHeads.merge(findQueueHeadRowsPerTarget(), List.of());
+    }
+
+    /** Per-target counterpart of {@link #findNextDispatchableJobId}: the head job ids, oldest first. */
+    default List<Integer> findPerTargetQueueHeadJobIds() {
+        return QueueHeads.jobIds(findPerTargetQueueHeads(false, false));
+    }
+
+    /** Per-target counterpart of {@link #findNextDispatchableExecutableJobId}. */
+    default List<Integer> findPerTargetQueueHeadExecutableJobIds() {
+        return QueueHeads.jobIds(findPerTargetQueueHeads(true, false));
+    }
+
+    /** Per-target counterpart of {@link #findNextDispatchableExecutableNotDeferredJobId}. */
+    default List<Integer> findPerTargetQueueHeadExecutableNotDeferredJobIds() {
+        return QueueHeads.jobIds(findPerTargetQueueHeads(true, true));
+    }
+
+    /** The executor target of each of these jobs, as rows of (job id, target); jobs whose workspace is gone have none. */
+    @Query("SELECT j.id, " + JOB_TARGET + " FROM job j" + TARGET_JOINS_J + " WHERE j.id IN :jobIds")
+    List<Object[]> findExecutorTargetRows(@Param("jobIds") Collection<Integer> jobIds);
+
+    /** Ids bound per IN list: SQL Server takes at most 2100 parameters in one statement. */
+    int ID_BATCH = 1000;
+
+    /** The executor target key of each of these jobs, by job id; see {@link #JOB_TARGET}. */
+    default Map<Integer, String> findExecutorTargets(Collection<Integer> jobIds) {
+        List<Integer> ids = List.copyOf(jobIds);
+        Map<Integer, String> targets = new HashMap<>();
+        for (int from = 0; from < ids.size(); from += ID_BATCH) {
+            for (Object[] row : findExecutorTargetRows(ids.subList(from, Math.min(ids.size(), from + ID_BATCH)))) {
+                targets.put(((Number) row[0]).intValue(), (String) row[1]);
+            }
+        }
+        return targets;
+    }
+
+    /** (job id, created date) of these jobs, for the queue head age gauges. */
+    @Query("SELECT j.id, j.createdDate FROM job j WHERE j.id IN :jobIds")
+    List<Object[]> findCreatedDateRows(@Param("jobIds") Collection<Integer> jobIds);
+
+    /** The executor target key of this job, empty when the job or its workspace is gone. */
+    default Optional<String> findExecutorTarget(int jobId) {
+        return Optional.ofNullable(findExecutorTargets(List.of(jobId)).get(jobId));
+    }
 }

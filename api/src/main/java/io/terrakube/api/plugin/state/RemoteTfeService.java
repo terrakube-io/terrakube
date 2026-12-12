@@ -129,6 +129,10 @@ public class RemoteTfeService {
     @Autowired
     private JobCreationWriter jobCreationWriter;
 
+    // Whether runs queue per executor target (see getRunsQueue); legacy single queue when absent.
+    @Autowired(required = false)
+    private io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties reconciliationProperties;
+
     @Autowired
     private io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter workspaceProjectAssignmentWriter;
 
@@ -2397,23 +2401,46 @@ public class RemoteTfeService {
                         JobStatus.queue,
                         JobStatus.waitingApproval));
 
-        int runQueue = 0;
+        // With per-target FIFO each executor has its own queue, so a run only waits for the runs
+        // ahead of it that go to the same executor.
+        boolean perTarget = reconciliationProperties != null && reconciliationProperties.isPerTargetFifoEnabled();
+        Map<Integer, String> targets = Map.of();
+        if (perTarget) {
+            try {
+                targets = jobRepository.findExecutorTargets(jobList.stream().map(Job::getId).toList());
+            } catch (org.springframework.dao.DataAccessException e) {
+                // The positions only feed the CLI's progress output: show one queue rather than fail the run.
+                log.warn("Could not read the executor targets of the runs queue of {}, counting one queue: {}",
+                        organizationName, e.getMessage());
+            }
+        }
+        Map<String, Integer> runsAhead = new HashMap<>();
         for (Job job : jobList) {
             if (!validateUserViewWorkspace(job.getWorkspace(), currentUser)) {
                 continue;
             }
-            log.info("Run Queue {} job {}", runQueue, job.getId());
             Optional<RunsData> runsData = Optional.ofNullable(getRun(job.getId(), null, currentUser));
             if (runsData.isPresent()) {
+                String queue = perTarget ? targets.getOrDefault(job.getId(), "") : "";
+                int ahead = runsAhead.merge(queue, 1, Integer::sum) - 1;
+                log.info("Run Queue {} job {} ({} ahead)", queue, job.getId(), ahead);
                 RunsModel runsModel = runsData.get().getData();
-                runsModel.getAttributes().put("position-in-queue", runQueue);
+                runsModel.getAttributes().put("position-in-queue", cliQueuePosition(ahead));
                 runsDataList.getData().add(runsModel);
-                runQueue = runQueue + 1;
             }
         }
         runsDataList.setCurrentPage(1);
         runsDataList.setTotalPages(1);
         return runsDataList;
+    }
+
+    // The Terraform CLI (internal/cloud waitForRun) prints "Waiting for <position-in-queue minus the
+    // organization capacity's running count> queued run(s)", as Terraform Cloud counts the running
+    // runs in the queue position. getOrgCapacity reports the executor replicas as running, so the
+    // position adds them back: the CLI then prints the number of runs ahead of this one in its
+    // queue, and never a negative count. 0 means nothing is ahead ("Waiting for the plan to start").
+    private int cliQueuePosition(int runsAhead) {
+        return runsAhead == 0 ? 0 : runsAhead + executorCount;
     }
 
     RunsDataList getWorkspaceRuns(String workspaceId, JwtAuthenticationToken currentUser) {

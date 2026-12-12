@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler;
 
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -161,13 +162,16 @@ public class ScheduleJobTest {
 
         // Default to "next in line, no one to wake" so non-FIFO tests behave as before; the
         // ordering tests below override these.
-        lenient().doReturn(true).when(jobRepository).isJobNextInDispatchOrder(anyInt());
+        lenient().doReturn(true).when(jobRepository).isJobNextInDispatchOrder(anyInt(), anyBoolean());
         // A dispatched job is still pending or approved with a pending step unless a test says otherwise.
         lenient().doReturn(1).when(jobRepository).markDispatched(anyInt(), any(), any());
         lenient().doReturn(1).when(jobRepository).failDispatched(anyInt(), any(), any());
         lenient().doReturn(Optional.empty()).when(jobRepository).findById(anyInt());
         lenient().doReturn(Optional.empty()).when(stepRepository).findById(any());
         lenient().doNothing().when(scheduleJobService).wakeQueueHead();
+        lenient().doNothing().when(scheduleJobService).onDispatched(anyInt());
+        lenient().doNothing().when(scheduleJobService).onExecutorUnavailable(anyInt(), anyBoolean());
+        lenient().doNothing().when(scheduleJobService).onQueueHeadWakeStarted(anyInt());
 
         jobReconciliationService = mock(
                 io.terrakube.api.plugin.scheduler.reconciliation.JobReconciliationService.class,
@@ -649,6 +653,8 @@ public class ScheduleJobTest {
         // No free executor should leave the job in place for the next Quartz retry
         // (JOB_CONTEXT_INTERVAL), not fail it outright.
         Assert.assertFalse(subject().runExecution(job));
+        // ...and tell the queue-head wake whether the executor answered (it did not here).
+        verify(scheduleJobService, times(1)).onExecutorUnavailable(job.getId(), false);
 
         verify(jobRepository, times(0)).save(any());
         verify(stepRepository, times(0)).save(any());
@@ -777,7 +783,7 @@ public class ScheduleJobTest {
         // Still in backoff: must not even check dispatch order or call the executor.
         Assert.assertFalse(subject().runExecution(job));
 
-        verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt());
+        verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt(), anyBoolean());
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
     }
@@ -891,7 +897,7 @@ public class ScheduleJobTest {
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         // An older job elsewhere is still waiting for the pool - this job must not even attempt
@@ -906,11 +912,25 @@ public class ScheduleJobTest {
     }
 
     @Test
+    public void anExecutorThatDidNotAnswerIsReportedAsUnreachable() throws Exception {
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+        stubPendingDispatch(job);
+        doThrow(new ExecutorUnavailableException("connection refused", null, false, true))
+                .when(executorService).execute(any(), any(), any());
+
+        Assert.assertFalse(subject().runExecution(job));
+
+        verify(scheduleJobService, times(1)).onExecutorUnavailable(job.getId(), true);
+        verify(scheduleJobService, never()).onDispatched(anyInt());
+    }
+
+    @Test
     public void ephemeralJobIsDispatchedAheadOfAnOlderJobWaitingForTheSharedPool() throws Exception {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
         stubPendingDispatch(job);
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
         doNothing().when(executorService).execute(any(), any(), any(), any());
 
@@ -920,6 +940,7 @@ public class ScheduleJobTest {
         verify(executorService, times(0)).execute(any(), any(), any());
         // It was not the head of the queue and frees no pool slot, so the head is not woken for it.
         verify(scheduleJobService, times(0)).wakeQueueHead();
+        verify(scheduleJobService, times(0)).onDispatched(anyInt());
     }
 
     @Test
@@ -927,7 +948,7 @@ public class ScheduleJobTest {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
         stubPendingDispatch(job);
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doReturn(true).when(executorService).isEphemeralCandidate(any(), any());
         doNothing().when(executorService).execute(any(), any(), any(), any());
 
@@ -938,7 +959,7 @@ public class ScheduleJobTest {
         verify(executorService).execute(any(), any(), any(), admission.capture());
         // ExecutorService calls this only for a step that needs the shared pool: the same FIFO gate answers.
         Assert.assertFalse(admission.getValue().getAsBoolean());
-        doReturn(true).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(true).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         Assert.assertTrue(admission.getValue().getAsBoolean());
     }
 
@@ -947,7 +968,7 @@ public class ScheduleJobTest {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
         stubPendingDispatch(job);
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), true);
         doThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"))
                 .when(executorService).isEphemeralCandidate(any(), any());
 
@@ -998,7 +1019,7 @@ public class ScheduleJobTest {
         Assert.assertTrue(subject().runExecution(job));
 
         verify(executorService, times(1)).execute(any(), any(), any());
-        verify(scheduleJobService, times(1)).wakeQueueHead();
+        verify(scheduleJobService, times(1)).onDispatched(job.getId());
         Assertions.assertEquals(JobStatus.queue, job.getStatus());
     }
 
@@ -1358,6 +1379,33 @@ public class ScheduleJobTest {
     }
 
     @Test
+    public void perTargetFifoFlagOffAsksTheGlobalQueue() throws Exception {
+        reconciliationProperties.setPerTargetFifoEnabled(false);
+        Job job = job(JobStatus.pending);
+        job.setPlanChanges(true);
+
+        Flow flow = new Flow();
+        flow.setType(FlowType.terraformPlan.name());
+
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList()))
+                .when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(flow).when(tclService).getNextFlow(any());
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrder(job.getId(), false);
+        doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
+
+        Assert.assertFalse(subject().runExecution(job));
+
+        verify(jobRepository, times(1)).isJobNextInDispatchOrder(job.getId(), false);
+        verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt(), eq(true));
+        verify(executorService, never()).execute(any(), any(), any());
+    }
+
+    @Test
     public void admissionGuardFlagSelectsTheExecutableDispatchQuery() {
         reconciliationProperties.setAdmissionGuardEnabled(true);
         Job job = job(JobStatus.pending);
@@ -1374,13 +1422,13 @@ public class ScheduleJobTest {
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
-        doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId());
+        doReturn(false).when(jobRepository).isJobNextInDispatchOrderExecutable(job.getId(), true);
         doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
 
         Assert.assertFalse(subject().runExecution(job));
 
-        verify(jobRepository, times(1)).isJobNextInDispatchOrderExecutable(job.getId());
-        verify(jobRepository, times(0)).isJobNextInDispatchOrder(anyInt());
+        verify(jobRepository, times(1)).isJobNextInDispatchOrderExecutable(job.getId(), true);
+        verify(jobRepository, times(0)).isJobNextInDispatchOrder(anyInt(), anyBoolean());
     }
 
     @Test
@@ -1640,6 +1688,44 @@ public class ScheduleJobTest {
         Assertions.assertDoesNotThrow(() -> subject().execute(context));
 
         verify(scheduler, times(1)).deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + 4711));
+    }
+
+    @Test
+    public void aQueueHeadWakeReleasesItsPendingWakeWhenItStarts() throws Exception {
+        JobDetail jobDetail = mock(JobDetail.class);
+        JobDataMap dataMap = new JobDataMap();
+        dataMap.put(ScheduleJob.JOB_ID, 4711);
+        dataMap.put("isTriggerFromStatusChange", "true");
+        dataMap.put("identity", ScheduleJobService.PREFIX_JOB_CONTEXT + "4711_wake");
+        dataMap.put(ScheduleJobService.QUEUE_HEAD_WAKE, "true");
+        Scheduler scheduler = mock(Scheduler.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        doReturn(jobDetail).when(context).getJobDetail();
+        doReturn(dataMap).when(jobDetail).getJobDataMap();
+        doReturn(scheduler).when(context).getScheduler();
+        doReturn(Optional.empty()).when(jobRepository).findById(4711);
+
+        subject().execute(context);
+
+        verify(scheduleJobService, times(1)).onQueueHeadWakeStarted(4711);
+    }
+
+    @Test
+    public void otherRunsLeaveThePendingWakeAlone() throws Exception {
+        JobDetail jobDetail = mock(JobDetail.class);
+        JobDataMap dataMap = new JobDataMap();
+        dataMap.put(ScheduleJob.JOB_ID, 4711);
+        dataMap.put("isTriggerFromStatusChange", "false");
+        Scheduler scheduler = mock(Scheduler.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        doReturn(jobDetail).when(context).getJobDetail();
+        doReturn(dataMap).when(jobDetail).getJobDataMap();
+        doReturn(scheduler).when(context).getScheduler();
+        doReturn(Optional.empty()).when(jobRepository).findById(4711);
+
+        subject().execute(context);
+
+        verify(scheduleJobService, never()).onQueueHeadWakeStarted(anyInt());
     }
 
     @Test

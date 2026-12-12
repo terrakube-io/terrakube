@@ -41,6 +41,14 @@ public class ReconciliationProperties {
     private boolean admissionGuardEnabled = true;
 
     /**
+     * Keep one FIFO queue per executor target (agent, organization default executor, or the
+     * cluster default executor) instead of one global queue: an older job waiting for one
+     * executor no longer holds back jobs bound for another (TK-49). Ordering stays FIFO within a
+     * target and per workspace. Off = one global queue across every executor.
+     */
+    private boolean perTargetFifoEnabled = true;
+
+    /**
      * Age (seconds) past which a non-terminal zero-pending job is flagged stale by the admin
      * report and the alert rule.
      */

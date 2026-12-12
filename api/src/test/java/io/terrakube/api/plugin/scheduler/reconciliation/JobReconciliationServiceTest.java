@@ -110,6 +110,8 @@ class JobReconciliationServiceTest {
         verify(workspaceRepository, times(1))
                 .updateLastJobStatus(any(), eq(JobStatus.completed), any());
         verify(scheduler, times(1)).deleteJob(any());
+        // The reconciled job no longer blocks its queue: wake the queue heads through the admission flags.
+        verify(scheduleJobService, times(1)).wakeQueueHead();
     }
 
     /**
@@ -330,7 +332,7 @@ class JobReconciliationServiceTest {
     }
 
     @Test
-    void reconcileUpdatesWorkspaceCostEvenWhenTriggerDeletionThrowsInAfterCommit() {
+    void reconcileUpdatesWorkspaceCostEvenWhenTriggerDeletionThrowsInAfterCommit() throws Exception {
         WorkspaceCostTrackingService costTrackingService = mock(WorkspaceCostTrackingService.class);
         JobReconciliationService costAwareSubject = new JobReconciliationService(
                 jobRepository,
@@ -349,7 +351,7 @@ class JobReconciliationServiceTest {
         doReturn(j).when(jobRepository).lockForUpdate(761);
         doReturn(steps).when(stepRepository).findByJobId(761);
         doThrow(new org.springframework.dao.QueryTimeoutException("DB hiccup"))
-                .when(jobRepository).findNextDispatchableExecutableJobId();
+                .when(scheduler).deleteJob(any());
 
         org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
         try {

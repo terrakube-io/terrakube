@@ -5,6 +5,7 @@ import io.terrakube.api.plugin.security.audit.JobApprovalService;
 import io.terrakube.api.plugin.state.model.apply.ApplyRunModel;
 import io.terrakube.api.plugin.state.model.plan.PlanRunModel;
 import io.terrakube.api.plugin.state.model.runs.RunsData;
+import io.terrakube.api.plugin.state.model.runs.RunsModel;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.template.Template;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -3035,6 +3036,82 @@ class RemoteTfeServiceTest {
 
         var queue = service.getRunsQueue("sample-org", user);
         assertNotNull(queue);
+    }
+
+    @Test
+    void runsQueue_positionCountsOnlyTheRunsAheadForTheSameExecutor() {
+        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        ReflectionTestUtils.setField(service, "reconciliationProperties",
+                new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties());
+        List<Integer> positions = queuePositions(service,
+                Map.of(1, "agent:down", 2, "agent:down", 3, "default", 4, "agent:down"));
+
+        // Run 3 goes to another executor than the runs before it, so nothing is ahead of it. The
+        // others count the runs ahead plus the executor replicas the capacity endpoint reports as
+        // running (1 here), since the CLI prints position minus that count.
+        assertEquals(List.of(0, 2, 0, 3), positions);
+    }
+
+    @Test
+    void runsQueue_withOneGlobalQueueEveryEarlierRunIsAhead() {
+        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties global =
+                new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties();
+        global.setPerTargetFifoEnabled(false);
+        ReflectionTestUtils.setField(service, "reconciliationProperties", global);
+
+        List<Integer> positions = queuePositions(service, Map.of());
+
+        assertEquals(List.of(0, 2, 3, 4), positions);
+        Mockito.verify(jobRepository, Mockito.never()).findExecutorTargets(anyList());
+    }
+
+    @Test
+    void runsQueue_fallsBackToOneQueueWhenTheTargetsCannotBeRead() {
+        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        ReflectionTestUtils.setField(service, "reconciliationProperties",
+                new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties());
+        when(jobRepository.findExecutorTargets(anyList()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("too many parameters"));
+
+        assertEquals(List.of(0, 2, 3, 4), queuePositions(service, null));
+    }
+
+    private List<Integer> queuePositions(RemoteTfeService service, Map<Integer, String> targets) {
+        Organization org = organization("sample-org");
+        Team team = team("sample-team");
+        org.setTeam(List.of(team));
+        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(org);
+        JwtAuthenticationToken user = currentUser();
+        when(teamTokenService.getCurrentGroups(user)).thenReturn(List.of("sample-team"));
+        when(rbacService.canManageWorkspace(team)).thenReturn(true);
+        Workspace ws = workspace("sample-ws", org);
+        List<Job> jobs = new java.util.ArrayList<>();
+        for (int id = 1; id <= 4; id++) {
+            Job job = new Job();
+            job.setId(id);
+            job.setWorkspace(ws);
+            job.setOrganization(org);
+            jobs.add(job);
+        }
+        when(jobRepository.findAllByOrganizationNameAndStatusInOrderByIdAsc(Mockito.eq("sample-org"), anyList()))
+                .thenReturn(jobs);
+        if (targets != null) {
+            Mockito.lenient().when(jobRepository.findExecutorTargets(List.of(1, 2, 3, 4))).thenReturn(targets);
+        }
+        Mockito.doReturn(true).when(service).validateUserViewWorkspace(any(), any());
+        Mockito.doAnswer(call -> {
+            RunsModel model = new RunsModel();
+            model.setId(String.valueOf((int) call.getArgument(0)));
+            model.setAttributes(new HashMap<>());
+            RunsData data = new RunsData();
+            data.setData(model);
+            return data;
+        }).when(service).getRun(Mockito.anyInt(), any(), any());
+
+        return service.getRunsQueue("sample-org", user).getData().stream()
+                .map(run -> (Integer) run.getAttributes().get("position-in-queue"))
+                .toList();
     }
 
     @Test
