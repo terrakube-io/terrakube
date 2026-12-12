@@ -177,12 +177,18 @@ public class ScheduleJobService {
         }
     }
 
+    private List<Integer> perTargetQueueHeads(boolean admissionGuard, boolean deferralGuard) {
+        if (deferralGuard) {
+            return jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds();
+        }
+        if (admissionGuard) {
+            return jobRepository.findPerTargetQueueHeadExecutableJobIds();
+        }
+        return jobRepository.findPerTargetQueueHeadJobIds();
+    }
+
     private void wakePerTargetQueueHeads(boolean admissionGuard, boolean deferralGuard) {
-        List<Integer> heads = deferralGuard
-                ? jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()
-                : admissionGuard
-                    ? jobRepository.findPerTargetQueueHeadExecutableJobIds()
-                    : jobRepository.findPerTargetQueueHeadJobIds();
+        List<Integer> heads = perTargetQueueHeads(admissionGuard, deferralGuard);
         long now = System.currentTimeMillis();
         executorRefusedUntil.values().removeIf(until -> until <= now);
         List<Integer> wakeable = heads.stream().filter(jobId -> !executorRefusedUntil.containsKey(jobId)).toList();

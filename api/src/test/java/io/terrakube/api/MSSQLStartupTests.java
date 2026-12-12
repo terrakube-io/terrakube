@@ -192,31 +192,7 @@ class MSSQLStartupTests {
         // Verify queue depth count
         assertThat(jobRepository.countDispatchEligibleJobs()).isEqualTo(2);
 
-        // Per-target FIFO (TK-49): the executor key is built with CASE, CAST to string, CONCAT and
-        // a boolean parameter, so prove SQL Server runs it. Both jobs go to the default executor
-        // and keep their order...
-        assertThat(jobRepository.isJobNextInDispatchOrder(newer.getId(), true)).isFalse();
-        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), true)).isFalse();
-        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(newer.getId(), true)).isFalse();
-        assertThat(jobRepository.findPerTargetQueueHeadJobIds()).containsExactly(older.getId());
-        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(older.getId());
-        assertThat(jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()).containsExactly(older.getId());
-
-        // ...until workspace B runs on its own agent, which gives it its own queue.
-        Agent agent = new Agent();
-        agent.setName("agent-" + UUID.randomUUID().toString().substring(0, 8));
-        agent.setUrl("http://executor-b:8090");
-        agent.setOrganization(organization);
-        agent = agentRepository.save(agent);
-        workspaceB.setInheritAgent(false);
-        workspaceB.setAgent(agent);
-        workspaceB = workspaceRepository.saveAndFlush(workspaceB);
-
-        assertThat(jobRepository.isJobNextInDispatchOrder(newer.getId(), true)).isTrue();
-        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), true)).isTrue();
-        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(newer.getId(), true)).isTrue();
-        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), false)).isFalse();
-        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(older.getId(), newer.getId());
+        assertPerTargetQueues(organization, workspaceB, older, newer);
 
         // Dispatch-retry-aware variants (issues #3665/#3666) - CURRENT_TIMESTAMP is a portable
         // JPQL function, but this proves Hibernate's SQL Server dialect actually translates it
@@ -248,5 +224,34 @@ class MSSQLStartupTests {
 
         assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(laterInWorkspaceA.getId())).isFalse();
     }
-}
 
+    // Per-target FIFO (TK-49) on SQL Server. Left out of the test above, which already has as many
+    // assertions as one test should.
+    private void assertPerTargetQueues(Organization organization, Workspace workspaceB, Job older, Job newer) {
+        // Per-target FIFO (TK-49): the executor key is built with CASE, CAST to string, CONCAT and
+        // a boolean parameter, so prove SQL Server runs it. Both jobs go to the default executor
+        // and keep their order...
+        assertThat(jobRepository.isJobNextInDispatchOrder(newer.getId(), true)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), true)).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(newer.getId(), true)).isFalse();
+        assertThat(jobRepository.findPerTargetQueueHeadJobIds()).containsExactly(older.getId());
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(older.getId());
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableNotDeferredJobIds()).containsExactly(older.getId());
+
+        // ...until workspace B runs on its own agent, which gives it its own queue.
+        Agent agent = new Agent();
+        agent.setName("agent-" + UUID.randomUUID().toString().substring(0, 8));
+        agent.setUrl("http://executor-b:8090");
+        agent.setOrganization(organization);
+        agent = agentRepository.save(agent);
+        workspaceB.setInheritAgent(false);
+        workspaceB.setAgent(agent);
+        workspaceRepository.saveAndFlush(workspaceB);
+
+        assertThat(jobRepository.isJobNextInDispatchOrder(newer.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(newer.getId(), true)).isTrue();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutable(newer.getId(), false)).isFalse();
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(older.getId(), newer.getId());
+    }
+}
