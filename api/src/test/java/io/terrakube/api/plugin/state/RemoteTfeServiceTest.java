@@ -93,6 +93,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -316,7 +317,7 @@ class RemoteTfeServiceTest {
         when(encryptionService.decrypt("token")).thenReturn("123");
         when(jobRepository.findById(123)).thenReturn(Optional.of(job));
 
-        java.util.function.BiFunction<Integer, Integer, byte[]> read = stepNumber == 100
+        BiFunction<Integer, Integer, byte[]> read = stepNumber == 100
                 ? (offset, limit) -> service.getPlanLogs("token", offset, limit)
                 : (offset, limit) -> service.getApplyLogs("token", offset, limit);
         assertEquals(message.substring(0, 16), new String(read.apply(0, 16), StandardCharsets.UTF_8));

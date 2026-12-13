@@ -85,6 +85,8 @@ public class ScheduleJob implements org.quartz.Job {
     private final TemplateRepository templateRepository;
 
     public static final String JOB_ID = "jobId";
+    private static final String DISPATCH_ERROR_PREFIX = "Error sending to executor: ";
+    private static final int MAX_DISPATCH_ERROR_LENGTH = 4096;
     private final GitLabWebhookService gitLabWebhookService;
 
     // Guarantees only one worker (in this pod or any other replica) processes a given job id at a
@@ -813,15 +815,24 @@ public class ScheduleJob implements org.quartz.Job {
         Step step = findStep(stepId);
         if (step != null && step.getStatus() == JobStatus.pending) {
             String rawMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            String formatted = "Error sending to executor: " + rawMessage;
-            step.setDispatchError(formatted);
-            String message = formatted.substring(0, Math.min(formatted.length(), 127));
-            step.setName(message);
+            String diagnostic = DISPATCH_ERROR_PREFIX
+                    + truncate(rawMessage, MAX_DISPATCH_ERROR_LENGTH - DISPATCH_ERROR_PREFIX.length());
+            step.setDispatchError(diagnostic);
+            step.setName(truncate(diagnostic, 127));
             stepRepository.save(step);
         }
         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
         updateJobStatusOnVcs(job, JobStatus.unknown);
         return true;
+    }
+
+    private static String truncate(String value, int limit) {
+        if (value.length() <= limit) {
+            return value;
+        }
+        // Keep a supplementary character intact when a diagnostic crosses either storage limit.
+        int end = Character.isHighSurrogate(value.charAt(limit - 1)) ? limit - 1 : limit;
+        return value.substring(0, end);
     }
 
     // Takes the raw job id, not the entity: the orphaned-trigger path (see execute) calls this

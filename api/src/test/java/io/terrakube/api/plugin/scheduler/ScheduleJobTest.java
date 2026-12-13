@@ -528,8 +528,14 @@ public class ScheduleJobTest {
         Assertions.assertEquals("Error sending to executor: ExecutionException", job.getStep().get(0).getName());
     }
 
-    @Test
-    public void pendingJobFailureStepNameIsNotTruncatedEarlyForAShortMessage() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "5, 32, 32",
+            "250, 127, 277",
+            "4069, 127, 4096",
+            "10000, 127, 4096",
+    })
+    public void dispatchFailureBoundsStepNameAndDiagnosticIndependently(int bodyLength, int nameLength, int diagnosticLength) throws Exception {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
 
@@ -547,15 +553,16 @@ public class ScheduleJobTest {
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
-        doThrow(new ExecutionException("Boom!", null)).when(executorService).execute(any(), any(), any());
+        String body = "x".repeat(bodyLength);
+        doThrow(new ExecutionException(body, null)).when(executorService).execute(any(), any(), any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
 
-        // Regression test: the old code bounded the substring by the raw message's length
-        // instead of the formatted string's length, truncating a short message early.
         Assert.assertTrue(subject().runExecution(job));
 
-        Assertions.assertEquals("Error sending to executor: Boom!", job.getStep().get(0).getName());
-        Assertions.assertEquals("Error sending to executor: Boom!", job.getStep().get(0).getDispatchError());
+        String expected = "Error sending to executor: " + body;
+        Step failedStep = job.getStep().get(0);
+        Assertions.assertEquals(expected.substring(0, nameLength), failedStep.getName());
+        Assertions.assertEquals(expected.substring(0, diagnosticLength), failedStep.getDispatchError());
     }
 
     @Test
