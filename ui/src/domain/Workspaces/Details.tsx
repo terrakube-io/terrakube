@@ -70,6 +70,7 @@ import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 
 import {
   setupWorkspaceIncludes,
+  getResourceAddress,
   isValidUrl,
   fixSshURL,
   StateOutputVariableWithName,
@@ -813,7 +814,13 @@ export const WorkspaceDetails = ({
                         key: "1",
                         // Fills the column; scrolls only when it is narrower than 560px.
                         children: (
-                          <Table size="middle" dataSource={resources} columns={resourceColumns} scroll={{ x: 560 }} />
+                          <Table
+                            size="middle"
+                            dataSource={resources}
+                            columns={resourceColumns}
+                            rowKey={getResourceAddress}
+                            scroll={{ x: 560 }}
+                          />
                         ),
                       },
                       {
@@ -824,6 +831,7 @@ export const WorkspaceDetails = ({
                             size="middle"
                             dataSource={outputs}
                             columns={outputColumns}
+                            rowKey="name"
                             scroll={{ x: "max-content" }}
                           />
                         ),
