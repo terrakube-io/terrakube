@@ -555,6 +555,7 @@ public class ScheduleJobTest {
         Assert.assertTrue(subject().runExecution(job));
 
         Assertions.assertEquals("Error sending to executor: Boom!", job.getStep().get(0).getName());
+        Assertions.assertEquals("Error sending to executor: Boom!", job.getStep().get(0).getDispatchError());
     }
 
     @Test

@@ -2761,6 +2761,9 @@ public class RemoteTfeService {
         for (Step step : job.get().getStep()) {
             if (step.getStepNumber() == stepNumber) {
                 log.debug("Checking logs for step: {}", step.getId());
+                if (step.getStatus() == JobStatus.failed && step.getDispatchError() != null) {
+                    return sliceBytes((step.getDispatchError() + "\n").getBytes(StandardCharsets.UTF_8), offset, limit);
+                }
                 try {
                     TextStringBuilder logsOutput = new TextStringBuilder();
                     @SuppressWarnings("unchecked")
@@ -2862,7 +2865,7 @@ public class RemoteTfeService {
         if (bytes == null || offset < 0 || limit <= 0 || offset >= bytes.length) {
             return new byte[0];
         }
-        int endIndex = Math.min(bytes.length, offset + limit);
+        int endIndex = offset + Math.min(bytes.length - offset, limit);
         return Arrays.copyOfRange(bytes, offset, endIndex);
     }
 

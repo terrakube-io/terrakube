@@ -813,7 +813,8 @@ public class ScheduleJob implements org.quartz.Job {
         Step step = findStep(stepId);
         if (step != null && step.getStatus() == JobStatus.pending) {
             String rawMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            String formatted = String.format("Error sending to executor: %s", rawMessage);
+            String formatted = "Error sending to executor: " + rawMessage;
+            step.setDispatchError(formatted);
             String message = formatted.substring(0, Math.min(formatted.length(), 127));
             step.setName(message);
             stepRepository.save(step);
