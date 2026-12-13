@@ -298,6 +298,10 @@ services:
     environment: *minio_env
     volumes:
       - 'minio_data:/data'
+    networks:
+      default:
+        aliases:
+          - terrakube-minio
   minio-init:
     image: pgsty/silo:${TK_MINIO_VERSION}
     depends_on:
