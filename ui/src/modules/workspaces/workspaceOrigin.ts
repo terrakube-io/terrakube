@@ -6,20 +6,22 @@ export type WorkspaceOrigin = { kind: "list" | "project" | "inbox"; path: string
 const KEY = "terrakube.workspaceOrigin";
 const listeners = new Set<() => void>();
 
-type Stored = { workspaceId: string; origin: WorkspaceOrigin };
+// Kept per workspace, so a workspace that is open alongside another does not replace that one's way back.
+type Stored = Record<string, WorkspaceOrigin>;
 
-function read(): Stored | null {
+function read(): Stored {
   try {
-    return JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+    const stored = JSON.parse(sessionStorage.getItem(KEY) ?? "{}");
+    return stored && typeof stored === "object" ? stored : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
 /** Remembers the origin for the workspace about to open. Call it from the link or row that opens it. */
 export function rememberWorkspaceOrigin(workspaceId: string, origin: WorkspaceOrigin) {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify({ workspaceId, origin }));
+    sessionStorage.setItem(KEY, JSON.stringify({ ...read(), [workspaceId]: origin }));
   } catch {
     return; // storage is unavailable, the way back falls back to the list
   }
@@ -27,8 +29,7 @@ export function rememberWorkspaceOrigin(workspaceId: string, origin: WorkspaceOr
 }
 
 export function workspaceOriginOf(workspaceId?: string): WorkspaceOrigin | null {
-  const stored = read();
-  return stored && stored.workspaceId === workspaceId ? stored.origin : null;
+  return (workspaceId && read()[workspaceId]) || null;
 }
 
 const subscribe = (listener: () => void) => {

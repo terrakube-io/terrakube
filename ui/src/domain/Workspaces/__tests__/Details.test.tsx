@@ -459,7 +459,7 @@ describe("WorkspaceDetails", () => {
     it("names the project and links to it when the workspace was opened from it", async () => {
       sessionStorage.setItem(
         "terrakube.workspaceOrigin",
-        JSON.stringify({ workspaceId: "ws-1", origin: { kind: "project", path: "/organizations/org-1/projects/p-1" } })
+        JSON.stringify({ "ws-1": { kind: "project", path: "/organizations/org-1/projects/p-1" } })
       );
       await renderOverviewWithRuns([{ id: "1", status: "completed" }], {}, payments);
 
@@ -471,7 +471,7 @@ describe("WorkspaceDetails", () => {
     it("says Inbox when it was opened from the inbox", async () => {
       sessionStorage.setItem(
         "terrakube.workspaceOrigin",
-        JSON.stringify({ workspaceId: "ws-1", origin: { kind: "inbox", path: "/inbox?kind=failed" } })
+        JSON.stringify({ "ws-1": { kind: "inbox", path: "/inbox?kind=failed" } })
       );
       await renderOverviewWithRuns([{ id: "1", status: "completed" }], {}, payments);
 
@@ -485,8 +485,7 @@ describe("WorkspaceDetails", () => {
       await screen.findByText("Latest run");
       await waitFor(() =>
         expect(JSON.parse(sessionStorage.getItem("terrakube.workspaceOrigin") as string)).toEqual({
-          workspaceId: "ws-1",
-          origin: { kind: "project", path: "/organizations/org-1/projects/p-1" },
+          "ws-1": { kind: "project", path: "/organizations/org-1/projects/p-1" },
         })
       );
     });
@@ -494,7 +493,7 @@ describe("WorkspaceDetails", () => {
     it("ignores an origin that was remembered for another workspace", async () => {
       sessionStorage.setItem(
         "terrakube.workspaceOrigin",
-        JSON.stringify({ workspaceId: "ws-other", origin: { kind: "inbox", path: "/inbox" } })
+        JSON.stringify({ "ws-other": { kind: "inbox", path: "/inbox" } })
       );
       await renderOverviewWithRuns([{ id: "1", status: "completed" }]);
 
@@ -505,17 +504,14 @@ describe("WorkspaceDetails", () => {
     it("links to the project the workspace is in now when the remembered one is an old project", async () => {
       sessionStorage.setItem(
         "terrakube.workspaceOrigin",
-        JSON.stringify({
-          workspaceId: "ws-1",
-          origin: { kind: "project", path: "/organizations/org-1/projects/p-old" },
-        })
+        JSON.stringify({ "ws-1": { kind: "project", path: "/organizations/org-1/projects/p-old" } })
       );
       await renderOverviewWithRuns([{ id: "1", status: "completed" }], {}, { id: "p-new", name: "ledger" });
 
       await screen.findByText("Latest run");
       expect(link("ledger")).toHaveAttribute("href", "/organizations/org-1/projects/p-new");
       await waitFor(() =>
-        expect(JSON.parse(sessionStorage.getItem("terrakube.workspaceOrigin") as string).origin.path).toBe(
+        expect(JSON.parse(sessionStorage.getItem("terrakube.workspaceOrigin") as string)["ws-1"].path).toBe(
           "/organizations/org-1/projects/p-new"
         )
       );

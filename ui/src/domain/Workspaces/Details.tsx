@@ -28,7 +28,7 @@ import { HiOutlineExternalLink } from "react-icons/hi";
 import { Link, useParams } from "react-router-dom";
 import DisabledReason from "@/modules/projects/DisabledReason";
 const ActionLoader = lazy(() => import("../../ActionLoader"));
-import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
+import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { CreateJob } from "../Jobs/Create";
 import AccessChip from "@/components/display/AccessChip/AccessChip";
@@ -148,7 +148,6 @@ export const WorkspaceDetails = ({
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
   }
   const organizationId = sessionStorage.getItem(ORGANIZATION_ARCHIVE)!;
-  sessionStorage.setItem(WORKSPACE_ARCHIVE, id!);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [manageWorkspace, setManageWorkspace] = useState(false);
   // A second click while the first is still on its way would send the same change twice.
@@ -526,7 +525,9 @@ export const WorkspaceDetails = ({
               setCollectionVariables,
               setCollectionEnvVariables,
               setGlobalVariables,
-              setGlobalEnvVariables
+              setGlobalEnvVariables,
+              organizationId,
+              id!
             );
 
             const organization: Organization | undefined = response.data.included?.find(
@@ -970,6 +971,8 @@ export const WorkspaceDetails = ({
         if (variables === null || envVariables === null) return <LoadingFallback />;
         return (
           <Variables
+            organizationId={organizationId}
+            workspaceId={id!}
             vars={variables}
             env={envVariables}
             manageWorkspace={manageWorkspace}
@@ -982,7 +985,13 @@ export const WorkspaceDetails = ({
         );
       case TAB_SCHEDULES:
         return templates && schedule ? (
-          <Schedules schedules={schedule} manageWorkspace={manageWorkspace} reload={() => loadWorkspace(false)} />
+          <Schedules
+            organizationId={organizationId}
+            workspaceId={id!}
+            schedules={schedule}
+            manageWorkspace={manageWorkspace}
+            reload={() => loadWorkspace(false)}
+          />
         ) : (
           <LoadingFallback />
         );
@@ -1121,6 +1130,8 @@ export const WorkspaceDetails = ({
           </Button>
         </DisabledReason>
         <CreateJob
+          organizationId={organizationId}
+          workspaceId={id!}
           changeJob={changeJob}
           planJob={planJob}
           resources={resources}
