@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.token.dynamic;
 
+import io.terrakube.common.credentials.AwsWebIdentity;
+
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -13,19 +15,28 @@ public record TfcAwsCredentials(String roleArn, String audience) {
     public static Set<String> enabledTags(Map<String, String> env) {
         Set<String> tags = new TreeSet<>();
         env.forEach((key, value) -> {
-            if (Boolean.parseBoolean(value)) {
-                if (key.equals(AUTH)) {
-                    tags.add("");
-                } else if (key.startsWith(AUTH + "_")) {
-                    String tag = key.substring(AUTH.length() + 1);
-                    if (!TAG.matcher(tag).matches() || tag.equals("TYPE")) {
-                        throw new DynamicCredentialsException("Invalid AWS dynamic credentials configuration tag");
-                    }
-                    tags.add(tag);
-                }
+            if (!key.equals(AUTH) && !key.startsWith(AUTH + "_")) {
+                return;
             }
+            String flag = value == null ? "" : value.trim();
+            if ("false".equalsIgnoreCase(flag)) {
+                return;
+            }
+            if (!"true".equalsIgnoreCase(flag)) {
+                throw new DynamicCredentialsException("Expected true or false for " + displayKey(key));
+            }
+            String tag = key.equals(AUTH) ? "" : key.substring(AUTH.length() + 1);
+            // TYPE is reserved by the multiple-provider configuration convention.
+            if (!key.equals(AUTH) && (!TAG.matcher(tag).matches() || tag.equals("TYPE"))) {
+                throw new DynamicCredentialsException("Invalid AWS dynamic credentials tag in " + displayKey(key));
+            }
+            tags.add(tag);
         });
         return tags;
+    }
+
+    private static String displayKey(String key) {
+        return key.substring(0, Math.min(key.length(), 80)).replaceAll("[^A-Za-z0-9_-]", "?");
     }
 
     static TfcAwsCredentials resolve(Map<String, String> env, String tag, String phase) {
@@ -43,8 +54,16 @@ public record TfcAwsCredentials(String roleArn, String audience) {
                     + (tag.isEmpty() ? "the default provider" : "tag " + tag)
                     + (phase == null ? "" : " during " + phase));
         }
+        validateRole(tag, role);
         String audience = setting(env, tag, "WORKLOAD_IDENTITY_AUDIENCE");
         return new TfcAwsCredentials(role, audience == null ? "aws.workload.identity" : audience);
+    }
+
+    static void validateRole(String tag, String role) {
+        if (!AwsWebIdentity.isRoleArn(role)) {
+            throw new DynamicCredentialsException("Invalid AWS IAM role ARN for "
+                    + (tag.isEmpty() ? "the default provider" : "tag " + displayKey(tag)));
+        }
     }
 
     private static String setting(Map<String, String> env, String tag, String name) {

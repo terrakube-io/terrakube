@@ -718,7 +718,8 @@ public class ExecutorService {
                 executorContext.setAwsProviderIdentities(dynamicCredentialsService.generateTfcAwsCredentials(
                         job, workspaceEnvVariables, awsTags, runPhase));
                 // In multi-provider mode the SDK must read each provider's selected shared config.
-                if (workspaceEnvVariables.remove("ENABLE_DYNAMIC_CREDENTIALS_AWS") != null) {
+                if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+                    workspaceEnvVariables.remove("ENABLE_DYNAMIC_CREDENTIALS_AWS");
                     workspaceEnvVariables.remove("AWS_ROLE_ARN");
                     workspaceEnvVariables.remove("AWS_WEB_IDENTITY_TOKEN_FILE");
                 }

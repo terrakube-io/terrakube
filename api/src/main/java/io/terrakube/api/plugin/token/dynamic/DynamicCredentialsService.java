@@ -389,6 +389,7 @@ public class DynamicCredentialsService {
             if (role == null || role.isBlank() || token == null || token.isBlank()) {
                 throw new DynamicCredentialsException("Missing AWS role or token for the default provider");
             }
+            TfcAwsCredentials.validateRole("", role);
             identities.put("", new AwsWebIdentity(role, token));
         }
         return identities;

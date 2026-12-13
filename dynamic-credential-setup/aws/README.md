@@ -252,8 +252,19 @@ provider "aws" {
 }
 ```
 
-An alias-only workspace needs only tagged auth flags. To configure a default provider as well, set `TFC_AWS_PROVIDER_AUTH=true`, configure its untagged role variables, and use `var.tfc_aws_dynamic_credentials.default.shared_config_file`. An existing Terrakube workspace can keep its native AWS role and audience settings for the default entry while adding tagged aliases. Configure each provider through its shared config file when using aliases. Process-wide AWS credentials can take precedence over the files.
+An alias-only workspace needs only tagged auth flags. To configure a default provider as well, set `TFC_AWS_PROVIDER_AUTH=true`, configure its untagged role variables, and use `var.tfc_aws_dynamic_credentials.default.shared_config_file`. An existing Terrakube workspace can keep its native AWS role and audience settings for the default entry while adding tagged aliases. The executor points the unaliased provider at the default config file, so its existing provider block continues to work. Each aliased provider selects its own file. For these runs the Terraform process uses the generated AWS config and ignores ambient AWS credentials, profiles, and instance metadata.
+
+Auth flags accept `true` and `false` case-insensitively with optional surrounding whitespace. Tags use letters, digits, and underscores and retain their case. The uppercase tag `TYPE` is reserved.
 
 Terrakube resolves each setting from its tag-specific variable, then from the corresponding `TFC_DEFAULT_AWS_*` variable. For each enabled tag it selects the current phase's role, falling back to the run role. When the instance disables run phases, it uses the run role. An enabled configuration with no matching role stops dispatch. To override the default audience of `aws.workload.identity`, set `TFC_AWS_WORKLOAD_IDENTITY_AUDIENCE_<tag>` for one configuration or `TFC_DEFAULT_AWS_WORKLOAD_IDENTITY_AUDIENCE` for all of them.
 
 Use the Terrakube OIDC issuer in each AWS account. Pin each role's trust policy to its configured audience and the workspace and phase as described above. Tagged configurations enable the phase suffix automatically when the instance enables run phases. For project-only subjects, use the workspace and phase request tags with `ENABLE_AWS_SESSION_TAGS=true`. Deploy the API and executor changes together.
+
+For example, with run phases enabled on the instance and workspace subjects, the same workspace can issue these OIDC subjects:
+
+| Configuration | Plan subject | Apply subject |
+| --- | --- | --- |
+| Native default with the phase suffix disabled | `organization:example:workspace:network` | `organization:example:workspace:network` |
+| Tagged AWS provider | `organization:example:workspace:network:run_phase:plan` | `organization:example:workspace:network:run_phase:apply` |
+
+Set `ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE=true` to include the phase suffix for the native default as well.
