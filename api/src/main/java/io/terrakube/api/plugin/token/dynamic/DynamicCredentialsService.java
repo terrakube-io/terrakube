@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.token.dynamic;
 
+import io.terrakube.common.credentials.DynamicCredentialFlags;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -204,11 +206,13 @@ public class DynamicCredentialsService {
 
     /**
      * True when the workspace enables the default Vault configuration ({@code ENABLE_DYNAMIC_CREDENTIALS_VAULT}) or a
-     * tagged one ({@code ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>}).
+     * tagged one ({@code ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>}). Each flag enables as {@link DynamicCredentialFlags}
+     * says: set to anything but {@code false}.
      */
     public static boolean isVaultEnabled(Map<String, String> workspaceEnvVariables) {
         return workspaceEnvVariables.keySet().stream()
-                .anyMatch(key -> VAULT_FLAG.equals(key) || key.startsWith(VAULT_TAG_FLAG_PREFIX));
+                .filter(key -> VAULT_FLAG.equals(key) || key.startsWith(VAULT_TAG_FLAG_PREFIX))
+                .anyMatch(key -> DynamicCredentialFlags.isEnabled(workspaceEnvVariables, key));
     }
 
     /**
@@ -246,6 +250,7 @@ public class DynamicCredentialsService {
     private static List<VaultConfiguration> vaultConfigurations(Map<String, String> workspaceEnvVariables) {
         List<String> tags = workspaceEnvVariables.keySet().stream()
                 .filter(key -> key.startsWith(VAULT_TAG_FLAG_PREFIX))
+                .filter(key -> DynamicCredentialFlags.isEnabled(workspaceEnvVariables, key))
                 .map(key -> key.substring(VAULT_TAG_FLAG_PREFIX.length()))
                 .sorted()
                 .toList();
@@ -255,7 +260,7 @@ public class DynamicCredentialsService {
                     VAULT_LABEL, tags.size(), MAX_VAULT_TAGS));
         }
         List<VaultConfiguration> configurations = new ArrayList<>();
-        if (workspaceEnvVariables.containsKey(VAULT_FLAG) || tags.isEmpty()) {
+        if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, VAULT_FLAG) || tags.isEmpty()) {
             configurations.add(new VaultConfiguration(null));
         }
         for (String tag : tags) {
@@ -290,10 +295,13 @@ public class DynamicCredentialsService {
             VaultConfiguration configuration, String effectiveRunPhase) {
         String label = configuration.label();
         String audienceKey = configuration.key("WORKLOAD_IDENTITY_VAULT_AUDIENCE");
-        String jwtToken = generateJwt(job, workspaceEnvVariables.get(audienceKey), null, effectiveRunPhase,
-                isRunPhaseSubjectEnabled(workspaceEnvVariables));
-        if (jwtToken.isEmpty()) {
-            throw new DynamicCredentialsException(label + ": could not generate the workload identity JWT, check the dynamic credentials key configuration");
+        String jwtToken;
+        try {
+            jwtToken = generateJwt(job, workspaceEnvVariables.get(audienceKey), null, effectiveRunPhase,
+                    isRunPhaseSubjectEnabled(workspaceEnvVariables));
+        } catch (DynamicCredentialsException e) {
+            // Name the configuration, and keep whether a retry can help (a KMS hiccup) or not.
+            throw new DynamicCredentialsException(label + ": " + e.getMessage(), e, e.isRetryable());
         }
 
         String addressKey = configuration.key("VAULT_ADDR");

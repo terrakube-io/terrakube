@@ -502,8 +502,35 @@ class DynamicCredentialsVaultTest {
     }
 
     @Test
+    void aFlagSetToFalseDisablesItsConfiguration() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", " FALSE ");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "1");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+        // Disabled, so neither its missing settings nor the limit on tags matter.
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OFF", "false");
+
+        HashMap<String, String> result = service.generateDynamicCredentialsVault(job(), env, null);
+
+        assertThat(result).containsEntry("VAULT_TOKEN_SHARED", CLIENT_TOKEN)
+                .doesNotContainKey("VAULT_TOKEN")
+                .doesNotContainKey("VAULT_TOKEN_OFF");
+        vault.verify(1, postRequestedFor(urlEqualTo(LOGIN)));
+    }
+
+    @Test
+    void vaultIsEnabledOnlyByAFlagThatIsNotFalse() {
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of())).isFalse();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "false"))).isFalse();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "False"))).isFalse();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT", ""))).isTrue();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true"))).isTrue();
+    }
+
+    @Test
     void aTagWhoseJwtCannotBeGeneratedFailsNamingTheTag() {
-        ReflectionTestUtils.setField(service, "privateKeyPath", "");
+        service.signingProvider = new PemDynamicCredentialSigner("", "");
         HashMap<String, String> env = new HashMap<>();
         env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
         putTag(env, "SHARED", vault.baseUrl(), "shared-role");
@@ -511,7 +538,7 @@ class DynamicCredentialsVaultTest {
         Job job = job();
         assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
-                .hasMessageStartingWith("Vault dynamic credentials [SHARED]: could not generate the workload identity JWT");
+                .hasMessageStartingWith("Vault dynamic credentials [SHARED]: ");
         assertThat(vault.getAllServeEvents()).isEmpty();
     }
 
