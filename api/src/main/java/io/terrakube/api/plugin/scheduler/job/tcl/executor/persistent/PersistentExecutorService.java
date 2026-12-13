@@ -114,14 +114,14 @@ public class PersistentExecutorService {
             if (isBlockingTimeout(ex)) {
                 throw new ExecutorUnavailableException(
                         ex.getMessage() + String.format(" (awaiting acknowledgement from %s; request may have been accepted)", executorUrlForRequest),
-                        ex, true);
+                        ex, true, true);
             }
             if (ex instanceof WebClientRequestException wcreq) {
                 boolean preConnect = isPreConnectFailure(wcreq);
                 String detail = preConnect
                         ? String.format(" Cannot connect to executor at %s. Check that the executor is running and reachable (io.terrakube.executor.url / AzBuilderExecutorUrl).", executorUrlForRequest)
                         : String.format(" (awaiting acknowledgement from %s; request may have been accepted)", executorUrlForRequest);
-                throw new ExecutorUnavailableException(wcreq.getMessage() + detail, wcreq, !preConnect);
+                throw new ExecutorUnavailableException(wcreq.getMessage() + detail, wcreq, !preConnect, true);
             }
             if (ex instanceof WebClientResponseException wcre && wcre.getStatusCode().equals(HttpStatus.ACCEPTED)) {
                 // Status 202 already arrived; only draining the ignored response body failed.
@@ -132,10 +132,11 @@ public class PersistentExecutorService {
             if (ex instanceof WebClientResponseException wcre && isRetryableGatewayStatus(wcre.getStatusCode())) {
                 // 503 rejects admission before creating a job; 502/504 can happen after the
                 // executor already accepted the POST and only the upstream response was lost.
-                boolean mayHaveBeenAccepted = !wcre.getStatusCode().equals(HttpStatus.SERVICE_UNAVAILABLE);
+                // Only 503 comes from the executor itself (it is full); 502/504 mean it did not answer.
+                boolean full = wcre.getStatusCode().equals(HttpStatus.SERVICE_UNAVAILABLE);
                 throw new ExecutorUnavailableException(
                         "Executor at " + executorUrlForRequest + " returned " + wcre.getStatusCode().value() + ", will retry",
-                        wcre, mayHaveBeenAccepted);
+                        wcre, !full, !full);
             }
             throw new ExecutionException(ex.getMessage(), ex);
         }
