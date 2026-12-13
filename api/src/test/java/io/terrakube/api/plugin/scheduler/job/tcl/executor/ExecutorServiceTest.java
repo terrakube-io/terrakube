@@ -1056,8 +1056,9 @@ class ExecutorServiceTest {
         verify(ephemeralExecutorService, never()).send(any(), any());
     }
 
-    @Test
-    void planStepSetsRunPhaseVariablesAndOverwritesStaleWorkspaceValues() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void taggedDispatchRespectsNativeFlagAndOverwritesStaleRunPhase(boolean nativeEnabled) throws Exception {
         dispatchableJob();
         Variable enableAws = new Variable();
         enableAws.setKey("TFC_AWS_PROVIDER_AUTH_central_dev");
@@ -1071,9 +1072,21 @@ class ExecutorServiceTest {
         staleTfVar.setKey("TF_VAR_terrakube_run_phase");
         staleTfVar.setValue("apply");
         staleTfVar.setCategory(Category.ENV);
-        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableAws, staleEnv, staleTfVar)));
+        Variable nativeFlag = new Variable();
+        nativeFlag.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        nativeFlag.setValue(Boolean.toString(nativeEnabled));
+        nativeFlag.setCategory(Category.ENV);
+        Variable role = new Variable();
+        role.setKey("AWS_ROLE_ARN");
+        role.setValue("workspace-role");
+        role.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableAws, staleEnv, staleTfVar, nativeFlag, role)));
         when(dynamicCredentialsService.runPhase(eq(job), any())).thenReturn("plan");
-        var identities = Map.of("central_dev", new io.terrakube.common.credentials.AwsWebIdentity("role", "token"));
+        var identities = new java.util.HashMap<String, io.terrakube.common.credentials.AwsWebIdentity>();
+        identities.put("central_dev", new io.terrakube.common.credentials.AwsWebIdentity("alias-role", "token"));
+        if (nativeEnabled) {
+            identities.put("", new io.terrakube.common.credentials.AwsWebIdentity("native-role", "token"));
+        }
         when(dynamicCredentialsService.generateTfcAwsCredentials(eq(job), any(), eq(Set.of("central_dev")), eq("plan")))
                 .thenReturn(identities);
 
@@ -1082,8 +1095,13 @@ class ExecutorServiceTest {
         ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
         verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
         assertThat(captor.getValue().getAwsProviderIdentities()).isEqualTo(identities);
-        assertThat(captor.getValue().getEnvironmentVariables())
-                .doesNotContainKeys("ENABLE_DYNAMIC_CREDENTIALS_AWS", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE")
+        var env = captor.getValue().getEnvironmentVariables();
+        if (nativeEnabled) {
+            assertThat(env).doesNotContainKeys("ENABLE_DYNAMIC_CREDENTIALS_AWS", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE");
+        } else {
+            assertThat(env).containsEntry("AWS_ROLE_ARN", "workspace-role");
+        }
+        assertThat(env)
                 .containsEntry("TERRAKUBE_RUN_PHASE", "plan")
                 .containsEntry("TF_VAR_terrakube_run_phase", "plan");
     }

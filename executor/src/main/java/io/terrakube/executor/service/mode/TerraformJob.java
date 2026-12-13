@@ -56,6 +56,9 @@ public class TerraformJob {
     private String agentUrl;
     @ToString.Exclude
     private Map<String, AwsWebIdentity> awsProviderIdentities;
+    // Executor-local file selected for unaliased AWS providers. Never accepted from the wire.
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.nio.file.Path awsProviderDefaultConfig;
     @ToString.Exclude
     private HashMap<String, String> environmentVariables;
     @ToString.Exclude
