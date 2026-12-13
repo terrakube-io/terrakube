@@ -4,9 +4,11 @@ import RadioChoices from "@/components/settings/RadioChoices";
 type Props = {
   category?: string;
   onCategoryChange?: (value: string) => void;
+  /** Keys already taken in the same scope; a key is unique there whatever its category. */
+  existingKeys?: string[];
 };
 
-export default function VariableFormFields({ category, onCategoryChange }: Props) {
+export default function VariableFormFields({ category, onCategoryChange, existingKeys = [] }: Props) {
   const radioGroupProps = onCategoryChange
     ? { value: category, onChange: (e: RadioChangeEvent) => onCategoryChange(e.target.value) }
     : {};
@@ -32,7 +34,19 @@ export default function VariableFormFields({ category, onCategoryChange }: Props
         />
       </Form.Item>
 
-      <Form.Item name="key" label="Key" rules={[{ required: true, message: "Enter a key" }]}>
+      <Form.Item
+        name="key"
+        label="Key"
+        rules={[
+          { required: true, message: "Enter a key" },
+          {
+            validator: (_, value?: string) =>
+              value && existingKeys.includes(value.trim())
+                ? Promise.reject(new Error("A variable with this key already exists in this workspace."))
+                : Promise.resolve(),
+          },
+        ]}
+      >
         <Input />
       </Form.Item>
 

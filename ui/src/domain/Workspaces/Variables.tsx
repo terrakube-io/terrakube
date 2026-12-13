@@ -489,6 +489,9 @@ export const Variables = ({
           if (mode === "create") onCreate(values);
           else onUpdate(values);
         }}
+        existingKeys={[...vars, ...env]
+          .filter((variable) => mode === "create" || variable.id !== variableId)
+          .map((variable) => variable.key)}
       />
     </div>
   );
