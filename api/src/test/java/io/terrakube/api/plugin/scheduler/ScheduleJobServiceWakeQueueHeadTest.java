@@ -185,7 +185,7 @@ class ScheduleJobServiceWakeQueueHeadTest {
         subject().wakeQueueHead();
 
         verify(scheduler).scheduleJob(detail.capture(), any(org.quartz.Trigger.class));
-        assertThat(detail.getValue().getJobDataMap().containsKey(ScheduleJobService.QUEUE_HEAD_WAKE)).isTrue();
+        assertThat(detail.getValue().getJobDataMap()).containsKey(ScheduleJobService.QUEUE_HEAD_WAKE);
         assertThat(detail.getValue().isDurable()).isFalse();
     }
 
@@ -196,7 +196,7 @@ class ScheduleJobServiceWakeQueueHeadTest {
         subject().createJobContextNow(job(42));
 
         verify(scheduler).scheduleJob(detail.capture(), any(org.quartz.Trigger.class));
-        assertThat(detail.getValue().getJobDataMap().containsKey(ScheduleJobService.QUEUE_HEAD_WAKE)).isFalse();
+        assertThat(detail.getValue().getJobDataMap()).doesNotContainKey(ScheduleJobService.QUEUE_HEAD_WAKE);
         verify(queueWakeSignals, never()).claimWake(anyInt());
     }
 
@@ -290,7 +290,7 @@ class ScheduleJobServiceWakeQueueHeadTest {
     }
 
     @Test
-    void aDispatchWakesOnlyTheHeadOfItsOwnQueue() throws Exception {
+    void aDispatchWakesOnlyTheHeadOfItsOwnQueue() {
         reconciliationProperties.setPerTargetFifoEnabled(true);
         when(jobRepository.findExecutorTarget(2)).thenReturn(Optional.of("agent:a"));
         when(jobRepository.findPerTargetQueueHeads(true, false)).thenReturn(List.of(head(3, "agent:a"), head(11, "default")));

@@ -12,8 +12,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.util.Date;
-import java.util.HashMap;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,17 +101,12 @@ public class SchedulerQueueMetrics {
             return List.of();
         }
         // Only the dates: loading the jobs would pull their whole eager graph on every refresh.
-        Map<Integer, Date> created = new HashMap<>();
-        for (Object[] row : jobRepository.findCreatedDateRows(List.copyOf(headPerTarget.values()))) {
-            if (row[1] != null) {
-                created.put(((Number) row[0]).intValue(), (Date) row[1]);
-            }
-        }
-        long now = System.currentTimeMillis();
+        Map<Integer, Instant> created = jobRepository.findCreatedAt(List.copyOf(headPerTarget.values()));
+        Instant now = Instant.now();
         return headPerTarget.entrySet().stream()
                 .filter(entry -> created.containsKey(entry.getValue()))
                 .<MultiGauge.Row<?>>map(entry -> MultiGauge.Row.of(Tags.of("target", entry.getKey()),
-                        Math.max(0, (now - created.get(entry.getValue()).getTime()) / 1000.0)))
+                        Math.max(0, Duration.between(created.get(entry.getValue()), now).toMillis() / 1000.0)))
                 .toList();
     }
 

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -122,8 +123,8 @@ class SchedulerQueueMetricsTest {
         Job healthy = job(11, 10_000);
         doReturn(List.of(new QueueHead(3, "agent:down"), new QueueHead(11, "default"), new QueueHead(12, "default")))
                 .when(jobRepository).findPerTargetQueueHeads(true, false);
-        doReturn(List.of(new Object[] {3, down.getCreatedDate()}, new Object[] {11, healthy.getCreatedDate()}))
-                .when(jobRepository).findCreatedDateRows(List.of(3, 11));
+        doReturn(Map.of(3, down.getCreatedDate().toInstant(), 11, healthy.getCreatedDate().toInstant()))
+                .when(jobRepository).findCreatedAt(List.of(3, 11));
 
         SchedulerQueueMetrics metrics = new SchedulerQueueMetrics(jobRepository, registry, dispatchRetryProperties, reconciliationProperties);
         metrics.registerGauges();
@@ -139,8 +140,8 @@ class SchedulerQueueMetricsTest {
     void aQueueThatEmptiesLosesItsHeadAge() {
         doReturn(List.of(new QueueHead(3, "agent:down"))).doReturn(List.of())
                 .when(jobRepository).findPerTargetQueueHeads(true, false);
-        doReturn(List.<Object[]>of(new Object[] {3, job(3, 60_000).getCreatedDate()}))
-                .when(jobRepository).findCreatedDateRows(List.of(3));
+        doReturn(Map.of(3, job(3, 60_000).getCreatedDate().toInstant()))
+                .when(jobRepository).findCreatedAt(List.of(3));
         SchedulerQueueMetrics metrics = new SchedulerQueueMetrics(jobRepository, registry, dispatchRetryProperties, reconciliationProperties);
         metrics.registerGauges();
 

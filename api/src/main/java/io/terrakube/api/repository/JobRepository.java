@@ -15,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.api.rs.workspace.Workspace;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
@@ -79,17 +80,22 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             " WHEN ep.id IS NOT NULL AND ep.inheritAgent = false THEN ep.defaultAgent.id ELSE eo.defaultAgent.id END )";
     String AGENT_CANDIDATE = "( CASE WHEN cw.inheritAgent = false THEN cw.agent.id" +
             " WHEN cp.id IS NOT NULL AND cp.inheritAgent = false THEN cp.defaultAgent.id ELSE co.defaultAgent.id END )";
-    String JOB_TARGET = "( CASE WHEN " + AGENT_J + " IS NOT NULL THEN CONCAT('agent:', CAST(" + AGENT_J + " AS string))" +
-            " WHEN EXISTS (SELECT 1 FROM globalvar jgv WHERE jgv.organization = j.organization AND jgv.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
-            " THEN CONCAT('org:', CAST(j.organization.id AS string)) ELSE 'default' END )";
-    String EARLIER_TARGET = "( CASE WHEN " + AGENT_EARLIER + " IS NOT NULL THEN CONCAT('agent:', CAST(" + AGENT_EARLIER + " AS string))" +
-            " WHEN EXISTS (SELECT 1 FROM globalvar egv WHERE egv.organization = earlier.organization AND egv.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
-            " THEN CONCAT('org:', CAST(earlier.organization.id AS string)) ELSE 'default' END )";
+    // Pieces of the three target expressions below, which differ only in their aliases.
+    String THEN_AGENT_KEY = " IS NOT NULL THEN CONCAT('agent:', CAST(";
+    String AS_STRING = " AS string))";
+    String IS_DEFAULT_EXECUTOR_THEN_ORG_KEY = ".key = 'TERRAKUBE_DEFAULT_EXECUTOR') THEN CONCAT('org:', CAST(";
+    String AS_STRING_ELSE_DEFAULT_KEY = " AS string)) ELSE 'default' END";
+    String JOB_TARGET = "( CASE WHEN " + AGENT_J + THEN_AGENT_KEY + AGENT_J + AS_STRING +
+            " WHEN EXISTS (SELECT 1 FROM globalvar jgv WHERE jgv.organization = j.organization AND jgv" +
+            IS_DEFAULT_EXECUTOR_THEN_ORG_KEY + "j.organization.id" + AS_STRING_ELSE_DEFAULT_KEY + " )";
+    String EARLIER_TARGET = "( CASE WHEN " + AGENT_EARLIER + THEN_AGENT_KEY + AGENT_EARLIER + AS_STRING +
+            " WHEN EXISTS (SELECT 1 FROM globalvar egv WHERE egv.organization = earlier.organization AND egv" +
+            IS_DEFAULT_EXECUTOR_THEN_ORG_KEY + "earlier.organization.id" + AS_STRING_ELSE_DEFAULT_KEY + " )";
     // A scalar subquery that does not depend on the outer row, so the database evaluates it once
     // per admission check. It is null when the candidate job or its workspace is gone.
-    String CANDIDATE_TARGET = "(SELECT CASE WHEN " + AGENT_CANDIDATE + " IS NOT NULL THEN CONCAT('agent:', CAST(" + AGENT_CANDIDATE + " AS string))" +
-            " WHEN EXISTS (SELECT 1 FROM globalvar cgv WHERE cgv.organization = cand.organization AND cgv.key = 'TERRAKUBE_DEFAULT_EXECUTOR')" +
-            " THEN CONCAT('org:', CAST(cand.organization.id AS string)) ELSE 'default' END" +
+    String CANDIDATE_TARGET = "(SELECT CASE WHEN " + AGENT_CANDIDATE + THEN_AGENT_KEY + AGENT_CANDIDATE + AS_STRING +
+            " WHEN EXISTS (SELECT 1 FROM globalvar cgv WHERE cgv.organization = cand.organization AND cgv" +
+            IS_DEFAULT_EXECUTOR_THEN_ORG_KEY + "cand.organization.id" + AS_STRING_ELSE_DEFAULT_KEY +
             " FROM job cand JOIN cand.workspace cw LEFT JOIN cw.project cp LEFT JOIN cw.organization co" +
             " WHERE cand.id = :candidateJobId)";
 
@@ -610,6 +616,17 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     /** (job id, created date) of these jobs, for the queue head age gauges. */
     @Query("SELECT j.id, j.createdDate FROM job j WHERE j.id IN :jobIds")
     List<Object[]> findCreatedDateRows(@Param("jobIds") Collection<Integer> jobIds);
+
+    /** When each of these jobs was created, by job id; jobs without a created date are left out. */
+    default Map<Integer, Instant> findCreatedAt(Collection<Integer> jobIds) {
+        Map<Integer, Instant> created = new HashMap<>();
+        for (Object[] row : findCreatedDateRows(jobIds)) {
+            if (row[1] instanceof Date date) {
+                created.put(((Number) row[0]).intValue(), date.toInstant());
+            }
+        }
+        return created;
+    }
 
     /** The executor target key of this job, empty when the job or its workspace is gone. */
     default Optional<String> findExecutorTarget(int jobId) {

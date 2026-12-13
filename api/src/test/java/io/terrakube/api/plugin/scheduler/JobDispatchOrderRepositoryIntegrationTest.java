@@ -932,13 +932,14 @@ class JobDispatchOrderRepositoryIntegrationTest {
     @Test
     void executorTargetsAreReadInBatchesOfIds() {
         Job job = newJob(newWorkspace(), JobStatus.pending);
-        jobRepository.flush();
+        job.setCreatedDate(new Date());
+        jobRepository.saveAndFlush(job);
         java.util.List<Integer> ids = new java.util.ArrayList<>(java.util.stream.IntStream
                 .range(-2 * JobRepository.ID_BATCH - 500, 0).boxed().toList());
         ids.add(job.getId());
 
         assertThat(jobRepository.findExecutorTargets(ids)).containsExactly(java.util.Map.entry(job.getId(), "default"));
-        assertThat(jobRepository.findCreatedDateRows(java.util.List.of(job.getId()))).hasSize(1);
+        assertThat(jobRepository.findCreatedAt(java.util.List.of(job.getId()))).containsOnlyKeys(job.getId());
     }
 
     @Test

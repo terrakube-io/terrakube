@@ -106,7 +106,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -762,7 +764,7 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @CsvSource({"false, auditor@example.com", "true, auditor@example.com", "false,", "true,"})
     void cliApprovalRecordsActorAndDoesNotOverwriteOnRetry(boolean planOnly, String auditor) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         var jobWriter = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
         Mockito.lenient().when(jobWriter.activate(any(Job.class))).thenAnswer(call -> call.getArgument(0));
         ReflectionTestUtils.setField(service, "jobCreationWriter", jobWriter);
@@ -793,7 +795,7 @@ class RemoteTfeServiceTest {
         when(stepRepository.save(any(Step.class))).thenAnswer(call -> call.getArgument(0));
         when(templateRepository.getByOrganizationNameAndName("sample-org", "Terraform-Plan/Apply-Cli"))
                 .thenReturn(new Template());
-        Mockito.doReturn(null).when(service).getRun(3554, null, user);
+        doReturn(null).when(service).getRun(3554, null, user);
         TransactionSynchronizationManager.initSynchronization();
         try {
             service.runApply(3554, user);
@@ -823,7 +825,7 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @CsvSource({"false", "true"})
     void cliApprovalIsRefusedWhilePolicyBlocksTheJob(boolean planOnly) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         PolicyApprovalGuard guard = Mockito.mock(PolicyApprovalGuard.class);
         service.setPolicyApprovalGuard(guard);
         JwtAuthenticationToken user = new JwtAuthenticationToken(Jwt.withTokenValue("token")
@@ -859,7 +861,7 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @CsvSource({"pending", "queue", "running"})
     void cliApprovalIsRefusedWhileTheRunIsStillPlanning(JobStatus status) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         PolicyApprovalGuard guard = Mockito.mock(PolicyApprovalGuard.class);
         service.setPolicyApprovalGuard(guard);
         Job job = jobWaitingAtTheApprovalStep(status);
@@ -877,7 +879,7 @@ class RemoteTfeServiceTest {
 
     @Test
     void cliApprovalFailsClosedWhenThereIsNoPolicyGuard() {
-        RemoteTfeService service = Mockito.spy(remoteTfeServiceWithoutPolicyGuard());
+        RemoteTfeService service = spy(remoteTfeServiceWithoutPolicyGuard());
         Job job = jobWaitingAtTheApprovalStep(JobStatus.waitingApproval);
         JwtAuthenticationToken user = approverOf(job);
 
@@ -1672,7 +1674,7 @@ class RemoteTfeServiceTest {
     }
 
     private RemoteTfeService localStateUploadService(Workspace workspace) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         Team admin = team("admin-team");
         workspace.getOrganization().setTeam(List.of(admin));
         when(teamTokenService.getCurrentGroups(any())).thenReturn(List.of("admin-team"));
@@ -1689,7 +1691,7 @@ class RemoteTfeServiceTest {
             return history;
         });
         when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.empty());
-        Mockito.doReturn(new StateData()).when(service).getWorkspaceState(anyString(), any());
+        doReturn(new StateData()).when(service).getWorkspaceState(anyString(), any());
         return service;
     }
 
@@ -3040,7 +3042,7 @@ class RemoteTfeServiceTest {
 
     @Test
     void runsQueue_positionCountsOnlyTheRunsAheadForTheSameExecutor() {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         ReflectionTestUtils.setField(service, "reconciliationProperties",
                 new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties());
         List<Integer> positions = queuePositions(service,
@@ -3054,7 +3056,7 @@ class RemoteTfeServiceTest {
 
     @Test
     void runsQueue_withOneGlobalQueueEveryEarlierRunIsAhead() {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties global =
                 new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties();
         global.setPerTargetFifoEnabled(false);
@@ -3063,12 +3065,12 @@ class RemoteTfeServiceTest {
         List<Integer> positions = queuePositions(service, Map.of());
 
         assertEquals(List.of(0, 2, 3, 4), positions);
-        Mockito.verify(jobRepository, Mockito.never()).findExecutorTargets(anyList());
+        verify(jobRepository, never()).findExecutorTargets(anyList());
     }
 
     @Test
     void runsQueue_fallsBackToOneQueueWhenTheTargetsCannotBeRead() {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         ReflectionTestUtils.setField(service, "reconciliationProperties",
                 new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties());
         when(jobRepository.findExecutorTargets(anyList()))
@@ -3099,7 +3101,7 @@ class RemoteTfeServiceTest {
         if (targets != null) {
             Mockito.lenient().when(jobRepository.findExecutorTargets(List.of(1, 2, 3, 4))).thenReturn(targets);
         }
-        Mockito.doReturn(true).when(service).validateUserViewWorkspace(any(), any());
+        doReturn(true).when(service).validateUserViewWorkspace(any(), any());
         Mockito.doAnswer(call -> {
             RunsModel model = new RunsModel();
             model.setId(String.valueOf((int) call.getArgument(0)));
@@ -3322,13 +3324,13 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @EnumSource(value = JobStatus.class, names = {"pending", "queue", "running", "waitingApproval", "approved"})
     void activeRunsCanBeDiscardedByAnApprover(JobStatus activeStatus) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         Job job = jobWaitingAtTheApprovalStep(activeStatus);
         job.setId(4414);
         when(jobRepository.getReferenceById(4414)).thenReturn(job);
         when(jobRepository.save(job)).thenReturn(job);
         JwtAuthenticationToken user = approverOf(job);
-        Mockito.doReturn(null).when(service).getRun(4414, null, user);
+        doReturn(null).when(service).getRun(4414, null, user);
 
         service.runDiscard(4414, user);
 
