@@ -175,8 +175,8 @@ A workspace can log in to several Vault/OpenBao servers or namespaces in the sam
 | --- | --- | --- |
 | `ENABLE_DYNAMIC_CREDENTIALS_VAULT` | `ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>` | Enables the configuration. |
 | `VAULT_ADDR` | `VAULT_ADDR_<TAG>` | Required. |
-| `VAULT_NAMESPACE` | `VAULT_NAMESPACE_<TAG>` | Optional, sent as `X-Vault-Namespace`. |
-| `WORKLOAD_IDENTITY_VAULT_AUTH_PATH` | `WORKLOAD_IDENTITY_VAULT_AUTH_PATH_<TAG>` | Optional, defaults to `jwt`. |
+| `VAULT_NAMESPACE` | `VAULT_NAMESPACE_<TAG>` | Optional, sent as `X-Vault-Namespace` when not blank. |
+| `WORKLOAD_IDENTITY_VAULT_AUTH_PATH` | `WORKLOAD_IDENTITY_VAULT_AUTH_PATH_<TAG>` | Optional, defaults to `jwt` (also when blank). |
 | `WORKLOAD_IDENTITY_VAULT_ROLE` | `WORKLOAD_IDENTITY_VAULT_ROLE_<TAG>` | Required. |
 | `WORKLOAD_IDENTITY_VAULT_ROLE_PLAN` | `WORKLOAD_IDENTITY_VAULT_ROLE_<TAG>_PLAN` | Optional role for plan-phase steps, see [run phase](#separating-plan-and-apply-identities-run_phase). |
 | `WORKLOAD_IDENTITY_VAULT_AUDIENCE` | `WORKLOAD_IDENTITY_VAULT_AUDIENCE_<TAG>` | Audience of the JWT sent to this Vault. Required for a tag. |
@@ -186,7 +186,7 @@ A workspace can log in to several Vault/OpenBao servers or namespaces in the sam
 - A workspace can have at most 10 tagged configurations.
 - A tagged configuration does not fall back to the default settings (except the `jwt` auth path): set its address, role and audience even when they match the default ones. It works without the default configuration.
 - Each configuration gets its own JWT, with its own audience and the same subject, claims and `terrakube_run_phase` as the default one. Give each Vault server or auth mount a distinct audience (and bind it in `bound_audiences`), so that a JWT issued for one cannot be used to log in to another.
-- Every configuration is checked before the first login. If a setting is missing, a tag is invalid or any login fails, the job fails before it is dispatched, and the error names the tag, for example `Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set`.
+- Every configuration is checked before the first JWT is signed and the first login. If a setting is missing, `VAULT_ADDR` is not an `http` or `https` URL with a host and no query, the address and auth path do not form a valid URL (percent-encode special characters), a tag is invalid or any login fails, the job fails before it is dispatched, and the error names the tag, for example `Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set`.
 - All the logins of a step share one deadline, `DynamicCredentialVaultTotalDeadlineSeconds` (`io.terrakube.dynamic.credentials.vault.total-deadline-seconds`, default `40`), in addition to the per-login `DynamicCredentialVaultDeadlineSeconds` (default `20`).
 - A workspace that already has a variable whose name starts with `ENABLE_DYNAMIC_CREDENTIALS_VAULT_` now gets a Vault login for it, or a failed job when that configuration is incomplete or its tag is invalid. Rename or remove such variables before upgrading if they are not meant as Vault configurations.
 

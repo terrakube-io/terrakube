@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSSigner;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -24,11 +26,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
@@ -560,7 +564,9 @@ class DynamicCredentialsVaultTest {
         long start = System.nanoTime();
         assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
                 .isInstanceOf(DynamicCredentialsException.class)
-                .hasMessage("Vault dynamic credentials: the Vault logins did not finish within 3 seconds");
+                // Names the configuration that was logging in when the total deadline expired: the default one ends
+                // at 1.5 s, so A starts with less than its own deadline left and runs out of the total one.
+                .hasMessage("Vault dynamic credentials [A]: the Vault logins did not finish within 3 seconds");
 
         assertThat(secondsSince(start)).isLessThan(5);
         assertThat(env).doesNotContainKeys("VAULT_TOKEN", "VAULT_TOKEN_A", "VAULT_TOKEN_B", "VAULT_TOKEN_C");
@@ -677,6 +683,138 @@ class DynamicCredentialsVaultTest {
         assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true"))).isTrue();
         assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("VAULT_ADDR_SHARED", "http://vault",
                 "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true"))).isFalse();
+    }
+
+    @Test
+    void anIncompleteConfigurationFailsBeforeAnyJwtIsSigned() {
+        AtomicInteger signerCalls = countSignerCalls();
+        // The default configuration is complete and sorts first, the tagged one misses each required setting in turn.
+        for (String missing : new String[] {"VAULT_ADDR_SHARED", "WORKLOAD_IDENTITY_VAULT_ROLE_SHARED",
+                "WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED"}) {
+            HashMap<String, String> env = env();
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+            putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+            env.remove(missing);
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as(missing)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessage("Vault dynamic credentials [SHARED]: " + missing + " is not set")
+                    .satisfies(e -> assertThat(((DynamicCredentialsException) e).isRetryable()).isFalse());
+        }
+        assertThat(signerCalls).hasValue(0);
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void aBlankAuthPathUsesJwtAndABlankNamespaceSendsNoHeader() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH", " ");
+        env.put("VAULT_NAMESPACE", "");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_SHARED", "");
+        env.put("VAULT_NAMESPACE_SHARED", "  ");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null))
+                .containsEntry("VAULT_TOKEN", CLIENT_TOKEN)
+                .containsEntry("VAULT_TOKEN_SHARED", CLIENT_TOKEN);
+
+        vault.verify(2, postRequestedFor(urlEqualTo(LOGIN)).withoutHeader("X-Vault-Namespace"));
+        assertThat(vault.getAllServeEvents()).hasSize(2);
+    }
+
+    @Test
+    void slashesAroundTheAddressAndAuthPathAreIgnored() {
+        vault.stubFor(post(urlEqualTo("/v1/auth/jwt-ops/login")).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = new HashMap<>();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true");
+        putTag(env, "OPS", vault.baseUrl() + "//", "ops-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_OPS", "/jwt-ops/");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null)).containsEntry("VAULT_TOKEN_OPS", CLIENT_TOKEN);
+        assertThat(vault.getAllServeEvents()).hasSize(1);
+    }
+
+    @Test
+    void anAddressWithABasePathKeepsIt() {
+        vault.stubFor(post(urlEqualTo("/vault" + LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("VAULT_ADDR", vault.baseUrl() + "/vault/");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null)).containsEntry("VAULT_TOKEN", CLIENT_TOKEN);
+        assertThat(vault.getAllServeEvents()).hasSize(1);
+    }
+
+    @Test
+    void anInvalidAddressOrAuthPathFailsBeforeAnyJwtOrLoginWithoutShowingIt() {
+        AtomicInteger signerCalls = countSignerCalls();
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        Map<String, String> invalidAddresses = Map.of(
+                "vault.example.com:8200", "VAULT_ADDR_SHARED must be an http or https URL",
+                "ftp://user:secret@vault.example.com", "VAULT_ADDR_SHARED must be an http or https URL",
+                "https://vault.example.com?secret=1", "VAULT_ADDR_SHARED must be an http or https URL",
+                "https://user:secret@{vault}.example.com", "do not form a valid URL");
+        invalidAddresses.forEach((address, message) -> {
+            HashMap<String, String> env = env();
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+            putTag(env, "SHARED", address, "shared-role");
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as(address)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageStartingWith("Vault dynamic credentials [SHARED]: ")
+                    .hasMessageContaining(message)
+                    .hasMessageNotContaining("secret");
+        });
+        for (String authPath : new String[] {"jwt?x=1", "jwt#x", "jwt path"}) {
+            HashMap<String, String> env = env();
+            env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH", authPath);
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as(authPath)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageStartingWith("Vault dynamic credentials: ")
+                    .hasMessageContaining("WORKLOAD_IDENTITY_VAULT_AUTH_PATH");
+        }
+        assertThat(signerCalls).hasValue(0);
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void theDefaultFlagSetToFalseWithoutTagsLogsInToNothing() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "false");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null)).doesNotContainKey("VAULT_TOKEN");
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    // Counts the JWTs signed from here on (each one is a kms:Sign call when KMS signs).
+    private AtomicInteger countSignerCalls() {
+        DynamicCredentialSigner pem = service.signingProvider;
+        AtomicInteger calls = new AtomicInteger();
+        service.signingProvider = new DynamicCredentialSigner() {
+            @Override
+            public JWSSigner signer() throws JOSEException {
+                calls.incrementAndGet();
+                return pem.signer();
+            }
+
+            @Override
+            public RSAPublicKey publicKey() {
+                return pem.publicKey();
+            }
+        };
+        return calls;
     }
 
     private static void putTag(HashMap<String, String> env, String tag, String address, String role) {
