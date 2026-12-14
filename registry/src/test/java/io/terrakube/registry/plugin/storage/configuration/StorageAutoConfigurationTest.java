@@ -1,5 +1,7 @@
 package io.terrakube.registry.plugin.storage.configuration;
 
+import io.terrakube.registry.service.git.GitService;
+
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.aws.AwsStorageServiceImpl;
@@ -54,7 +56,8 @@ class StorageAutoConfigurationTest {
                 storageProps,
                 new AzureStorageServiceProperties(),
                 awsProps,
-                new GcpStorageServiceProperties());
+                new GcpStorageServiceProperties(),
+                mock(GitService.class));
 
         AwsStorageServiceImpl awsService = assertInstanceOf(AwsStorageServiceImpl.class, service);
         S3Client s3Client = (S3Client) ReflectionTestUtils.getField(awsService, "s3client");
@@ -81,7 +84,8 @@ class StorageAutoConfigurationTest {
                 storageProps,
                 new AzureStorageServiceProperties(),
                 awsProps,
-                new GcpStorageServiceProperties());
+                new GcpStorageServiceProperties(),
+                mock(GitService.class));
 
         AwsStorageServiceImpl awsService = assertInstanceOf(AwsStorageServiceImpl.class, service);
         S3Client s3Client = (S3Client) ReflectionTestUtils.getField(awsService, "s3client");
@@ -109,7 +113,7 @@ class StorageAutoConfigurationTest {
         GcpStorageServiceProperties gcpProps = new GcpStorageServiceProperties();
 
         assertThrows(IllegalStateException.class,
-                () -> config.terraformOutput(registryProps, storageProps, azureProps, awsProps, gcpProps));
+                () -> config.terraformOutput(registryProps, storageProps, azureProps, awsProps, gcpProps, mock(GitService.class)));
     }
 
     @Test

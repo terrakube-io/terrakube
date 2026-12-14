@@ -60,6 +60,7 @@ class TerraformExecutorServiceWiringTest {
         @Bean InfracostExecutorService infracostExecutorService() { return Mockito.mock(InfracostExecutorService.class); }
         @Bean WorkspaceSecurity workspaceSecurity() { return Mockito.mock(WorkspaceSecurity.class); }
         @Bean TerrakubeClient terrakubeClient() { return Mockito.mock(TerrakubeClient.class); }
+        @Bean org.eclipse.jgit.transport.sshd.ServerKeyDatabase serverKeyDatabase() { return Mockito.mock(org.eclipse.jgit.transport.sshd.ServerKeyDatabase.class); }
         @Bean UpdateJobStatus updateJobStatus() { return Mockito.mock(UpdateJobStatus.class); }
         @Bean ShutdownServiceImpl shutdownService() { return Mockito.mock(ShutdownServiceImpl.class); }
         @Bean JobExecutionWatchdog jobExecutionWatchdog() { return Mockito.mock(JobExecutionWatchdog.class); }

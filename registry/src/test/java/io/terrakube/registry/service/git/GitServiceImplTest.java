@@ -4,6 +4,7 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.transport.CredentialItem;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.URIish;
+import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
@@ -57,7 +59,7 @@ class GitServiceImplTest {
             git.commit().setMessage("second").setSign(false).call();
             git.tag().setName("v1.0.0").setSigned(false).call();
         }
-        GitServiceImpl gitService = spy(new GitServiceImpl());
+        GitServiceImpl gitService = spy(new GitServiceImpl(mock(ServerKeyDatabase.class)));
         doAnswer(invocation -> {
             assertThat(new File(invocation.<File>getArgument(0), ".git/shallow")).exists();
             return invocation.callRealMethod();
@@ -85,7 +87,7 @@ class GitServiceImplTest {
             git.checkout().setName("main").call();
         }
 
-        List<String> entries = moduleZipEntries(new GitServiceImpl(), repository, "v2.0.0");
+        List<String> entries = moduleZipEntries(new GitServiceImpl(mock(ServerKeyDatabase.class)), repository, "v2.0.0");
 
         assertThat(entries).contains("main.tf", "side.tf").noneMatch(name -> name.startsWith(".git/"));
         assertThat(cloneDirectory().listFiles()).isEmpty();
@@ -94,7 +96,7 @@ class GitServiceImplTest {
     @Test
     void failedCloneThrowsAndTempDirIsRemoved() {
         String missingRepository = tempDir.resolve("missing").toUri().toString();
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         ModuleVersionDownload download = new ModuleVersionDownload(missingRepository, "1.0.0", "v1.0.0", "PUBLIC",
                 null, null, null, null);
         List<File> handled = new ArrayList<>();
@@ -111,7 +113,7 @@ class GitServiceImplTest {
     void moduleFolderOutsideTheCloneIsRejected() throws Exception {
         Path repository = taggedRepository();
         Files.writeString(tempDir.resolve("home/outside.tf"), "secret");
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
                 "PUBLIC", null, null, null, "/../../");
         List<File> handled = new ArrayList<>();
@@ -132,7 +134,7 @@ class GitServiceImplTest {
             git.commit().setMessage("symlink").setSign(false).call();
             git.tag().setName("v1.0.1").setSigned(false).call();
         }
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.1", "v1.0.1",
                 "PUBLIC", null, null, null, "/modules/escape");
         List<File> handled = new ArrayList<>();
@@ -147,7 +149,7 @@ class GitServiceImplTest {
     @Test
     void missingModuleFolderIsRejected() throws Exception {
         Path repository = taggedRepository();
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
                 "PUBLIC", null, null, null, "/modules/nonexistent");
         List<File> handled = new ArrayList<>();
@@ -164,7 +166,7 @@ class GitServiceImplTest {
         Path repository = taggedRepository();
         List<String> names = new ArrayList<>();
 
-        new GitServiceImpl().withModuleZip(new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
+        new GitServiceImpl(mock(ServerKeyDatabase.class)).withModuleZip(new ModuleVersionDownload(repository.toUri().toString(), "1.0.0", "v1.0.0",
                 "PUBLIC", null, null, null, "/modules/network"), moduleZip -> {
             try (ZipFile zip = new ZipFile(moduleZip)) {
                 zip.stream().forEach(entry -> names.add(entry.getName()));
@@ -176,7 +178,7 @@ class GitServiceImplTest {
 
     @Test
     void sshKeyFolderIsRemovedAfterDownload() {
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         // A file:// remote is not an SSH transport, so the clone fails after the key has been written.
         ModuleVersionDownload download = new ModuleVersionDownload(tempDir.resolve("missing").toUri().toString(),
                 "1.0.0", "v1.0.0", "SSH~rsa", null, "-----BEGIN OPENSSH PRIVATE KEY-----", null, null);
@@ -198,7 +200,7 @@ class GitServiceImplTest {
             git.commit().setMessage("file symlink").setSign(false).call();
             git.tag().setName("v1.0.2").setSigned(false).call();
         }
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.2", "v1.0.2",
                 "PUBLIC", null, null, null, "/modules/network");
         List<File> handled = new ArrayList<>();
@@ -219,7 +221,7 @@ class GitServiceImplTest {
             git.commit().setMessage("dir symlink").setSign(false).call();
             git.tag().setName("v1.0.3").setSigned(false).call();
         }
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
         ModuleVersionDownload download = new ModuleVersionDownload(repository.toUri().toString(), "1.0.3", "v1.0.3",
                 "PUBLIC", null, null, null, null);
         List<File> handled = new ArrayList<>();
@@ -279,7 +281,7 @@ class GitServiceImplTest {
     void azureSpMiMintsTokenEvenWithoutStoredAccessToken(String accessToken) throws Exception {
         // AZURE_SP_MI connections never persist an access token, so the empty-token guard must not
         // short-circuit them; otherwise every clone goes out unauthenticated.
-        GitServiceImpl gitService = spy(new GitServiceImpl());
+        GitServiceImpl gitService = spy(new GitServiceImpl(mock(ServerKeyDatabase.class)));
         doReturn("minted-token").when(gitService).getAzureDefaultToken();
 
         CredentialsProvider credentialsProvider = gitService.setupCredentials("AZURE_SP_MI", "OAUTH", accessToken);
@@ -295,7 +297,7 @@ class GitServiceImplTest {
     @ParameterizedTest
     @NullAndEmptySource
     void tokenBasedVcsWithoutAccessTokenHasNoCredentials(String accessToken) {
-        GitServiceImpl gitService = new GitServiceImpl();
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
 
         assertThat(gitService.setupCredentials("AZURE_DEVOPS", "OAUTH", accessToken)).isNull();
         assertThat(gitService.setupCredentials("GITHUB", "OAUTH", accessToken)).isNull();

@@ -14,7 +14,7 @@ import io.terrakube.registry.plugin.storage.gcp.GcpStorageClients;
 import io.terrakube.registry.plugin.storage.gcp.GcpStorageServiceImpl;
 import io.terrakube.registry.plugin.storage.gcp.GcpStorageServiceProperties;
 import io.terrakube.registry.plugin.storage.local.LocalStorageServiceImpl;
-import io.terrakube.registry.service.git.GitServiceImpl;
+import io.terrakube.registry.service.git.GitService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -55,7 +55,7 @@ import java.util.function.Supplier;
 public class StorageAutoConfiguration {
 
     @Bean
-    public StorageService terraformOutput(OpenRegistryProperties openRegistryProperties, StorageProperties storageProperties, AzureStorageServiceProperties azureStorageServiceProperties, AwsStorageServiceProperties awsStorageServiceProperties, GcpStorageServiceProperties gcpStorageServiceProperties) {
+    public StorageService terraformOutput(OpenRegistryProperties openRegistryProperties, StorageProperties storageProperties, AzureStorageServiceProperties azureStorageServiceProperties, AwsStorageServiceProperties awsStorageServiceProperties, GcpStorageServiceProperties gcpStorageServiceProperties, GitService gitService) {
         StorageService storageService = null;
         log.info("StorageType={}", storageProperties.getType());
         switch (storageProperties.getType()) {
@@ -69,7 +69,7 @@ public class StorageAutoConfiguration {
 
                 storageService = AzureStorageServiceImpl.builder()
                         .blobServiceClient(blobServiceClient)
-                        .gitService(new GitServiceImpl())
+                        .gitService(gitService)
                         .registryHostname(openRegistryProperties.getHostname())
                         .presignedUrlExpirySeconds(azureStorageServiceProperties.getPresignedUrlExpirySeconds())
                         .presignedRedirectEnabled(azureStorageServiceProperties.isPresignedRedirectEnabled())
@@ -138,7 +138,7 @@ public class StorageAutoConfiguration {
                 storageService = AwsStorageServiceImpl.builder()
                         .s3client(s3ClientBuilder.build())
                         .s3Presigner(s3PresignerBuilder.build())
-                        .gitService(new GitServiceImpl())
+                        .gitService(gitService)
                         .bucketName(awsStorageServiceProperties.getBucketName())
                         .registryHostname(openRegistryProperties.getHostname())
                         .presignedUrlExpirySeconds(awsStorageServiceProperties.getPresignedUrlExpirySeconds())
@@ -156,7 +156,7 @@ public class StorageAutoConfiguration {
                 storageService = GcpStorageServiceImpl.builder()
                         .bucketName(gcpStorageServiceProperties.getBucketName())
                         .storage(GcpStorageClients.storage(gcpCredentials, gcpStorageServiceProperties.getProjectId()))
-                        .gitService(new GitServiceImpl())
+                        .gitService(gitService)
                         .registryHostname(openRegistryProperties.getHostname())
                         .presignedUrlExpirySeconds(gcpStorageServiceProperties.getPresignedUrlExpirySeconds())
                         .presignedRedirectEnabled(gcpStorageServiceProperties.isPresignedRedirectEnabled())
@@ -164,7 +164,7 @@ public class StorageAutoConfiguration {
                 break;
             case Local:
                 storageService = LocalStorageServiceImpl.builder()
-                        .gitService(new GitServiceImpl())
+                        .gitService(gitService)
                         .registryHostname(openRegistryProperties.getHostname())
                         .build();
                 break;
