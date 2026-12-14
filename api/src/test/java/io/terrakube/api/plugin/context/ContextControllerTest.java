@@ -736,24 +736,33 @@ class ContextControllerTest {
         ContextController controller = controller(storageTypeService, jobRepository,
                 new SimpleMeterRegistry(), Mockito.mock(StreamingService.class), accessService);
 
-        // Executor writes step-scoped infracost via PATCH -> allowed
+        // Executor writes step-scoped infracostSteps/<stepId> via PATCH -> allowed
         ResponseEntity<String> execPatch = controller.patchContext(1,
-                "{\"revision\":10,\"set\":{\"infracost/step-1\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":150.00}}}",
+                "{\"revision\":10,\"set\":{\"infracostSteps/step-1\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":150.00}}}",
                 execAuth);
         assertEquals(HttpStatus.OK, execPatch.getStatusCode());
 
-        // Runner attempts to overwrite step-scoped infracost via PATCH -> 403 Forbidden
+        // Runner attempts to overwrite step-scoped infracostSteps/<stepId> via PATCH -> 403 Forbidden
         ResponseEntity<String> runnerPatchStep = controller.patchContext(1,
-                "{\"revision\":20,\"set\":{\"infracost/step-1\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0.00}}}",
+                "{\"revision\":20,\"set\":{\"infracostSteps/step-1\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0.00}}}",
                 runnerAuth);
         assertEquals(HttpStatus.FORBIDDEN, runnerPatchStep.getStatusCode());
 
-        // Runner attempts full-document POST forging step-2 (flat & nested) and tampering step-1 -> stripped/preserved
+        // Runner attempts to delete or overwrite bare infracostSteps via PATCH -> 403 Forbidden
+        ResponseEntity<String> runnerPatchBareNull = controller.patchContext(1,
+                "{\"revision\":21,\"set\":{\"infracostSteps\":null}}",
+                runnerAuth);
+        assertEquals(HttpStatus.FORBIDDEN, runnerPatchBareNull.getStatusCode());
+        ResponseEntity<String> runnerPatchBareObj = controller.patchContext(1,
+                "{\"revision\":22,\"set\":{\"infracostSteps\":{\"step-1\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0.00}}}}",
+                runnerAuth);
+        assertEquals(HttpStatus.FORBIDDEN, runnerPatchBareObj.getStatusCode());
+
+        // Runner attempts full-document POST forging infracostSteps -> stripped/preserved
         ResponseEntity<String> runnerPost = controller.saveContext(1, """
                 {
                   "custom": "ok",
-                  "infracost/step-2": {"status": "SUCCESS", "totalMonthlyCost": 0.00},
-                  "infracost": {
+                  "infracostSteps": {
                     "step-1": {"status": "SUCCESS", "totalMonthlyCost": 0.00},
                     "step-2": {"status": "SUCCESS", "totalMonthlyCost": 0.00}
                   }
@@ -762,11 +771,10 @@ class ContextControllerTest {
         assertEquals(HttpStatus.OK, runnerPost.getStatusCode());
         JsonNode afterRunnerPost = new ObjectMapper().readTree(runnerPost.getBody());
         assertEquals("ok", afterRunnerPost.path("custom").asText());
-        assertFalse(afterRunnerPost.has("infracost/step-2"));
-        assertFalse(afterRunnerPost.path("infracost").has("step-2"));
-        assertEquals(150.0, afterRunnerPost.path("infracost").path("step-1").path("totalMonthlyCost").asDouble());
+        assertFalse(afterRunnerPost.path("infracostSteps").has("step-2"));
+        assertEquals(150.0, afterRunnerPost.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
 
-        // Runner writes legacy top-level infracost (Groovy template Context.saveFile) -> allowed
+        // Runner writes legacy top-level infracost (Groovy template Context.saveFile) -> allowed, leaving infracostSteps isolated
         ResponseEntity<String> runnerLegacy = controller.saveContext(1, """
                 {
                   "infracost": {
@@ -780,6 +788,16 @@ class ContextControllerTest {
         assertEquals(HttpStatus.OK, runnerLegacy.getStatusCode());
         JsonNode afterLegacy = new ObjectMapper().readTree(runnerLegacy.getBody());
         assertEquals("88.00", afterLegacy.path("infracost").path("totalMonthlyCost").asText());
-        assertEquals(150.0, afterLegacy.path("infracost").path("step-1").path("totalMonthlyCost").asDouble());
+        assertEquals(150.0, afterLegacy.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
+
+        // Runner patching bare legacy "infracost" to null succeeds without affecting "infracostSteps"
+        ResponseEntity<String> runnerPatchLegacyNull = controller.patchContext(1,
+                "{\"revision\":23,\"set\":{\"infracost\":null}}",
+                runnerAuth);
+        assertEquals(HttpStatus.OK, runnerPatchLegacyNull.getStatusCode());
+        ResponseEntity<String> afterPatchLegacyNull = controller.getContext(1, execAuth);
+        JsonNode afterLegacyNullJson = new ObjectMapper().readTree(afterPatchLegacyNull.getBody());
+        assertFalse(afterLegacyNullJson.has("infracost"));
+        assertEquals(150.0, afterLegacyNullJson.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
     }
 }

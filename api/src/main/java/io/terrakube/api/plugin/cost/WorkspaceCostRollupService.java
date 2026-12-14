@@ -13,7 +13,6 @@ import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.team.Team;
-import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -24,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -101,18 +99,11 @@ public class WorkspaceCostRollupService {
             }
         }
 
-        List<Workspace> candidateWorkspaces = loadCandidateWorkspaces(organization, project);
-        List<Workspace> visibleWorkspaces = new ArrayList<>();
-        for (Workspace workspace : candidateWorkspaces) {
-            if (workspace == null || workspace.isDeleted()) {
-                continue;
-            }
-            if (isWorkspaceVisible(workspace, superUser, groups, hasOrgTeam, canManageAllWorkspacesInOrg)) {
-                visibleWorkspaces.add(workspace);
-            }
-        }
+        List<WorkspaceRepository.WorkspaceCostAggregate> rows = loadAggregates(
+                organizationId, projectId, superUser, groups, hasOrgTeam, canManageAllWorkspacesInOrg);
 
-        if (project != null && !superUser && !canManageAllWorkspacesInOrg && visibleWorkspaces.isEmpty()) {
+        long totalVisibleWorkspaces = rows.stream().mapToLong(WorkspaceRepository.WorkspaceCostAggregate::getTotalCount).sum();
+        if (project != null && !superUser && !canManageAllWorkspacesInOrg && totalVisibleWorkspaces == 0) {
             boolean directProjectMember = project.getProjectAccess() != null
                     && project.getProjectAccess().stream().anyMatch(pa -> groups.contains(pa.getName()));
             if (!directProjectMember) {
@@ -120,35 +111,26 @@ public class WorkspaceCostRollupService {
             }
         }
 
-        return aggregate(organizationId, projectId, visibleWorkspaces);
+        return aggregate(organizationId, projectId, rows);
     }
 
-    private List<Workspace> loadCandidateWorkspaces(Organization organization, Project project) {
-        if (project != null) {
-            return workspaceRepository.findAllByProject_Id(project.getId()).stream()
-                    .filter(w -> w.getOrganization() != null && organization.getId().equals(w.getOrganization().getId()))
-                    .toList();
-        }
-        return workspaceRepository.findAllByOrganization(organization);
-    }
-
-    private static boolean isWorkspaceVisible(
-            Workspace workspace,
+    private List<WorkspaceRepository.WorkspaceCostAggregate> loadAggregates(
+            UUID organizationId,
+            UUID projectId,
             boolean superUser,
             Set<String> groups,
             boolean hasOrgTeam,
             boolean canManageAllWorkspacesInOrg) {
         if (superUser) {
-            return true;
+            return projectId != null
+                    ? workspaceRepository.aggregateProjectCostsForSuperUser(organizationId, projectId)
+                    : workspaceRepository.aggregateOrganizationCostsForSuperUser(organizationId);
         }
-        boolean orgAccess = hasOrgTeam && (workspace.getProject() == null || canManageAllWorkspacesInOrg);
-        boolean projectAccess = workspace.getProject() != null
-                && workspace.getProject().getProjectAccess() != null
-                && workspace.getProject().getProjectAccess().stream()
-                        .anyMatch(pa -> groups.contains(pa.getName()));
-        boolean workspaceAccess = workspace.getAccess() != null
-                && workspace.getAccess().stream().anyMatch(a -> groups.contains(a.getName()));
-        return orgAccess || projectAccess || workspaceAccess;
+        return projectId != null
+                ? workspaceRepository.aggregateProjectCostsForGroups(
+                        organizationId, projectId, groups, hasOrgTeam, canManageAllWorkspacesInOrg)
+                : workspaceRepository.aggregateOrganizationCostsForGroups(
+                        organizationId, groups, hasOrgTeam, canManageAllWorkspacesInOrg);
     }
 
     private Set<String> safeGroups(User elideUser) {
@@ -170,44 +152,48 @@ public class WorkspaceCostRollupService {
     private static WorkspaceCostRollupResponse aggregate(
             UUID organizationId,
             UUID projectId,
-            List<Workspace> workspaces) {
+            List<WorkspaceRepository.WorkspaceCostAggregate> rows) {
         Map<String, CurrencyAccumulator> orgByCurrency = new HashMap<>();
         Map<String, ProjectAccumulator> byProject = new HashMap<>();
+        int totalWorkspaces = 0;
         int pricedWorkspaces = 0;
 
-        for (Workspace workspace : workspaces) {
-            BigDecimal cost = workspace.getCurrentMonthlyCost();
-            if (cost == null) {
+        for (WorkspaceRepository.WorkspaceCostAggregate row : rows) {
+            int rowTotal = Math.toIntExact(row.getTotalCount());
+            int rowPriced = Math.toIntExact(row.getPricedCount());
+            totalWorkspaces += rowTotal;
+            if (rowPriced <= 0) {
                 continue;
             }
-            pricedWorkspaces++;
-            String currency = InfracostContextExtractor.sanitizeCurrency(workspace.getCostCurrency());
-            orgByCurrency.computeIfAbsent(currency, k -> new CurrencyAccumulator()).add(cost);
 
-            Project proj = workspace.getProject();
-            String projKey = proj != null && proj.getId() != null ? proj.getId().toString() : UNASSIGNED_KEY;
-            String projName = proj != null && proj.getName() != null && !proj.getName().isBlank()
-                    ? proj.getName()
+            pricedWorkspaces += rowPriced;
+            BigDecimal rowCost = row.getTotalCost() != null ? row.getTotalCost() : BigDecimal.ZERO;
+            String currency = InfracostContextExtractor.sanitizeCurrency(row.getCostCurrency());
+            orgByCurrency.computeIfAbsent(currency, k -> new CurrencyAccumulator()).add(rowCost, rowPriced);
+
+            UUID rowProjId = row.getProjectId();
+            String projKey = rowProjId != null ? rowProjId.toString() : UNASSIGNED_KEY;
+            String projName = row.getProjectName() != null && !row.getProjectName().isBlank()
+                    ? row.getProjectName()
                     : UNASSIGNED_NAME;
             ProjectAccumulator projAcc = byProject.computeIfAbsent(
                     projKey,
-                    k -> new ProjectAccumulator(proj != null && proj.getId() != null ? proj.getId().toString() : null, projName));
-            projAcc.add(currency, cost);
+                    k -> new ProjectAccumulator(rowProjId != null ? rowProjId.toString() : null, projName));
+            projAcc.add(currency, rowCost, rowPriced);
         }
 
         List<WorkspaceCostRollupResponse.CurrencyTotal> currencyTotals = toSortedCurrencyTotals(orgByCurrency);
         List<WorkspaceCostRollupResponse.ProjectTotal> projectTotals = byProject.values().stream()
                 .map(ProjectAccumulator::toRecord)
                 .sorted(Comparator
-                        .comparing(ProjectTotalWithSort::totalMonthlyMax, Comparator.reverseOrder())
-                        .thenComparing(p -> p.record().projectName(), String.CASE_INSENSITIVE_ORDER))
-                .map(ProjectTotalWithSort::record)
+                        .comparingInt(WorkspaceCostRollupResponse.ProjectTotal::pricedCount).reversed()
+                        .thenComparing(WorkspaceCostRollupResponse.ProjectTotal::projectName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
 
         return new WorkspaceCostRollupResponse(
                 organizationId.toString(),
                 projectId != null ? projectId.toString() : null,
-                workspaces.size(),
+                totalWorkspaces,
                 pricedWorkspaces,
                 true,
                 currencyTotals,
@@ -232,15 +218,10 @@ public class WorkspaceCostRollupService {
         private BigDecimal total = BigDecimal.ZERO;
         private int count = 0;
 
-        void add(BigDecimal amount) {
+        void add(BigDecimal amount, int pricedCount) {
             total = total.add(amount);
-            count++;
+            count += pricedCount;
         }
-    }
-
-    private record ProjectTotalWithSort(
-            WorkspaceCostRollupResponse.ProjectTotal record,
-            BigDecimal totalMonthlyMax) {
     }
 
     private static final class ProjectAccumulator {
@@ -254,20 +235,17 @@ public class WorkspaceCostRollupService {
             this.projectName = projectName;
         }
 
-        void add(String currency, BigDecimal cost) {
-            pricedCount++;
-            byCurrency.computeIfAbsent(currency, k -> new CurrencyAccumulator()).add(cost);
+        void add(String currency, BigDecimal cost, int count) {
+            pricedCount += count;
+            byCurrency.computeIfAbsent(currency, k -> new CurrencyAccumulator()).add(cost, count);
         }
 
-        ProjectTotalWithSort toRecord() {
-            List<WorkspaceCostRollupResponse.CurrencyTotal> totals = toSortedCurrencyTotals(byCurrency);
-            BigDecimal maxAmount = totals.stream()
-                    .map(WorkspaceCostRollupResponse.CurrencyTotal::totalMonthlyCost)
-                    .max(Comparator.naturalOrder())
-                    .orElse(BigDecimal.ZERO);
-            return new ProjectTotalWithSort(
-                    new WorkspaceCostRollupResponse.ProjectTotal(projectId, projectName, pricedCount, totals),
-                    maxAmount
+        WorkspaceCostRollupResponse.ProjectTotal toRecord() {
+            return new WorkspaceCostRollupResponse.ProjectTotal(
+                    projectId,
+                    projectName,
+                    pricedCount,
+                    toSortedCurrencyTotals(byCurrency)
             );
         }
     }

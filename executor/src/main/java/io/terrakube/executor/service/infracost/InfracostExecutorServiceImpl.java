@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
 @Service
 public class InfracostExecutorServiceImpl implements InfracostExecutorService {
 
-    private static final String CONTEXT_KEY_PREFIX = "infracost";
+    private static final String CONTEXT_KEY_PREFIX = "infracostSteps";
     private static final int DEFAULT_CONTEXT_MAX_BYTES = 49152;
     private static final int DEFAULT_MAX_CONTEXT_RESOURCES = 50;
     private static final String INFRACOST_DIR = ".terrakube-infracost";

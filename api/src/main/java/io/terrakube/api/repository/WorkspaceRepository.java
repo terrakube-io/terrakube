@@ -19,6 +19,7 @@ import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -250,4 +251,67 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                    @Param("updatedAt") Date updatedAt);
 
     List<Workspace> findAllByOrganization(Organization organization);
+
+    interface WorkspaceCostAggregate {
+        UUID getProjectId();
+
+        String getProjectName();
+
+        String getCostCurrency();
+
+        long getTotalCount();
+
+        long getPricedCount();
+
+        BigDecimal getTotalCost();
+    }
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w LEFT JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateOrganizationCostsForSuperUser(@Param("organizationId") UUID organizationId);
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId AND p.id = :projectId "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateProjectCostsForSuperUser(
+            @Param("organizationId") UUID organizationId,
+            @Param("projectId") UUID projectId);
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w LEFT JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId "
+            + "AND ((:hasOrgTeam = true AND (p IS NULL OR :canManageAllWorkspaces = true)) "
+            + "  OR (p IS NOT NULL AND EXISTS (SELECT 1 FROM project_access pa WHERE pa.project = p AND pa.name IN :groups)) "
+            + "  OR EXISTS (SELECT 1 FROM access a WHERE a.workspace = w AND a.name IN :groups)) "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateOrganizationCostsForGroups(
+            @Param("organizationId") UUID organizationId,
+            @Param("groups") Collection<String> groups,
+            @Param("hasOrgTeam") boolean hasOrgTeam,
+            @Param("canManageAllWorkspaces") boolean canManageAllWorkspaces);
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId AND p.id = :projectId "
+            + "AND ((:hasOrgTeam = true AND :canManageAllWorkspaces = true) "
+            + "  OR EXISTS (SELECT 1 FROM project_access pa WHERE pa.project = p AND pa.name IN :groups) "
+            + "  OR EXISTS (SELECT 1 FROM access a WHERE a.workspace = w AND a.name IN :groups)) "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateProjectCostsForGroups(
+            @Param("organizationId") UUID organizationId,
+            @Param("projectId") UUID projectId,
+            @Param("groups") Collection<String> groups,
+            @Param("hasOrgTeam") boolean hasOrgTeam,
+            @Param("canManageAllWorkspaces") boolean canManageAllWorkspaces);
 }

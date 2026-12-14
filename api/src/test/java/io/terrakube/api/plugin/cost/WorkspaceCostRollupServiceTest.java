@@ -10,10 +10,7 @@ import io.terrakube.api.repository.TeamRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.project.Project;
-import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.team.Team;
-import io.terrakube.api.rs.workspace.Workspace;
-import io.terrakube.api.rs.workspace.access.Access;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -25,7 +22,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -94,7 +90,7 @@ class WorkspaceCostRollupServiceTest {
     }
 
     @Test
-    void aggregatesAllVisibleWorkspacesAcrossCurrenciesAndProjects() {
+    void aggregatesAllVisibleWorkspacesAcrossCurrenciesAndProjectsSortedByPricedCountThenName() {
         Authentication auth = userAuth("finops-admins");
         when(authenticatedUser.isSuperUser(any())).thenReturn(false);
         when(groupService.getEffectiveGroups(any())).thenReturn(Set.of("finops-admins"));
@@ -104,15 +100,13 @@ class WorkspaceCostRollupServiceTest {
         when(teamRepository.findAllByOrganizationIdAndNameIn(eq(orgId), any())).thenReturn(List.of(adminTeam));
         when(rbacService.canManageWorkspace(adminTeam)).thenReturn(true);
 
-        Workspace ws1 = workspace("ws-1", prodProject, new BigDecimal("1200.50"), "USD", false);
-        Workspace ws2 = workspace("ws-2", prodProject, new BigDecimal("300.25"), "USD", false);
-        Workspace ws3 = workspace("ws-3", devProject, new BigDecimal("210.00"), "EUR", false);
-        Workspace ws4 = workspace("ws-4", null, new BigDecimal("50.00"), "USD", false);
-        Workspace wsUnpriced = workspace("ws-5", devProject, null, null, false);
-        Workspace wsDeleted = workspace("ws-deleted", prodProject, new BigDecimal("9999.00"), "USD", true);
-
-        when(workspaceRepository.findAllByOrganization(org))
-                .thenReturn(List.of(ws1, ws2, ws3, ws4, wsUnpriced, wsDeleted));
+        when(workspaceRepository.aggregateOrganizationCostsForGroups(
+                eq(orgId), eq(Set.of("finops-admins")), eq(true), eq(true)))
+                .thenReturn(List.of(
+                        row(prodProject.getId(), "Production", "USD", 2, 2, new BigDecimal("1500.75")),
+                        row(devProject.getId(), "Development", "EUR", 2, 1, new BigDecimal("210.00")),
+                        row(null, null, "USD", 1, 1, new BigDecimal("50.00"))
+                ));
 
         WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), null, auth);
 
@@ -130,6 +124,7 @@ class WorkspaceCostRollupServiceTest {
         assertThat(response.currencyTotals().get(1).totalMonthlyCost()).isEqualByComparingTo("210.00");
         assertThat(response.currencyTotals().get(1).pricedCount()).isEqualTo(1);
 
+        // Sorted by pricedCount desc (2 -> 1 -> 1), then projectName asc ("Development" before "Unassigned")
         assertThat(response.projectTotals()).hasSize(3);
         assertThat(response.projectTotals().get(0).projectName()).isEqualTo("Production");
         assertThat(response.projectTotals().get(0).pricedCount()).isEqualTo(2);
@@ -139,7 +134,7 @@ class WorkspaceCostRollupServiceTest {
     }
 
     @Test
-    void enforcesRbacSoUserOnlyAggregatesWorkspacesTheyCanView() {
+    void passesGroupAndRbacFlagsToAggregateQueryAndIgnoresUnpricedBucketsInCurrencyTotals() {
         Authentication auth = userAuth("dev-readers");
         when(authenticatedUser.isSuperUser(any())).thenReturn(false);
         when(groupService.getEffectiveGroups(any())).thenReturn(Set.of("dev-readers"));
@@ -150,30 +145,23 @@ class WorkspaceCostRollupServiceTest {
         when(rbacService.canManageWorkspace(readOnlyTeam)).thenReturn(false);
         when(groupService.isMemberWithProjectAccess(any(), eq(org))).thenReturn(true);
 
-        ProjectAccess pa = new ProjectAccess();
-        pa.setName("dev-readers");
-        devProject.setProjectAccess(List.of(pa));
-
-        Access wsAccess = new Access();
-        wsAccess.setName("dev-readers");
-
-        Workspace hiddenProd = workspace("prod-secret", prodProject, new BigDecimal("8000.00"), "USD", false);
-        Workspace visibleProd = workspace("prod-shared", prodProject, new BigDecimal("100.00"), "USD", false);
-        visibleProd.setAccess(List.of(wsAccess));
-        Workspace visibleDev = workspace("dev-1", devProject, new BigDecimal("40.00"), "USD", false);
-        Workspace unassigned = workspace("unassigned", null, new BigDecimal("10.00"), "USD", false);
-
-        when(workspaceRepository.findAllByOrganization(org))
-                .thenReturn(List.of(hiddenProd, visibleProd, visibleDev, unassigned));
+        when(workspaceRepository.aggregateOrganizationCostsForGroups(
+                eq(orgId), eq(Set.of("dev-readers")), eq(true), eq(false)))
+                .thenReturn(List.of(
+                        row(prodProject.getId(), "Production", "USD", 1, 1, new BigDecimal("100.00")),
+                        row(devProject.getId(), "Development", null, 2, 0, BigDecimal.ZERO)
+                ));
 
         WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), null, auth);
 
         assertThat(response.totalWorkspaces()).isEqualTo(3);
-        assertThat(response.pricedWorkspaces()).isEqualTo(3);
+        assertThat(response.pricedWorkspaces()).isEqualTo(1);
         assertThat(response.currencyTotals()).singleElement().satisfies(ct -> {
             assertThat(ct.currency()).isEqualTo("USD");
-            assertThat(ct.totalMonthlyCost()).isEqualByComparingTo("150.00");
+            assertThat(ct.totalMonthlyCost()).isEqualByComparingTo("100.00");
         });
+        assertThat(response.projectTotals()).singleElement().satisfies(pt ->
+                assertThat(pt.projectName()).isEqualTo("Production"));
     }
 
     @Test
@@ -181,8 +169,8 @@ class WorkspaceCostRollupServiceTest {
         Authentication auth = userAuth("platform");
         when(authenticatedUser.isSuperUser(any())).thenReturn(true);
 
-        Workspace prodWs = workspace("prod-1", prodProject, new BigDecimal("500.00"), "USD", false);
-        when(workspaceRepository.findAllByProject_Id(prodProject.getId())).thenReturn(List.of(prodWs));
+        when(workspaceRepository.aggregateProjectCostsForSuperUser(orgId, prodProject.getId()))
+                .thenReturn(List.of(row(prodProject.getId(), "Production", "USD", 1, 1, new BigDecimal("500.00"))));
 
         WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), prodProject.getId().toString(), auth);
         assertThat(response.projectId()).isEqualTo(prodProject.getId().toString());
@@ -254,15 +242,43 @@ class WorkspaceCostRollupServiceTest {
         return new JwtAuthenticationToken(jwt);
     }
 
-    private Workspace workspace(String name, Project project, BigDecimal cost, String currency, boolean deleted) {
-        Workspace ws = new Workspace();
-        ws.setId(UUID.randomUUID());
-        ws.setName(name);
-        ws.setOrganization(org);
-        ws.setProject(project);
-        ws.setCurrentMonthlyCost(cost);
-        ws.setCostCurrency(currency);
-        ws.setDeleted(deleted);
-        return ws;
+    private static WorkspaceRepository.WorkspaceCostAggregate row(
+            UUID projectId,
+            String projectName,
+            String currency,
+            long totalCount,
+            long pricedCount,
+            BigDecimal totalCost) {
+        return new WorkspaceRepository.WorkspaceCostAggregate() {
+            @Override
+            public UUID getProjectId() {
+                return projectId;
+            }
+
+            @Override
+            public String getProjectName() {
+                return projectName;
+            }
+
+            @Override
+            public String getCostCurrency() {
+                return currency;
+            }
+
+            @Override
+            public long getTotalCount() {
+                return totalCount;
+            }
+
+            @Override
+            public long getPricedCount() {
+                return pricedCount;
+            }
+
+            @Override
+            public BigDecimal getTotalCost() {
+                return totalCost;
+            }
+        };
     }
 }

@@ -25,6 +25,8 @@ public class InfracostContextExtractor {
 
     private static final String CONTEXT_KEY_PREFIX = "infracost";
     private static final String STEP_KEY_PREFIX = CONTEXT_KEY_PREFIX + "/";
+    private static final String STEP_CONTAINER_KEY = "infracostSteps";
+    private static final String STEP_CONTAINER_PREFIX = STEP_CONTAINER_KEY + "/";
     private static final Pattern CURRENCY_PATTERN = Pattern.compile("^[A-Z]{3,10}$");
     private static final String DEFAULT_CURRENCY = "USD";
 
@@ -98,6 +100,7 @@ public class InfracostContextExtractor {
         if (root == null || !root.isObject()) {
             return null;
         }
+        JsonNode stepContainer = root.get(STEP_CONTAINER_KEY);
         JsonNode infracostContainer = root.get(CONTEXT_KEY_PREFIX);
         if (steps != null && !steps.isEmpty()) {
             List<Step> descendingSteps = steps.stream()
@@ -106,42 +109,50 @@ public class InfracostContextExtractor {
                     .toList();
             for (Step step : descendingSteps) {
                 String stepId = step.getId().toString();
-                // ContextPatchApplier stores "infracost/<stepId>" nested under root["infracost"][stepId].
+                if (stepContainer != null && stepContainer.isObject()) {
+                    JsonNode node = stepContainer.get(stepId);
+                    if (node != null && node.isObject()) {
+                        return node;
+                    }
+                }
+                JsonNode flatStepNode = root.get(STEP_CONTAINER_PREFIX + stepId);
+                if (flatStepNode != null && flatStepNode.isObject()) {
+                    return flatStepNode;
+                }
+            }
+            for (Step step : descendingSteps) {
+                String stepId = step.getId().toString();
+                // Legacy step-scoped payloads stored under infracost/<stepId>.
                 if (infracostContainer != null && infracostContainer.isObject()) {
                     JsonNode nestedStepNode = infracostContainer.get(stepId);
                     if (nestedStepNode != null && nestedStepNode.isObject()) {
                         return nestedStepNode;
                     }
                 }
-                // Fallback for legacy full-document writes using a flat "infracost/<stepId>" key.
-                JsonNode flatStepNode = root.get(STEP_KEY_PREFIX + stepId);
-                if (flatStepNode != null && flatStepNode.isObject()) {
-                    return flatStepNode;
+                JsonNode flatLegacyNode = root.get(STEP_KEY_PREFIX + stepId);
+                if (flatLegacyNode != null && flatLegacyNode.isObject()) {
+                    return flatLegacyNode;
                 }
             }
         }
-        JsonNode matchedPrefixed = null;
-        Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            if (entry.getKey().startsWith(STEP_KEY_PREFIX) && entry.getValue() != null && entry.getValue().isObject()) {
-                matchedPrefixed = entry.getValue();
-            }
+
+        // Deterministic fallback without matching steps: prefer executor-owned infracostSteps over legacy infracost.
+        JsonNode bestExecutorStep = selectDeterministicStepEntry(stepContainer, root, STEP_CONTAINER_PREFIX);
+        if (bestExecutorStep != null) {
+            return bestExecutorStep;
         }
-        if (matchedPrefixed != null) {
-            return matchedPrefixed;
+        if (stepContainer != null && stepContainer.isObject() && looksLikeInfracostPayload(stepContainer)) {
+            return stepContainer;
         }
+
+        JsonNode bestLegacyStep = selectDeterministicPrefixed(root, STEP_KEY_PREFIX);
+        if (bestLegacyStep != null) {
+            return bestLegacyStep;
+        }
+
         if (infracostContainer != null && infracostContainer.isObject()) {
             if (!looksLikeInfracostPayload(infracostContainer)) {
-                JsonNode nestedMatched = null;
-                Iterator<Map.Entry<String, JsonNode>> nestedFields = infracostContainer.fields();
-                while (nestedFields.hasNext()) {
-                    Map.Entry<String, JsonNode> entry = nestedFields.next();
-                    if (entry.getValue() != null && entry.getValue().isObject()
-                            && looksLikeInfracostPayload(entry.getValue())) {
-                        nestedMatched = entry.getValue();
-                    }
-                }
+                JsonNode nestedMatched = selectDeterministicChild(infracostContainer);
                 if (nestedMatched != null) {
                     return nestedMatched;
                 }
@@ -149,6 +160,86 @@ public class InfracostContextExtractor {
             return infracostContainer;
         }
         return null;
+    }
+
+    private static JsonNode selectDeterministicStepEntry(JsonNode container, JsonNode root, String prefix) {
+        StepCandidate best = null;
+        if (container != null && container.isObject()) {
+            best = pickBetter(best, selectDeterministicChildCandidate(container));
+        }
+        best = pickBetter(best, selectDeterministicPrefixedCandidate(root, prefix));
+        return best != null ? best.node() : null;
+    }
+
+    private static JsonNode selectDeterministicPrefixed(JsonNode root, String prefix) {
+        StepCandidate best = selectDeterministicPrefixedCandidate(root, prefix);
+        return best != null ? best.node() : null;
+    }
+
+    private static JsonNode selectDeterministicChild(JsonNode container) {
+        StepCandidate best = selectDeterministicChildCandidate(container);
+        return best != null ? best.node() : null;
+    }
+
+    private static StepCandidate selectDeterministicPrefixedCandidate(JsonNode root, String prefix) {
+        StepCandidate best = null;
+        Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            if (entry.getKey().startsWith(prefix) && entry.getValue() != null && entry.getValue().isObject()) {
+                String id = entry.getKey().substring(prefix.length());
+                best = pickBetter(best, new StepCandidate(id, entry.getValue()));
+            }
+        }
+        return best;
+    }
+
+    private static StepCandidate selectDeterministicChildCandidate(JsonNode container) {
+        if (container == null || !container.isObject()) {
+            return null;
+        }
+        StepCandidate best = null;
+        Iterator<Map.Entry<String, JsonNode>> fields = container.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            if (entry.getValue() != null && entry.getValue().isObject() && looksLikeInfracostPayload(entry.getValue())) {
+                best = pickBetter(best, new StepCandidate(entry.getKey(), entry.getValue()));
+            }
+        }
+        return best;
+    }
+
+    private record StepCandidate(String key, JsonNode node) {
+    }
+
+    private static StepCandidate pickBetter(StepCandidate current, StepCandidate challenger) {
+        if (challenger == null) {
+            return current;
+        }
+        if (current == null) {
+            return challenger;
+        }
+        String currentTime = textOrNull(current.node().get("timeGenerated"));
+        String challengerTime = textOrNull(challenger.node().get("timeGenerated"));
+        if (currentTime != null && challengerTime != null) {
+            int timeCmp = compareTimestamps(challengerTime, currentTime);
+            if (timeCmp != 0) {
+                return timeCmp > 0 ? challenger : current;
+            }
+        } else if (challengerTime != null) {
+            return challenger;
+        } else if (currentTime != null) {
+            return current;
+        }
+        return challenger.key().compareTo(current.key()) > 0 ? challenger : current;
+    }
+
+    private static int compareTimestamps(String a, String b) {
+        try {
+            return java.time.Instant.parse(a).compareTo(java.time.Instant.parse(b));
+        } catch (RuntimeException _) {
+            return a.compareTo(b);
+        }
     }
 
     private static boolean looksLikeInfracostPayload(JsonNode node) {
