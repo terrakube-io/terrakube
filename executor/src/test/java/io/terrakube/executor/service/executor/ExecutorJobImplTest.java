@@ -149,6 +149,22 @@ class ExecutorJobImplTest {
     }
 
     @Test
+    void aJobStillFinishesWhenRedisIsUnreachableForTheDoorbell() throws Exception {
+        TerraformJob job = createJob("terraformPlan");
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+        when(terraformExecutor.plan(eq(job), eq(workDir), eq(false))).thenReturn(new ExecutorJobResult());
+        // Not a DataAccessException: what a client without a reachable Redis may throw instead.
+        Mockito.doThrow(new IllegalStateException("Redis is unreachable")).when(redisTemplate)
+                .convertAndSend("terrakube:executor-available", "");
+
+        subject(eventPublisher).createJob(job);
+
+        verify(redisTemplate).convertAndSend("terrakube:executor-available", "");
+        verify(executorCapacityGate).release();
+    }
+
+    @Test
     void doesNotPublishTheDoorbellInEphemeralModeSinceThePodIsShuttingDownAnyway() throws Exception {
         executorFlagsProperties.setEphemeral(true);
         TerraformJob job = createJob("terraformPlan");

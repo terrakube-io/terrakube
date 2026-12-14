@@ -141,6 +141,50 @@ class JobExecutionWatchdogTest {
     }
 
     @Test
+    void withHeartbeatViaApiTheHeartbeatIsRefreshedThroughTheApiAndRedisIsNotUsed() {
+        ExecutorHeartbeatClient heartbeatClient = Mockito.mock(ExecutorHeartbeatClient.class);
+        JobExecutionWatchdog watchdog = new JobExecutionWatchdog(eventPublisher, 360, redisTemplate, updateJobStatus,
+                true, heartbeatClient);
+        TerraformJob job = job("42");
+        job.setOrganizationId("org-1");
+
+        watchdog.markBusy(job);
+        watchdog.refreshHeartbeat();
+        watchdog.markFree();
+        watchdog.refreshHeartbeat();
+
+        verify(heartbeatClient, times(2)).heartbeat("org-1", "42");
+        Mockito.verifyNoInteractions(redisTemplate);
+    }
+
+    @Test
+    void withHeartbeatViaApiAnApiFailureIsLoggedAndSwallowed() {
+        ExecutorHeartbeatClient heartbeatClient = Mockito.mock(ExecutorHeartbeatClient.class);
+        Mockito.doThrow(new IllegalStateException("api down")).when(heartbeatClient).heartbeat(anyString(), anyString());
+        JobExecutionWatchdog watchdog = new JobExecutionWatchdog(eventPublisher, 360, redisTemplate, updateJobStatus,
+                true, heartbeatClient);
+        TerraformJob job = job("42");
+        job.setOrganizationId("org-1");
+
+        watchdog.markBusy(job);
+        watchdog.refreshHeartbeat();
+        watchdog.markFree();
+
+        verify(heartbeatClient, times(2)).heartbeat("org-1", "42");
+    }
+
+    @Test
+    void aRedisConnectionFailureOutsideDataAccessExceptionIsSwallowedToo() {
+        JobExecutionWatchdog watchdog = subject();
+        Mockito.doThrow(new IllegalStateException("no redis")).when(valueOperations)
+                .set(anyString(), any(), any(Duration.class));
+        Mockito.doThrow(new IllegalStateException("no redis")).when(redisTemplate).delete(anyString());
+
+        watchdog.markBusy(job("42"));
+        watchdog.markFree();
+    }
+
+    @Test
     void failsTheInFlightJobOnGracefulShutdown() {
         JobExecutionWatchdog watchdog = subject();
         TerraformJob job = job("42");

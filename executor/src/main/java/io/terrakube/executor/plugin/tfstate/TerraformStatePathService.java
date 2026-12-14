@@ -26,6 +26,11 @@ public class TerraformStatePathService {
     @Value("${io.terrakube.public-url:}")
     private String publicUrl;
 
+    /** {@code io.terrakube.api.url}, the URL the executor itself calls the API on. */
+    public String getApiUrl() {
+        return apiUrl;
+    }
+
     private String clientBaseUrl() {
         return publicUrl == null || publicUrl.isBlank() ? this.apiUrl : publicUrl + "/api";
     }

@@ -492,4 +492,69 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
             return false;
         }
     }
+
+    private static final String ARTIFACTS_FILE = "/.terraform-spring-boot/local/plan-artifacts/%s/%s/%s/%s/plan-artifacts.tar.gz";
+
+    @Override
+    public void uploadStepOutput(String organizationId, String jobId, String stepId, byte[] data) {
+        writeFile(String.format(OUTPUT_DIRECTORY, organizationId, jobId, stepId), data);
+    }
+
+    @Override
+    public void uploadStepOutputPart(String organizationId, String jobId, String stepId, int partNumber, byte[] data) {
+        writeFile(String.format(OUTPUT_PARTS_DIRECTORY, organizationId, jobId, stepId) + "/" + StorageTypeService.outputPartName(partNumber), data);
+    }
+
+    @Override
+    public void deleteStepOutputParts(String organizationId, String jobId, String stepId) {
+        File folder = outputPartsFolder(organizationId, jobId, stepId);
+        storageRetryMetrics.withRetry("local", "delete", () -> {
+            if (folder.exists()) {
+                FileUtils.deleteDirectory(folder);
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void uploadTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId, byte[] data) {
+        writeFile(String.format(STATE_DIRECTORY, organizationId, workspaceId, jobId, stepId), data);
+    }
+
+    @Override
+    public void uploadTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId, byte[] data) {
+        writeFile(String.format(STATE_DIRECTORY, organizationId, workspaceId, jobId, stepId) + ".json", data);
+    }
+
+    @Override
+    public byte[] getTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId) {
+        return readFile(String.format(STATE_DIRECTORY, organizationId, workspaceId, jobId, stepId) + ".json");
+    }
+
+    @Override
+    public void uploadStateHistoryRaw(String organizationId, String workspaceId, String historyId, byte[] data) {
+        writeFile(String.format(LOCAL_HISTORY_BACKEND_DIRECTORY, organizationId, workspaceId, historyId), data);
+    }
+
+    @Override
+    public void uploadPlanArtifacts(String organizationId, String workspaceId, String jobId, String stepId, byte[] data) {
+        writeFile(String.format(ARTIFACTS_FILE, organizationId, workspaceId, jobId, stepId), data);
+    }
+
+    @Override
+    public byte[] getPlanArtifacts(String organizationId, String workspaceId, String jobId, String stepId) {
+        return readFile(String.format(ARTIFACTS_FILE, organizationId, workspaceId, jobId, stepId));
+    }
+
+    // Under the shared directory when one is set, like the spool reads above.
+    @Override
+    public void saveSpooledContextPatch(String organizationId, String jobId, String stepId, String phase, byte[] data) {
+        File file = resolveSafeFile(getLocalBasePath(), String.format(CONTEXT_SPOOL_DIRECTORY, organizationId, jobId, stepId, phase));
+        storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> {
+            FileUtils.forceMkdir(file.getParentFile());
+            FileUtils.writeByteArrayToFile(file, data);
+            log.info(WRITE_COMPLETED, file);
+            return null;
+        });
+    }
 }

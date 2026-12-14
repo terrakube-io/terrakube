@@ -58,8 +58,8 @@ public class JobReconciliationSweep implements org.quartz.Job {
             JobStatus.queue, JobStatus.running);
 
     // Duplicated as a literal in executor's JobExecutionWatchdog - separate Spring Boot apps, no
-    // shared module for this constant.
-    private static final String HEARTBEAT_PREFIX = "executor-job-heartbeat:";
+    // shared module for this constant. ExecutorHeartbeatController writes it for an executor without Redis.
+    static final String HEARTBEAT_PREFIX = "executor-job-heartbeat:";
 
     // Redis here has no persistent volume, so a restart comes back completely empty - every
     // heartbeat gone at once. Give executors a full refresh cycle (15s) plus margin to

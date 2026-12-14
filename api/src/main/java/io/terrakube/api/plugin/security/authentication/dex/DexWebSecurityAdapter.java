@@ -88,6 +88,14 @@ public class DexWebSecurityAdapter {
                                                 "/tfstate/v1/archive/*/terraform.tfstate",
                                                 "/tfstate/v1/archive/*/terraform.json.tfstate",
                                                 "/tfstate/v1/organization/*/workspace/*/backend/terraform.tfstate",
+                                                // Executor-only routes, bearer token only: a request without a token
+                                                // gets 401 from authentication instead of 403 from the CSRF check.
+                                                "/tfoutput/v1/organization/*/job/*/step/*",
+                                                "/tfoutput/v1/organization/*/job/*/step/*/parts",
+                                                "/tfoutput/v1/organization/*/job/*/step/*/parts/*",
+                                                "/tfstate/v1/organization/*/workspace/*/job/**",
+                                                "/context/v1/*/step/*/spool/*",
+                                                "/executor/v1/**",
                                                 "/webhook/v1/**", "/webhook/v2/**"))
                                 .authorizeHttpRequests(authz -> {
                                         authz

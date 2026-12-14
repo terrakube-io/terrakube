@@ -141,6 +141,27 @@ class TerrakubeClientConfigurationTest {
         verifyNoInteractions(mockWorkspaceSecurity);
     }
 
+    @Test
+    void securityEnabled_theHeartbeatGoesToTheApiWithTheTokenOfItsJob() {
+        AtomicReference<String> request = new AtomicReference<>();
+        server.createContext("/executor/", exchange -> {
+            request.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            lastAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        when(mockWorkspaceSecurity.generateServiceToken(1, "org-123", "42", null)).thenReturn("token-of-job-42");
+        RestClientProperties properties = new RestClientProperties();
+        properties.setUrl("http://localhost:" + port);
+        properties.setEnableSecurity(true);
+
+        new TerrakubeClientConfiguration().executorHeartbeatClient(properties, mockWorkspaceSecurity)
+                .heartbeat("org-123", "42");
+
+        assertEquals("PUT /executor/v1/organization/org-123/job/42/heartbeat", request.get());
+        assertEquals("Bearer token-of-job-42", lastAuthHeader.get());
+    }
+
     private TerrakubeClient securedClient() {
         RestClientProperties properties = new RestClientProperties();
         properties.setUrl("http://localhost:" + port);

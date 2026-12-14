@@ -22,7 +22,6 @@ import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.springframework.boot.availability.AvailabilityChangeEvent;
 import org.springframework.boot.availability.ReadinessState;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -241,10 +240,14 @@ public class ExecutorJobImpl implements ExecutorJob {
     // one Redis round-trip instead of its own 30s interval. Channel name is duplicated as a
     // literal in ExecutorAvailabilityListener (api module has no shared module with this one).
     private void publishExecutorAvailable() {
+        if (redisTemplate == null) {
+            return;
+        }
         try {
             redisTemplate.convertAndSend("terrakube:executor-available", "");
-        } catch (DataAccessException e) {
+        } catch (RuntimeException e) {
             // A missed wake-up only costs latency - the waiting job's own 30s retry still covers it.
+            // Not only DataAccessException: an executor without Redis (an agent) must still finish its job.
             log.error("Failed to publish executor-available signal: {}", e.getMessage());
         }
     }

@@ -432,4 +432,66 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
             return false;
         }
     }
+
+    // Plan artifacts live in the state container under their own prefix (the executor's ArtifactStorageKeys).
+    private static final String ARTIFACTS_LOCATION = "plan-artifacts/%s/%s/%s/%s/plan-artifacts.tar.gz";
+    private static final String PLAN_LOCATION = "%s/%s/%s/%s/terraformLibrary.tfPlan";
+
+    @Override
+    public void uploadStepOutput(String organizationId, String jobId, String stepId, byte[] data) {
+        uploadBlob(CONTAINER_NAME_OUTPUT, String.format("%s/%s/%s.tfoutput", organizationId, jobId, stepId), data);
+    }
+
+    @Override
+    public void uploadStepOutputPart(String organizationId, String jobId, String stepId, int partNumber, byte[] data) {
+        uploadBlob(CONTAINER_NAME_OUTPUT, outputPartsPrefix(organizationId, jobId, stepId) + StorageTypeService.outputPartName(partNumber), data);
+    }
+
+    @Override
+    public void deleteStepOutputParts(String organizationId, String jobId, String stepId) {
+        String prefix = outputPartsPrefix(organizationId, jobId, stepId);
+        storageRetryMetrics.withRetry("azure", "delete", () -> {
+            BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_OUTPUT);
+            if (containerClient.exists()) {
+                containerClient.listBlobs(new ListBlobsOptions().setPrefix(prefix), null)
+                        .forEach(item -> containerClient.getBlobClient(item.getName()).deleteIfExists());
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void uploadTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId, byte[] data) {
+        uploadBlob(CONTAINER_NAME_STATE, String.format(PLAN_LOCATION, organizationId, workspaceId, jobId, stepId), data);
+    }
+
+    @Override
+    public void uploadTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId, byte[] data) {
+        uploadBlob(CONTAINER_NAME_STATE, String.format(PLAN_LOCATION, organizationId, workspaceId, jobId, stepId) + ".json", data);
+    }
+
+    @Override
+    public byte[] getTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId) {
+        return downloadBlob(CONTAINER_NAME_STATE, String.format(PLAN_LOCATION, organizationId, workspaceId, jobId, stepId) + ".json");
+    }
+
+    @Override
+    public void uploadStateHistoryRaw(String organizationId, String workspaceId, String historyId, byte[] data) {
+        uploadBlob(CONTAINER_NAME_STATE, String.format("%s/%s/state/%s.raw.json", organizationId, workspaceId, historyId), data);
+    }
+
+    @Override
+    public void uploadPlanArtifacts(String organizationId, String workspaceId, String jobId, String stepId, byte[] data) {
+        uploadBlob(CONTAINER_NAME_STATE, String.format(ARTIFACTS_LOCATION, organizationId, workspaceId, jobId, stepId), data);
+    }
+
+    @Override
+    public byte[] getPlanArtifacts(String organizationId, String workspaceId, String jobId, String stepId) {
+        return downloadBlob(CONTAINER_NAME_STATE, String.format(ARTIFACTS_LOCATION, organizationId, workspaceId, jobId, stepId));
+    }
+
+    @Override
+    public void saveSpooledContextPatch(String organizationId, String jobId, String stepId, String phase, byte[] data) {
+        uploadBlob(CONTAINER_NAME_OUTPUT, String.format(CONTEXT_SPOOL_LOCATION, organizationId, jobId, stepId, phase), data);
+    }
 }

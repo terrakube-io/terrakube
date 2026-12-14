@@ -17,5 +17,9 @@ public class TerraformStateProperties {
     private TerraformStateType type;
     private boolean httpBackend;
     private int httpTokenTtlMinutes = 360;
+    /** ApiTerraformStateImpl: how long to wait for a connection to the API. */
+    private int apiConnectTimeoutSeconds = 10;
+    /** ApiTerraformStateImpl: how long one request may take until the API answers, the upload included. */
+    private int apiRequestTimeoutSeconds = 600;
 }
 

@@ -6,5 +6,7 @@ public enum TerraformStateType {
 
     GcpTerraformStateImpl,
     LocalTerraformStateImpl,
-    HttpTerraformStateImpl
+    HttpTerraformStateImpl,
+    /** Live state over the HTTP backend, everything else (plans, history, artifacts, output) through the API. */
+    ApiTerraformStateImpl
 }

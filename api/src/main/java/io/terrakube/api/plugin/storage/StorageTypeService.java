@@ -169,4 +169,47 @@ public interface StorageTypeService {
     default boolean hasSpooledContextPatch(String organizationId, String jobId, String stepId, String phase) {
         return false;
     }
+
+    // What an executor without storage access sends through the API (ExecutorOutputController,
+    // ExecutorStateController, ContextSpoolController). Every object goes where the read methods above, and the
+    // executor's own storage implementations, find it, so an executor that writes to storage directly and one
+    // that goes through the API are interchangeable.
+
+    /** The name of one output part: {@code 000001.part}, as {@link StepOutputPartsReader} reads it. */
+    static String outputPartName(int partNumber) {
+        return String.format("%06d.part", partNumber);
+    }
+
+    /** The final output of a step, where {@link #getStepOutput} reads it. Replaces an existing one. */
+    void uploadStepOutput(String organizationId, String jobId, String stepId, byte[] data);
+
+    /** One part of a step's output while it runs, where {@link #listStepOutputParts} lists it. */
+    void uploadStepOutputPart(String organizationId, String jobId, String stepId, int partNumber, byte[] data);
+
+    /** Removes every output part of a step. Nothing to remove is not an error. */
+    void deleteStepOutputParts(String organizationId, String jobId, String stepId);
+
+    /** The plan file of a step, where {@link #getTerraformPlan} reads it. */
+    void uploadTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId, byte[] data);
+
+    /** The JSON rendering of a step's plan: the plan file's key with {@code .json} appended. */
+    void uploadTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId, byte[] data);
+
+    /** What {@link #uploadTerraformPlanJson} stored, empty when there is none. */
+    byte[] getTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId);
+
+    /**
+     * The raw state of one state version ({@code state/<historyId>.raw.json}), and nothing else: unlike
+     * {@link #uploadState} it leaves the current state of the workspace alone.
+     */
+    void uploadStateHistoryRaw(String organizationId, String workspaceId, String historyId, byte[] data);
+
+    /** The bundle a plan step keeps for its apply step: {@code plan-artifacts/<org>/<ws>/<job>/<step>/plan-artifacts.tar.gz}. */
+    void uploadPlanArtifacts(String organizationId, String workspaceId, String jobId, String stepId, byte[] data);
+
+    /** What {@link #uploadPlanArtifacts} stored, empty when there is none. */
+    byte[] getPlanArtifacts(String organizationId, String workspaceId, String jobId, String stepId);
+
+    /** A spooled context patch, where {@link #getSpooledContextPatch} reads it. */
+    void saveSpooledContextPatch(String organizationId, String jobId, String stepId, String phase, byte[] data);
 }

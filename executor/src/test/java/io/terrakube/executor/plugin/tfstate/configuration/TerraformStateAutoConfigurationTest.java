@@ -6,6 +6,7 @@ import io.terrakube.executor.plugin.tfstate.TerraformOutputPathService;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService;
 import io.terrakube.executor.plugin.tfstate.TerraformStatePathService;
+import io.terrakube.executor.plugin.tfstate.api.ApiTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateProperties;
@@ -18,12 +19,14 @@ import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.test.util.ReflectionTestUtils;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
 
 import java.net.URI;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 class TerraformStateAutoConfigurationTest {
@@ -66,6 +70,51 @@ class TerraformStateAutoConfigurationTest {
         HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
         assertInstanceOf(LocalTerraformStateImpl.class, httpState.getDelegate());
         assertEquals(360, httpState.getTokenTtlMinutes());
+    }
+
+    @Test
+    void terraformStateSelectsTheApiDelegateBehindTheHttpBackendForApiTerraformStateImpl() {
+        TerraformStateAutoConfiguration config = new TerraformStateAutoConfiguration();
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.ApiTerraformStateImpl);
+        props.setApiConnectTimeoutSeconds(7);
+        props.setApiRequestTimeoutSeconds(90);
+        TerraformStatePathService pathService = new TerraformStatePathService();
+        ReflectionTestUtils.setField(pathService, "apiUrl", "https://terrakube-api.example.com");
+
+        TerraformState state = config.terraformState(
+                mock(TerrakubeClient.class),
+                props,
+                new AzureTerraformStateProperties(),
+                new AwsTerraformStateProperties(),
+                new GcpTerraformStateProperties(),
+                pathService,
+                new TerraformOutputPathService(),
+                mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class),
+                mock(WorkspaceSecurity.class)
+        );
+
+        HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
+        ApiTerraformStateImpl apiState = assertInstanceOf(ApiTerraformStateImpl.class, httpState.getDelegate());
+        assertEquals("https://terrakube-api.example.com", apiState.getApiUrl());
+        assertEquals(Duration.ofSeconds(7), apiState.getConnectTimeout());
+        assertEquals(Duration.ofSeconds(90), apiState.getRequestTimeout());
+        assertTrue(httpState.rejectsBackendConfigArguments());
+    }
+
+    @Test
+    void apiTerraformStateImplRefusesToStartWithoutWorkspaceSecurity() {
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.ApiTerraformStateImpl);
+        TerraformStatePathService pathService = new TerraformStatePathService();
+        ReflectionTestUtils.setField(pathService, "apiUrl", "https://terrakube-api.example.com");
+
+        assertThrows(IllegalStateException.class, () -> new TerraformStateAutoConfiguration().terraformState(
+                mock(TerrakubeClient.class), props, new AzureTerraformStateProperties(),
+                new AwsTerraformStateProperties(), new GcpTerraformStateProperties(), pathService,
+                new TerraformOutputPathService(), mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class), null));
     }
 
     @Test
