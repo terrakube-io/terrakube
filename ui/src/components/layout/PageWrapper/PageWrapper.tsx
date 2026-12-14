@@ -86,7 +86,8 @@ export default function PageWrapper({
 
   return (
     <Content className="page-wrapper">
-      {breadcrumbs && onScreen && (tab?.crumbSlot ? createPortal(crumbs, tab.crumbSlot) : crumbs)}
+      {/* In a tab, nothing until the slot above the tab bar exists, so the path never shows below the tabs. */}
+      {breadcrumbs && onScreen && (tab ? tab.crumbSlot && createPortal(crumbs, tab.crumbSlot) : crumbs)}
       <div className="page-wrapper-content">
         <div className={clsx("page-wrapper-inner", `page-wrapper-inner-${width}`)}>
           {(showTitle || actions) && (
