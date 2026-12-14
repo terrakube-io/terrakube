@@ -80,16 +80,29 @@ const checkNames = (json: ModelJson): void => {
   });
 };
 
+const readIdType = (name: string, descriptor: IdentifierTypeJson): TypeModel["idType"] => {
+  const { kind, format } = descriptor ?? {};
+  if (kind === "string" && (format === undefined || format === "uuid")) {
+    return format ?? kind;
+  }
+
+  if (kind === "number" && (format === undefined || format === "int32" || format === "int64" || format === "decimal")) {
+    return format ?? kind;
+  }
+
+  throw new Error(`Unsupported ${name}.idType: ${JSON.stringify(descriptor)}`);
+};
+
 /**
- * Reads the exported JSON into the emitter's model, preserving the export's order and flags untouched. Throws on a
- * `__proto__` type, attribute or relationship name.
+ * Reads the exported JSON into the emitter's model, preserving the export's order and flags untouched. Throws on an
+ * unsupported identifier descriptor or a `__proto__` type, attribute or relationship name.
  */
 export const readModel = (json: ModelJson): ResourceModel => {
   checkNames(json);
   return {
     types: json.types.map((type): TypeModel => ({
       ...type,
-      idType: type.idType.format ?? type.idType.kind,
+      idType: readIdType(type.name, type.idType),
       attributes: type.attributes.map(({ name, type, nullable, optional, computed }): AttributeModel => ({
         name,
         format: type.kind === "string" || type.kind === "number" ? type.format : undefined,

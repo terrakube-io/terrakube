@@ -150,15 +150,48 @@ test("readModel keeps order and flags", () => {
   assert.equal(model.types[1]?.attributes[0]?.tsType, "string");
 });
 
+const widget = (extra: Partial<ModelJson["types"][number]>): ModelJson["types"][number] => ({
+  name: "widget",
+  root: true,
+  idType: { kind: "string" },
+  attributes: [],
+  relationships: [],
+  ...extra,
+});
+
+test("readModel preserves supported identifier kinds and formats", () => {
+  const identifiers: ModelJson["types"][number]["idType"][] = [
+    { kind: "string" },
+    { kind: "string", format: "uuid" },
+    { kind: "number" },
+    { kind: "number", format: "int32" },
+    { kind: "number", format: "int64" },
+    { kind: "number", format: "decimal" },
+  ];
+  for (const idType of identifiers) {
+    assert.equal(readModel(json([widget({ idType })])).types[0]?.idType, idType.format ?? idType.kind);
+  }
+});
+
+test("readModel rejects unsupported or malformed identifier descriptors and names the resource", () => {
+  for (const idType of [
+    undefined,
+    null,
+    "uuid",
+    {},
+    { kind: "tuple" },
+    { kind: "tuple", format: "uuid" },
+    { kind: "string", format: "int32" },
+    { kind: "number", format: "uuid" },
+    { kind: "number", format: "float" },
+    { kind: "string", format: null },
+  ]) {
+    const input: ModelJson = JSON.parse(JSON.stringify({ formats: {}, types: [{ ...widget({}), idType }] }));
+    assert.throws(() => readModel(input), { message: `Unsupported widget.idType: ${JSON.stringify(idType)}` });
+  }
+});
+
 test("readModel refuses __proto__ as a type, attribute or relationship name", () => {
-  const widget = (extra: Partial<ModelJson["types"][number]>): ModelJson["types"][number] => ({
-    name: "widget",
-    root: true,
-    idType: { kind: "string" },
-    attributes: [],
-    relationships: [],
-    ...extra,
-  });
   assert.throws(
     () => readModel(json([widget({ name: "__proto__" })])),
     /Type "__proto__" cannot be a generated object key/
