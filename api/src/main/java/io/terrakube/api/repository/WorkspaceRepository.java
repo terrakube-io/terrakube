@@ -120,6 +120,7 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
             + "and w.driftAutoPaused = false and w.deleted = false and w.locked = false "
             + "and (w.lastJobStatus is null or w.lastJobStatus <> io.terrakube.api.rs.job.JobStatus.NeverExecuted) "
             + "and (w.driftLastChecked is null or w.driftLastChecked < :cooldownCutoff) "
+            + "and w.id not in :excludedIds "
             + "and not exists (select 1 from job j where j.workspace = w and j.status not in ("
             + "io.terrakube.api.rs.job.JobStatus.failed, "
             + "io.terrakube.api.rs.job.JobStatus.completed, "
@@ -127,8 +128,17 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
             + "io.terrakube.api.rs.job.JobStatus.cancelled, "
             + "io.terrakube.api.rs.job.JobStatus.noChanges, "
             + "io.terrakube.api.rs.job.JobStatus.notExecuted)) "
+            + "and not exists (select 1 from job latest where latest.workspace = w "
+            + "and latest.id = (select max(j2.id) from job j2 where j2.workspace = w) "
+            + "and (latest.via in ('WorkspaceDrift', 'WorkspaceDriftRemediate') "
+            + "or latest.status in (io.terrakube.api.rs.job.JobStatus.completed, "
+            + "io.terrakube.api.rs.job.JobStatus.noChanges)) "
+            + "and coalesce(latest.updatedDate, latest.createdDate) >= :cooldownCutoff) "
             + "order by w.driftLastChecked asc nulls first, w.id asc")
-    Page<Workspace> findEligibleNightlyDriftCandidates(@Param("cooldownCutoff") Date cooldownCutoff, Pageable pageable);
+    Page<Workspace> findEligibleNightlyDriftCandidates(
+            @Param("cooldownCutoff") Date cooldownCutoff,
+            @Param("excludedIds") Collection<UUID> excludedIds,
+            Pageable pageable);
 
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")

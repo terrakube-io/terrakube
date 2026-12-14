@@ -21,6 +21,7 @@ import org.quartz.JobExecutionContext;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.TimeZone;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -90,16 +91,38 @@ class WorkspaceDriftCustomTriggerJobTest {
     }
 
     @Test
-    void skipsWhenInheritedLocalWithinCooldownOrAtGlobalMaxActiveCeiling() throws Exception {
+    void dispatchesLowercaseWeekdayCronNormalizedByQuartzWithoutResyncing() throws Exception {
+        workspace.setDriftCron(" 0 0 6 ? * mon-fri ");
+        when(workspaceRepository.findByIdWithExecutionHierarchy(workspace.getId())).thenReturn(Optional.of(workspace));
+        when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(0L);
+        when(jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString())).thenReturn(List.of());
+        when(dispatchService.dispatchDriftCheck(workspace, "serviceAccount")).thenReturn(Optional.of(new Job()));
+
+        // Quartz uppercases CronTrigger#getCronExpression()
+        triggerJob.execute(context("0 0 6 ? * MON-FRI"));
+
+        verify(dispatchService).dispatchDriftCheck(workspace, "serviceAccount");
+        verify(scheduleJobService, never()).createWorkspaceDriftTrigger(any(), any(), any());
+    }
+
+    @Test
+    void skipsWithoutDeletingTriggerOnTemporaryConditions() throws Exception {
         when(workspaceRepository.findByIdWithExecutionHierarchy(workspace.getId())).thenReturn(Optional.of(workspace));
 
         org.setExecutionMode(ExecutionMode.local);
         workspace.setInheritExecutionMode(true);
         triggerJob.execute(context("0 0 3 * * ?"));
-        verify(scheduleJobService).deleteWorkspaceDriftTrigger(workspace.getId().toString());
 
         workspace.setInheritExecutionMode(false);
         org.setExecutionMode(ExecutionMode.remote);
+        workspace.setLocked(true);
+        triggerJob.execute(context("0 0 3 * * ?"));
+
+        workspace.setLocked(false);
+        workspace.setDriftAutoPaused(true);
+        triggerJob.execute(context("0 0 3 * * ?"));
+
+        workspace.setDriftAutoPaused(false);
         workspace.setDriftLastChecked(new Date());
         triggerJob.execute(context("0 0 3 * * ?"));
 
@@ -107,6 +130,34 @@ class WorkspaceDriftCustomTriggerJobTest {
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(5L);
         triggerJob.execute(context("0 0 3 * * ?"));
 
+        verify(scheduleJobService, never()).deleteWorkspaceDriftTrigger(any());
+        verify(dispatchService, never()).dispatchDriftCheck(any(), any());
+    }
+
+    @Test
+    void deletesTriggerOnlyWhenWorkspaceDeletedOrCustomDriftDisabled() throws Exception {
+        workspace.setDriftDetectionEnabled(false);
+        when(workspaceRepository.findByIdWithExecutionHierarchy(workspace.getId())).thenReturn(Optional.of(workspace));
+
+        triggerJob.execute(context("0 0 3 * * ?"));
+
+        verify(scheduleJobService).deleteWorkspaceDriftTrigger(workspace.getId().toString());
+        verify(dispatchService, never()).dispatchDriftCheck(any(), any());
+    }
+
+    @Test
+    void resyncsTriggerOnTimezoneMismatchWithoutDispatching() throws Exception {
+        workspace.setDriftTimezone("America/New_York");
+        when(workspaceRepository.findByIdWithExecutionHierarchy(workspace.getId())).thenReturn(Optional.of(workspace));
+
+        JobExecutionContext ctx = context("0 0 3 * * ?");
+        CronTrigger trigger = (CronTrigger) ctx.getTrigger();
+        when(trigger.getTimeZone()).thenReturn(TimeZone.getTimeZone("UTC"));
+
+        triggerJob.execute(ctx);
+
+        verify(scheduleJobService).createWorkspaceDriftTrigger(
+                workspace.getId().toString(), "0 0 3 * * ?", "America/New_York");
         verify(dispatchService, never()).dispatchDriftCheck(any(), any());
     }
 

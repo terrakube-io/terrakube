@@ -104,9 +104,10 @@ public class WorkspaceDriftAccessService {
             return true;
         }
 
+        boolean effectiveAllowPlanJob = allowPlanJob && !workspace.isDriftAutoRemediate();
         List<Team> teams = teamRepository.findAllByOrganizationIdAndNameIn(orgUuid, groups);
         for (Team team : teams) {
-            if (rbacService.canManageWorkspace(team) || (allowPlanJob && rbacService.canPlanJob(team))) {
+            if (rbacService.canManageWorkspace(team) || (effectiveAllowPlanJob && rbacService.canPlanJob(team))) {
                 return true;
             }
         }
@@ -115,7 +116,7 @@ public class WorkspaceDriftAccessService {
             for (Access access : workspace.getAccess()) {
                 if (groups.contains(access.getName())
                         && (rbacService.canManageWorkspace(access)
-                                || (allowPlanJob && rbacService.canPlanJob(access)))) {
+                                || (effectiveAllowPlanJob && rbacService.canPlanJob(access)))) {
                     return true;
                 }
             }
@@ -125,7 +126,7 @@ public class WorkspaceDriftAccessService {
             for (ProjectAccess pa : workspace.getProject().getProjectAccess()) {
                 if (groups.contains(pa.getName())
                         && (rbacService.canManageWorkspace(pa)
-                                || (allowPlanJob && rbacService.canPlanJob(pa)))) {
+                                || (effectiveAllowPlanJob && rbacService.canPlanJob(pa)))) {
                     return true;
                 }
             }

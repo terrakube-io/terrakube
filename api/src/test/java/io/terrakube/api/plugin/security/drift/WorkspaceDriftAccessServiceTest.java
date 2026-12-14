@@ -105,6 +105,10 @@ class WorkspaceDriftAccessServiceTest {
 
         assertThat(service.hasDriftCheckPermission(user, orgId.toString(), wsId.toString())).isTrue();
         assertThat(service.hasDriftManagePermission(user, orgId.toString(), wsId.toString())).isFalse();
+
+        // When auto-remediation is enabled, plan-only users cannot trigger checks that start unattended applies
+        workspace.setDriftAutoRemediate(true);
+        assertThat(service.hasDriftCheckPermission(user, orgId.toString(), wsId.toString())).isFalse();
     }
 
     @Test

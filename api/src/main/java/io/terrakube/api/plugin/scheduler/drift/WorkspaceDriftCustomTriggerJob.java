@@ -9,6 +9,7 @@ import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.extern.slf4j.Slf4j;
+import org.quartz.CronExpression;
 import org.quartz.CronTrigger;
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.JobDataMap;
@@ -20,9 +21,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.text.ParseException;
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
+import java.util.TimeZone;
 import java.util.UUID;
 
 /**
@@ -83,13 +86,11 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
         }
 
         Workspace workspace = workspaceRepository.findByIdWithExecutionHierarchy(workspaceId).orElse(null);
-        if (workspace == null || workspace.isDeleted() || workspace.isLocked()
+        if (workspace == null || workspace.isDeleted()
                 || !workspace.isDriftDetectionEnabled()
-                || workspace.getDriftScheduleMode() != DriftScheduleMode.CUSTOM
-                || workspace.isDriftAutoPaused()
-                || workspace.getEffectiveExecutionMode() == ExecutionMode.local
-                || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
-            log.debug("Skipping custom drift check for workspace {}: ineligible or disabled", workspaceIdRaw);
+                || workspace.getDriftScheduleMode() != DriftScheduleMode.CUSTOM) {
+            log.debug("Deleting stale custom drift trigger for workspace {}: missing, deleted, or CUSTOM disabled",
+                    workspaceIdRaw);
             deleteTriggerQuietly(workspaceIdRaw);
             return;
         }
@@ -97,13 +98,30 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
         if (context.getTrigger() instanceof CronTrigger cronTrigger) {
             String triggerCron = cronTrigger.getCronExpression();
             String configuredCron = workspace.getDriftCron() != null ? workspace.getDriftCron().trim() : null;
-            if (configuredCron == null || !Objects.equals(configuredCron, triggerCron)) {
-                log.info("Custom drift trigger cron '{}' does not match configured cron '{}' for workspace {}; resyncing",
-                        triggerCron, configuredCron, workspace.getName());
-                if (scheduleJobService != null && configuredCron != null && !configuredCron.isBlank()) {
+            String normalizedConfiguredCron = null;
+            if (configuredCron != null && !configuredCron.isBlank()) {
+                try {
+                    normalizedConfiguredCron = new CronExpression(configuredCron).getCronExpression();
+                } catch (ParseException e) {
+                    normalizedConfiguredCron = configuredCron;
+                }
+            }
+            String resolvedZone = (workspace.getDriftTimezone() != null && !workspace.getDriftTimezone().isBlank())
+                    ? workspace.getDriftTimezone().trim()
+                    : "UTC";
+            TimeZone configuredTz = TimeZone.getTimeZone(ZoneId.of(resolvedZone));
+            boolean cronMatches = Objects.equals(normalizedConfiguredCron, triggerCron);
+            boolean tzMatches = cronTrigger.getTimeZone() == null
+                    || Objects.equals(configuredTz.getID(), cronTrigger.getTimeZone().getID());
+            if (normalizedConfiguredCron == null || !cronMatches || !tzMatches) {
+                log.info("Custom drift trigger (cron='{}', tz='{}') does not match workspace {} (cron='{}', tz='{}'); resyncing",
+                        triggerCron,
+                        cronTrigger.getTimeZone() != null ? cronTrigger.getTimeZone().getID() : null,
+                        workspace.getName(), normalizedConfiguredCron, resolvedZone);
+                if (scheduleJobService != null && normalizedConfiguredCron != null) {
                     try {
                         scheduleJobService.createWorkspaceDriftTrigger(
-                                workspaceIdRaw, configuredCron, workspace.getDriftTimezone());
+                                workspaceIdRaw, normalizedConfiguredCron, resolvedZone);
                     } catch (ParseException | SchedulerException e) {
                         log.warn("Failed to resync stale custom drift trigger for workspace {}: {}",
                                 workspaceIdRaw, e.getMessage());
@@ -111,6 +129,14 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
                 }
                 return;
             }
+        }
+
+        if (workspace.isLocked() || workspace.isDriftAutoPaused()
+                || workspace.getEffectiveExecutionMode() == ExecutionMode.local
+                || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
+            log.debug("Skipping custom drift check for workspace {}: temporarily ineligible (locked/paused/local/never-executed)",
+                    workspace.getName());
+            return;
         }
 
         if (minCustomIntervalMinutes > 0 && isWithinCooldown(workspace.getDriftLastChecked(), minCustomIntervalMinutes)) {
@@ -124,7 +150,7 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
                     JobVia.WORKSPACE_DRIFT.getValue(),
                     List.of(JobStatus.pending, JobStatus.queue, JobStatus.running));
             if (activeDriftJobs >= maxActiveJobs) {
-                log.info("Skipping custom drift check for workspace {}: active drift jobs ({}) at ceiling ({})",
+                log.warn("Skipping custom drift check for workspace {}: active drift jobs ({}) at ceiling ({})",
                         workspace.getName(), activeDriftJobs, maxActiveJobs);
                 return;
             }

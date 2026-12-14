@@ -149,8 +149,21 @@ public class DriftCheckService {
         String status = drifted ? DRIFTED : CLEAN;
 
         if (jobRepository.markDriftResultIfUnset(job.getId(), drifted ? "drift" : "clean") == 0) {
-            log.info("Drift check of job {} on workspace {} ignored: already recorded", job.getId(),
-                    workspace.getName());
+            if (isWorkspaceDrift && hasCounts) {
+                int backfilled = workspaceRepository.backfillDriftCounts(
+                        workspace.getId(),
+                        job.getId(),
+                        driftAdd,
+                        driftChange,
+                        driftDestroy);
+                if (backfilled > 0) {
+                    log.info("Backfilled drift resource counts after claim race for workspace {} (job {})",
+                            workspace.getName(), job.getId());
+                }
+            } else {
+                log.info("Drift check of job {} on workspace {} ignored: already recorded", job.getId(),
+                        workspace.getName());
+            }
             return;
         }
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them

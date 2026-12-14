@@ -2,11 +2,13 @@ package io.terrakube.api.plugin.scheduler.drift;
 
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.repository.TemplateRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobVia;
+import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ class WorkspaceDriftJobWriterTest {
     private JobCreationWriter jobCreationWriter;
     private WorkspaceRepository workspaceRepository;
     private JobRepository jobRepository;
+    private TemplateRepository templateRepository;
     private WorkspaceDriftJobWriter writer;
     private Workspace workspace;
 
@@ -38,7 +41,9 @@ class WorkspaceDriftJobWriterTest {
         jobCreationWriter = Mockito.mock(JobCreationWriter.class);
         workspaceRepository = Mockito.mock(WorkspaceRepository.class);
         jobRepository = Mockito.mock(JobRepository.class);
-        writer = new WorkspaceDriftJobWriter(jobCreationWriter, workspaceRepository, jobRepository, 12);
+        templateRepository = Mockito.mock(TemplateRepository.class);
+        writer = new WorkspaceDriftJobWriter(
+                jobCreationWriter, workspaceRepository, jobRepository, templateRepository, 12);
 
         Organization org = new Organization();
         org.setId(UUID.randomUUID());
@@ -94,21 +99,46 @@ class WorkspaceDriftJobWriterTest {
     }
 
     @Test
-    void choosesApprovalFlowWhenRequireApproveToApplyIsTrueAndUsesRemediateVia() {
-        workspace.setRequireApproveToApply(true);
-        writer.persistAutoRemediateJob(workspace, 44);
+    void returnsEmptyWhenLockFailsOnSoftDeletedWorkspace() {
+        Mockito.doThrow(new IllegalArgumentException("The job workspace does not exist"))
+                .when(jobCreationWriter).lock(any(Job.class));
 
+        Optional<Job> saved = writer.persistDriftCheckJob(workspace, "alice");
+
+        assertThat(saved).isEmpty();
+        verify(jobCreationWriter, never()).create(any(Job.class));
+    }
+
+    @Test
+    void usesDefaultTemplateWithApprovalTeamWhenRequireApproveIsTrueAndFallsBackWhenFalse() {
+        workspace.setRequireApproveToApply(true);
+        // Without a defaultTemplate containing an approval team, remediation is skipped safely.
+        assertThat(writer.persistAutoRemediateJob(workspace, 44)).isEmpty();
+        verify(jobCreationWriter, never()).create(any(Job.class));
+
+        UUID templateId = UUID.randomUUID();
+        Template approvedTemplate = new Template();
+        approvedTemplate.setId(templateId);
+        approvedTemplate.setOrganization(workspace.getOrganization());
+        String approvedTcl = "flow:\n  - type: terraformPlan\n    step: 100\n  - type: approval\n    team: ops\n    step: 150\n  - type: terraformApply\n    step: 200\n";
+        approvedTemplate.setTcl(Base64.getEncoder().encodeToString(approvedTcl.getBytes(StandardCharsets.UTF_8)));
+        when(templateRepository.findById(templateId)).thenReturn(Optional.of(approvedTemplate));
+        workspace.setDefaultTemplate(templateId.toString());
+
+        Optional<Job> savedWithTemplate = writer.persistAutoRemediateJob(workspace, 44);
+        assertThat(savedWithTemplate).isPresent();
         ArgumentCaptor<Job> approvalCaptor = ArgumentCaptor.forClass(Job.class);
         verify(jobCreationWriter).create(approvalCaptor.capture());
         Job withApproval = approvalCaptor.getValue();
         assertThat(withApproval.getVia()).isEqualTo(JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
         assertThat(withApproval.getTriggeredByJobId()).isEqualTo(44);
-        String approvalTcl = new String(Base64.getDecoder().decode(withApproval.getTcl()), StandardCharsets.UTF_8);
-        assertThat(approvalTcl).contains("terraformPlan", "approval", "terraformApply");
+        assertThat(withApproval.getTemplateReference()).isEqualTo(templateId.toString());
+        assertThat(withApproval.getTcl()).isNull();
 
         Mockito.reset(jobCreationWriter);
         when(jobCreationWriter.create(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
         workspace.setRequireApproveToApply(false);
+        workspace.setDefaultTemplate(null);
         writer.persistAutoRemediateJob(workspace, 45);
 
         ArgumentCaptor<Job> applyCaptor = ArgumentCaptor.forClass(Job.class);
