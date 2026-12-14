@@ -48,4 +48,11 @@ describe("PageWrapper in a workspace tab", () => {
     expect(value.setTitle).toHaveBeenCalledWith("infra");
     expect(document.title).toBe("");
   });
+
+  it("shows no path below the tabs before the slot above them exists", () => {
+    renderInTab({ active: true, crumbSlot: null });
+
+    expect(screen.getByTestId("tab-pane")).not.toHaveTextContent("acme/Workspaces");
+    expect(screen.getByText("page body")).toBeInTheDocument();
+  });
 });

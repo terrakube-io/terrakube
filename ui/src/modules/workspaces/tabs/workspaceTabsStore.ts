@@ -32,5 +32,9 @@ export function initialWorkspaceTabs(organizationId: string, path: string, newKe
   const open = stored.tabs.find((tab) => tab.path === path);
   if (open) return { ...stored, activeKey: open.key };
   const activeKey = stored.tabs.some((tab) => tab.key === stored.activeKey) ? stored.activeKey : stored.tabs[0].key;
-  return { tabs: stored.tabs.map((tab) => (tab.key === activeKey ? { ...tab, path } : tab)), activeKey };
+  // The active tab now shows another page: its old name is not this page's.
+  return {
+    tabs: stored.tabs.map((tab) => (tab.key === activeKey ? { ...tab, path, title: undefined } : tab)),
+    activeKey,
+  };
 }
