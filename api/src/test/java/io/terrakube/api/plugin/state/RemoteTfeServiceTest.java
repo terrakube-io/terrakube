@@ -39,6 +39,8 @@ import io.terrakube.api.plugin.state.model.workspace.tags.TagDataList;
 import io.terrakube.api.plugin.state.model.workspace.tags.TagModel;
 import io.terrakube.api.plugin.logs.StepLogService;
 import io.terrakube.api.plugin.storage.StorageTypeService;
+import io.terrakube.api.plugin.storage.model.StepOutputStream;
+import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.token.team.TeamTokenService;
 import io.terrakube.api.repository.AccessRepository;
 import io.terrakube.api.repository.AddressRepository;
@@ -84,6 +86,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collections;
@@ -358,14 +361,80 @@ class RemoteTfeServiceTest {
         assertEquals(expected.substring(20), new String(service.getApplyLogs("token", 20, 500), StandardCharsets.UTF_8));
         assertEquals(0, service.getApplyLogs("token", expected.length(), 500).length);
 
+        Mockito.doThrow(new IllegalStateException("archive unavailable")).when(archive)
+                .resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString());
+        assertEquals(expected.substring(5), new String(service.getApplyLogs("token", 5, 500), StandardCharsets.UTF_8));
+
         apply.setStatus(JobStatus.completed);
         assertEquals(0, service.getApplyLogs("token", 0, 500).length);
         apply.setStatus(JobStatus.failed);
 
-        when(archive.resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString()))
-                .thenReturn(StepLogService.StepLog.cached("apply log".getBytes(StandardCharsets.UTF_8)));
+        Mockito.doReturn(StepLogService.StepLog.cached("apply log".getBytes(StandardCharsets.UTF_8))).when(archive)
+                .resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString());
         assertEquals("apply log", new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
         assertEquals(0, service.getApplyLogs("token", 9, 500).length);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"live", "cached", "ranged", "unknownLength"})
+    @SuppressWarnings("unchecked")
+    void planReaderReceivesPreApprovalFailureAfterConsumingPlan(String source) {
+        RemoteTfeService service = remoteTfeService();
+        Job job = new Job();
+        job.setId(123);
+        job.setStatus(JobStatus.running);
+        job.setPlanChanges(true);
+        job.setOrganization(organization("sample-org"));
+        Step plan = new Step();
+        plan.setId(UUID.randomUUID());
+        plan.setStepNumber(100);
+        plan.setStatus(JobStatus.completed);
+        Step custom = new Step();
+        custom.setStepNumber(125);
+        custom.setStatus(JobStatus.pending);
+        Step approval = new Step();
+        approval.setStepNumber(150);
+        approval.setStatus(JobStatus.pending);
+        job.setStep(List.of(plan, approval, custom));
+        when(encryptionService.decrypt("token")).thenReturn("123");
+        when(jobRepository.findById(123)).thenReturn(Optional.of(job));
+
+        String line = "plan ✓";
+        byte[] body = (line + "\n").getBytes(StandardCharsets.UTF_8);
+        StreamOperations<String, String, String> stream = Mockito.mock(StreamOperations.class);
+        when(redisTemplate.opsForStream()).thenReturn(stream);
+        if ("live".equals(source)) {
+            when(stream.read(any(StreamOffset.class))).thenReturn(List.of(MapRecord.create("123", Map.of("output", line))));
+        } else {
+            StepLogService archive = Mockito.mock(StepLogService.class);
+            service.setStepLogService(archive);
+            when(archive.resolve(anyString(), anyString(), anyString())).thenReturn(switch (source) {
+                case "cached" -> StepLogService.StepLog.cached(body);
+                case "ranged" -> StepLogService.StepLog.streamable(body.length);
+                default -> StepLogService.StepLog.streamable(-1);
+            });
+            when(archive.openStream(anyString(), anyString(), anyString(), any(), eq(false))).thenAnswer(call -> {
+                ByteRange range = call.getArgument(3);
+                int start = range == null ? 0 : (int) range.getStart();
+                int end = range == null ? body.length : (int) Math.min(body.length, range.getEnd() + 1);
+                return StepOutputStream.of(new ByteArrayInputStream(body, start, end - start), end - start, body.length);
+            });
+        }
+
+        assertArrayEquals(body, service.getPlanLogs("token", 0, 500));
+        String message = "Error sending to executor: Could not prepare dynamic credentials.";
+        custom.setDispatchError(message);
+        custom.setStatus(JobStatus.failed);
+        approval.setStatus(JobStatus.failed);
+        job.setStatus(JobStatus.failed);
+        String tail = "\nStep 125: " + message + "\n";
+        assertEquals(tail, new String(service.getPlanLogs("token", body.length, 500), StandardCharsets.UTF_8));
+        assertEquals("\n" + tail.substring(0, 3), new String(service.getPlanLogs("token", body.length - 1, 4), StandardCharsets.UTF_8));
+        assertEquals(tail.substring(3), new String(service.getPlanLogs("token", body.length + 3, Integer.MAX_VALUE), StandardCharsets.UTF_8));
+        assertEquals(0, service.getPlanLogs("token", body.length + tail.length(), 20).length);
+
+        approval.setStatus(JobStatus.completed);
+        assertArrayEquals(body, service.getPlanLogs("token", 0, 500));
     }
 
     // The CLI renders `tofu plan` output straight from the bytes this returns. The executor now
