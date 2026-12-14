@@ -758,10 +758,11 @@ class ContextControllerTest {
                 runnerAuth);
         assertEquals(HttpStatus.FORBIDDEN, runnerPatchBareObj.getStatusCode());
 
-        // Runner attempts full-document POST forging infracostSteps -> stripped/preserved
+        // Runner attempts full-document POST forging nested AND flat infracostSteps/<stepId> -> stripped/preserved
         ResponseEntity<String> runnerPost = controller.saveContext(1, """
                 {
                   "custom": "ok",
+                  "infracostSteps/step-3": {"status": "SUCCESS", "totalMonthlyCost": 0.00},
                   "infracostSteps": {
                     "step-1": {"status": "SUCCESS", "totalMonthlyCost": 0.00},
                     "step-2": {"status": "SUCCESS", "totalMonthlyCost": 0.00}
@@ -771,6 +772,7 @@ class ContextControllerTest {
         assertEquals(HttpStatus.OK, runnerPost.getStatusCode());
         JsonNode afterRunnerPost = new ObjectMapper().readTree(runnerPost.getBody());
         assertEquals("ok", afterRunnerPost.path("custom").asText());
+        assertFalse(afterRunnerPost.has("infracostSteps/step-3"));
         assertFalse(afterRunnerPost.path("infracostSteps").has("step-2"));
         assertEquals(150.0, afterRunnerPost.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
 

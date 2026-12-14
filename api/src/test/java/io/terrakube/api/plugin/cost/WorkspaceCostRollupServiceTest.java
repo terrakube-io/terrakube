@@ -145,23 +145,34 @@ class WorkspaceCostRollupServiceTest {
         when(rbacService.canManageWorkspace(readOnlyTeam)).thenReturn(false);
         when(groupService.isMemberWithProjectAccess(any(), eq(org))).thenReturn(true);
 
+        when(workspaceRepository.findAccessibleProjectIds(eq(orgId), eq(Set.of("dev-readers"))))
+                .thenReturn(Set.of(prodProject.getId()));
         when(workspaceRepository.aggregateOrganizationCostsForGroups(
                 eq(orgId), eq(Set.of("dev-readers")), eq(true), eq(false)))
                 .thenReturn(List.of(
                         row(prodProject.getId(), "Production", "USD", 1, 1, new BigDecimal("100.00")),
-                        row(devProject.getId(), "Development", null, 2, 0, BigDecimal.ZERO)
+                        row(devProject.getId(), "Development", "EUR", 2, 1, new BigDecimal("500.00"))
                 ));
 
         WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), null, auth);
 
         assertThat(response.totalWorkspaces()).isEqualTo(3);
-        assertThat(response.pricedWorkspaces()).isEqualTo(1);
-        assertThat(response.currencyTotals()).singleElement().satisfies(ct -> {
-            assertThat(ct.currency()).isEqualTo("USD");
-            assertThat(ct.totalMonthlyCost()).isEqualByComparingTo("100.00");
-        });
-        assertThat(response.projectTotals()).singleElement().satisfies(pt ->
-                assertThat(pt.projectName()).isEqualTo("Production"));
+        assertThat(response.pricedWorkspaces()).isEqualTo(2);
+        // Equal pricedCount (1 vs 1) sorts alphabetically by currency code ("EUR" before "USD"), not by raw amount.
+        assertThat(response.currencyTotals()).hasSize(2);
+        assertThat(response.currencyTotals().get(0).currency()).isEqualTo("EUR");
+        assertThat(response.currencyTotals().get(1).currency()).isEqualTo("USD");
+        // Unreadable project ("Development") is masked as "Other" with null projectId.
+        assertThat(response.projectTotals()).hasSize(2);
+        assertThat(response.projectTotals())
+                .anySatisfy(pt -> {
+                    assertThat(pt.projectId()).isNull();
+                    assertThat(pt.projectName()).isEqualTo("Other");
+                })
+                .anySatisfy(pt -> {
+                    assertThat(pt.projectId()).isEqualTo(prodProject.getId().toString());
+                    assertThat(pt.projectName()).isEqualTo("Production");
+                });
     }
 
     @Test
@@ -213,9 +224,32 @@ class WorkspaceCostRollupServiceTest {
         when(groupService.isMemberWithProjectAccess(any(), eq(org))).thenReturn(false);
         when(groupService.isMemberWithLimitedAccessV2(any(), eq(org))).thenReturn(false);
 
-        ResponseStatusException forbidden = assertThrows(ResponseStatusException.class,
+        ResponseStatusException notFoundForOutsider = assertThrows(ResponseStatusException.class,
                 () -> service.getCostSummary(orgId.toString(), null, outsider));
-        assertThat(forbidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(notFoundForOutsider.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void supportsUnassignedProjectFilterAndSortsCurrenciesByPricedCountNotAmount() {
+        Authentication auth = userAuth("platform");
+        when(authenticatedUser.isSuperUser(any())).thenReturn(true);
+
+        when(workspaceRepository.aggregateUnassignedCostsForSuperUser(orgId))
+                .thenReturn(List.of(
+                        row(null, null, "USD", 2, 2, new BigDecimal("40.00")),
+                        row(null, null, "EUR", 1, 1, new BigDecimal("9000.00"))
+                ));
+
+        WorkspaceCostRollupResponse response = service.getCostSummary(orgId.toString(), "__unassigned__", auth);
+        assertThat(response.projectId()).isEqualTo("__unassigned__");
+        assertThat(response.totalWorkspaces()).isEqualTo(3);
+        assertThat(response.pricedWorkspaces()).isEqualTo(3);
+        assertThat(response.currencyTotals().get(0).currency()).isEqualTo("USD");
+        assertThat(response.currencyTotals().get(1).currency()).isEqualTo("EUR");
+        assertThat(response.projectTotals()).singleElement().satisfies(pt -> {
+            assertThat(pt.projectId()).isNull();
+            assertThat(pt.projectName()).isEqualTo("Unassigned");
+        });
     }
 
     @Test

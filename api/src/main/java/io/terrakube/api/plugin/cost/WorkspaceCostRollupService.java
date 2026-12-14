@@ -37,6 +37,8 @@ public class WorkspaceCostRollupService {
 
     private static final String UNASSIGNED_KEY = "__unassigned__";
     private static final String UNASSIGNED_NAME = "Unassigned";
+    private static final String OTHER_KEY = "__other__";
+    private static final String OTHER_NAME = "Other";
 
     private final OrganizationRepository organizationRepository;
     private final ProjectRepository projectRepository;
@@ -63,7 +65,8 @@ public class WorkspaceCostRollupService {
         }
 
         UUID organizationId = parseUuid(organizationIdRaw, "organizationId");
-        UUID projectId = (projectIdRaw != null && !projectIdRaw.isBlank())
+        boolean unassignedOnly = UNASSIGNED_KEY.equals(projectIdRaw != null ? projectIdRaw.trim() : null);
+        UUID projectId = (!unassignedOnly && projectIdRaw != null && !projectIdRaw.isBlank())
                 ? parseUuid(projectIdRaw.trim(), "projectId")
                 : null;
 
@@ -85,7 +88,7 @@ public class WorkspaceCostRollupService {
         boolean canManageAllWorkspacesInOrg = false;
         if (!superUser) {
             if (groups.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
             }
             List<Team> matchingTeams = teamRepository.findAllByOrganizationIdAndNameIn(
                     organizationId, List.copyOf(groups));
@@ -95,32 +98,55 @@ public class WorkspaceCostRollupService {
             boolean hasProjectAccess = groupService.isMemberWithProjectAccess(elideUser, organization);
             boolean hasWorkspaceAccess = groupService.isMemberWithLimitedAccessV2(elideUser, organization);
             if (!hasOrgTeam && !hasProjectAccess && !hasWorkspaceAccess) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
             }
         }
 
         List<WorkspaceRepository.WorkspaceCostAggregate> rows = loadAggregates(
-                organizationId, projectId, superUser, groups, hasOrgTeam, canManageAllWorkspacesInOrg);
+                organizationId, projectId, unassignedOnly, superUser, groups, hasOrgTeam, canManageAllWorkspacesInOrg);
 
         long totalVisibleWorkspaces = rows.stream().mapToLong(WorkspaceRepository.WorkspaceCostAggregate::getTotalCount).sum();
         if (project != null && !superUser && !canManageAllWorkspacesInOrg && totalVisibleWorkspaces == 0) {
             boolean directProjectMember = project.getProjectAccess() != null
                     && project.getProjectAccess().stream().anyMatch(pa -> groups.contains(pa.getName()));
             if (!directProjectMember) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found");
             }
         }
 
-        return aggregate(organizationId, projectId, rows);
+        boolean canSeeAllProjects = superUser || canManageAllWorkspacesInOrg;
+        Set<UUID> visibleProjectIds = canSeeAllProjects
+                ? Set.of()
+                : safeVisibleProjectIds(organizationId, groups);
+
+        String responseProjectId = unassignedOnly
+                ? UNASSIGNED_KEY
+                : (projectId != null ? projectId.toString() : null);
+
+        return aggregate(organizationId, responseProjectId, rows, canSeeAllProjects, visibleProjectIds);
+    }
+
+    private Set<UUID> safeVisibleProjectIds(UUID organizationId, Set<String> groups) {
+        if (groups.isEmpty()) {
+            return Set.of();
+        }
+        Set<UUID> ids = workspaceRepository.findAccessibleProjectIds(organizationId, groups);
+        return ids != null ? ids : Set.of();
     }
 
     private List<WorkspaceRepository.WorkspaceCostAggregate> loadAggregates(
             UUID organizationId,
             UUID projectId,
+            boolean unassignedOnly,
             boolean superUser,
             Set<String> groups,
             boolean hasOrgTeam,
             boolean canManageAllWorkspacesInOrg) {
+        if (unassignedOnly) {
+            return superUser
+                    ? workspaceRepository.aggregateUnassignedCostsForSuperUser(organizationId)
+                    : workspaceRepository.aggregateUnassignedCostsForGroups(organizationId, groups, hasOrgTeam);
+        }
         if (superUser) {
             return projectId != null
                     ? workspaceRepository.aggregateProjectCostsForSuperUser(organizationId, projectId)
@@ -151,8 +177,10 @@ public class WorkspaceCostRollupService {
 
     private static WorkspaceCostRollupResponse aggregate(
             UUID organizationId,
-            UUID projectId,
-            List<WorkspaceRepository.WorkspaceCostAggregate> rows) {
+            String responseProjectId,
+            List<WorkspaceRepository.WorkspaceCostAggregate> rows,
+            boolean canSeeAllProjects,
+            Set<UUID> visibleProjectIds) {
         Map<String, CurrencyAccumulator> orgByCurrency = new HashMap<>();
         Map<String, ProjectAccumulator> byProject = new HashMap<>();
         int totalWorkspaces = 0;
@@ -172,13 +200,27 @@ public class WorkspaceCostRollupService {
             orgByCurrency.computeIfAbsent(currency, k -> new CurrencyAccumulator()).add(rowCost, rowPriced);
 
             UUID rowProjId = row.getProjectId();
-            String projKey = rowProjId != null ? rowProjId.toString() : UNASSIGNED_KEY;
-            String projName = row.getProjectName() != null && !row.getProjectName().isBlank()
-                    ? row.getProjectName()
-                    : UNASSIGNED_NAME;
+            final String projKey;
+            final String outProjectId;
+            final String projName;
+            if (rowProjId == null) {
+                projKey = UNASSIGNED_KEY;
+                outProjectId = null;
+                projName = UNASSIGNED_NAME;
+            } else if (!canSeeAllProjects && !visibleProjectIds.contains(rowProjId)) {
+                projKey = OTHER_KEY;
+                outProjectId = null;
+                projName = OTHER_NAME;
+            } else {
+                projKey = rowProjId.toString();
+                outProjectId = rowProjId.toString();
+                projName = row.getProjectName() != null && !row.getProjectName().isBlank()
+                        ? row.getProjectName()
+                        : UNASSIGNED_NAME;
+            }
             ProjectAccumulator projAcc = byProject.computeIfAbsent(
                     projKey,
-                    k -> new ProjectAccumulator(rowProjId != null ? rowProjId.toString() : null, projName));
+                    k -> new ProjectAccumulator(outProjectId, projName));
             projAcc.add(currency, rowCost, rowPriced);
         }
 
@@ -192,7 +234,7 @@ public class WorkspaceCostRollupService {
 
         return new WorkspaceCostRollupResponse(
                 organizationId.toString(),
-                projectId != null ? projectId.toString() : null,
+                responseProjectId,
                 totalWorkspaces,
                 pricedWorkspaces,
                 true,
@@ -209,7 +251,7 @@ public class WorkspaceCostRollupService {
                         e.getValue().total,
                         e.getValue().count))
                 .sorted(Comparator
-                        .comparing(WorkspaceCostRollupResponse.CurrencyTotal::totalMonthlyCost, Comparator.reverseOrder())
+                        .comparingInt(WorkspaceCostRollupResponse.CurrencyTotal::pricedCount).reversed()
                         .thenComparing(WorkspaceCostRollupResponse.CurrencyTotal::currency))
                 .toList();
     }

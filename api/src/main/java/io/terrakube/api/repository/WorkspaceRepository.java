@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
@@ -314,4 +315,28 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
             @Param("groups") Collection<String> groups,
             @Param("hasOrgTeam") boolean hasOrgTeam,
             @Param("canManageAllWorkspaces") boolean canManageAllWorkspaces);
+
+    @Query("SELECT COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost, w.costCurrency AS costCurrency "
+            + "FROM workspace w "
+            + "WHERE w.organization.id = :organizationId AND w.project IS NULL "
+            + "GROUP BY w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateUnassignedCostsForSuperUser(@Param("organizationId") UUID organizationId);
+
+    @Query("SELECT COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost, w.costCurrency AS costCurrency "
+            + "FROM workspace w "
+            + "WHERE w.organization.id = :organizationId AND w.project IS NULL "
+            + "AND (:hasOrgTeam = true OR EXISTS (SELECT 1 FROM access a WHERE a.workspace = w AND a.name IN :groups)) "
+            + "GROUP BY w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateUnassignedCostsForGroups(
+            @Param("organizationId") UUID organizationId,
+            @Param("groups") Collection<String> groups,
+            @Param("hasOrgTeam") boolean hasOrgTeam);
+
+    @Query("SELECT DISTINCT pa.project.id FROM project_access pa "
+            + "WHERE pa.project.organization.id = :organizationId AND pa.name IN :groups")
+    Set<UUID> findAccessibleProjectIds(
+            @Param("organizationId") UUID organizationId,
+            @Param("groups") Collection<String> groups);
 }

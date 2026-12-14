@@ -151,7 +151,7 @@ class InfracostContextExtractorTest {
         step2.setId(step2Id);
         step2.setStepNumber(200);
 
-        // Even if legacy "infracost" holds a forged entry, executor-owned "infracostSteps" wins.
+        // Even if legacy "infracost" or a forged flat "infracostSteps/<id>" key is present, nested "infracostSteps" wins and flat keys are ignored.
         String contextJson = """
                 {
                   "infracost": {
@@ -159,21 +159,31 @@ class InfracostContextExtractorTest {
                     "status": "SUCCESS",
                     "totalMonthlyCost": 1.00
                   },
+                  "infracostSteps/%s": { "status": "SUCCESS", "currency": "USD", "totalMonthlyCost": 0.00, "timeGenerated": "2099-01-01T00:00:00Z" },
                   "infracostSteps": {
                     "%s": { "status": "SUCCESS", "currency": "USD", "totalMonthlyCost": 80.00, "timeGenerated": "2026-12-01T10:00:00Z" },
                     "%s": { "status": "SUCCESS", "currency": "USD", "totalMonthlyCost": 240.00, "timeGenerated": "2026-12-01T11:00:00Z" }
                   }
                 }
-                """.formatted(step2Id, step2Id, step1Id);
+                """.formatted(step2Id, step2Id, step2Id, step1Id);
         when(storageTypeService.getContext(50)).thenReturn(contextJson);
 
-        // With steps metadata, highest stepNumber (step2) wins.
+        // With steps metadata, highest stepNumber (step2) wins from nested infracostSteps (ignoring flat infracostSteps/<stepId>).
         InfracostSummary withSteps = extractor.extract(50, List.of(step1, step2)).orElseThrow();
         assertThat(withSteps.totalMonthlyCost()).isEqualByComparingTo(new BigDecimal("80.00"));
 
-        // Without step metadata, deterministic timeGenerated ordering picks the newer estimate (step1).
+        // Without step metadata, deterministic timeGenerated ordering picks the newer nested estimate (step1), ignoring forged flat key.
         InfracostSummary withoutSteps = extractor.extract(50).orElseThrow();
         assertThat(withoutSteps.totalMonthlyCost()).isEqualByComparingTo(new BigDecimal("240.00"));
+
+        // Flat "infracostSteps/<stepId>" alone without nested infracostSteps must also be ignored.
+        when(storageTypeService.getContext(51)).thenReturn("""
+                {
+                  "infracostSteps/%s": { "status": "SUCCESS", "currency": "USD", "totalMonthlyCost": 0.00 }
+                }
+                """.formatted(step2Id));
+        assertThat(extractor.extract(51, List.of(step1, step2))).isEmpty();
+        assertThat(extractor.extract(51)).isEmpty();
     }
 
     @Test

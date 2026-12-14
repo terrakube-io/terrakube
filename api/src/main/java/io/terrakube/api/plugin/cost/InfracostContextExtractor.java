@@ -26,7 +26,6 @@ public class InfracostContextExtractor {
     private static final String CONTEXT_KEY_PREFIX = "infracost";
     private static final String STEP_KEY_PREFIX = CONTEXT_KEY_PREFIX + "/";
     private static final String STEP_CONTAINER_KEY = "infracostSteps";
-    private static final String STEP_CONTAINER_PREFIX = STEP_CONTAINER_KEY + "/";
     private static final Pattern CURRENCY_PATTERN = Pattern.compile("^[A-Z]{3,10}$");
     private static final String DEFAULT_CURRENCY = "USD";
 
@@ -115,10 +114,6 @@ public class InfracostContextExtractor {
                         return node;
                     }
                 }
-                JsonNode flatStepNode = root.get(STEP_CONTAINER_PREFIX + stepId);
-                if (flatStepNode != null && flatStepNode.isObject()) {
-                    return flatStepNode;
-                }
             }
             for (Step step : descendingSteps) {
                 String stepId = step.getId().toString();
@@ -137,7 +132,7 @@ public class InfracostContextExtractor {
         }
 
         // Deterministic fallback without matching steps: prefer executor-owned infracostSteps over legacy infracost.
-        JsonNode bestExecutorStep = selectDeterministicStepEntry(stepContainer, root, STEP_CONTAINER_PREFIX);
+        JsonNode bestExecutorStep = selectDeterministicChild(stepContainer);
         if (bestExecutorStep != null) {
             return bestExecutorStep;
         }
@@ -160,15 +155,6 @@ public class InfracostContextExtractor {
             return infracostContainer;
         }
         return null;
-    }
-
-    private static JsonNode selectDeterministicStepEntry(JsonNode container, JsonNode root, String prefix) {
-        StepCandidate best = null;
-        if (container != null && container.isObject()) {
-            best = pickBetter(best, selectDeterministicChildCandidate(container));
-        }
-        best = pickBetter(best, selectDeterministicPrefixedCandidate(root, prefix));
-        return best != null ? best.node() : null;
     }
 
     private static JsonNode selectDeterministicPrefixed(JsonNode root, String prefix) {
