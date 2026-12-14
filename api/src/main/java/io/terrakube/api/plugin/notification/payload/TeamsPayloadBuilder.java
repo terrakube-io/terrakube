@@ -154,9 +154,15 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
     // documented plain-text-only message form, so this still has to be a valid (if minimal)
     // Adaptive Card rather than a bare "text" field.
     private String buildCompactPayload(NotificationContext context) {
-        String text = context.driftSummary() != null
-                ? context.workspaceName() + " - Drift Detected (" + context.driftSummary().formattedCounts() + ")"
-                : context.workspaceName() + " - " + context.jobStatus().name();
+        String text;
+        if (context.driftSummary() != null) {
+            text = context.workspaceName() + " - Drift Detected (" + context.driftSummary().formattedCounts() + ")";
+            if (context.runUrl() != null && !context.runUrl().isBlank()) {
+                text += " - [View Drift Plan](" + context.runUrl() + ")";
+            }
+        } else {
+            text = context.workspaceName() + " - " + context.jobStatus().name();
+        }
         Map<String, Object> body = Map.of("type", "TextBlock", "wrap", true,
                 "text", text);
 

@@ -139,7 +139,7 @@ public class JobNotificationTrigger {
     // Empty/null templates means "applies to every template" - this only ever narrows which
     // templates a configuration fires for, never widens it, so existing configurations (no
     // templates selected) keep matching every job exactly as before this filter existed.
-    private boolean templateMatches(NotificationConfiguration configuration, Job job) {
+    static boolean templateMatches(NotificationConfiguration configuration, Job job) {
         List<Template> templates = configuration.getTemplates();
         if (templates == null || templates.isEmpty()) {
             return true;
@@ -148,8 +148,11 @@ public class JobNotificationTrigger {
     }
 
     public void notifyStatusChanged(Job job) {
-        List<UUID> outboxIds = enqueue(job);
-        if (outboxIds.isEmpty()) {
+        dispatchAfterCommit(notificationDispatchService, enqueue(job));
+    }
+
+    static void dispatchAfterCommit(NotificationDispatchService notificationDispatchService, List<UUID> outboxIds) {
+        if (outboxIds == null || outboxIds.isEmpty()) {
             return;
         }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -164,14 +167,22 @@ public class JobNotificationTrigger {
         }
     }
 
+    static String workspaceUrl(String uiUrl, io.terrakube.api.rs.workspace.Workspace workspace) {
+        return String.format("%s/organizations/%s/workspaces/%s", uiUrl,
+                workspace.getOrganization().getId(), workspace.getId());
+    }
+
+    static String runUrl(String workspaceUrl, int jobId) {
+        return workspaceUrl + "/runs/" + jobId;
+    }
+
     NotificationContext buildContext(Job job, NotificationConfiguration configuration) {
         return buildContext(job, configuration, null);
     }
 
     NotificationContext buildContext(Job job, NotificationConfiguration configuration, InfracostSummary costSummary) {
-        String workspaceUrl = String.format("%s/organizations/%s/workspaces/%s", uiUrl,
-                job.getOrganization().getId(), job.getWorkspace().getId());
-        String runUrl = workspaceUrl + "/runs/" + job.getId();
+        String workspaceUrl = workspaceUrl(uiUrl, job.getWorkspace());
+        String runUrl = runUrl(workspaceUrl, job.getId());
         // Only a genuinely failed job carries a failure reason; for any other status there is
         // nothing to explain. The text is the tail of the failing step's console output (see
         // JobFailureSummaryService) - job.output itself only holds "Step <id> completed"

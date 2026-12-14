@@ -51,6 +51,8 @@ public class WebhookPayloadBuilder implements NotificationPayloadBuilder {
                 driftNode.put("firstSeen", context.driftSummary().firstSeen().toInstant().toString());
             }
             body.put("drift", driftNode);
+        } else {
+            body.put("event", "job_status");
         }
         try {
             return objectMapper.writeValueAsString(body);

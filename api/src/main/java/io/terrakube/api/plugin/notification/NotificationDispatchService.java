@@ -19,6 +19,7 @@ import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.notification.NotificationChannelType;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
+import io.terrakube.api.rs.notification.NotificationEventType;
 import io.terrakube.api.rs.notification.NotificationMessageStyle;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
 
@@ -109,6 +110,7 @@ public class NotificationDispatchService {
     private String resolveDispatchPayload(ClaimedOutbox claimed) {
         NotificationConfiguration configuration = claimed.configuration();
         if (configuration == null || claimed.jobId() == null
+                || claimed.eventType() == NotificationEventType.DRIFT_DETECTED
                 || !shouldAttachCostSummary(claimed.jobStatus())
                 || !needsCostSummary(configuration)) {
             return claimed.payload();

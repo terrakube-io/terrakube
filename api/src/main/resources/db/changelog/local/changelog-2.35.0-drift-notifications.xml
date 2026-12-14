@@ -16,5 +16,6 @@
                 <constraints nullable="false"/>
             </column>
         </addColumn>
+        <sql>ALTER TABLE notification_trigger ADD CONSTRAINT chk_notification_trigger_event_status CHECK ((event_type = 'JOB_STATUS' AND job_status IS NOT NULL) OR (event_type = 'DRIFT_DETECTED' AND job_status IS NULL))</sql>
     </changeSet>
 </databaseChangeLog>
