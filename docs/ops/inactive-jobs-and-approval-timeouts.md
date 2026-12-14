@@ -46,3 +46,18 @@ publishes the live status event so open pages update. The correction is one cond
 status and the date: it does nothing if a run became active, or the status changed, since the workspace
 was found, and it never writes the rest of the workspace. Each repair is counted in `terrakube_scheduler_workspace_status_repaired_total{stale}`. With
 `io.terrakube.api.scheduler.reconciliation.auto-remediate=false` it only logs.
+
+## Who may approve a step without a team
+
+An `approval` step with a `team:` can only be approved or rejected by members of that team (or of the
+instance owner group). A step without one is open: any member of the organization can decide, whatever
+their permissions, read-only members included.
+
+| Setting | Environment variable | Default |
+|---|---|---|
+| `io.terrakube.approval.require-permission-without-team` | `ApprovalRequirePermissionWithoutTeam` | `false` |
+
+Set it to `true` to require the `approve_job` permission (organization, project or workspace level)
+for those steps. The instance owner group (`io.terrakube.owner`) can still decide. Without the
+permission, approving or rejecting through the API answers `403` and the run stays in `waitingApproval`.
+Steps with a designated team are not affected.
