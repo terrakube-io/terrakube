@@ -156,21 +156,18 @@ class DriftNotificationServiceTest {
     }
 
     @Test
-    void respectsConfigurationTemplateScopeAndPropagatesPersistenceFailures() {
-        UUID matchingTemplateId = UUID.randomUUID();
-        UUID otherTemplateId = UUID.randomUUID();
-        io.terrakube.api.rs.template.Template matchingTpl = new io.terrakube.api.rs.template.Template();
-        matchingTpl.setId(matchingTemplateId);
-        io.terrakube.api.rs.template.Template otherTpl = new io.terrakube.api.rs.template.Template();
-        otherTpl.setId(otherTemplateId);
+    void firesDriftDetectedForTemplateScopedConfigurationsEvenWithoutJobTemplateReference() {
+        UUID templateId = UUID.randomUUID();
+        io.terrakube.api.rs.template.Template scopedTemplate = new io.terrakube.api.rs.template.Template();
+        scopedTemplate.setId(templateId);
 
-        NotificationConfiguration matchingConfig = config(NotificationChannelType.SLACK, NotificationEventType.DRIFT_DETECTED);
-        matchingConfig.setTemplates(List.of(matchingTpl));
-        NotificationConfiguration excludedConfig = config(NotificationChannelType.WEBHOOK, NotificationEventType.DRIFT_DETECTED);
-        excludedConfig.setTemplates(List.of(otherTpl));
+        NotificationConfiguration templateScopedConfig = config(
+                NotificationChannelType.SLACK, NotificationEventType.DRIFT_DETECTED);
+        templateScopedConfig.setTemplates(List.of(scopedTemplate));
 
-        job.setTemplateReference(matchingTemplateId.toString());
-        when(configResolver.resolve(workspace)).thenReturn(List.of(matchingConfig, excludedConfig));
+        // Drift checks use inline TCL (templateReference == null), yet drift triggers must still fire.
+        job.setTemplateReference(null);
+        when(configResolver.resolve(workspace)).thenReturn(List.of(templateScopedConfig));
 
         DriftNotificationSummary summary = new DriftNotificationSummary(1, 0, 0, new Date());
         service.notifyDriftDetected(job, workspace, summary);

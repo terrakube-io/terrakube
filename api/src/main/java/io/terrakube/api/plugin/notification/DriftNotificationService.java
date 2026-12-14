@@ -55,7 +55,8 @@ public class DriftNotificationService {
         for (NotificationConfiguration config : configs) {
             boolean matchesDrift = config.getTriggers() != null && config.getTriggers().stream()
                     .anyMatch(trigger -> trigger.getEventType() == NotificationEventType.DRIFT_DETECTED);
-            if (!matchesDrift || !JobNotificationTrigger.templateMatches(config, job)) {
+            // Drift checks run inline TCL without a templateReference, so template filters apply only to job-status triggers.
+            if (!matchesDrift) {
                 continue;
             }
 
