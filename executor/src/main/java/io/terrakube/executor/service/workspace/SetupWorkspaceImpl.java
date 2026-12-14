@@ -6,11 +6,11 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
-import java.security.PublicKey;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import io.terrakube.common.credentials.DynamicCredentialFlags;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -43,8 +43,7 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
-import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder;
-import org.eclipse.jgit.util.FS;
+import io.terrakube.common.ssh.JGitSshDefaults;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -72,18 +71,21 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
     String apiUrl;
     TerrakubeClient terrakubeClient;
     TarGzArchiver tarGzArchiver;
+    // Verifies the git server's host key on SSH clones (GHSA-rm8m-crfj-q73q).
+    ServerKeyDatabase serverKeyDatabase;
 
     public SetupWorkspaceImpl(WorkspaceSecurity workspaceSecurity,
                               @Value("${io.terrakube.client.enableSecurity}") boolean enableRegistrySecurity,
                               TerraformExecutor terraformExecutor,
                               @Value("${io.terrakube.api.url}") String apiUrl, TerrakubeClient terrakubeClient,
-                              TarGzArchiver tarGzArchiver) {
+                              TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase) {
         this.workspaceSecurity = workspaceSecurity;
         this.enableRegistrySecurity = enableRegistrySecurity;
         this.terraformExecutor = terraformExecutor;
         this.apiUrl = apiUrl;
         this.terrakubeClient = terrakubeClient;
         this.tarGzArchiver = tarGzArchiver;
+        this.serverKeyDatabase = Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
     }
 
     @Override
@@ -601,27 +603,8 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
     public SshdSessionFactory getSshdSessionFactory(File gitCloneDirectory, String accessToken) throws IOException {
         log.info("Generate new file SSH Key to clone workspace...");
         File sshDir = generateSshFolder(gitCloneDirectory, accessToken, SSH_DIRECTORY_FILE);
-        return new SshdSessionFactoryBuilder()
-                .setServerKeyDatabase((h, s) -> new ServerKeyDatabase() {
-
-                    @Override
-                    public List<PublicKey> lookup(String connectAddress,
-                            InetSocketAddress remoteAddress,
-                            Configuration config) {
-                        return Collections.emptyList();
-                    }
-
-                    @Override
-                    public boolean accept(String connectAddress,
-                            InetSocketAddress remoteAddress,
-                            PublicKey serverKey, Configuration config,
-                            CredentialsProvider provider) {
-                        return true;
-                    }
-
-                })
+        return JGitSshDefaults.builder(serverKeyDatabase)
                 .setPreferredAuthentications("publickey")
-                .setHomeDirectory(FS.DETECTED.userHome())
                 .setSshDirectory(sshDir)
                 .build(new JGitKeyCache());
     }

@@ -20,21 +20,19 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
-import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder;
-import org.eclipse.jgit.util.FS;
+import io.terrakube.common.ssh.JGitSshDefaults;
 import org.springframework.stereotype.Service;
 import org.zeroturnaround.zip.ZipUtil;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.nio.charset.Charset;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.security.PublicKey;
+import java.net.InetSocketAddress;
 import java.util.*;
 
 @Slf4j
@@ -44,6 +42,13 @@ public class GitServiceImpl implements GitService {
     private static final String GIT_DIRECTORY = "/.terraform-spring-boot/git/";
     private static final String SSH_REGISTRY_FOLDER = "%s/.terraform-spring-boot/ssh/registry/%s";
     private static final String SSH_REGISTRY_DIRECTORY = SSH_REGISTRY_FOLDER + "/id_%s";
+
+    // Verifies the git server's host key on SSH clones (GHSA-rm8m-crfj-q73q).
+    private final ServerKeyDatabase serverKeyDatabase;
+
+    public GitServiceImpl(ServerKeyDatabase serverKeyDatabase) {
+        this.serverKeyDatabase = Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
+    }
 
     @Override
     public void withModuleZip(ModuleVersionDownload download, ModuleZipHandler handler) throws IOException {
@@ -270,27 +275,9 @@ public class GitServiceImpl implements GitService {
 
     private TransportConfigCallback setupTransportConfigCallback(String vcsType, String privateKey, String folderName) {
         if (vcsType.startsWith("SSH")) {
-            SshdSessionFactory registrySshFactory = new SshdSessionFactoryBuilder()
-                    .setServerKeyDatabase((h, s) -> new ServerKeyDatabase() {
-                        @Override
-                        public List<PublicKey> lookup(String connectAddress,
-                                InetSocketAddress remoteAddress,
-                                Configuration config) {
-                            return Collections.emptyList();
-                        }
-
-                        @Override
-                        public boolean accept(String connectAddress,
-                                InetSocketAddress remoteAddress,
-                                PublicKey serverKey, Configuration config,
-                                CredentialsProvider provider) {
-                            return true;
-                        }
-
-                    })
+            SshdSessionFactory registrySshFactory = JGitSshDefaults.builder(serverKeyDatabase)
                     .setPreferredAuthentications("publickey")
                     .setSshDirectory(generateRegistrySshFolder(vcsType, privateKey, folderName))
-                    .setHomeDirectory(FS.DETECTED.userHome())
                     .build(new JGitKeyCache());
             return transport -> {
                 ((SshTransport) transport).setSshSessionFactory(registrySshFactory);

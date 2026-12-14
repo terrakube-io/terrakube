@@ -3151,6 +3151,15 @@
           "optional": false
         },
         {
+          "name": "driftedCount",
+          "type": {
+            "kind": "number",
+            "format": "int64"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "exemptedCount",
           "type": {
             "kind": "number",
@@ -5259,6 +5268,74 @@
           "optional": false
         },
         {
+          "name": "driftAdd",
+          "type": {
+            "kind": "number",
+            "format": "int32"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "driftAutoPaused",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "driftAutoRemediate",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "driftChange",
+          "type": {
+            "kind": "number",
+            "format": "int32"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "driftConsecutiveFailures",
+          "type": {
+            "kind": "number",
+            "format": "int32"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "driftCron",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "driftDestroy",
+          "type": {
+            "kind": "number",
+            "format": "int32"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "driftDetectionEnabled",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "driftFirstSeen",
           "type": {
             "kind": "datetime",
@@ -5286,11 +5363,32 @@
           "optional": false
         },
         {
+          "name": "driftScheduleMode",
+          "type": {
+            "kind": "enum",
+            "name": "DriftScheduleMode",
+            "values": [
+              "NIGHTLY_BATCH",
+              "CUSTOM"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "driftStatus",
           "type": {
             "kind": "string"
           },
           "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "driftTimezone",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
           "optional": false
         },
         {

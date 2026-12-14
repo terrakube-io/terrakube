@@ -104,6 +104,13 @@ describe("attentionBadge", () => {
     });
   });
 
+  it("is amber when the only issue is drift", () => {
+    expect(attentionBadge({ ...base, driftedCount: 2, attentionCount: 2 })).toEqual({
+      tone: "warning",
+      text: "2 drifted",
+    });
+  });
+
   it("is absent when all is well, even with locked workspaces", () => {
     expect(attentionBadge({ ...base, lockedCount: 4 })).toBeNull();
   });

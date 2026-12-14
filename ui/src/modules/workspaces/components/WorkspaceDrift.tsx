@@ -83,7 +83,7 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
                 <span
                   key={check.id}
                   className={`workspace-drift-block workspace-drift-block-${check.result}`}
-                  title={`${formatDateTime(check.createdDate)}: ${check.result === "drift" ? "drift" : "clean"}`}
+                  title={`${formatDateTime(check.createdDate)}: ${check.result}`}
                 />
               ))}
             </div>
@@ -115,9 +115,9 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
               {checks.map((check) => (
                 <tr key={check.id}>
                   <td>{formatDateTime(check.createdDate)}</td>
-                  <td>{check.result === "drift" ? "Drift" : "Clean"}</td>
+                  <td>{check.result === "drift" ? "Drift" : check.result === "failed" ? "Failed" : "Clean"}</td>
                   <td>
-                    {check.result === "clean" ? (
+                    {check.result === "clean" || check.result === "failed" ? (
                       <Typography.Text type="secondary">-</Typography.Text>
                     ) : (
                       <PlanSummaryText add={check.add} change={check.change} destroy={check.destroy} />

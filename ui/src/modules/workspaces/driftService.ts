@@ -6,7 +6,7 @@ import { DRIFT_WINDOW_DAYS, createdWithin } from "./jobWindow";
 export type DriftCheck = {
   id: string;
   createdDate?: string;
-  result: "drift" | "clean";
+  result: "drift" | "clean" | "failed";
   add: number | null;
   change: number | null;
   destroy: number | null;

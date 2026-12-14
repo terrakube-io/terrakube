@@ -15,6 +15,7 @@ import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.PublicKey;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.nio.charset.Charset;
@@ -25,6 +26,9 @@ import java.nio.file.Path;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -50,6 +54,11 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import io.terrakube.common.ssh.JGitSshDefaults;
+import io.terrakube.common.ssh.KnownHostKeys;
+import io.terrakube.common.ssh.SshHostKeyPins;
+import io.terrakube.common.ssh.VerifyingServerKeyDatabase;
+import org.apache.sshd.common.config.keys.PublicKeyEntry;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.InvalidRemoteException;
@@ -57,6 +66,13 @@ import org.eclipse.jgit.api.errors.RefNotFoundException;
 import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.junit.ssh.SshTestGitServer;
 import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.transport.CredentialsProvider;
+import org.eclipse.jgit.transport.SshTransport;
+import org.eclipse.jgit.transport.sshd.JGitKeyCache;
+import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
+import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
+import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder;
+import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.AfterEach;
@@ -153,7 +169,8 @@ public class SetupWorkspaceTest {
     private SetupWorkspace standardSetupWorkspaceImpl(TerraformJob job) {
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                "https://terrakube-api.example.com", terrakubeClient(overrideSource), new TarGzArchiver());
+                "https://terrakube-api.example.com", terrakubeClient(overrideSource), new TarGzArchiver(),
+                pinOnFirstUse());
     }
 
     private static TerrakubeClient terrakubeClient(String overrideSource) {
@@ -255,7 +272,8 @@ public class SetupWorkspaceTest {
 
         UnshallowRecordingSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver());
+                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
+                    pinOnFirstUse());
         }
 
         @Override
@@ -271,7 +289,8 @@ public class SetupWorkspaceTest {
 
         RejectingShaFetchSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver());
+                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
+                    pinOnFirstUse());
         }
 
         @Override
@@ -739,6 +758,174 @@ public class SetupWorkspaceTest {
         }
     }
 
+    /** Pins kept in memory, so each test starts with nothing pinned. */
+    private static final class MemoryPins implements SshHostKeyPins {
+        private final Map<String, String> pins = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<String> find(String host) {
+            return Optional.ofNullable(pins.get(host));
+        }
+
+        @Override
+        public boolean canPin() {
+            return true;
+        }
+
+        @Override
+        public String pinIfAbsent(String host, String key) {
+            pins.putIfAbsent(host, key);
+            return pins.get(host);
+        }
+    }
+
+    private static VerifyingServerKeyDatabase pinOnFirstUse() {
+        return new VerifyingServerKeyDatabase(KnownHostKeys.load(null), new MemoryPins(), true);
+    }
+
+    private SetupWorkspace setupWorkspaceVerifyingWith(VerifyingServerKeyDatabase serverKeyDatabase) {
+        return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
+                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(), serverKeyDatabase);
+    }
+
+    // GHSA-rm8m-crfj-q73q: a server that answers with another host key than the pinned one is
+    // refused before anything is cloned.
+    @Test
+    public void refusesToCloneOverSshWhenTheHostKeyChanged() throws Exception {
+        File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
+        KeyPair clientKey = generateRsaKeyPair();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "main.tf", "impostor");
+            String branch = sourceGit.getRepository().getBranch();
+
+            SshTestGitServer server = new SshTestGitServer("git", clientKey.getPublic(),
+                    sourceGit.getRepository(), generateRsaKeyPair());
+            int port = server.start();
+            try {
+                MemoryPins pins = new MemoryPins();
+                pins.pinIfAbsent("[localhost]:" + port, PublicKeyEntry.toString(generateRsaKeyPair().getPublic()));
+                TerraformJob job = sshJob(port, branch, clientKey);
+
+                SetupWorkspace setup = setupWorkspaceVerifyingWith(
+                        new VerifyingServerKeyDatabase(KnownHostKeys.load(null), pins, true));
+
+                Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
+            } finally {
+                server.stop();
+            }
+        } finally {
+            FileUtils.deleteDirectory(sourceRepository);
+        }
+    }
+
+    // Job code runs as the same user and can write an OpenSSH config file. A HostName there would
+    // send a clone of a trusted host to another server, whose key is then checked (and pinned on
+    // first use) under that server's name, so the session factories read no config file at all.
+    @Test
+    public void readsNoSshConfigFile() throws Exception {
+        File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
+        File sshDirectory = Files.createTempDirectory("terrakube-ssh").toFile();
+        KeyPair clientKey = generateRsaKeyPair();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "main.tf", "redirected");
+            SshTestGitServer server = new SshTestGitServer("git", clientKey.getPublic(),
+                    sourceGit.getRepository(), generateRsaKeyPair());
+            int port = server.start();
+            try {
+                FileUtils.writeStringToFile(new File(sshDirectory, "id_rsa"), privateKeyPem(clientKey), StandardCharsets.UTF_8);
+                FileUtils.writeStringToFile(new File(sshDirectory, "config"),
+                        "Host trusted.invalid\n  HostName localhost\n  Port " + port + "\n", StandardCharsets.UTF_8);
+                String uri = "ssh://git@trusted.invalid/terrakube-source";
+
+                // Read, the config file redirects the clone to the local server.
+                List<String> redirected = new java.util.concurrent.CopyOnWriteArrayList<>();
+                cloneWith(uri, new SshdSessionFactoryBuilder().setHomeDirectory(FS.DETECTED.userHome()), sshDirectory, redirected);
+                Assertions.assertEquals(List.of("[localhost]:" + port), redirected);
+
+                // Not read, the clone goes to the host it names, which does not exist.
+                List<String> checked = new java.util.concurrent.CopyOnWriteArrayList<>();
+                Assertions.assertThrows(TransportException.class,
+                        () -> cloneWith(uri, JGitSshDefaults.builder(null), sshDirectory, checked));
+                Assertions.assertEquals(List.of(), checked);
+            } finally {
+                server.stop();
+            }
+        } finally {
+            FileUtils.deleteDirectory(sourceRepository);
+            FileUtils.deleteDirectory(sshDirectory);
+        }
+    }
+
+    /** Clones uri with the builder's factory, recording the hosts whose keys were checked in checked. */
+    private static void cloneWith(String uri, SshdSessionFactoryBuilder builder, File sshDirectory, List<String> checked)
+            throws Exception {
+        File cloneDirectory = Files.createTempDirectory("terrakube-clone").toFile();
+        SshdSessionFactory factory = builder
+                .setServerKeyDatabase((home, directory) -> acceptAll(checked))
+                .setPreferredAuthentications("publickey")
+                .setSshDirectory(sshDirectory)
+                .build(new JGitKeyCache());
+        try (Git ignored = Git.cloneRepository().setURI(uri).setDirectory(cloneDirectory)
+                .setTransportConfigCallback(transport -> ((SshTransport) transport).setSshSessionFactory(factory))
+                .call()) {
+            // cloned
+        } finally {
+            factory.close();
+            FileUtils.deleteDirectory(cloneDirectory);
+        }
+    }
+
+    private static ServerKeyDatabase acceptAll(List<String> checked) {
+        return new ServerKeyDatabase() {
+            @Override
+            public List<PublicKey> lookup(String connectAddress, InetSocketAddress remoteAddress, Configuration config) {
+                return List.of();
+            }
+
+            @Override
+            public boolean accept(String connectAddress, InetSocketAddress remoteAddress, PublicKey serverKey,
+                    Configuration config, CredentialsProvider provider) {
+                checked.add(connectAddress);
+                return true;
+            }
+        };
+    }
+
+    @Test
+    public void clonesOverSshWhenTheHostKeyIsInTheKnownHostsFile() throws Exception {
+        File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
+        File knownHosts = Files.createTempFile("known_hosts", "").toFile();
+        KeyPair clientKey = generateRsaKeyPair();
+        KeyPair hostKey = generateRsaKeyPair();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "main.tf", "trusted");
+            String branch = sourceGit.getRepository().getBranch();
+
+            SshTestGitServer server = new SshTestGitServer("git", clientKey.getPublic(),
+                    sourceGit.getRepository(), hostKey);
+            int port = server.start();
+            try {
+                FileUtils.writeStringToFile(knownHosts, "[localhost]:" + port + " "
+                        + PublicKeyEntry.toString(hostKey.getPublic()) + "\n", StandardCharsets.UTF_8);
+                MemoryPins pins = new MemoryPins();
+                TerraformJob job = sshJob(port, branch, clientKey);
+
+                File workspaceDir = setupWorkspaceVerifyingWith(new VerifyingServerKeyDatabase(
+                        KnownHostKeys.load(knownHosts.getAbsolutePath()), pins, true)).prepareWorkspace(job);
+
+                Assertions.assertEquals("trusted", FileUtils.readFileToString(
+                        FileUtils.getFile(workspaceDir, "main.tf"), StandardCharsets.UTF_8));
+                // A host listed in known_hosts is not pinned.
+                Assertions.assertTrue(pins.find("[localhost]:" + port).isEmpty());
+            } finally {
+                server.stop();
+            }
+        } finally {
+            FileUtils.deleteDirectory(sourceRepository);
+            FileUtils.deleteQuietly(knownHosts);
+        }
+    }
+
     private TerraformJob sshJob(int port, String branch, KeyPair clientKey) throws IOException {
         TerraformJob job = baseGitJob();
         job.setVcsType("SSH~id_rsa");
@@ -839,7 +1026,8 @@ public class SetupWorkspaceTest {
         String apiUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(security, false, new NoopTerraformExecutor(),
-                apiUrl, terrakubeClient(overrideSource), new TarGzArchiver());
+                apiUrl, terrakubeClient(overrideSource), new TarGzArchiver(),
+                pinOnFirstUse());
     }
 
     @Test
@@ -920,7 +1108,8 @@ public class SetupWorkspaceTest {
         job.setBranch("remote-content");
         job.setEnvironmentVariables(new HashMap<String, String>());
         SetupWorkspace setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver());
+                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
+                    pinOnFirstUse());
 
         WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -960,7 +1149,8 @@ public class SetupWorkspaceTest {
             job.setEnvironmentVariables(new HashMap<>());
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
-                    "https://terrakube-api.example.com", terrakubeClient(maliciousUrl), new TarGzArchiver());
+                    "https://terrakube-api.example.com", terrakubeClient(maliciousUrl), new TarGzArchiver(),
+                pinOnFirstUse());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1119,7 +1309,8 @@ public class SetupWorkspaceTest {
 
             // apiUrl points to an internal cluster service URL that differs in scheme, host, and port
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
-                    "http://terrakube-api-service:8080", terrakubeClient(publicUrl), new TarGzArchiver());
+                    "http://terrakube-api-service:8080", terrakubeClient(publicUrl), new TarGzArchiver(),
+                pinOnFirstUse());
 
             File workspaceDir = setup.prepareWorkspace(job);
 
@@ -1158,7 +1349,8 @@ public class SetupWorkspaceTest {
             job.setEnvironmentVariables(new HashMap<>());
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
-                    "http://terrakube-api-service:8080", terrakubeClient(maliciousUrl), new TarGzArchiver());
+                    "http://terrakube-api-service:8080", terrakubeClient(maliciousUrl), new TarGzArchiver(),
+                pinOnFirstUse());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
