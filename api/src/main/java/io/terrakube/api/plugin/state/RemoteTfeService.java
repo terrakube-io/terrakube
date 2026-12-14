@@ -2763,8 +2763,7 @@ public class RemoteTfeService {
             if (step.getStepNumber() == stepNumber) {
                 log.debug("Checking logs for step: {}", step.getId());
                 if (step.getStatus() == JobStatus.failed && step.getDispatchError() != null) {
-                    String message = DispatchDiagnostic.safeStoredMessage(step.getDispatchError()) + "\n";
-                    return sliceBytes(message.getBytes(StandardCharsets.UTF_8), offset, limit);
+                    return dispatchLogPage(stepNumber, DispatchDiagnostic.safeStoredMessage(step.getDispatchError()), offset, limit);
                 }
                 try {
                     TextStringBuilder logsOutput = new TextStringBuilder();
@@ -2813,9 +2812,15 @@ public class RemoteTfeService {
                         && step.getStepNumber() < requestedStep.getStepNumber())
                 .max(Comparator.comparingInt(Step::getStepNumber))
                 .map(step -> "Step " + step.getStepNumber() + ": "
-                        + DispatchDiagnostic.safeStoredMessage(step.getDispatchError()) + "\n")
-                .map(message -> sliceBytes(message.getBytes(StandardCharsets.UTF_8), offset, limit))
+                        + DispatchDiagnostic.safeStoredMessage(step.getDispatchError()))
+                .map(message -> dispatchLogPage(requestedStep.getStepNumber(), message, offset, limit))
                 .orElseGet(() -> new byte[0]);
+    }
+
+    private byte[] dispatchLogPage(int stepNumber, String message, int offset, int limit) {
+        // Terraform skips three header lines when rendering apply logs, even if dispatch failed before startup.
+        String header = stepNumber == 200 ? "\n\n\n" : "";
+        return sliceBytes((header + message + "\n").getBytes(StandardCharsets.UTF_8), offset, limit);
     }
 
     private byte[] readPersistedStepLogs(String organizationId, String jobId, String stepId, int offset, int limit, byte[] fallback) {

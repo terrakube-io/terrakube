@@ -320,9 +320,10 @@ class RemoteTfeServiceTest {
         BiFunction<Integer, Integer, byte[]> read = stepNumber == 100
                 ? (offset, limit) -> service.getPlanLogs("token", offset, limit)
                 : (offset, limit) -> service.getApplyLogs("token", offset, limit);
-        assertEquals(message.substring(0, 16), new String(read.apply(0, 16), StandardCharsets.UTF_8));
-        assertEquals(message.substring(16) + "\n", new String(read.apply(16, Integer.MAX_VALUE), StandardCharsets.UTF_8));
-        assertEquals(0, read.apply(message.length() + 1, 16).length);
+        String expected = (stepNumber == 200 ? "\n\n\n" : "") + message + "\n";
+        assertEquals(expected.substring(0, 2), new String(read.apply(0, 2), StandardCharsets.UTF_8));
+        assertEquals(expected.substring(2), new String(read.apply(2, Integer.MAX_VALUE), StandardCharsets.UTF_8));
+        assertEquals(0, read.apply(expected.length(), 16).length);
         Mockito.verifyNoInteractions(redisTemplate, storageTypeService);
     }
 
@@ -352,7 +353,7 @@ class RemoteTfeServiceTest {
         service.setStepLogService(archive);
         when(archive.resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString()))
                 .thenReturn(StepLogService.StepLog.missing());
-        String expected = "Step 150: Error sending to executor: Executor submission failed. See the Terrakube API log for details.\n";
+        String expected = "\n\n\nStep 150: Error sending to executor: Executor submission failed. See the Terrakube API log for details.\n";
         assertEquals(expected, new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
         assertEquals(expected.substring(20), new String(service.getApplyLogs("token", 20, 500), StandardCharsets.UTF_8));
         assertEquals(0, service.getApplyLogs("token", expected.length(), 500).length);
