@@ -22,6 +22,7 @@ const rel = (name: string, extra: Partial<RelationshipModel> = {}): Relationship
 const type = (name: string, extra: Partial<TypeModel> = {}): TypeModel => ({
   name,
   root: true,
+  idType: "string",
   attributes: [],
   relationships: [],
   ...extra,

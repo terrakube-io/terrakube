@@ -1,6 +1,6 @@
 // The exported model's JSON shape, mirroring the Java records in api/src/test/java/io/terrakube/api/schema/.
-// The exporter omits nulls, so a null record component is an absent property here.
-import type { AttributeModel, RelationshipModel, ResourceModel, TypeModel } from "./resourceModel.mts";
+// Nulls and false computed flags are omitted from the export.
+import type { AttributeModel, NumberFormat, RelationshipModel, ResourceModel, TypeModel } from "./resourceModel.mts";
 
 /** One wire date format, in language-neutral terms a parser can pick a decoder from. */
 export type DateFormatJson = {
@@ -11,10 +11,11 @@ export type DateFormatJson = {
   description: string;
 };
 
+type IdentifierTypeJson = { kind: "string"; format?: "uuid" } | { kind: "number"; format?: NumberFormat };
+
 /** One attribute's value type; `kind` first so a consumer can switch before reading anything else. */
 export type TypeDescriptorJson =
-  | { kind: "string" }
-  | { kind: "number" }
+  | IdentifierTypeJson
   | { kind: "boolean" }
   | { kind: "unknown" }
   | { kind: "enum"; name?: string; values: string[] } // name absent → an inline union of the values
@@ -28,7 +29,8 @@ export type ModelJson = {
   types: {
     name: string;
     root: boolean;
-    attributes: { name: string; type: TypeDescriptorJson; nullable: boolean; optional: boolean }[];
+    idType: IdentifierTypeJson;
+    attributes: { name: string; type: TypeDescriptorJson; nullable: boolean; optional: boolean; computed?: boolean }[];
     relationships: { name: string; target?: string; many: boolean; required: boolean }[];
   }[];
   problems?: string[];
@@ -87,8 +89,11 @@ export const readModel = (json: ModelJson): ResourceModel => {
   return {
     types: json.types.map((type): TypeModel => ({
       ...type,
-      attributes: type.attributes.map(({ name, type, nullable, optional }): AttributeModel => ({
+      idType: type.idType.format ?? type.idType.kind,
+      attributes: type.attributes.map(({ name, type, nullable, optional, computed }): AttributeModel => ({
         name,
+        format: type.kind === "string" || type.kind === "number" ? type.format : undefined,
+        computed,
         tsType: tsTypeOf(type),
         nullable,
         optional,

@@ -1,8 +1,12 @@
 // The model the type emitter renders: the API's exported resource model, read into TypeScript terms.
 
+export type NumberFormat = "int32" | "int64" | "decimal";
+
 /** One JSON:API attribute: its TypeScript type plus how it reads off the wire. */
 export type AttributeModel = {
   name: string;
+  format?: "uuid" | NumberFormat;
+  computed?: boolean;
   tsType: string; // "unknown" when the export could not type the value
   enumName?: string; // set → emitted as a named const; tsType still holds the inline union
   enumValues?: readonly string[];
@@ -22,6 +26,7 @@ export type RelationshipModel = {
 export type TypeModel = {
   name: string;
   root: boolean;
+  idType: "string" | "uuid" | "number" | NumberFormat;
   attributes: AttributeModel[];
   relationships: RelationshipModel[];
 };

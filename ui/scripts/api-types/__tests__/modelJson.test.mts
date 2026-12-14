@@ -26,6 +26,7 @@ test("named enum keeps its name and values", () => {
         {
           name: "workspace",
           root: true,
+          idType: { kind: "string", format: "uuid" },
           attributes: [{ name: "category", type, nullable: false, optional: false }],
           relationships: [],
         },
@@ -45,6 +46,7 @@ test("unnamed enum is an inline union", () => {
         {
           name: "job",
           root: true,
+          idType: { kind: "number", format: "int32" },
           attributes: [{ name: "status", type, nullable: true, optional: true }],
           relationships: [],
         },
@@ -92,9 +94,16 @@ test("readModel keeps order and flags", () => {
       {
         name: "zebra",
         root: false,
+        idType: { kind: "number", format: "int32" },
         attributes: [
-          { name: "zeta", type: { kind: "string" }, nullable: true, optional: true },
-          { name: "alpha", type: { kind: "number" }, nullable: false, optional: false },
+          { name: "zeta", type: { kind: "string", format: "uuid" }, nullable: true, optional: true },
+          {
+            name: "alpha",
+            type: { kind: "number", format: "int64" },
+            nullable: false,
+            optional: false,
+            computed: true,
+          },
         ],
         relationships: [
           { name: "ownee", target: "alpha", many: true, required: false },
@@ -104,6 +113,7 @@ test("readModel keeps order and flags", () => {
       {
         name: "alpha",
         root: true,
+        idType: { kind: "string", format: "uuid" },
         attributes: [
           { name: "when", type: { kind: "datetime", format: "rfc3339-seconds-utc" }, nullable: false, optional: true },
         ],
@@ -120,6 +130,12 @@ test("readModel keeps order and flags", () => {
     zebra?.attributes.map((attribute) => attribute.name),
     ["zeta", "alpha"]
   );
+  assert.equal(zebra?.idType, "int32");
+  assert.equal(zebra?.attributes[0]?.format, "uuid");
+  assert.equal(zebra?.attributes[0]?.tsType, "string");
+  assert.equal(zebra?.attributes[1]?.format, "int64");
+  assert.equal(zebra?.attributes[1]?.tsType, "number");
+  assert.equal(zebra?.attributes[1]?.computed, true);
   assert.equal(zebra?.attributes[0]?.nullable, true);
   assert.equal(zebra?.attributes[0]?.optional, true);
   assert.equal(zebra?.attributes[1]?.nullable, false);
@@ -130,6 +146,7 @@ test("readModel keeps order and flags", () => {
     { name: "owner", target: undefined, many: false, required: true },
   ]);
   assert.equal(model.types[1]?.root, true);
+  assert.equal(model.types[1]?.idType, "uuid");
   assert.equal(model.types[1]?.attributes[0]?.tsType, "string");
 });
 
@@ -137,6 +154,7 @@ test("readModel refuses __proto__ as a type, attribute or relationship name", ()
   const widget = (extra: Partial<ModelJson["types"][number]>): ModelJson["types"][number] => ({
     name: "widget",
     root: true,
+    idType: { kind: "string" },
     attributes: [],
     relationships: [],
     ...extra,
