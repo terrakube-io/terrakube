@@ -3,7 +3,6 @@ import { SwapOutlined } from "@ant-design/icons";
 import { StatusBadge } from "@/components/display/OverviewCards/OverviewCards";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { getErrorMessage } from "@/config/axiosConfig";
 import { Workspace } from "@/domain/types";
 import { shortAgo } from "@/modules/projects/projectHealth";
 import { formatDateTime } from "@/modules/utils/dates";
@@ -11,6 +10,7 @@ import {
   DriftCheck,
   formatDriftCounts,
   formatDriftCountsAccessible,
+  getDriftErrorMessage,
   listDriftChecks,
   triggerDriftCheck,
 } from "../driftService";
@@ -87,7 +87,7 @@ export default function WorkspaceDrift({
         navigate(`/organizations/${orgId}/workspaces/${workspace.id}/runs/${result.jobId}`);
       }
     } catch (err) {
-      message.error(getErrorMessage(err) || "Failed to start drift check");
+      message.error(getDriftErrorMessage(err, "Failed to start drift check"));
     } finally {
       setChecking(false);
     }
@@ -130,7 +130,20 @@ export default function WorkspaceDrift({
                     {" "}
                     (
                     <Tooltip title={countsAccessible ?? undefined}>
-                      <span title={countsAccessible ?? undefined}>{countsSummary}</span>
+                      <button
+                        type="button"
+                        aria-label={countsAccessible ?? undefined}
+                        style={{
+                          background: "none",
+                          border: 0,
+                          padding: 0,
+                          font: "inherit",
+                          color: "inherit",
+                          cursor: "help",
+                        }}
+                      >
+                        {countsSummary}
+                      </button>
                     </Tooltip>
                     )
                   </>

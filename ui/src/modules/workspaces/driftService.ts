@@ -1,5 +1,5 @@
 import { apiUrl } from "@/config/apiUrls";
-import axiosInstance from "@/config/axiosConfig";
+import axiosInstance, { getErrorMessage } from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import { ApiResponse } from "@/modules/api/types";
 import quoteRsql from "./utils/quoteRsql";
@@ -26,6 +26,11 @@ export function formatDriftCountsAccessible(
 ): string | null {
   if (add == null || change == null || destroy == null) return null;
   return `${add} to add, ${change} to change, ${destroy} to destroy`;
+}
+
+export function getDriftErrorMessage(err: unknown, fallback: string): string {
+  const serverMessage = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+  return serverMessage || getErrorMessage(err) || fallback;
 }
 
 export async function triggerDriftCheck(

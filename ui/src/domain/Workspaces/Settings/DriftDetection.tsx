@@ -9,7 +9,7 @@ import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
 import SettingsSection from "@/components/settings/SettingsSection/SettingsSection";
 import axiosInstance, { getErrorMessage } from "@/config/axiosConfig";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
-import { resumeDriftDetection, triggerDriftCheck } from "@/modules/workspaces/driftService";
+import { getDriftErrorMessage, resumeDriftDetection, triggerDriftCheck } from "@/modules/workspaces/driftService";
 import { Workspace } from "../../types";
 
 type Props = {
@@ -48,7 +48,7 @@ const CRON_PRESETS = [
 
 function isValidQuartzCron(trimmed: string): boolean {
   const fields = trimmed.split(/\s+/);
-  if (fields.length !== 6 && fields.length !== 7) {
+  if (fields.length !== 6) {
     return false;
   }
   const tokenPattern = /^[0-9A-Za-z*?,/#-]+$/;
@@ -97,6 +97,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   const [form] = Form.useForm<DriftSettingsForm>();
   const [modal, modalContextHolder] = Modal.useModal();
   const [saving, setSaving] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [checkingNow, setCheckingNow] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const isDirtyRef = useRef(false);
@@ -221,13 +222,15 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   };
 
   const onFinish = async (values: DriftSettingsForm) => {
+    const wasEffectivelyAutoRemediate = initialFormValues.driftDetectionEnabled && initialFormValues.driftAutoRemediate;
+    const willBeEffectivelyAutoRemediate = Boolean(values.driftDetectionEnabled) && Boolean(values.driftAutoRemediate);
     const enablingUnattendedAutoRemediate =
-      !workspace.attributes?.driftAutoRemediate && Boolean(values.driftAutoRemediate) && !requireApprove;
+      willBeEffectivelyAutoRemediate && !wasEffectivelyAutoRemediate && !requireApprove;
     if (enablingUnattendedAutoRemediate) {
       modal.confirm({
         title: "Enable unattended auto-remediation?",
         content:
-          "Manual approval before apply is currently OFF on this workspace. Any future drift check that detects changes will automatically queue and apply Terraform/OpenTofu changes.",
+          "Manual approval before apply is currently OFF on this workspace. Any future drift check that detects changes will automatically queue and apply Terraform/OpenTofu changes against branch HEAD.",
         okText: "Enable auto-remediation",
         okButtonProps: { danger: true },
         cancelText: "Cancel",
@@ -239,15 +242,15 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   };
 
   const handleResume = async () => {
-    setSaving(true);
+    setResuming(true);
     try {
       await resumeDriftDetection(organizationId, workspace.id);
       message.success("Drift detection resumed");
       onWorkspaceUpdate?.();
     } catch (err) {
-      message.error(getErrorMessage(err) || "Failed to resume drift detection");
+      message.error(getDriftErrorMessage(err, "Failed to resume drift detection"));
     } finally {
-      setSaving(false);
+      setResuming(false);
     }
   };
 
@@ -264,21 +267,24 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
           navigate(`/organizations/${organizationId}/workspaces/${workspace.id}/runs/${result.jobId}`);
         }
       }
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || getErrorMessage(err) || "Failed to start drift check");
+    } catch (err) {
+      message.error(getDriftErrorMessage(err, "Failed to start drift check"));
     } finally {
       setCheckingNow(false);
     }
   };
 
-  const canCheckNow = (manageWorkspace || planJob) && !isLocalMode && !isLocked;
+  const autoRemediateActive = workspace.attributes?.driftAutoRemediate === true;
+  const canCheckNow = (manageWorkspace || (planJob && !autoRemediateActive)) && !isLocalMode && !isLocked;
   const checkDisabledReason = isLocalMode
     ? "Switch execution mode to Remote in General settings to run drift checks."
     : isLocked
       ? "Unlock this workspace to run a drift check."
-      : !(manageWorkspace || planJob)
-        ? "You need workspace plan or manage permission to run a drift check."
-        : undefined;
+      : autoRemediateActive && !manageWorkspace
+        ? "Workspace manage permission is required to run drift checks while auto-remediation is enabled."
+        : !(manageWorkspace || planJob)
+          ? "You need workspace plan or manage permission to run a drift check."
+          : undefined;
 
   const checkNowButton = (
     <Button icon={<PlayCircleOutlined />} onClick={handleCheckNow} loading={checkingNow} disabled={!canCheckNow}>
@@ -333,7 +339,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
               size="small"
               type="default"
               disabled={!manageWorkspace || isLocalMode}
-              loading={saving}
+              loading={resuming}
               onClick={handleResume}
             >
               Resume drift detection
@@ -437,8 +443,9 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
                           ))}
                         </Space>
                         <Typography.Text type="secondary">
-                          6-field cron format: <code>seconds minutes hours day-of-month month day-of-week</code> (e.g.{" "}
-                          <code style={{ whiteSpace: "nowrap" }}>0 0 3 * * ?</code> for 03:00 daily).
+                          6-field cron format: <code>seconds minutes hours day-of-month month day-of-week</code> (at
+                          least every 15 minutes, e.g. <code style={{ whiteSpace: "nowrap" }}>0 0 3 * * ?</code> for
+                          03:00 daily).
                         </Typography.Text>
                         {cronPreview.valid && cronPreview.description && (
                           <Tag icon={<SwapOutlined />} color="blue">
@@ -478,9 +485,10 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
                 "Only organization workspace managers can enable or modify auto-remediation."
               ) : enabled ? (
                 <>
-                  Off by default. When enabled, a drifted check automatically queues a Plan &amp; Apply job to reconcile
-                  cloud resources back to code. <Link to={generalSettingsPath}>Require approval before apply</Link> and
-                  OPA policies still apply.
+                  Off by default. When enabled, a drifted check automatically queues a run against branch HEAD using the
+                  workspace&apos;s default template (or Plan &amp; Apply when approval is off) to reconcile cloud
+                  resources back to code. <Link to={generalSettingsPath}>Require approval before apply</Link> (requires
+                  an approval-team template) and OPA policies still apply.
                 </>
               ) : (
                 "Enable scheduled drift detection above to turn on auto-remediation."

@@ -710,7 +710,7 @@ export const WorkspaceDetails = ({
                 }
                 runLink={runLink}
                 onRunClick={changeJob}
-                canCheckDrift={manageWorkspace || planJob}
+                canCheckDrift={manageWorkspace || (planJob && !workspace.attributes?.driftAutoRemediate)}
               />
               {workspace.attributes.source === "empty" &&
               workspace.attributes.branch === "remote-content" &&

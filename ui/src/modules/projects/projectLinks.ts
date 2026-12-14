@@ -39,7 +39,7 @@ export function attentionFilter(summary: ProjectSummaryModel): WorkspaceListFilt
   if (summary.failedCount > 0) return { status: "failed" };
   if (summary.waitingApprovalCount > 0) return { status: "waitingApproval" };
   if (summary.nonCompliantCount > 0) return { policy: "NON_COMPLIANT" };
-  if ((summary.driftedCount ?? 0) > 0) return { drift: "1" };
+  if ((summary.driftedCount ?? 0) > 0) return { drift: "drifted" };
   return {};
 }
 
