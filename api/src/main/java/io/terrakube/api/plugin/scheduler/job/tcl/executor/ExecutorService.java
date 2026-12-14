@@ -178,7 +178,7 @@ public class ExecutorService {
                 // all. A checked token-acquisition failure must also stop dispatch.
                 throw new ExecutionException(String.format(
                         "Failed to prepare VCS access token for job %d on workspace %s: %s", job.getId(),
-                        job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                        job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
             }
             log.info("Private Repository {}", executorContext.getVcsType());
         } else if (job.getWorkspace().getSsh() != null) {
@@ -214,7 +214,7 @@ public class ExecutorService {
                 }
             } catch (IllegalStateException e) {
                 throw new ExecutionException(String.format("Failed to read the variables of job %d: %s",
-                        job.getId(), e.getMessage()), e);
+                        job.getId(), e.getMessage()), e, DispatchDiagnostic.VARIABLES);
             }
         }
 
@@ -435,7 +435,7 @@ public class ExecutorService {
                 throw new ExecutionException(String.format(
                         "Cannot run job %s: workspace '%s' has variable '%s' with no category (expected TERRAFORM, ENV or POLICY). "
                                 + "Update the variable's category before retrying.",
-                        job.getId(), job.getWorkspace().getName(), variable.getKey()));
+                        job.getId(), job.getWorkspace().getName(), variable.getKey()), null, DispatchDiagnostic.VARIABLES);
             }
             if (Category.TERRAFORM.equals(variable.getCategory())) {
                 log.info("Adding terraform variable, Key: {}", variable.getKey());
@@ -755,7 +755,7 @@ public class ExecutorService {
                             throw new ExecutionException(String.format(
                                     "Failed to fetch access token for private extension repository for job %d on workspace %s: %s",
                                     job.getId(), job.getWorkspace().getName(),
-                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
                         }
                     }
                 }

@@ -187,7 +187,9 @@ class ExecutorServiceTest {
                 .isInstanceOf(ExecutionException.class)
                 .hasMessageContaining("my-workspace")
                 .hasMessageContaining("LEGACY_VAR")
-                .hasMessageNotContaining("super-secret");
+                .hasMessageNotContaining("super-secret")
+                .extracting(thrown -> ((ExecutionException) thrown).getDiagnostic())
+                .isEqualTo(DispatchDiagnostic.VARIABLES);
     }
 
     @Test
@@ -586,7 +588,9 @@ class ExecutorServiceTest {
         assertThatThrownBy(() -> executorService.execute(vcsJob, "step-1", flow(FlowType.terraformPlan)))
                 .isInstanceOf(ExecutionException.class)
                 .isNotInstanceOf(DispatchRetryableException.class)
-                .hasMessageContaining("GitHub App cannot access");
+                .hasMessageContaining("GitHub App cannot access")
+                .extracting(thrown -> ((ExecutionException) thrown).getDiagnostic())
+                .isEqualTo(DispatchDiagnostic.VCS_TOKEN);
     }
 
     // Issue #3665/#3666: a retryable VcsTokenAcquisitionException (e.g. a GitHub rate limit)
