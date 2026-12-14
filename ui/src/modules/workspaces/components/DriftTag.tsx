@@ -38,7 +38,7 @@ export default function DriftTag({
     <>
       {isDrifted && (
         <Tooltip title={countsAccessible ?? undefined}>
-          <Tag color="warning" icon={<SwapOutlined />}>
+          <Tag color="warning" icon={<SwapOutlined />} tabIndex={countsAccessible ? 0 : undefined}>
             Drifted{countsText ? ` (${countsText})` : ""}
           </Tag>
         </Tooltip>

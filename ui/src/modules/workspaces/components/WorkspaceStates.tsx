@@ -28,7 +28,15 @@ export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunC
   const status = run ? describeStatus(run.status) : null;
   const isDriftRun = run?.via === "WorkspaceDrift";
   const isDriftRemediation = run?.via === "WorkspaceDriftRemediate";
-  const statusLabel = isDriftRun ? "Drift check" : isDriftRemediation ? "Drift remediation" : status?.label;
+  const statusLabel = isDriftRun
+    ? status
+      ? `Drift check · ${status.label}`
+      : "Drift check"
+    : isDriftRemediation
+      ? status
+        ? `Drift remediation · ${status.label}`
+        : "Drift remediation"
+      : status?.label;
   const badge = status ? badgeForStatusTone(status.tone) : { tone: "accent" as const, icon: <ClockCircleOutlined /> };
   return (
     <div className="overview-states">

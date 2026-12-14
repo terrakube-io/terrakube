@@ -21,6 +21,7 @@ jest.mock("@/modules/permissions/useOrgPermissions", () => ({
 jest.mock("@/modules/workspaces/driftService", () => ({
   triggerDriftCheck: jest.fn(),
   resumeDriftDetection: jest.fn(),
+  getDriftErrorMessage: (err: any, fallback: string) => err?.response?.data?.message || err?.message || fallback,
 }));
 
 const mockNavigate = jest.fn();
@@ -311,5 +312,43 @@ describe("WorkspaceDriftDetection", () => {
         expect.anything()
       );
     });
+  });
+
+  it("requires confirmation when re-enabling detection if driftAutoRemediate was already true and approval is off", async () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            driftDetectionEnabled: false,
+            driftAutoRemediate: true,
+            requireApproveToApply: false,
+          })}
+          manageWorkspace={true}
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getAllByRole("switch")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save drift settings" }));
+
+    expect(await screen.findAllByText("Enable unattended auto-remediation?")).not.toHaveLength(0);
+    expect(axiosInstance.patch).not.toHaveBeenCalled();
+  });
+
+  it("disables Check for drift now for plan-only users when driftAutoRemediate is enabled", () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            driftDetectionEnabled: true,
+            driftAutoRemediate: true,
+          })}
+          manageWorkspace={false}
+          planJob={true}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole("button", { name: /Check for drift now/i })).toBeDisabled();
   });
 });

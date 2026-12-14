@@ -114,11 +114,12 @@ export default function ProjectWorkspaces({
   const [policyStatus, setPolicyStatus] = useState<string>(
     readChoice(initial, "policy", POLICY_VALUES, PolicyComplianceFilter.All)
   );
-  const [driftStatus, setDriftStatus] = useState<string>(
-    readChoice(initial, "drift", DRIFT_VALUES, DriftStatusFilter.All)
+  const [driftStatus, setDriftStatus] = useState<string>(() =>
+    initial.get("drift") === "1"
+      ? DriftStatusFilter.Drifted
+      : readChoice(initial, "drift", DRIFT_VALUES, DriftStatusFilter.All)
   );
   const [tagFilters, setTagFilters] = useState<WorkspaceTagFilter[]>(readTagFilters(initial));
-  const [drifted, setDrifted] = useState(initial.get("drift") === "1");
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>();
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>();
   const [driftCounts, setDriftCounts] = useState<Record<string, number>>();
@@ -162,7 +163,7 @@ export default function ProjectWorkspaces({
           q: debouncedSearch.trim(),
           status,
           policy: policyStatus,
-          drift: drifted ? "1" : driftStatus !== DriftStatusFilter.All ? driftStatus : undefined,
+          drift: driftStatus,
           sort,
           page,
           size: pageSize,
@@ -181,7 +182,7 @@ export default function ProjectWorkspaces({
     next.delete("tag");
     tagFilters.forEach((filter) => next.append("tag", filter.value ? `${filter.tagId}~${filter.value}` : filter.tagId));
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
-  }, [debouncedSearch, status, policyStatus, drifted, driftStatus, sort, page, pageSize, tagFilters]);
+  }, [debouncedSearch, status, policyStatus, driftStatus, sort, page, pageSize, tagFilters]);
 
   useEffect(() => {
     projectService
@@ -200,11 +201,10 @@ export default function ProjectWorkspaces({
       search: debouncedSearch || undefined,
       status,
       policyStatus,
-      drift: drifted,
       driftStatus,
       tagFilters,
     }),
-    [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, drifted, driftStatus, tagFilters]
+    [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, driftStatus, tagFilters]
   );
 
   const countsKey = useMemo(
@@ -384,7 +384,6 @@ export default function ProjectWorkspaces({
     policyStatus !== PolicyComplianceFilter.All ||
     driftStatus !== DriftStatusFilter.All ||
     tagFilters.length > 0 ||
-    drifted ||
     costSortActive;
   const projectIsEmpty = loaded && total === 0 && !filtersActive;
   // The whole page is ticked and more workspaces match than the page holds: offer the rest, as a mailbox does.
@@ -402,8 +401,8 @@ export default function ProjectWorkspaces({
     setDebouncedSearch("");
     setStatus(WorkspaceStatusFilter.All);
     setPolicyStatus(PolicyComplianceFilter.All);
+    setDriftStatus(DriftStatusFilter.All);
     setTagFilters([]);
-    setDrifted(false);
     if (costSortActive) setSort(DEFAULT_SORT);
     setPage(1);
     resetSelection();
@@ -476,8 +475,6 @@ export default function ProjectWorkspaces({
             onSearchChange={setSearch}
             tagFilters={tagFilters}
             onTagFiltersChange={firstPage(setTagFilters)}
-            drifted={drifted}
-            onDriftedChange={firstPage(setDrifted)}
             projectId={null}
             onProjectIdChange={() => undefined}
             groupByProject={false}
@@ -570,8 +567,8 @@ export default function ProjectWorkspaces({
                 debouncedSearch === "" &&
                 status === WorkspaceStatusFilter.All &&
                 policyStatus === PolicyComplianceFilter.All &&
-                tagFilters.length === 0 &&
-                !drifted
+                driftStatus === DriftStatusFilter.All &&
+                tagFilters.length === 0
                   ? "No workspaces have a cost estimate yet."
                   : filtersActive
                     ? "No workspaces match these filters."

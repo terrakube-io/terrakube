@@ -47,6 +47,7 @@ import {
   Template,
   VcsType,
   Workspace,
+  formatJobVia,
 } from "../types.js";
 import { CLIDriven } from "../Workspaces/CLIDriven";
 import { ResourceDrawer } from "../Workspaces/ResourceDrawer";
@@ -680,7 +681,7 @@ export const WorkspaceDetails = ({
                 }
                 runLink={runLink}
                 onRunClick={changeJob}
-                canCheckDrift={manageWorkspace || planJob}
+                canCheckDrift={manageWorkspace || (planJob && !workspace.attributes?.driftAutoRemediate)}
               />
               {workspace.attributes.source === "empty" &&
               workspace.attributes.branch === "remote-content" &&
@@ -714,7 +715,7 @@ export const WorkspaceDetails = ({
                         <Avatar size={20} shape="square" icon={<UserOutlined />} />
                         <span>
                           <strong>{latestJob.createdBy}</strong> triggered a run {latestJob.latestChange} via{" "}
-                          <strong>{latestJob.via || "UI"}</strong>
+                          <strong>{formatJobVia(latestJob.via)}</strong>
                           {latestJob.commitId && latestJob.commitId !== "000000000" && (
                             <>
                               {" · "}

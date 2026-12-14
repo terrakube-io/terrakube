@@ -59,14 +59,12 @@ function StatusLine({
     workspace.lastJobStatus !== "waitingApproval" &&
     workspace.policyComplianceStatus !== "NON_COMPLIANT";
   const { label: baseLabel, tone } = describeWorkspace(workspace.lastJobStatus, workspace.policyComplianceStatus);
-  const driftSummary =
-    workspace.driftStatus === "drifted"
-      ? formatDriftCounts(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
-      : null;
-  const driftAccessible =
-    workspace.driftStatus === "drifted"
-      ? formatDriftCountsAccessible(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
-      : null;
+  const driftSummary = isDriftedOnly
+    ? formatDriftCounts(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
+    : null;
+  const driftAccessible = isDriftedOnly
+    ? formatDriftCountsAccessible(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
+    : null;
   const label = isDriftedOnly ? `Drifted${driftSummary ? ` (${driftSummary})` : ""}` : baseLabel;
   // A policy violation is the one amber state that is not a clock: nothing is waiting, a rule is broken.
   const badge = isDriftedOnly
@@ -85,25 +83,41 @@ function StatusLine({
         >
           <strong>{workspace.name}</strong>
         </Link>
-        <Tooltip title={workspace.lastJobDate ? new Date(workspace.lastJobDate).toLocaleString() : "No runs yet"}>
-          <Typography.Text type="secondary" className="overview-row-sub">
-            {isDriftedOnly ? "Drifted" : baseLabel}
-            {driftSummary && (
-              <>
-                {" "}
-                (
-                <Tooltip title={driftAccessible ?? undefined}>
-                  <span title={driftAccessible ?? undefined}>{driftSummary}</span>
-                </Tooltip>
-                )
-              </>
-            )}
-            {workspace.lastJobDate ? ` · ${shortAgo(workspace.lastJobDate)}` : ""}
-            {workspace.lastJobDate && (
+        <Typography.Text type="secondary" className="overview-row-sub">
+          {isDriftedOnly ? "Drifted" : baseLabel}
+          {isDriftedOnly && driftSummary && (
+            <>
+              {" "}
+              (
+              <Tooltip title={driftAccessible ?? undefined}>
+                <button
+                  type="button"
+                  aria-label={driftAccessible ?? undefined}
+                  style={{
+                    background: "none",
+                    border: 0,
+                    padding: 0,
+                    font: "inherit",
+                    color: "inherit",
+                    cursor: "help",
+                  }}
+                >
+                  {driftSummary}
+                </button>
+              </Tooltip>
+              )
+            </>
+          )}
+          {workspace.lastJobDate && (
+            <>
+              {" · "}
+              <Tooltip title={new Date(workspace.lastJobDate).toLocaleString()}>
+                <span>{shortAgo(workspace.lastJobDate)}</span>
+              </Tooltip>
               <span className="project-sr-only"> ({new Date(workspace.lastJobDate).toLocaleString()})</span>
-            )}
-          </Typography.Text>
-        </Tooltip>
+            </>
+          )}
+        </Typography.Text>
       </span>
       {isDriftedOnly && workspace.driftJobId != null && (
         <Link
