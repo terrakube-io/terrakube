@@ -75,10 +75,6 @@ function StatusLine({
       ? { tone: "warning" as Tone, icon: <SafetyOutlined /> }
       : badgeForStatusTone(tone);
   const remember = () => rememberWorkspaceOrigin(workspace.id, projectOrigin(orgid, projectId));
-  const targetUrl =
-    isDriftedOnly && workspace.driftJobId != null
-      ? `/organizations/${orgid}/workspaces/${workspace.id}/runs/${workspace.driftJobId}`
-      : `/organizations/${orgid}/workspaces/${workspace.id}/runs`;
   return (
     <li className="overview-row">
       <StatusBadge tone={badge.tone}>{badge.icon}</StatusBadge>
@@ -109,18 +105,15 @@ function StatusLine({
           </Typography.Text>
         </Tooltip>
       </span>
-      {/* The status leads to the runs, which is where a failure, pending approval, or drift plan is read. */}
-      <Link
-        to={targetUrl}
-        onClick={remember}
-        aria-label={
-          isDriftedOnly && workspace.driftJobId != null
-            ? `View drift plan for ${workspace.name}`
-            : `${label}, open the runs of ${workspace.name}`
-        }
-      >
-        {isDriftedOnly && workspace.driftJobId != null ? "View plan" : "Open"}
-      </Link>
+      {isDriftedOnly && workspace.driftJobId != null && (
+        <Link
+          to={`/organizations/${orgid}/workspaces/${workspace.id}/runs/${workspace.driftJobId}`}
+          onClick={remember}
+          aria-label={`View drift plan for ${workspace.name}`}
+        >
+          View plan
+        </Link>
+      )}
     </li>
   );
 }

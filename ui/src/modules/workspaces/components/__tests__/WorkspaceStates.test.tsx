@@ -57,6 +57,14 @@ describe("WorkspaceStates", () => {
     expect(screen.getByLabelText("Last run")).toHaveTextContent("Drift check");
   });
 
+  it("labels remediation runs as Drift remediation", () => {
+    renderStates({
+      run: { id: "5", status: "completed", via: "WorkspaceDriftRemediate", at: new Date().toISOString() },
+    });
+
+    expect(screen.getByLabelText("Last run")).toHaveTextContent("Drift remediation");
+  });
+
   it("has no drift card for a workspace that was never checked", () => {
     renderStates();
 

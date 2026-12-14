@@ -3,6 +3,7 @@ import { SwapOutlined } from "@ant-design/icons";
 import { StatusBadge } from "@/components/display/OverviewCards/OverviewCards";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { getErrorMessage } from "@/config/axiosConfig";
 import { Workspace } from "@/domain/types";
 import { shortAgo } from "@/modules/projects/projectHealth";
 import { formatDateTime } from "@/modules/utils/dates";
@@ -13,6 +14,7 @@ import {
   listDriftChecks,
   triggerDriftCheck,
 } from "../driftService";
+import DriftTag, { DriftPausedTag } from "./DriftTag";
 import PlanSummaryText from "./PlanSummaryText";
 import "./WorkspaceDrift.css";
 
@@ -22,7 +24,7 @@ const HISTORY = 6;
 export default function WorkspaceDrift({
   orgId,
   workspace,
-  canCheckDrift = true,
+  canCheckDrift = false,
 }: {
   orgId: string;
   workspace: Workspace;
@@ -40,8 +42,10 @@ export default function WorkspaceDrift({
     driftAutoPaused,
     driftConsecutiveFailures,
     executionMode,
+    effectiveExecutionMode,
     locked,
   } = workspace.attributes;
+  const isLocalMode = (effectiveExecutionMode ?? executionMode) === "local";
   const [checks, setChecks] = useState<DriftCheck[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -82,8 +86,8 @@ export default function WorkspaceDrift({
       if (result?.jobId) {
         navigate(`/organizations/${orgId}/workspaces/${workspace.id}/runs/${result.jobId}`);
       }
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || err?.message || "Failed to start drift check");
+    } catch (err) {
+      message.error(getErrorMessage(err) || "Failed to start drift check");
     } finally {
       setChecking(false);
     }
@@ -101,11 +105,11 @@ export default function WorkspaceDrift({
       <div className="overview-state-text">
         <div className="workspace-drift-line">
           {driftAutoPaused ? (
-            <Tag color="error">Auto-paused</Tag>
+            <DriftPausedTag />
           ) : !driftStatus ? (
             <Tag color="blue">Drift enabled</Tag>
           ) : drifted ? (
-            <Tag color="warning">Drifted</Tag>
+            <DriftTag driftStatus={driftStatus} showCounts={false} />
           ) : (
             <Tag color="success">No drift</Tag>
           )}
@@ -149,7 +153,7 @@ export default function WorkspaceDrift({
             <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${driftJobId}`}>View plan</Link>
           )}
           <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/settings/drift`}>Drift settings</Link>
-          {canCheckDrift && executionMode !== "local" && !locked && (
+          {canCheckDrift && !isLocalMode && !locked && (
             <Button type="link" size="small" loading={checking} onClick={handleCheckNow}>
               Check now
             </Button>

@@ -9,24 +9,15 @@ type Props = {
   action?: React.ReactNode;
   docUrl?: string;
   divider?: boolean;
-  headingLevel?: 1 | 2 | 3;
 };
 
-export default function SettingsPageHeader({
-  title,
-  description,
-  actions,
-  action,
-  docUrl,
-  divider = true,
-  headingLevel = 3,
-}: Props) {
+export default function SettingsPageHeader({ title, description, actions, action, docUrl, divider = true }: Props) {
   const headerActions = actions ?? action;
   return (
     <>
       <Flex justify="space-between" align="center" wrap gap="middle">
         <div>
-          <Typography.Title level={headingLevel} className="settings-page-header-title">
+          <Typography.Title level={3} className="settings-page-header-title">
             {title}
           </Typography.Title>
           {(description || docUrl) && (

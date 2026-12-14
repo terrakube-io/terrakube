@@ -1,14 +1,15 @@
 import { PlayCircleOutlined, SwapOutlined } from "@ant-design/icons";
 import { Alert, Button, Form, Input, Modal, Select, Space, Switch, Tag, Tooltip, Typography, message } from "antd";
 import cronstrue from "cronstrue";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { RadioChoices } from "@/components/settings/RadioChoices";
 import { SettingsForm } from "@/components/settings/SettingsForm";
 import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
 import SettingsSection from "@/components/settings/SettingsSection/SettingsSection";
 import axiosInstance, { getErrorMessage } from "@/config/axiosConfig";
-import { triggerDriftCheck } from "@/modules/workspaces/driftService";
+import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
+import { resumeDriftDetection, triggerDriftCheck } from "@/modules/workspaces/driftService";
 import { Workspace } from "../../types";
 
 type Props = {
@@ -45,12 +46,28 @@ const CRON_PRESETS = [
   { label: "Weekly Sun 02:00", cron: "0 0 2 ? * SUN" },
 ] as const;
 
+function isValidQuartzCron(trimmed: string): boolean {
+  const fields = trimmed.split(/\s+/);
+  if (fields.length !== 6 && fields.length !== 7) {
+    return false;
+  }
+  const tokenPattern = /^[0-9A-Za-z*?,/#-]+$/;
+  if (fields.some((field) => !tokenPattern.test(field))) {
+    return false;
+  }
+  const dayOfMonth = fields[3];
+  const dayOfWeek = fields[5];
+  // Quartz requires '?' in strictly one of day-of-month or day-of-week.
+  return (dayOfMonth === "?") !== (dayOfWeek === "?");
+}
+
 function formatCronPreview(cron?: string): { valid: boolean; description?: string } {
-  if (!cron || !cron.trim()) {
+  const trimmed = cron?.trim();
+  if (!trimmed || !isValidQuartzCron(trimmed)) {
     return { valid: false };
   }
   try {
-    const description = cronstrue.toString(cron.trim(), { dayOfWeekStartIndexZero: false });
+    const description = cronstrue.toString(trimmed, { dayOfWeekStartIndexZero: false });
     return { valid: true, description };
   } catch {
     return { valid: false };
@@ -75,22 +92,31 @@ function computeIsDirty(values: Partial<DriftSettingsForm>, initial: DriftSettin
 
 export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = false, onWorkspaceUpdate }: Props) => {
   const organizationId = workspace.relationships.organization.data.id;
+  const { permissions: orgPermissions } = useOrgPermissions(organizationId);
   const navigate = useNavigate();
   const [form] = Form.useForm<DriftSettingsForm>();
   const [modal, modalContextHolder] = Modal.useModal();
   const [saving, setSaving] = useState(false);
   const [checkingNow, setCheckingNow] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  const loadedWorkspaceIdRef = useRef<string | null>(null);
+
+  const driftEnabledProp = workspace.attributes?.driftDetectionEnabled ?? false;
+  const driftScheduleModeProp = workspace.attributes?.driftScheduleMode ?? "NIGHTLY_BATCH";
+  const driftCronProp = workspace.attributes?.driftCron ?? "0 0 3 * * ?";
+  const driftTimezoneProp = workspace.attributes?.driftTimezone ?? "UTC";
+  const driftAutoRemediateProp = workspace.attributes?.driftAutoRemediate ?? false;
 
   const initialFormValues = useMemo<DriftSettingsForm>(
     () => ({
-      driftDetectionEnabled: workspace.attributes?.driftDetectionEnabled ?? false,
-      driftScheduleMode: workspace.attributes?.driftScheduleMode ?? "NIGHTLY_BATCH",
-      driftCron: workspace.attributes?.driftCron ?? "0 0 3 * * ?",
-      driftTimezone: workspace.attributes?.driftTimezone ?? "UTC",
-      driftAutoRemediate: workspace.attributes?.driftAutoRemediate ?? false,
+      driftDetectionEnabled: driftEnabledProp,
+      driftScheduleMode: driftScheduleModeProp,
+      driftCron: driftCronProp,
+      driftTimezone: driftTimezoneProp,
+      driftAutoRemediate: driftAutoRemediateProp,
     }),
-    [workspace]
+    [driftEnabledProp, driftScheduleModeProp, driftCronProp, driftTimezoneProp, driftAutoRemediateProp]
   );
 
   const enabled = Form.useWatch("driftDetectionEnabled", form) ?? initialFormValues.driftDetectionEnabled;
@@ -98,11 +124,13 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   const cronValue = Form.useWatch("driftCron", form) ?? initialFormValues.driftCron;
   const autoRemediateValue = Form.useWatch("driftAutoRemediate", form) ?? initialFormValues.driftAutoRemediate;
 
-  const isLocalMode = workspace.attributes?.executionMode === "local";
+  const effectiveMode = workspace.attributes?.effectiveExecutionMode ?? workspace.attributes?.executionMode;
+  const isLocalMode = effectiveMode === "local";
   const isLocked = workspace.attributes?.locked === true;
   const isAutoPaused = workspace.attributes?.driftAutoPaused === true;
   const consecutiveFailures = workspace.attributes?.driftConsecutiveFailures ?? 0;
   const requireApprove = workspace.attributes?.requireApproveToApply === true;
+  const canManageAutoRemediate = manageWorkspace && orgPermissions.manageWorkspace;
   const generalSettingsPath = `/organizations/${organizationId}/workspaces/${workspace.id}/settings/general`;
   const runsPath = `/organizations/${organizationId}/workspaces/${workspace.id}/runs`;
   const lastRunPath =
@@ -116,9 +144,19 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   }, []);
 
   useEffect(() => {
-    form.setFieldsValue(initialFormValues);
-    setIsDirty(false);
-  }, [initialFormValues, form]);
+    const workspaceChanged = loadedWorkspaceIdRef.current !== workspace.id;
+    if (workspaceChanged || !isDirtyRef.current) {
+      loadedWorkspaceIdRef.current = workspace.id;
+      form.setFieldsValue(initialFormValues);
+      isDirtyRef.current = false;
+      setIsDirty(false);
+    }
+  }, [workspace.id, initialFormValues, form]);
+
+  const markDirty = (dirty: boolean) => {
+    isDirtyRef.current = dirty;
+    setIsDirty(dirty);
+  };
 
   const cronPreview = formatCronPreview(cronValue);
 
@@ -137,7 +175,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
       message.success(successMessage);
-      setIsDirty(false);
+      markDirty(false);
       onWorkspaceUpdate?.();
     } catch (err) {
       message.error(getErrorMessage(err) || "Failed to update drift detection settings");
@@ -147,19 +185,39 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   };
 
   const submitSettings = async (values: DriftSettingsForm) => {
-    const mode = values.driftScheduleMode ?? workspace.attributes?.driftScheduleMode ?? "NIGHTLY_BATCH";
-    const timezone = values.driftTimezone ?? workspace.attributes?.driftTimezone ?? "UTC";
-    const cron = values.driftCron ?? workspace.attributes?.driftCron ?? "0 0 3 * * ?";
-    await saveAttributes(
-      {
-        driftDetectionEnabled: values.driftDetectionEnabled ?? false,
-        driftScheduleMode: mode,
-        driftCron: mode === "CUSTOM" ? cron.trim() : null,
-        driftTimezone: timezone,
-        driftAutoRemediate: values.driftAutoRemediate ?? false,
-      },
-      "Drift detection settings saved"
-    );
+    const nextEnabled = values.driftDetectionEnabled ?? false;
+    const nextMode = values.driftScheduleMode ?? initialFormValues.driftScheduleMode;
+    const nextTimezone = values.driftTimezone ?? initialFormValues.driftTimezone;
+    const nextCron = nextMode === "CUSTOM" ? (values.driftCron ?? initialFormValues.driftCron ?? "").trim() : null;
+    const initialPersistedCron = workspace.attributes?.driftCron?.trim() ?? null;
+    const nextAuto = values.driftAutoRemediate ?? false;
+
+    const attributes: Record<string, unknown> = {};
+    if (nextEnabled !== initialFormValues.driftDetectionEnabled) {
+      attributes.driftDetectionEnabled = nextEnabled;
+    }
+    if (nextMode !== initialFormValues.driftScheduleMode) {
+      attributes.driftScheduleMode = nextMode;
+    }
+    if (nextMode === "CUSTOM") {
+      if (nextCron !== initialPersistedCron || nextMode !== initialFormValues.driftScheduleMode) {
+        attributes.driftCron = nextCron;
+      }
+      if (nextTimezone !== initialFormValues.driftTimezone) {
+        attributes.driftTimezone = nextTimezone;
+      }
+    } else if (nextMode !== initialFormValues.driftScheduleMode && initialPersistedCron != null) {
+      attributes.driftCron = null;
+    }
+    if (nextAuto !== initialFormValues.driftAutoRemediate) {
+      attributes.driftAutoRemediate = nextAuto;
+    }
+
+    if (Object.keys(attributes).length === 0) {
+      markDirty(false);
+      return;
+    }
+    await saveAttributes(attributes, "Drift detection settings saved");
   };
 
   const onFinish = async (values: DriftSettingsForm) => {
@@ -181,26 +239,16 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   };
 
   const handleResume = async () => {
-    const mode = form.getFieldValue("driftScheduleMode") ?? workspace.attributes?.driftScheduleMode ?? "NIGHTLY_BATCH";
-    if (mode === "CUSTOM") {
-      try {
-        await form.validateFields(["driftCron"]);
-      } catch {
-        return;
-      }
+    setSaving(true);
+    try {
+      await resumeDriftDetection(organizationId, workspace.id);
+      message.success("Drift detection resumed");
+      onWorkspaceUpdate?.();
+    } catch (err) {
+      message.error(getErrorMessage(err) || "Failed to resume drift detection");
+    } finally {
+      setSaving(false);
     }
-    const cron = form.getFieldValue("driftCron")?.trim() || workspace.attributes?.driftCron || "0 0 3 * * ?";
-    await saveAttributes(
-      {
-        driftDetectionEnabled: true,
-        driftScheduleMode: mode,
-        driftCron: mode === "CUSTOM" ? cron : null,
-        driftTimezone: form.getFieldValue("driftTimezone") || "UTC",
-        driftAutoRemediate:
-          form.getFieldValue("driftAutoRemediate") ?? workspace.attributes?.driftAutoRemediate ?? false,
-      },
-      "Drift detection resumed"
-    );
   };
 
   const handleCheckNow = async () => {
@@ -211,10 +259,10 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
         message.success("Drift check queued. Save or discard your unsaved changes before navigating away.");
       } else {
         message.success("Drift check queued");
-      }
-      onWorkspaceUpdate?.();
-      if (result?.jobId && !isDirty) {
-        navigate(`/organizations/${organizationId}/workspaces/${workspace.id}/runs/${result.jobId}`);
+        onWorkspaceUpdate?.();
+        if (result?.jobId) {
+          navigate(`/organizations/${organizationId}/workspaces/${workspace.id}/runs/${result.jobId}`);
+        }
       }
     } catch (err: any) {
       message.error(err?.response?.data?.message || getErrorMessage(err) || "Failed to start drift check");
@@ -242,7 +290,6 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
     <div>
       {modalContextHolder}
       <SettingsPageHeader
-        headingLevel={1}
         title="Drift detection"
         description="Schedule periodic remote plan checks to detect out-of-band infrastructure drift."
         actions={
@@ -271,7 +318,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          title="Drift detection auto-paused"
+          title="Drift detection paused"
           description={
             <Space size={4} wrap>
               <span>
@@ -282,7 +329,13 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
             </Space>
           }
           action={
-            <Button size="small" type="default" disabled={!manageWorkspace} loading={saving} onClick={handleResume}>
+            <Button
+              size="small"
+              type="default"
+              disabled={!manageWorkspace || isLocalMode}
+              loading={saving}
+              onClick={handleResume}
+            >
               Resume drift detection
             </Button>
           }
@@ -310,9 +363,9 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
       <SettingsForm
         form={form}
         initialValues={initialFormValues}
-        onValuesChange={(_, allValues) => setIsDirty(computeIsDirty(allValues, initialFormValues))}
+        onValuesChange={(_, allValues) => markDirty(computeIsDirty(allValues, initialFormValues))}
         onFinish={onFinish}
-        saveDisabled={!manageWorkspace || isLocalMode || !isDirty}
+        saveDisabled={!manageWorkspace || !isDirty}
         saving={saving}
         saveLabel="Save drift settings"
       >
@@ -323,7 +376,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
             valuePropName="checked"
             extra="Runs a remote plan-only check to compare Terraform/OpenTofu state with live infrastructure."
           >
-            <Switch disabled={!manageWorkspace || isLocalMode} />
+            <Switch disabled={!manageWorkspace || (isLocalMode && !initialFormValues.driftDetectionEnabled)} />
           </Form.Item>
 
           {enabled && (
@@ -335,7 +388,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
                     {
                       value: "NIGHTLY_BATCH",
                       label: "Nightly batch (Recommended)",
-                      help: "Runs automatically at midnight UTC in controlled batches alongside other workspaces.",
+                      help: "Runs automatically in controlled batches alongside other workspaces.",
                     },
                     {
                       value: "CUSTOM",
@@ -357,7 +410,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
                         validator: (_, value) =>
                           formatCronPreview(value).valid
                             ? Promise.resolve()
-                            : Promise.reject(new Error("Enter a valid 6-field cron schedule")),
+                            : Promise.reject(new Error("Enter a valid 6-field Quartz cron schedule")),
                       },
                     ]}
                     extra={
@@ -370,7 +423,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
                               disabled={!manageWorkspace || isLocalMode}
                               onClick={() => {
                                 form.setFieldsValue({ driftCron: preset.cron });
-                                setIsDirty(
+                                markDirty(
                                   computeIsDirty(
                                     { ...form.getFieldsValue(), driftCron: preset.cron },
                                     initialFormValues
@@ -421,7 +474,9 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
             label="Auto-remediate detected drift"
             valuePropName="checked"
             extra={
-              enabled ? (
+              !canManageAutoRemediate && manageWorkspace ? (
+                "Only organization workspace managers can enable or modify auto-remediation."
+              ) : enabled ? (
                 <>
                   Off by default. When enabled, a drifted check automatically queues a Plan &amp; Apply job to reconcile
                   cloud resources back to code. <Link to={generalSettingsPath}>Require approval before apply</Link> and
@@ -432,7 +487,13 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
               )
             }
           >
-            <Switch disabled={!manageWorkspace || isLocalMode || !enabled} />
+            <Switch
+              disabled={
+                !canManageAutoRemediate ||
+                (!isLocalMode && !enabled) ||
+                (isLocalMode && !initialFormValues.driftAutoRemediate)
+              }
+            />
           </Form.Item>
           {enabled && autoRemediateValue && (
             <Alert

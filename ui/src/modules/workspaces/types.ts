@@ -27,9 +27,8 @@ export type WorkspaceListItem = {
   projectId?: string;
   projectName?: string;
   locked?: boolean;
-  /** "drifted" when the last drift check found changes. */
-  driftStatus?: string;
   policyComplianceStatus?: string;
+  /** "drifted" when the last drift check found changes. */
   driftStatus?: "drifted" | "clean" | null;
   driftAdd?: number | null;
   driftChange?: number | null;

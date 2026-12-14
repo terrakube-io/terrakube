@@ -24,11 +24,11 @@ const policyTone = (status?: string): Tone =>
   status === "NON_COMPLIANT" ? "error" : status === "COMPLIANT" ? "success" : "accent";
 
 /** Where the workspace stands: its last run, whether it drifted, and whether it complies. */
-export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunClick, canCheckDrift = true }: Props) {
+export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunClick, canCheckDrift = false }: Props) {
   const status = run ? describeStatus(run.status) : null;
-  const isDriftRunCompleted =
-    run?.via === "WorkspaceDrift" && (run.status === "completed" || run.status === "noChanges");
-  const statusLabel = isDriftRunCompleted ? "Drift check" : status?.label;
+  const isDriftRun = run?.via === "WorkspaceDrift";
+  const isDriftRemediation = run?.via === "WorkspaceDriftRemediate";
+  const statusLabel = isDriftRun ? "Drift check" : isDriftRemediation ? "Drift remediation" : status?.label;
   const badge = status ? badgeForStatusTone(status.tone) : { tone: "accent" as const, icon: <ClockCircleOutlined /> };
   return (
     <div className="overview-states">
