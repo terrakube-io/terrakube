@@ -3,10 +3,15 @@ package io.terrakube.api.plugin.scheduler.drift;
 import java.util.Date;
 import java.util.Objects;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -49,6 +54,9 @@ public class DriftCheckService {
 
     private final DriftNotificationService driftNotificationService;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
         this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD, null, null);
     }
@@ -75,7 +83,7 @@ public class DriftCheckService {
         this.driftNotificationService = driftNotificationService;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(int jobId) {
         Job job = jobRepository.findById(jobId).orElse(null);
         if (job == null) {
@@ -164,8 +172,9 @@ public class DriftCheckService {
             return;
         }
 
-        // Serialize concurrent record() calls for the same workspace before reading previous drift state.
-        Workspace lockedWorkspace = workspaceRepository.lockForUpdate(workspace.getId()).orElse(workspace);
+        // Serialize concurrent record() calls and refresh committed state under PESSIMISTIC_WRITE
+        // so Hibernate's L1 cache cannot supply stale driftStatus/counts/driftFirstSeen from before the lock.
+        Workspace lockedWorkspace = lockAndRefreshWorkspace(workspace);
         String previousStatus = lockedWorkspace.getDriftStatus();
         Integer previousAdd = lockedWorkspace.getDriftAdd();
         Integer previousChange = lockedWorkspace.getDriftChange();
@@ -232,7 +241,7 @@ public class DriftCheckService {
         }
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(int jobId) {
         Job job = jobRepository.findById(jobId).orElse(null);
         if (job == null || job.getStatus() != JobStatus.failed || job.getDriftResult() != null
@@ -257,5 +266,13 @@ public class DriftCheckService {
         }
         log.warn("Recorded workspace drift check failure for workspace {} (job {}); auto-pause threshold={}",
                 workspace.getName(), job.getId(), autoPauseThreshold);
+    }
+
+    private Workspace lockAndRefreshWorkspace(Workspace workspace) {
+        if (entityManager != null && entityManager.contains(workspace)) {
+            entityManager.refresh(workspace, LockModeType.PESSIMISTIC_WRITE);
+            return workspace;
+        }
+        return workspaceRepository.lockForUpdate(workspace.getId()).orElse(workspace);
     }
 }
