@@ -32,6 +32,7 @@ import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
 import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.*;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -225,7 +226,7 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "drift_cron")
     private String driftCron;
 
-    @NotNull
+    @NotBlank
     @Size(max = 64)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     @Column(name = "drift_timezone", nullable = false)

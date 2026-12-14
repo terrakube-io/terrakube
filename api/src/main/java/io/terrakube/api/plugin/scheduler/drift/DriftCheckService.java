@@ -86,11 +86,21 @@ public class DriftCheckService {
         }
 
         if (job.getDriftResult() != null) {
-            // Allow late counts arriving via spool recovery to backfill a fallback check on the same job.
-            if (!(isWorkspaceDrift && hasCounts && Objects.equals(workspace.getDriftJobId(), job.getId())
-                    && workspace.getDriftAdd() == null)) {
-                return;
+            // Allow late counts arriving via spool recovery to backfill only the count columns on the same job.
+            if (isWorkspaceDrift && hasCounts && Objects.equals(workspace.getDriftJobId(), job.getId())
+                    && workspace.getDriftAdd() == null) {
+                int backfilled = workspaceRepository.backfillDriftCounts(
+                        workspace.getId(),
+                        job.getId(),
+                        job.getPlanAdd(),
+                        job.getPlanChange(),
+                        job.getPlanDestroy());
+                if (backfilled > 0) {
+                    log.info("Backfilled drift resource counts for workspace {} (job {})", workspace.getName(),
+                            job.getId());
+                }
             }
+            return;
         }
 
         boolean drifted = hasCounts
@@ -111,7 +121,11 @@ public class DriftCheckService {
         }
         String status = drifted ? DRIFTED : CLEAN;
 
-        jobRepository.updateDriftResult(job.getId(), drifted ? "drift" : "clean");
+        if (jobRepository.markDriftResultIfUnset(job.getId(), drifted ? "drift" : "clean") == 0) {
+            log.info("Drift check of job {} on workspace {} ignored: already recorded", job.getId(),
+                    workspace.getName());
+            return;
+        }
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them
         // would be flushed as an update of the whole row and could write back a status the executor changed meanwhile.
         int recorded = workspaceRepository.updateDrift(workspace.getId(), status, firstSeen, now, job.getId(),

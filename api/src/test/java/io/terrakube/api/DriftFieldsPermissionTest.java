@@ -254,6 +254,10 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
     void invalidDriftTimezoneOrCronReturnsBadRequest() {
         assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftTimezone\":null}"))
                 .isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftTimezone\":\"\"}"))
+                .isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftTimezone\":\"   \"}"))
+                .isEqualTo(HttpStatus.BAD_REQUEST.value());
         assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftTimezone\":\"Not/A_Timezone\"}"))
                 .isEqualTo(HttpStatus.BAD_REQUEST.value());
         assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"),
@@ -277,9 +281,12 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
     void aTeamMemberAndTheExecutorCannotWriteWhatARunFoundOut() {
         assertThat(patchJob(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftResult\":\"clean\"}"))
                 .isEqualTo(HttpStatus.FORBIDDEN.value());
+        assertThat(patchJob(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"via\":\"WorkspaceDrift\"}"))
+                .isEqualTo(HttpStatus.FORBIDDEN.value());
         assertThat(patchJob(generateExecutorToken(job.getId()), "{\"driftResult\":\"drift\"}"))
                 .isEqualTo(HttpStatus.FORBIDDEN.value());
 
         assertThat(jobRepository.findById(job.getId()).orElseThrow().getDriftResult()).isNull();
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getVia()).isEqualTo("UI");
     }
 }

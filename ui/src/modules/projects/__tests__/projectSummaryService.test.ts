@@ -3,6 +3,8 @@ import {
   buildProjectSummaryFilter,
   getDelivery,
   getProjectIndexCounts,
+  getUnassignedSummary,
+  listAttentionWorkspaces,
   listProjectSummaries,
 } from "../projectSummaryService";
 
@@ -164,5 +166,48 @@ describe("getDelivery", () => {
     respond([job(2)]);
 
     expect((await getDelivery("org", "p1", 30)).data!.previous?.runs).toBe(0);
+  });
+});
+
+describe("drift attention queries", () => {
+  beforeEach(() => jest.resetAllMocks());
+
+  it("includes driftStatus=='drifted' in Unassigned attention and drifted counts", async () => {
+    post.mockResolvedValue({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organization: {
+          edges: [
+            {
+              node: {
+                attention: { pageInfo: { totalRecords: 2 } },
+                drifted: { pageInfo: { totalRecords: 1 } },
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    const res = await getUnassignedSummary("org-1");
+
+    expect(res.data?.attentionCount).toBe(2);
+    expect(res.data?.driftedCount).toBe(1);
+    const { query } = post.mock.calls[0][1];
+    expect(query).toContain("driftStatus=='drifted'");
+    expect(query).toContain(
+      "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT',driftStatus=='drifted')"
+    );
+  });
+
+  it("includes driftStatus=='drifted' when listing attention workspaces", async () => {
+    post.mockResolvedValue({ isError: false, responseCode: 200, data: { organization: { edges: [] } } });
+
+    await listAttentionWorkspaces("org-1", "proj-1");
+
+    expect(post.mock.calls[0][1].variables.filter).toBe(
+      "project.id==\"proj-1\";(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT',driftStatus=='drifted')"
+    );
   });
 });

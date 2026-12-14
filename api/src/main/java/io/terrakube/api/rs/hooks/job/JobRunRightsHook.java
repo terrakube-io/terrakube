@@ -47,8 +47,7 @@ public class JobRunRightsHook implements LifeCycleHook<Job> {
         if (operation != Operation.CREATE || phase != TransactionPhase.PREFLUSH) {
             return;
         }
-        if (job.getVia() != null && RESERVED_INTERNAL_VIAS.contains(job.getVia())
-                && !rights.isInternalService(scope.getUser())) {
+        if (job.getVia() != null && RESERVED_INTERNAL_VIAS.contains(job.getVia())) {
             throw new JobRightForbiddenException(
                     "Reserved job trigger source " + job.getVia() + " cannot be set by external callers.");
         }

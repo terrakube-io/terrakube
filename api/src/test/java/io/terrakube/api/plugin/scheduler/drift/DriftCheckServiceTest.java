@@ -44,6 +44,7 @@ class DriftCheckServiceTest {
     @BeforeEach
     void setUp() {
         jobRepository = mock(JobRepository.class);
+        when(jobRepository.markDriftResultIfUnset(any(Integer.class), any())).thenReturn(1);
         workspaceRepository = mock(WorkspaceRepository.class);
         service = new DriftCheckService(jobRepository, workspaceRepository);
         workspace = new Workspace();
@@ -73,7 +74,7 @@ class DriftCheckServiceTest {
         service.record(7);
 
         verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("drifted"), eq(job.getCreatedDate()), any(Date.class), eq(7), eq(0), eq(2), eq(0));
-        verify(jobRepository).updateDriftResult(7, "drift");
+        verify(jobRepository).markDriftResultIfUnset(7, "drift");
     }
 
     @Test
@@ -109,7 +110,7 @@ class DriftCheckServiceTest {
         service.record(9);
 
         verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("clean"), isNull(), any(Date.class), eq(9), eq(0), eq(0), eq(0));
-        verify(jobRepository).updateDriftResult(9, "clean");
+        verify(jobRepository).markDriftResultIfUnset(9, "clean");
     }
 
     @Test
@@ -130,7 +131,7 @@ class DriftCheckServiceTest {
         service.record(7);
 
         verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
-        verify(jobRepository, never()).updateDriftResult(any(Integer.class), any());
+        verify(jobRepository, never()).markDriftResultIfUnset(any(Integer.class), any());
     }
 
     @Test
@@ -175,7 +176,7 @@ class DriftCheckServiceTest {
         service.record(7);
 
         verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
-        verify(jobRepository, never()).updateDriftResult(any(Integer.class), any());
+        verify(jobRepository, never()).markDriftResultIfUnset(any(Integer.class), any());
     }
 
     @Test
@@ -261,7 +262,7 @@ class DriftCheckServiceTest {
         service.record(12);
 
         verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("drifted"), eq(job.getCreatedDate()), any(Date.class), eq(12), eq(1), eq(2), eq(0));
-        verify(jobRepository).updateDriftResult(12, "drift");
+        verify(jobRepository).markDriftResultIfUnset(12, "drift");
     }
 
     @Test
@@ -274,7 +275,7 @@ class DriftCheckServiceTest {
         service.record(13);
 
         verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("drifted"), eq(driftedJob.getCreatedDate()), any(Date.class), eq(13), isNull(), isNull(), isNull());
-        verify(jobRepository).updateDriftResult(13, "drift");
+        verify(jobRepository).markDriftResultIfUnset(13, "drift");
 
         Job cleanJob = check(14, 0, 0, 0);
         cleanJob.setVia(JobVia.WORKSPACE_DRIFT.getValue());
@@ -284,7 +285,7 @@ class DriftCheckServiceTest {
         service.record(14);
 
         verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("clean"), isNull(), any(Date.class), eq(14), isNull(), isNull(), isNull());
-        verify(jobRepository).updateDriftResult(14, "clean");
+        verify(jobRepository).markDriftResultIfUnset(14, "clean");
     }
 
     @Test
@@ -348,8 +349,18 @@ class DriftCheckServiceTest {
 
         service.record(20);
 
-        verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("drifted"), any(Date.class), any(Date.class),
-                eq(20), eq(1), eq(2), eq(0));
+        verify(workspaceRepository).backfillDriftCounts(workspace.getId(), 20, 1, 2, 0);
+        verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void concurrentRecordThatLosesAtomicClaimDoesNotUpdateWorkspace() {
+        check(21, 0, 0, 0);
+        when(jobRepository.markDriftResultIfUnset(21, "clean")).thenReturn(0);
+
+        service.record(21);
+
+        verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

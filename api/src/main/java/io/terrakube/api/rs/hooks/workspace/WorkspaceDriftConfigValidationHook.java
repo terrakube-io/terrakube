@@ -35,12 +35,17 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
                 && operation != LifeCycleHookBinding.Operation.UPDATE) {
             return;
         }
-        if (workspace.getDriftTimezone() != null && !workspace.getDriftTimezone().isBlank()) {
+        if (workspace.getDriftTimezone() != null) {
+            String timezone = workspace.getDriftTimezone();
+            if (timezone.isBlank()) {
+                throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+                        "driftTimezone must not be blank");
+            }
             try {
-                ZoneId.of(workspace.getDriftTimezone());
+                ZoneId.of(timezone);
             } catch (DateTimeException e) {
                 throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
-                        "Invalid driftTimezone: " + workspace.getDriftTimezone());
+                        "Invalid driftTimezone: " + timezone);
             }
         }
         if (workspace.isDriftDetectionEnabled()

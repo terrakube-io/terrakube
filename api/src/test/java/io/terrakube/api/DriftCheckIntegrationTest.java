@@ -360,6 +360,36 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
+    void spoolRecoveryBackfillsCountsWithoutResettingNewerFailuresOrAutoPause() {
+        Run fallbackCheck = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        fallbackCheck.job().setPlanChanges(true);
+        jobRepository.saveAndFlush(fallbackCheck.job());
+        finishes(fallbackCheck, JobStatus.completed);
+
+        assertThat(workspace().getDriftJobId()).isEqualTo(fallbackCheck.job().getId());
+        assertThat(workspace().getDriftAdd()).isNull();
+
+        // Five later drift checks fail and auto-pause the workspace
+        for (int i = 1; i <= 5; i++) {
+            Run failedDrift = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+            finishes(failedDrift, JobStatus.failed);
+        }
+        assertThat(workspace().getDriftConsecutiveFailures()).isEqualTo(5);
+        assertThat(workspace().isDriftAutoPaused()).isTrue();
+
+        // Late spool recovery delivers plan counts for the earlier fallback job
+        executorSendsTheFinalPlan(fallbackCheck, ONE_CHANGE);
+        driftCheckService.record(fallbackCheck.job().getId());
+
+        Workspace reloaded = workspace();
+        assertThat(reloaded.getDriftAdd()).isEqualTo(0);
+        assertThat(reloaded.getDriftChange()).isEqualTo(1);
+        assertThat(reloaded.getDriftDestroy()).isEqualTo(0);
+        assertThat(reloaded.getDriftConsecutiveFailures()).isEqualTo(5);
+        assertThat(reloaded.isDriftAutoPaused()).isTrue();
+    }
+
+    @Test
     void externalUserCannotCreateAJobWithReservedWorkspaceDriftVia() {
         io.terrakube.api.rs.team.Team team = teamRepository.findById(UUID.fromString("58529721-425e-44d7-8b0d-1d515043c2f7")).orElseThrow();
         boolean prevPlan = team.isPlanJob();

@@ -74,6 +74,18 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                     @Param("driftDestroy") Integer driftDestroy);
 
     /**
+     * Backfills exact drift resource counts arrived late via spool recovery without altering newer failure
+     * counters, auto-pause state, or {@code driftFirstSeen}.
+     */
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.driftAdd = :driftAdd, w.driftChange = :driftChange, "
+            + "w.driftDestroy = :driftDestroy where w.id = :id and w.driftJobId = :jobId and w.driftAdd is null")
+    int backfillDriftCounts(@Param("id") UUID id, @Param("jobId") Integer jobId,
+                            @Param("driftAdd") Integer driftAdd, @Param("driftChange") Integer driftChange,
+                            @Param("driftDestroy") Integer driftDestroy);
+
+    /**
      * Increments the consecutive failure counter for automated workspace drift checks and auto-pauses
      * drift detection once the failure threshold is reached, ignoring stale runs older than {@code driftJobId}.
      */
