@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
+import org.springframework.dao.DataIntegrityViolationException;
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -463,7 +465,7 @@ public class ScheduleJobTest {
     }
 
     @Test
-    public void pendingJobFailsOnExecutionChanges() throws Exception {
+    public void dispatchDiagnosticSaveFailureStillFailsStepsAndUpdatesVcs() throws Exception {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
 
@@ -483,7 +485,8 @@ public class ScheduleJobTest {
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
-        doReturn(null).when(stepRepository).save(any());
+        doThrow(new DataIntegrityViolationException("diagnostic write failed")).doReturn(null)
+                .when(stepRepository).save(any());
         doThrow(new ExecutionException(new Exception("Boom!"))).when(executorService).execute(any(), any(), any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
 
@@ -525,17 +528,15 @@ public class ScheduleJobTest {
 
         Assertions.assertEquals(JobStatus.failed, job.getStatus());
         Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
-        Assertions.assertEquals("Error sending to executor: ExecutionException", job.getStep().get(0).getName());
+        Assertions.assertEquals("Error sending to executor: Executor submission failed. See the Terrakube API log for details.", job.getStep().get(0).getName());
     }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({
-            "5, 32, 32",
-            "250, 127, 277",
-            "4069, 127, 4096",
-            "10000, 127, 4096",
+            "Vault dynamic credentials: VAULT_ADDR is not set, Vault dynamic credentials: VAULT_ADDR is not set",
+            "Vault response from https://internal.example, Could not prepare dynamic credentials."
     })
-    public void dispatchFailureBoundsStepNameAndDiagnosticIndependently(int bodyLength, int nameLength, int diagnosticLength) throws Exception {
+    public void dispatchFailureStoresOnlyClassifiedDiagnostics(String detail, String expectedDetail) throws Exception {
         Job job = job(JobStatus.pending);
         job.setPlanChanges(true);
 
@@ -553,16 +554,15 @@ public class ScheduleJobTest {
         doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(any());
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
-        String body = "x".repeat(bodyLength);
-        doThrow(new ExecutionException(body, null)).when(executorService).execute(any(), any(), any());
+        doThrow(new ExecutionException("proxy response\0" + "x".repeat(4096), new DynamicCredentialsException(detail))).when(executorService).execute(any(), any(), any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
 
         Assert.assertTrue(subject().runExecution(job));
 
-        String expected = "Error sending to executor: " + body;
+        String expected = "Error sending to executor: " + expectedDetail;
         Step failedStep = job.getStep().get(0);
-        Assertions.assertEquals(expected.substring(0, nameLength), failedStep.getName());
-        Assertions.assertEquals(expected.substring(0, diagnosticLength), failedStep.getDispatchError());
+        Assertions.assertEquals(expected, failedStep.getName());
+        Assertions.assertEquals(expected, failedStep.getDispatchError());
     }
 
     @Test

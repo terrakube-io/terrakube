@@ -305,7 +305,7 @@ class RemoteTfeServiceTest {
     @CsvSource({"100", "200"})
     void cliReadsSchedulerDispatchErrorWithoutExecutorLogs(int stepNumber) {
         RemoteTfeService service = remoteTfeService();
-        String message = "Error sending to executor: " + "diagnostic ".repeat(20);
+        String message = "Error sending to executor: Could not prepare dynamic credentials.";
         Step step = new Step();
         step.setStepNumber(stepNumber);
         step.setStatus(JobStatus.failed);
@@ -324,6 +324,47 @@ class RemoteTfeServiceTest {
         assertEquals(message.substring(16) + "\n", new String(read.apply(16, Integer.MAX_VALUE), StandardCharsets.UTF_8));
         assertEquals(0, read.apply(message.length() + 1, 16).length);
         Mockito.verifyNoInteractions(redisTemplate, storageTypeService);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void applyLogsReportEarlierDispatchFailureOnlyWhenPhaseOutputIsMissing() {
+        RemoteTfeService service = remoteTfeService();
+        Job job = new Job();
+        job.setId(123);
+        job.setOrganization(organization("sample-org"));
+        Step policy = new Step();
+        policy.setStepNumber(150);
+        policy.setStatus(JobStatus.failed);
+        policy.setDispatchError("old raw proxy response from https://internal.example");
+        Step apply = new Step();
+        apply.setId(UUID.randomUUID());
+        apply.setStepNumber(200);
+        apply.setStatus(JobStatus.failed);
+        job.setStep(List.of(apply, policy));
+        when(encryptionService.decrypt("token")).thenReturn("123");
+        when(jobRepository.findById(123)).thenReturn(Optional.of(job));
+        StreamOperations<String, String, String> stream = Mockito.mock(StreamOperations.class);
+        when(redisTemplate.opsForStream()).thenReturn(stream);
+        when(stream.read(any(StreamOffset.class))).thenReturn(List.of());
+
+        StepLogService archive = Mockito.mock(StepLogService.class);
+        service.setStepLogService(archive);
+        when(archive.resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString()))
+                .thenReturn(StepLogService.StepLog.missing());
+        String expected = "Step 150: Error sending to executor: Executor submission failed. See the Terrakube API log for details.\n";
+        assertEquals(expected, new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
+        assertEquals(expected.substring(20), new String(service.getApplyLogs("token", 20, 500), StandardCharsets.UTF_8));
+        assertEquals(0, service.getApplyLogs("token", expected.length(), 500).length);
+
+        apply.setStatus(JobStatus.completed);
+        assertEquals(0, service.getApplyLogs("token", 0, 500).length);
+        apply.setStatus(JobStatus.failed);
+
+        when(archive.resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString()))
+                .thenReturn(StepLogService.StepLog.cached("apply log".getBytes(StandardCharsets.UTF_8)));
+        assertEquals("apply log", new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
+        assertEquals(0, service.getApplyLogs("token", 9, 500).length);
     }
 
     // The CLI renders `tofu plan` output straight from the bytes this returns. The executor now

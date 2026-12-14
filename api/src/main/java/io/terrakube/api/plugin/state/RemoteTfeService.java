@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.state;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.DispatchDiagnostic;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.security.encryption.EncryptionService;
@@ -2762,7 +2763,8 @@ public class RemoteTfeService {
             if (step.getStepNumber() == stepNumber) {
                 log.debug("Checking logs for step: {}", step.getId());
                 if (step.getStatus() == JobStatus.failed && step.getDispatchError() != null) {
-                    return sliceBytes((step.getDispatchError() + "\n").getBytes(StandardCharsets.UTF_8), offset, limit);
+                    String message = DispatchDiagnostic.safeStoredMessage(step.getDispatchError()) + "\n";
+                    return sliceBytes(message.getBytes(StandardCharsets.UTF_8), offset, limit);
                 }
                 try {
                     TextStringBuilder logsOutput = new TextStringBuilder();
@@ -2783,38 +2785,45 @@ public class RemoteTfeService {
                         byte[] liveBytes = logsOutput.toString().getBytes(StandardCharsets.UTF_8);
                         return sliceBytes(liveBytes, offset, limit);
                     }
-
-                    // Empty live stream from Redis. Only fall back to storage if step is terminal.
-                    JobStatus stepStatus = step.getStatus();
-                    boolean isTerminal = stepStatus != null && stepStatus.isTerminal();
-                    if (!isTerminal || job.get().getOrganization() == null) {
-                        return new byte[0];
-                    }
-
-                    return readPersistedStepLogs(
-                            job.get().getOrganization().getId().toString(),
-                            String.valueOf(job.get().getId()),
-                            step.getId().toString(),
-                            offset,
-                            limit);
                 } catch (Exception ex) {
-                    log.error("Could not read logs for job {} step {}: {}", job.get().getId(), step.getId(), ex.getMessage());
+                    log.warn("Could not read live logs for job {} step {}: {}", parsedJobId, step.getId(), ex.getMessage());
                 }
+                if (step.getStatus() == null || !step.getStatus().isTerminal()) {
+                    return new byte[0];
+                }
+
+                byte[] fallback = earlierDispatchDiagnostic(job.get(), step, offset, limit);
+                if (job.get().getOrganization() == null) {
+                    return fallback;
+                }
+                return readPersistedStepLogs(job.get().getOrganization().getId().toString(),
+                        String.valueOf(parsedJobId), step.getId().toString(), offset, limit, fallback);
             }
         }
         return new byte[0];
     }
 
-    private byte[] readPersistedStepLogs(String organizationId, String jobId, String stepId, int offset, int limit) {
-        if (offset < 0 || limit <= 0) {
+    // The CLI requests plan/apply logs even when an earlier template step prevented that phase from starting.
+    private byte[] earlierDispatchDiagnostic(Job job, Step requestedStep, int offset, int limit) {
+        if (requestedStep.getStatus() != JobStatus.failed) {
             return new byte[0];
         }
+        return job.getStep().stream()
+                .filter(step -> step.getStatus() == JobStatus.failed && step.getDispatchError() != null
+                        && step.getStepNumber() < requestedStep.getStepNumber())
+                .max(Comparator.comparingInt(Step::getStepNumber))
+                .map(step -> "Step " + step.getStepNumber() + ": "
+                        + DispatchDiagnostic.safeStoredMessage(step.getDispatchError()) + "\n")
+                .map(message -> sliceBytes(message.getBytes(StandardCharsets.UTF_8), offset, limit))
+                .orElseGet(() -> new byte[0]);
+    }
 
+    private byte[] readPersistedStepLogs(String organizationId, String jobId, String stepId, int offset, int limit, byte[] fallback) {
         if (stepLogService != null) {
             try {
                 StepLogService.StepLog stepLog = stepLogService.resolve(organizationId, jobId, stepId);
-                if (!stepLog.isExists()) {
-                    return new byte[0];
+                if (!stepLog.isExists() || stepLog.getContentLength() == 0) {
+                    return fallback;
                 }
                 if (stepLog.getBody() != null) {
                     return sliceBytes(stepLog.getBody(), offset, limit);
@@ -2858,7 +2867,7 @@ public class RemoteTfeService {
             }
         }
 
-        return new byte[0];
+        return fallback;
     }
 
     private byte[] sliceBytes(byte[] bytes, int offset, int limit) {

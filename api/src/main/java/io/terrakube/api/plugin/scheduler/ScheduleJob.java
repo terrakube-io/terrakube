@@ -85,8 +85,6 @@ public class ScheduleJob implements org.quartz.Job {
     private final TemplateRepository templateRepository;
 
     public static final String JOB_ID = "jobId";
-    private static final String DISPATCH_ERROR_PREFIX = "Error sending to executor: ";
-    private static final int MAX_DISPATCH_ERROR_LENGTH = 4096;
     private final GitLabWebhookService gitLabWebhookService;
 
     // Guarantees only one worker (in this pod or any other replica) processes a given job id at a
@@ -798,7 +796,7 @@ public class ScheduleJob implements org.quartz.Job {
         }
     }
 
-    private boolean errorJobAtStep(Job job, String stepId, Throwable e) {
+    private boolean errorJobAtStep(Job job, String stepId, ExecutionException e) {
         UUID stepUuid = UUID.fromString(stepId);
         if (jobRepository.failDispatched(job.getId(), stepUuid, new Date()) == 0) {
             return reconcileProgressedDispatch(job, stepId, true).orElse(true);
@@ -814,25 +812,18 @@ public class ScheduleJob implements org.quartz.Job {
         jobNotificationTrigger.notifyStatusChanged(job);
         Step step = findStep(stepId);
         if (step != null && step.getStatus() == JobStatus.pending) {
-            String rawMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            String diagnostic = DISPATCH_ERROR_PREFIX
-                    + truncate(rawMessage, MAX_DISPATCH_ERROR_LENGTH - DISPATCH_ERROR_PREFIX.length());
+            String diagnostic = e.getDiagnostic().message();
             step.setDispatchError(diagnostic);
-            step.setName(truncate(diagnostic, 127));
-            stepRepository.save(step);
+            step.setName(diagnostic);
+            try {
+                stepRepository.save(step);
+            } catch (RuntimeException ex) {
+                log.warn("Could not save dispatch diagnostic for job {} step {}", job.getId(), stepId, ex);
+            }
         }
         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
         updateJobStatusOnVcs(job, JobStatus.unknown);
         return true;
-    }
-
-    private static String truncate(String value, int limit) {
-        if (value.length() <= limit) {
-            return value;
-        }
-        // Keep a supplementary character intact when a diagnostic crosses either storage limit.
-        int end = Character.isHighSurrogate(value.charAt(limit - 1)) ? limit - 1 : limit;
-        return value.substring(0, end);
     }
 
     // Takes the raw job id, not the entity: the orphaned-trigger path (see execute) calls this
