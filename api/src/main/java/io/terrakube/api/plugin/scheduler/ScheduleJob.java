@@ -802,7 +802,7 @@ public class ScheduleJob implements org.quartz.Job {
         }
     }
 
-    private boolean errorJobAtStep(Job job, String stepId, Throwable e) {
+    private boolean errorJobAtStep(Job job, String stepId, ExecutionException e) {
         UUID stepUuid = UUID.fromString(stepId);
         if (jobRepository.failDispatched(job.getId(), stepUuid, new Date()) == 0) {
             return reconcileProgressedDispatch(job, stepId, true).orElse(true);
@@ -818,11 +818,14 @@ public class ScheduleJob implements org.quartz.Job {
         jobNotificationTrigger.notifyStatusChanged(job);
         Step step = findStep(stepId);
         if (step != null && step.getStatus() == JobStatus.pending) {
-            String rawMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            String formatted = String.format("Error sending to executor: %s", rawMessage);
-            String message = formatted.substring(0, Math.min(formatted.length(), 127));
-            step.setName(message);
-            stepRepository.save(step);
+            String diagnostic = e.getDiagnostic().message();
+            step.setDispatchError(diagnostic);
+            step.setName(diagnostic);
+            try {
+                stepRepository.save(step);
+            } catch (RuntimeException ex) {
+                log.warn("Could not save dispatch diagnostic for job {} step {}", job.getId(), stepId, ex);
+            }
         }
         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
         updateJobStatusOnVcs(job, JobStatus.unknown);
