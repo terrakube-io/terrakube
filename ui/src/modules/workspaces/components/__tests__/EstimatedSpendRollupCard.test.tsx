@@ -168,5 +168,27 @@ describe("EstimatedSpendRollupCard", () => {
     expect(screen.getByText("USD (10 workspaces)")).toBeInTheDocument();
     expect(screen.getByText("Production: $2,450.75/mo")).toBeInTheDocument();
     expect(screen.getByText("Europe: €310.00/mo")).toBeInTheDocument();
+    expect(screen.queryByText(/All workspaces \(table filters not applied\)/i)).not.toBeInTheDocument();
+  });
+
+  it("explains when table filters are active alongside a server-wide rollup summary", () => {
+    render(
+      <EstimatedSpendRollupCard
+        workspaces={[]}
+        summary={{
+          organizationId: "org-1",
+          projectId: null,
+          totalWorkspaces: 10,
+          pricedWorkspaces: 4,
+          estimated: true,
+          currencyTotals: [{ currency: "USD", totalMonthlyCost: 500, pricedCount: 4 }],
+          projectTotals: [],
+        }}
+        filtersActive
+      />
+    );
+
+    expect(screen.getByText(/4 of 10 workspaces priced/i)).toBeInTheDocument();
+    expect(screen.getByText(/All workspaces \(table filters not applied\)/i)).toBeInTheDocument();
   });
 });

@@ -295,8 +295,22 @@ describe("ProjectWorkspaces", () => {
     expect(usePolling).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ interval: 10000 }));
 
     listWorkspacePage.mockResolvedValueOnce(page([workspace({ id: "ws-2", name: "network-staging" })]));
+    (workspaceService.getCostSummary as jest.Mock).mockResolvedValueOnce({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organizationId: "org-1",
+        projectId: "proj-1",
+        totalWorkspaces: 4,
+        pricedWorkspaces: 2,
+        estimated: true,
+        currencyTotals: [{ currency: "USD", totalMonthlyCost: 300, pricedCount: 2 }],
+        projectTotals: [],
+      },
+    });
     await poll();
     expect(await screen.findByText("network-staging")).toBeInTheDocument();
+    expect(screen.getByText("$300.00/mo")).toBeInTheDocument();
 
     listWorkspacePage.mockResolvedValueOnce(failure());
     await poll();

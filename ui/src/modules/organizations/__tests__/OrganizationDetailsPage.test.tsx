@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import OrganizationsDetailPage from "../OrganizationDetailsPage";
 import workspaceService from "@/modules/workspaces/workspaceService";
 import projectService from "@/modules/projects/projectService";
+import { usePolling } from "@/hooks";
 import { message } from "antd";
 
 jest.mock("react-router-dom", () => ({
@@ -182,8 +183,9 @@ describe("OrganizationDetailsPage project filter", () => {
     );
   });
 
-  it("renders the full organization spend rollup from getCostSummary", async () => {
+  it("renders the full organization spend rollup from getCostSummary, shows filter hint, and refreshes on poll", async () => {
     (projectService.listProjects as jest.Mock).mockResolvedValue({ isError: false, data: [] });
+    sessionStorage.setItem("filterValue", "failed");
     (workspaceService.getCostSummary as jest.Mock).mockResolvedValue({
       isError: false,
       responseCode: 200,
@@ -203,5 +205,24 @@ describe("OrganizationDetailsPage project filter", () => {
     expect(await screen.findByText("Estimated Organization Monthly Spend")).toBeInTheDocument();
     expect(screen.getByText("$980.50/mo")).toBeInTheDocument();
     expect(screen.getByText(/6 of 15 workspaces priced/i)).toBeInTheDocument();
+    expect(screen.getByText(/All workspaces \(table filters not applied\)/i)).toBeInTheDocument();
+
+    const pollFn = (usePolling as jest.Mock).mock.calls.at(-1)?.[0];
+    expect(pollFn).toEqual(expect.any(Function));
+    (workspaceService.getCostSummary as jest.Mock).mockResolvedValueOnce({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organizationId: "org-2",
+        projectId: null,
+        totalWorkspaces: 15,
+        pricedWorkspaces: 7,
+        estimated: true,
+        currencyTotals: [{ currency: "USD", totalMonthlyCost: 1120.0, pricedCount: 7 }],
+        projectTotals: [],
+      },
+    });
+    await act(async () => pollFn());
+    expect(await screen.findByText("$1,120.00/mo")).toBeInTheDocument();
   });
 });

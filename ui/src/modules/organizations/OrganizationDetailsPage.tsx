@@ -166,7 +166,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   }, [fetchPage]);
 
   const fetchCostSummary = useCallback(async () => {
-    if (!id || !workspaceService.getCostSummary) return;
+    if (!id) return;
     const sequence = ++costSummarySequence.current;
     const response = await workspaceService.getCostSummary(id, filterState.projectId);
     if (sequence !== costSummarySequence.current) return;
@@ -204,7 +204,16 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     if (!projects.some((project) => project.id === projectId)) setProjectId(null);
   }, [projectsLoaded, projects, filterState.projectId]);
 
-  usePolling(() => fetchPage(true), { interval: 10000, enabled: Boolean(request), immediate: false });
+  usePolling(
+    async () => {
+      await Promise.all([fetchPage(true), fetchCostSummary()]);
+    },
+    {
+      interval: 10000,
+      enabled: Boolean(request),
+      immediate: false,
+    }
+  );
 
   useOrganizationJobStatusSubscription({
     organizationId: id ?? "",
@@ -306,6 +315,13 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
           }
           showProjectBreakdown
           costSortActive={sortOption.startsWith("cost_")}
+          filtersActive={
+            debouncedSearch !== "" ||
+            filterState.status !== "All" ||
+            filterState.policyStatus !== "All" ||
+            filterState.tagFilters.length > 0 ||
+            sortOption.startsWith("cost_")
+          }
         />
         {listViewMode === "compact" && id && (
           <WorkspaceTable

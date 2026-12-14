@@ -186,20 +186,22 @@ export default function ProjectWorkspaces({
       .catch(() => setDefaultTags(new Map()));
   }, [orgid, projectId]);
 
-  useEffect(() => {
-    if (!workspaceService.getCostSummary) return;
-    setCostSummary(null);
+  const fetchCostSummary = useCallback(async () => {
     const sequence = ++costSummarySequence.current;
-    workspaceService.getCostSummary(orgid, projectId).then((response) => {
-      if (sequence !== costSummarySequence.current) return;
-      if (!response?.isError && response?.data) {
-        setCostSummary(response.data);
-      }
-    });
+    const response = await workspaceService.getCostSummary(orgid, projectId);
+    if (sequence !== costSummarySequence.current) return;
+    if (!response?.isError && response?.data) {
+      setCostSummary(response.data);
+    }
+  }, [orgid, projectId]);
+
+  useEffect(() => {
+    setCostSummary(null);
+    fetchCostSummary();
     return () => {
       costSummarySequence.current += 1;
     };
-  }, [orgid, projectId]);
+  }, [fetchCostSummary]);
 
   const request = useMemo<WorkspacePageRequest>(
     () => ({
@@ -276,8 +278,8 @@ export default function ProjectWorkspaces({
   const pollingPaused = selected.length > 0 || moveExisting;
   const pausedBecause = moveExisting && selected.length === 0 ? "while a dialog is open" : "while rows are selected";
   usePolling(
-    () => {
-      if (!document.hidden) return load(true);
+    async () => {
+      if (!document.hidden) await Promise.all([load(true), fetchCostSummary()]);
     },
     { interval: POLL_INTERVAL_MS, immediate: false, enabled: !pollingPaused }
   );
@@ -539,6 +541,7 @@ export default function ProjectWorkspaces({
             summary={costSummary}
             title={costSummary ? "Estimated Project Monthly Spend" : "Estimated Project Monthly Spend (Current Page)"}
             costSortActive={costSortActive}
+            filtersActive={filtersActive}
           />
           {!loaded ? (
             <div role="status" aria-busy="true" aria-label="Loading workspaces">

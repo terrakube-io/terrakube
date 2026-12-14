@@ -1504,4 +1504,49 @@ describe("DetailsJob Infracost estimation panel", () => {
     expect(extractInfracostFromContext(nestedPayload, [step1, step2])?.totalMonthlyCost).toBe(275.5);
     expect(extractInfracostFromContext(nestedPayload)?.totalMonthlyCost).toBe(275.5);
   });
+
+  it("prefers executor-owned infracostSteps over legacy infracost and breaks ties deterministically", async () => {
+    const { extractInfracostFromContext } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const mixedPayload = {
+      infracost: { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 9999 },
+      "infracost/step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 8888 },
+      infracostSteps: {
+        "step-a": {
+          status: "SUCCESS" as const,
+          currency: "USD",
+          totalMonthlyCost: 111.1,
+          timeGenerated: "2026-12-10T10:00:00Z",
+        },
+        "step-b": {
+          status: "SUCCESS" as const,
+          currency: "USD",
+          totalMonthlyCost: 222.2,
+          timeGenerated: "2026-12-10T11:00:00Z",
+        },
+      },
+    };
+
+    expect(extractInfracostFromContext(mixedPayload, [step1, step2])?.totalMonthlyCost).toBe(222.2);
+    expect(extractInfracostFromContext(mixedPayload)?.totalMonthlyCost).toBe(222.2);
+
+    const flatStepsPayload = {
+      "infracostSteps/step-a": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 300,
+        timeGenerated: "2026-12-10T12:00:00Z",
+      },
+      "infracostSteps/step-z": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 150,
+        timeGenerated: "2026-12-10T09:00:00Z",
+      },
+    };
+    expect(extractInfracostFromContext(flatStepsPayload)?.totalMonthlyCost).toBe(300);
+  });
 });

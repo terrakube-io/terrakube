@@ -15,6 +15,7 @@ type Props = {
   title?: string;
   showProjectBreakdown?: boolean;
   costSortActive?: boolean;
+  filtersActive?: boolean;
 };
 
 export default function EstimatedSpendRollupCard({
@@ -23,6 +24,7 @@ export default function EstimatedSpendRollupCard({
   title = "Estimated Monthly Spend",
   showProjectBreakdown = false,
   costSortActive = false,
+  filtersActive = false,
 }: Props) {
   const clientAggregation = useMemo(() => aggregateSpendByCurrency(workspaces), [workspaces]);
 
@@ -82,6 +84,7 @@ export default function EstimatedSpendRollupCard({
               ? `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`
               : `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} priced on this page · Pre-deployment on-demand estimate`
             : `${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`}
+          {aggregation.fromServer && filtersActive ? " · All workspaces (table filters not applied)" : ""}
         </Typography.Text>
       </div>
 
