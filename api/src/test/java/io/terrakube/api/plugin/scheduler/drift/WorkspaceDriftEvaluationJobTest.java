@@ -78,51 +78,62 @@ class WorkspaceDriftEvaluationJobTest {
     }
 
     @Test
-    void dispatchesEligibleWorkspacesAndSkipsIneligibleOnes() throws Exception {
+    void dispatchesEligibleWorkspacesAndSkipsInheritedLocalOrIneligibleOnes() throws Exception {
         Workspace eligible = eligibleWorkspace("ws-eligible");
         Workspace locked = eligibleWorkspace("ws-locked");
         locked.setLocked(true);
         Workspace local = eligibleWorkspace("ws-local");
         local.setExecutionMode(ExecutionMode.local);
+        Organization localOrg = new Organization();
+        localOrg.setId(UUID.randomUUID());
+        localOrg.setExecutionMode(ExecutionMode.local);
+        Workspace inheritedLocal = eligibleWorkspace("ws-inherited-local");
+        inheritedLocal.setOrganization(localOrg);
+        inheritedLocal.setInheritExecutionMode(true);
         Workspace neverExecuted = eligibleWorkspace("ws-never");
         neverExecuted.setLastJobStatus(JobStatus.NeverExecuted);
-        Workspace activeJob = eligibleWorkspace("ws-active");
         Workspace recentCheck = eligibleWorkspace("ws-recent");
         recentCheck.setDriftLastChecked(Date.from(Instant.now().minus(1, ChronoUnit.HOURS)));
 
+        Job createdJob = new Job();
+        createdJob.setId(1);
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(0L);
-        when(workspaceRepository.findNightlyDriftCandidates(any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(eligible, locked, local, neverExecuted, activeJob, recentCheck), PageRequest.of(0, 50), 6));
-        when(jobRepository.findActiveJobIdsByWorkspace(eligible.getId().toString())).thenReturn(List.of());
-        when(jobRepository.findActiveJobIdsByWorkspace(activeJob.getId().toString())).thenReturn(List.of(12));
-        when(jobRepository.findActiveJobIdsByWorkspace(recentCheck.getId().toString())).thenReturn(List.of());
+        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(eligible, locked, local, inheritedLocal, neverExecuted, recentCheck),
+                        PageRequest.of(0, 50), 6));
         when(jobRepository.findFirstByWorkspaceOrderByIdDesc(eligible)).thenReturn(Optional.empty());
+        when(dispatchService.dispatchDriftCheck(eligible, "serviceAccount")).thenReturn(Optional.of(createdJob));
 
         job.execute(Mockito.mock(JobExecutionContext.class));
 
         verify(dispatchService, times(1)).dispatchDriftCheck(eligible, "serviceAccount");
         verify(dispatchService, never()).dispatchDriftCheck(eq(locked), any());
         verify(dispatchService, never()).dispatchDriftCheck(eq(local), any());
+        verify(dispatchService, never()).dispatchDriftCheck(eq(inheritedLocal), any());
         verify(dispatchService, never()).dispatchDriftCheck(eq(neverExecuted), any());
-        verify(dispatchService, never()).dispatchDriftCheck(eq(activeJob), any());
         verify(dispatchService, never()).dispatchDriftCheck(eq(recentCheck), any());
     }
 
     @Test
-    void skipsExecutionAndSchedulesFollowUpWhenActiveCeilingReached() throws Exception {
+    void skipsExecutionAndSchedulesUniqueFollowUpEvenWhenRunningFromFollowUpTrigger() throws Exception {
         JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
         Scheduler scheduler = Mockito.mock(Scheduler.class);
         JobDetail jobDetail = Mockito.mock(JobDetail.class);
+        Trigger runningFollowUp = Mockito.mock(Trigger.class);
+        when(runningFollowUp.getKey()).thenReturn(new TriggerKey("TerrakubeV2_WorkspaceDriftEvaluation_FollowUp_1"));
+        when(runningFollowUp.getNextFireTime()).thenReturn(new Date());
+
         when(context.getScheduler()).thenReturn(scheduler);
         when(context.getJobDetail()).thenReturn(jobDetail);
+        when(context.getTrigger()).thenReturn(runningFollowUp);
         when(jobDetail.getKey()).thenReturn(new JobKey("TerrakubeV2_WorkspaceDriftEvaluation"));
-        when(scheduler.checkExists(any(TriggerKey.class))).thenReturn(false);
-
+        Mockito.<List<? extends Trigger>>when(scheduler.getTriggersOfJob(jobDetail.getKey()))
+                .thenReturn(List.of(runningFollowUp));
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(5L);
 
         job.execute(context);
 
-        verify(workspaceRepository, never()).findNightlyDriftCandidates(any());
+        verify(workspaceRepository, never()).findEligibleNightlyDriftCandidates(any(Date.class), any());
         verify(dispatchService, never()).dispatchDriftCheck(any(), any());
         verify(scheduler).scheduleJob(any(Trigger.class));
     }
@@ -134,6 +145,8 @@ class WorkspaceDriftEvaluationJobTest {
 
         Workspace ws1 = eligibleWorkspace("ws-1");
         Workspace ws2 = eligibleWorkspace("ws-2");
+        Job created = new Job();
+        created.setId(2);
 
         JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
         Scheduler scheduler = Mockito.mock(Scheduler.class);
@@ -141,13 +154,13 @@ class WorkspaceDriftEvaluationJobTest {
         when(context.getScheduler()).thenReturn(scheduler);
         when(context.getJobDetail()).thenReturn(jobDetail);
         when(jobDetail.getKey()).thenReturn(new JobKey("TerrakubeV2_WorkspaceDriftEvaluation"));
-        when(scheduler.checkExists(any(TriggerKey.class))).thenReturn(false);
+        Mockito.<List<? extends Trigger>>when(scheduler.getTriggersOfJob(jobDetail.getKey())).thenReturn(List.of());
 
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(0L);
-        when(workspaceRepository.findNightlyDriftCandidates(any(Pageable.class)))
+        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(ws1, ws2)));
-        when(jobRepository.findActiveJobIdsByWorkspace(any())).thenReturn(List.of());
         when(jobRepository.findFirstByWorkspaceOrderByIdDesc(any())).thenReturn(Optional.empty());
+        when(dispatchService.dispatchDriftCheck(ws1, "serviceAccount")).thenReturn(Optional.of(created));
 
         capped.execute(context);
 

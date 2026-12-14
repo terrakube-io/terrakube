@@ -315,8 +315,6 @@ public class ScheduleJobService {
 
     public void createWorkspaceDriftTrigger(String workspaceId, String cronExpression, String timezone)
             throws ParseException, SchedulerException {
-        deleteWorkspaceDriftTrigger(workspaceId);
-
         String resolvedZone = (timezone != null && !timezone.isBlank()) ? timezone : "UTC";
         TimeZone tz = TimeZone.getTimeZone(ZoneId.of(resolvedZone));
 
@@ -341,7 +339,7 @@ public class ScheduleJobService {
                 .build();
 
         log.info("Create Workspace Drift Trigger {} (tz={})", jobDetail.getKey(), resolvedZone);
-        scheduler.scheduleJob(jobDetail, trigger);
+        scheduler.scheduleJob(jobDetail, Set.of(trigger), true);
     }
 
     public void deleteWorkspaceDriftTrigger(String workspaceId) throws SchedulerException {

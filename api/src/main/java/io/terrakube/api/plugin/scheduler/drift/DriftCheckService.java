@@ -79,6 +79,19 @@ public class DriftCheckService {
         }
         boolean isSchedule = JobVia.SCHEDULE.getValue().equals(job.getVia());
         boolean isWorkspaceDrift = JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia());
+        boolean isWorkspaceRemediate = JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia());
+        if (isWorkspaceRemediate) {
+            Workspace workspace = job.getWorkspace();
+            if (workspace != null) {
+                int recorded = workspaceRepository.updateDrift(workspace.getId(), CLEAN, null, new Date(),
+                        job.getId(), 0, 0, 0);
+                if (recorded > 0) {
+                    log.info("Cleared drift status to clean after auto-remediation job {} on workspace {}",
+                            job.getId(), workspace.getName());
+                }
+            }
+            return;
+        }
         if (!isSchedule && !isWorkspaceDrift) {
             return;
         }

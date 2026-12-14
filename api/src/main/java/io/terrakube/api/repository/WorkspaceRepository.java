@@ -108,13 +108,27 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Query("update workspace w set w.driftConsecutiveFailures = 0, w.driftAutoPaused = false where w.id = :id")
     int resetDriftFailures(@Param("id") UUID id);
 
+    @Query("select w from workspace w left join fetch w.organization left join fetch w.project where w.id = :id")
+    Optional<Workspace> findByIdWithExecutionHierarchy(@Param("id") UUID id);
+
     /**
-     * Returns a page of workspaces opted into nightly batch drift detection that are not auto-paused or deleted.
+     * Returns a page of eligible workspaces opted into nightly batch drift detection ordered oldest-checked first.
      */
-    @Query("select w from workspace w where w.driftDetectionEnabled = true "
+    @Query("select w from workspace w left join fetch w.organization left join fetch w.project "
+            + "where w.driftDetectionEnabled = true "
             + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
-            + "and w.driftAutoPaused = false and w.deleted = false order by w.id")
-    Page<Workspace> findNightlyDriftCandidates(Pageable pageable);
+            + "and w.driftAutoPaused = false and w.deleted = false and w.locked = false "
+            + "and (w.lastJobStatus is null or w.lastJobStatus <> io.terrakube.api.rs.job.JobStatus.NeverExecuted) "
+            + "and (w.driftLastChecked is null or w.driftLastChecked < :cooldownCutoff) "
+            + "and not exists (select 1 from job j where j.workspace = w and j.status not in ("
+            + "io.terrakube.api.rs.job.JobStatus.failed, "
+            + "io.terrakube.api.rs.job.JobStatus.completed, "
+            + "io.terrakube.api.rs.job.JobStatus.rejected, "
+            + "io.terrakube.api.rs.job.JobStatus.cancelled, "
+            + "io.terrakube.api.rs.job.JobStatus.noChanges, "
+            + "io.terrakube.api.rs.job.JobStatus.notExecuted)) "
+            + "order by w.driftLastChecked asc nulls first, w.id asc")
+    Page<Workspace> findEligibleNightlyDriftCandidates(@Param("cooldownCutoff") Date cooldownCutoff, Pageable pageable);
 
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")

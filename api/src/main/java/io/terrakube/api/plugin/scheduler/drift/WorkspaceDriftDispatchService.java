@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import io.terrakube.api.plugin.notification.JobNotificationTrigger;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.rs.ExecutionMode;
@@ -30,11 +31,14 @@ public class WorkspaceDriftDispatchService {
     private final JobRepository jobRepository;
     private final int remediateCooldownHours;
 
+    @Autowired(required = false)
+    private JobNotificationTrigger jobNotificationTrigger;
+
     public WorkspaceDriftDispatchService(
             WorkspaceDriftJobWriter workspaceDriftJobWriter,
             ScheduleJobService scheduleJobService,
             JobRepository jobRepository) {
-        this(workspaceDriftJobWriter, scheduleJobService, jobRepository, 12);
+        this(workspaceDriftJobWriter, scheduleJobService, jobRepository, 12, null);
     }
 
     @Autowired
@@ -43,23 +47,34 @@ public class WorkspaceDriftDispatchService {
             ScheduleJobService scheduleJobService,
             JobRepository jobRepository,
             @Value("${io.terrakube.workspace.drift.remediateCooldownHours:12}") int remediateCooldownHours) {
+        this(workspaceDriftJobWriter, scheduleJobService, jobRepository, remediateCooldownHours, null);
+    }
+
+    public WorkspaceDriftDispatchService(
+            WorkspaceDriftJobWriter workspaceDriftJobWriter,
+            ScheduleJobService scheduleJobService,
+            JobRepository jobRepository,
+            int remediateCooldownHours,
+            JobNotificationTrigger jobNotificationTrigger) {
         this.workspaceDriftJobWriter = workspaceDriftJobWriter;
         this.scheduleJobService = scheduleJobService;
         this.jobRepository = jobRepository;
         this.remediateCooldownHours = remediateCooldownHours;
+        this.jobNotificationTrigger = jobNotificationTrigger;
     }
 
-    public Job dispatchDriftCheck(Workspace workspace, String username) {
-        Job job = workspaceDriftJobWriter.persistDriftCheckJob(workspace, username);
-        scheduleContext(job);
-        return job;
+    public Optional<Job> dispatchDriftCheck(Workspace workspace, String username) {
+        Optional<Job> saved = workspaceDriftJobWriter.persistDriftCheckJob(workspace, username);
+        saved.ifPresent(this::finalizeDispatch);
+        return saved;
     }
 
     public Optional<Job> dispatchAutoRemediateIfEligible(Workspace workspace, int driftJobId) {
         if (workspace == null || workspace.isDeleted() || workspace.isLocked()
+                || !workspace.isDriftDetectionEnabled()
                 || !workspace.isDriftAutoRemediate()
                 || workspace.isDriftAutoPaused()
-                || workspace.getExecutionMode() == ExecutionMode.local) {
+                || workspace.getEffectiveExecutionMode() == ExecutionMode.local) {
             return Optional.empty();
         }
 
@@ -71,41 +86,53 @@ public class WorkspaceDriftDispatchService {
         }
 
         // Prevent continuous remediation loops if an earlier remediation ran recently within cooldown.
-        Optional<Job> latestJob = jobRepository.findFirstByWorkspaceOrderByIdDesc(workspace);
-        if (latestJob.isPresent() && isRecentAutoRemediation(latestJob.get(), driftJobId)) {
+        Optional<Job> latestRemediation = jobRepository.findFirstByWorkspaceAndViaAndTriggeredByJobIdIsNotNullOrderByIdDesc(
+                workspace, JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
+        if (latestRemediation.isPresent() && isRecentAutoRemediation(latestRemediation.get(), driftJobId)) {
             log.info("Skipping drift auto-remediation for workspace {} due to recent remediation job {} within {}h cooldown",
-                    workspace.getName(), latestJob.get().getId(), remediateCooldownHours);
+                    workspace.getName(), latestRemediation.get().getId(), remediateCooldownHours);
             return Optional.empty();
         }
 
-        Job remediationJob = workspaceDriftJobWriter.persistAutoRemediateJob(workspace, driftJobId);
-        scheduleContext(remediationJob);
-        return Optional.of(remediationJob);
+        Optional<Job> remediationJob = workspaceDriftJobWriter.persistAutoRemediateJob(workspace, driftJobId);
+        remediationJob.ifPresent(this::finalizeDispatch);
+        return remediationJob;
     }
 
-    private boolean isRecentAutoRemediation(Job latestJob, int driftJobId) {
-        if (!JobVia.WORKSPACE_DRIFT.getValue().equals(latestJob.getVia())) {
+    private boolean isRecentAutoRemediation(Job latestRemediation, int driftJobId) {
+        if (!JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(latestRemediation.getVia())) {
             return false;
         }
-        if (latestJob.getTriggeredByJobId() == null) {
+        if (latestRemediation.getTriggeredByJobId() == null) {
             return false;
         }
-        if (latestJob.getTriggeredByJobId() == driftJobId) {
+        if (latestRemediation.getTriggeredByJobId() == driftJobId) {
             return true;
         }
         if (remediateCooldownHours <= 0) {
             return false;
         }
-        Date createdDate = latestJob.getCreatedDate();
+        Date createdDate = latestRemediation.getCreatedDate();
         if (createdDate == null) {
             return false;
         }
         return (System.currentTimeMillis() - createdDate.getTime()) < (long) remediateCooldownHours * 3600_000L;
     }
 
+    private void finalizeDispatch(Job job) {
+        scheduleContext(job);
+        if (jobNotificationTrigger != null) {
+            try {
+                jobNotificationTrigger.notifyStatusChanged(job);
+            } catch (RuntimeException e) {
+                log.warn("Could not send initial status notification for drift job {}: {}", job.getId(), e.getMessage());
+            }
+        }
+    }
+
     private void scheduleContext(Job job) {
         try {
-            scheduleJobService.createJobContext(job);
+            scheduleJobService.createJobContextAfterCommit(job);
         } catch (ParseException | SchedulerException e) {
             log.error("Failed to schedule Quartz context for drift job {}: {}", job.getId(), e.getMessage(), e);
             throw new RuntimeException("Failed to schedule workspace drift job: " + e.getMessage(), e);

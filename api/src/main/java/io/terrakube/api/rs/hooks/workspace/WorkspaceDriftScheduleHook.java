@@ -56,7 +56,6 @@ public class WorkspaceDriftScheduleHook implements LifeCycleHook<Workspace> {
             }
 
             if (operation == LifeCycleHookBinding.Operation.UPDATE) {
-                scheduleJobService.deleteWorkspaceDriftTrigger(workspaceId);
                 boolean isDeleteChange = changeSpec.isPresent() && "deleted".equals(changeSpec.get().getFieldName());
                 if (!isDeleteChange && workspace.isDriftDetectionEnabled()
                         && workspace.isDriftAutoPaused()) {
@@ -70,6 +69,8 @@ public class WorkspaceDriftScheduleHook implements LifeCycleHook<Workspace> {
                         workspaceId,
                         workspace.getDriftCron(),
                         workspace.getDriftTimezone());
+            } else {
+                scheduleJobService.deleteWorkspaceDriftTrigger(workspaceId);
             }
         } catch (ParseException | SchedulerException e) {
             log.error("Failed to synchronize custom drift trigger for workspace {}: {}", workspaceId, e.getMessage(), e);

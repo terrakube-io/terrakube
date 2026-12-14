@@ -52,7 +52,7 @@ class WorkspaceDriftScheduleHookTest {
                 Mockito.mock(RequestScope.class),
                 Optional.empty());
 
-        verify(scheduleJobService).deleteWorkspaceDriftTrigger(workspace.getId().toString());
+        verify(scheduleJobService, never()).deleteWorkspaceDriftTrigger(workspace.getId().toString());
         verify(workspaceRepository).resetDriftFailures(workspace.getId());
         verify(scheduleJobService).createWorkspaceDriftTrigger(
                 workspace.getId().toString(),

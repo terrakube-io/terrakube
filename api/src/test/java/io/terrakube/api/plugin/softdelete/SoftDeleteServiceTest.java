@@ -133,4 +133,21 @@ class SoftDeleteServiceTest {
 
         assertThatCode(() -> subject.syncSharedWebhookOfDeletedWorkspace(workspace)).doesNotThrowAnyException();
     }
+
+    @Test
+    void disablingWorkspaceSchedulesDeletesCustomDriftTrigger() throws Exception {
+        io.terrakube.api.rs.Organization org = new io.terrakube.api.rs.Organization();
+        org.setId(UUID.randomUUID());
+        Workspace workspace = workspace();
+        workspace.setOrganization(org);
+        workspace.setSchedule(List.of());
+        org.quartz.Scheduler mockScheduler = mock(org.quartz.Scheduler.class);
+        SoftDeleteService serviceWithScheduler = new SoftDeleteService(scheduleJobService, null, null,
+                jobRepository, mockScheduler, jobStatusChangeService, announcementRepository, webhookRepository,
+                repoWebhookSyncScheduler);
+
+        serviceWithScheduler.disableWorkspaceSchedules(workspace);
+
+        verify(scheduleJobService).deleteWorkspaceDriftTrigger(workspace.getId().toString());
+    }
 }

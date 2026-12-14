@@ -129,10 +129,11 @@ public class WorkspaceJobStatusService {
         if (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
             return;
         }
+        boolean isRemediate = JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(changed.getVia());
         boolean allowBackfill = changed.getDriftResult() != null
                 && JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())
                 && changed.getPlanAdd() != null;
-        if (changed.getDriftResult() != null && !allowBackfill) {
+        if (!isRemediate && changed.getDriftResult() != null && !allowBackfill) {
             return;
         }
         try {

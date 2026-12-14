@@ -1,20 +1,28 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.quartz.CronTrigger;
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.JobDataMap;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
+import org.quartz.SchedulerException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.text.ParseException;
+import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -24,7 +32,6 @@ import java.util.UUID;
 @Slf4j
 @Component
 @DisallowConcurrentExecution
-@AllArgsConstructor
 public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
 
     public static final String WORKSPACE_ID = "workspaceId";
@@ -32,6 +39,32 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
     private final WorkspaceRepository workspaceRepository;
     private final JobRepository jobRepository;
     private final WorkspaceDriftDispatchService workspaceDriftDispatchService;
+    private final ScheduleJobService scheduleJobService;
+    private final int maxActiveJobs;
+    private final int minCustomIntervalMinutes;
+
+    public WorkspaceDriftCustomTriggerJob(
+            WorkspaceRepository workspaceRepository,
+            JobRepository jobRepository,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+        this(workspaceRepository, jobRepository, workspaceDriftDispatchService, null, 5, 15);
+    }
+
+    @Autowired
+    public WorkspaceDriftCustomTriggerJob(
+            WorkspaceRepository workspaceRepository,
+            JobRepository jobRepository,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService,
+            ScheduleJobService scheduleJobService,
+            @Value("${io.terrakube.workspace.drift.maxActiveJobs:5}") int maxActiveJobs,
+            @Value("${io.terrakube.workspace.drift.minCustomIntervalMinutes:15}") int minCustomIntervalMinutes) {
+        this.workspaceRepository = workspaceRepository;
+        this.jobRepository = jobRepository;
+        this.workspaceDriftDispatchService = workspaceDriftDispatchService;
+        this.scheduleJobService = scheduleJobService;
+        this.maxActiveJobs = maxActiveJobs;
+        this.minCustomIntervalMinutes = minCustomIntervalMinutes;
+    }
 
     @Override
     public void execute(JobExecutionContext context) throws JobExecutionException {
@@ -49,15 +82,52 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
             return;
         }
 
-        Workspace workspace = workspaceRepository.findById(workspaceId).orElse(null);
+        Workspace workspace = workspaceRepository.findByIdWithExecutionHierarchy(workspaceId).orElse(null);
         if (workspace == null || workspace.isDeleted() || workspace.isLocked()
                 || !workspace.isDriftDetectionEnabled()
                 || workspace.getDriftScheduleMode() != DriftScheduleMode.CUSTOM
                 || workspace.isDriftAutoPaused()
-                || workspace.getExecutionMode() == ExecutionMode.local
+                || workspace.getEffectiveExecutionMode() == ExecutionMode.local
                 || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
             log.debug("Skipping custom drift check for workspace {}: ineligible or disabled", workspaceIdRaw);
+            deleteTriggerQuietly(workspaceIdRaw);
             return;
+        }
+
+        if (context.getTrigger() instanceof CronTrigger cronTrigger) {
+            String triggerCron = cronTrigger.getCronExpression();
+            String configuredCron = workspace.getDriftCron() != null ? workspace.getDriftCron().trim() : null;
+            if (configuredCron == null || !Objects.equals(configuredCron, triggerCron)) {
+                log.info("Custom drift trigger cron '{}' does not match configured cron '{}' for workspace {}; resyncing",
+                        triggerCron, configuredCron, workspace.getName());
+                if (scheduleJobService != null && configuredCron != null && !configuredCron.isBlank()) {
+                    try {
+                        scheduleJobService.createWorkspaceDriftTrigger(
+                                workspaceIdRaw, configuredCron, workspace.getDriftTimezone());
+                    } catch (ParseException | SchedulerException e) {
+                        log.warn("Failed to resync stale custom drift trigger for workspace {}: {}",
+                                workspaceIdRaw, e.getMessage());
+                    }
+                }
+                return;
+            }
+        }
+
+        if (minCustomIntervalMinutes > 0 && isWithinCooldown(workspace.getDriftLastChecked(), minCustomIntervalMinutes)) {
+            log.debug("Skipping custom drift check for workspace {} within {}m cooldown",
+                    workspace.getName(), minCustomIntervalMinutes);
+            return;
+        }
+
+        if (maxActiveJobs > 0) {
+            long activeDriftJobs = jobRepository.countByViaAndStatusIn(
+                    JobVia.WORKSPACE_DRIFT.getValue(),
+                    List.of(JobStatus.pending, JobStatus.queue, JobStatus.running));
+            if (activeDriftJobs >= maxActiveJobs) {
+                log.info("Skipping custom drift check for workspace {}: active drift jobs ({}) at ceiling ({})",
+                        workspace.getName(), activeDriftJobs, maxActiveJobs);
+                return;
+            }
         }
 
         List<Integer> activeJobs = jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString());
@@ -68,5 +138,23 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
         }
 
         workspaceDriftDispatchService.dispatchDriftCheck(workspace, "serviceAccount");
+    }
+
+    private void deleteTriggerQuietly(String workspaceId) {
+        if (scheduleJobService == null) {
+            return;
+        }
+        try {
+            scheduleJobService.deleteWorkspaceDriftTrigger(workspaceId);
+        } catch (SchedulerException e) {
+            log.debug("Could not delete custom drift trigger for workspace {}: {}", workspaceId, e.getMessage());
+        }
+    }
+
+    private static boolean isWithinCooldown(Date driftLastChecked, int minutes) {
+        if (minutes <= 0 || driftLastChecked == null) {
+            return false;
+        }
+        return (System.currentTimeMillis() - driftLastChecked.getTime()) < (long) minutes * 60_000L;
     }
 }

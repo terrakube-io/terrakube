@@ -96,8 +96,13 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
             boolean hitLimit = false;
             Page<Workspace> workspacePage;
 
+            Date cooldownCutoff = cooldownHours > 0
+                    ? Date.from(Instant.now().minus(cooldownHours, ChronoUnit.HOURS))
+                    : Date.from(Instant.now().plus(1, ChronoUnit.DAYS));
+
             do {
-                workspacePage = workspaceRepository.findNightlyDriftCandidates(PageRequest.of(pageNumber, batchSize));
+                workspacePage = workspaceRepository.findEligibleNightlyDriftCandidates(
+                        cooldownCutoff, PageRequest.of(pageNumber, batchSize));
                 for (Workspace workspace : workspacePage.getContent()) {
                     if (maxJobsPerRun > 0 && dispatchedJobs >= maxJobsPerRun) {
                         log.info("Reached maximum workspace drift jobs limit ({}) for this run; scheduling follow-up",
@@ -119,9 +124,10 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
                         continue;
                     }
 
-                    workspaceDriftDispatchService.dispatchDriftCheck(workspace, "serviceAccount");
-                    dispatchedJobs++;
-                    activeDriftJobs++;
+                    if (workspaceDriftDispatchService.dispatchDriftCheck(workspace, "serviceAccount").isPresent()) {
+                        dispatchedJobs++;
+                        activeDriftJobs++;
+                    }
                 }
 
                 if (hitLimit) {
@@ -141,15 +147,8 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
     private boolean isEligibleForCheck(Workspace workspace) {
         if (workspace.isDeleted() || workspace.isLocked()
                 || workspace.isDriftAutoPaused()
-                || workspace.getExecutionMode() == ExecutionMode.local
+                || workspace.getEffectiveExecutionMode() == ExecutionMode.local
                 || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
-            return false;
-        }
-
-        List<Integer> activeJobs = jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString());
-        if (activeJobs != null && !activeJobs.isEmpty()) {
-            log.debug("Skipping drift check for workspace {} because active jobs exist: {}",
-                    workspace.getName(), activeJobs);
             return false;
         }
 
@@ -163,6 +162,7 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
         if (latestJob.isPresent()) {
             Job job = latestJob.get();
             boolean driftOrCompleted = JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())
+                    || JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())
                     || job.getStatus() == JobStatus.completed
                     || job.getStatus() == JobStatus.noChanges;
             Date refDate = job.getUpdatedDate() != null ? job.getUpdatedDate() : job.getCreatedDate();
@@ -190,8 +190,17 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
         }
         try {
             Scheduler scheduler = context.getScheduler();
-            TriggerKey followUpKey = new TriggerKey(FOLLOW_UP_TRIGGER_PREFIX);
-            if (!scheduler.checkExists(followUpKey)) {
+            TriggerKey currentTriggerKey = context.getTrigger() != null ? context.getTrigger().getKey() : null;
+            List<? extends Trigger> existingTriggers = scheduler.getTriggersOfJob(context.getJobDetail().getKey());
+            boolean hasFutureFollowUp = existingTriggers != null && existingTriggers.stream()
+                    .anyMatch(trigger -> trigger != null
+                            && trigger.getKey() != null
+                            && !trigger.getKey().equals(currentTriggerKey)
+                            && trigger.getKey().getName().startsWith(FOLLOW_UP_TRIGGER_PREFIX)
+                            && trigger.getNextFireTime() != null);
+            if (!hasFutureFollowUp) {
+                TriggerKey followUpKey = new TriggerKey(
+                        FOLLOW_UP_TRIGGER_PREFIX + "_" + System.currentTimeMillis());
                 Trigger followUpTrigger = TriggerBuilder.newTrigger()
                         .withIdentity(followUpKey)
                         .forJob(context.getJobDetail().getKey())
