@@ -1,6 +1,8 @@
 package io.terrakube.api.plugin.security.drift;
 
 import io.terrakube.api.plugin.security.rbac.RbacService;
+import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.plugin.token.team.TeamTokenService;
 import io.terrakube.api.repository.TeamRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -20,9 +22,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Authorization gate for on-demand workspace drift check triggers.
- * Fails closed on missing/invalid authentication, rejects all internal machine tokens,
- * and allows superusers or org/project/workspace members with manage-workspace or plan-job rights.
+ * Authorization gate for on-demand workspace drift check triggers and auto-pause resumes.
+ * Fails closed on missing/invalid authentication, rejects all internal machine tokens via
+ * {@link InternalTokenClassifier}, verifies workspace organization membership before evaluating
+ * team/project/workspace permissions, and allows superusers or org/project/workspace members with
+ * appropriate rights.
  */
 @Slf4j
 @Service("workspaceDriftAccessService")
@@ -49,13 +53,27 @@ public class WorkspaceDriftAccessService {
 
     @Transactional(readOnly = true)
     public boolean hasDriftCheckPermission(Authentication authentication, String organizationId, String workspaceId) {
+        return hasWorkspacePermission(authentication, organizationId, workspaceId, true);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasDriftManagePermission(Authentication authentication, String organizationId, String workspaceId) {
+        return hasWorkspacePermission(authentication, organizationId, workspaceId, false);
+    }
+
+    private boolean hasWorkspacePermission(
+            Authentication authentication,
+            String organizationId,
+            String workspaceId,
+            boolean allowPlanJob) {
         if (!(authentication instanceof JwtAuthenticationToken principalJwt)) {
             return false;
         }
 
-        Object issuer = principalJwt.getTokenAttributes().get("iss");
-        if ("TerrakubeInternal".equals(issuer)) {
-            log.warn("Internal token denied access to on-demand drift check for workspace {}", workspaceId);
+        InternalTokenType tokenType = InternalTokenClassifier.classify(principalJwt.getTokenAttributes());
+        if (tokenType != InternalTokenType.NOT_INTERNAL) {
+            log.warn("Internal token ({}) denied access to workspace drift endpoint for workspace {}",
+                    tokenType, workspaceId);
             return false;
         }
 
@@ -73,17 +91,6 @@ public class WorkspaceDriftAccessService {
             return false;
         }
 
-        if (instanceOwner != null && !instanceOwner.isBlank() && groups.contains(instanceOwner)) {
-            return true;
-        }
-
-        List<Team> teams = teamRepository.findAllByOrganizationIdAndNameIn(orgUuid, groups);
-        for (Team team : teams) {
-            if (rbacService.canManageWorkspace(team) || rbacService.canPlanJob(team)) {
-                return true;
-            }
-        }
-
         Optional<Workspace> workspaceOptional = workspaceRepository.findById(wsUuid);
         if (workspaceOptional.isEmpty()) {
             return false;
@@ -93,10 +100,22 @@ public class WorkspaceDriftAccessService {
             return false;
         }
 
+        if (instanceOwner != null && !instanceOwner.isBlank() && groups.contains(instanceOwner)) {
+            return true;
+        }
+
+        List<Team> teams = teamRepository.findAllByOrganizationIdAndNameIn(orgUuid, groups);
+        for (Team team : teams) {
+            if (rbacService.canManageWorkspace(team) || (allowPlanJob && rbacService.canPlanJob(team))) {
+                return true;
+            }
+        }
+
         if (workspace.getAccess() != null) {
             for (Access access : workspace.getAccess()) {
                 if (groups.contains(access.getName())
-                        && (rbacService.canManageWorkspace(access) || rbacService.canPlanJob(access))) {
+                        && (rbacService.canManageWorkspace(access)
+                                || (allowPlanJob && rbacService.canPlanJob(access)))) {
                     return true;
                 }
             }
@@ -105,7 +124,8 @@ public class WorkspaceDriftAccessService {
         if (workspace.getProject() != null && workspace.getProject().getProjectAccess() != null) {
             for (ProjectAccess pa : workspace.getProject().getProjectAccess()) {
                 if (groups.contains(pa.getName())
-                        && (rbacService.canManageWorkspace(pa) || rbacService.canPlanJob(pa))) {
+                        && (rbacService.canManageWorkspace(pa)
+                                || (allowPlanJob && rbacService.canPlanJob(pa)))) {
                     return true;
                 }
             }

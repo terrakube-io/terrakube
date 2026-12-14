@@ -77,6 +77,12 @@ public class SoftDeleteService {
             }
         }
 
+        try {
+            scheduleJobService.deleteWorkspaceDriftTrigger(workspace.getId().toString());
+        } catch (SchedulerException e) {
+            log.error("Could not delete custom drift trigger for workspace {}: {}", workspace.getId(), e.getMessage());
+        }
+
         disableWorkspaceJobs(workspace);
         deleteWorkspaceStorage(workspace);
     }

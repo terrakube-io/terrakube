@@ -33,6 +33,7 @@ import java.util.Set;
 public class JobRunRightsHook implements LifeCycleHook<Job> {
     private static final Set<String> RESERVED_INTERNAL_VIAS = Set.of(
             JobVia.WORKSPACE_DRIFT.getValue(),
+            JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue(),
             JobVia.SCHEDULE.getValue(),
             JobVia.DRIFT.getValue(),
             JobVia.RUN_TRIGGER.getValue()

@@ -202,6 +202,20 @@ class DriftCheckServiceTest {
     }
 
     @Test
+    void completedAutoRemediationClearsDriftedStatusToClean() {
+        workspace.setDriftStatus("drifted");
+        Job remediate = check(30, 0, 0, 0);
+        remediate.setVia(JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
+        remediate.setTcl(flow("terraformPlan", "terraformApply"));
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        service.record(30);
+
+        verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("clean"), isNull(), any(Date.class),
+                eq(30), eq(0), eq(0), eq(0));
+    }
+
+    @Test
     void aRunWithNoChangesIsASuccessfulCheckToo() {
         Job job = check(7, 0, 0, 0);
         job.setStatus(JobStatus.noChanges);
