@@ -199,8 +199,8 @@ export type JobAttributes = {
   planAdd?: number | null;
   planChange?: number | null;
   planDestroy?: number | null;
-  /** "drift" or "clean" for a run that was a drift check, empty for every other run. */
-  driftResult?: "drift" | "clean" | null;
+  /** "drift", "clean", or "failed" for a run that was a drift check, empty for every other run. */
+  driftResult?: "drift" | "clean" | "failed" | null;
 } & AuditFieldBase;
 
 /** Output-delivery outcome of a step, tracked apart from whether the step itself succeeded. */
@@ -244,7 +244,7 @@ export type FlatJob = {
   planAdd?: number | null;
   planChange?: number | null;
   planDestroy?: number | null;
-  driftResult?: "drift" | "clean" | null;
+  driftResult?: "drift" | "clean" | "failed" | null;
 };
 // VCS
 
@@ -620,6 +620,7 @@ export type ProjectSummaryModel = {
   exemptedCount: number;
   lockedCount: number;
   attentionCount: number;
+  driftedCount?: number;
   // Workspaces driven from the CLI or API (no repository), and the ones that run from a repository.
   cliDrivenCount: number;
   vcsDrivenCount: number;

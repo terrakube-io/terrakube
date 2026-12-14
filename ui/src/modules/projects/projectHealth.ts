@@ -36,6 +36,9 @@ export function attentionBadge(summary: ProjectSummaryModel): AttentionBadge {
       tone: summary.hardViolationCount > 0 ? "danger" : "warning",
       text: `${summary.nonCompliantCount} non-compliant`,
     };
+  if ((summary.driftedCount ?? 0) > 0) {
+    return { tone: "warning", text: `${summary.driftedCount} drifted` };
+  }
   return null;
 }
 
