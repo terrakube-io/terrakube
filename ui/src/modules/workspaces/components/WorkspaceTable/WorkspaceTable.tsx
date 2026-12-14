@@ -6,9 +6,7 @@ import {
   CaretUpOutlined,
   CaretDownOutlined,
   DownOutlined,
-  PauseCircleOutlined,
   RightOutlined,
-  SwapOutlined,
 } from "@ant-design/icons";
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
@@ -25,7 +23,7 @@ import getVcsTypeFromUrl from "@/modules/workspaces/utils/getVcsTypeFromUrl";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
 import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { relativeTime } from "@/modules/utils/dates";
-import { formatDriftCounts, formatDriftCountsAccessible } from "@/modules/workspaces/driftService";
+import DriftTag from "@/modules/workspaces/components/DriftTag";
 import "./WorkspaceTable.css";
 
 const GROUP_PREVIEW_SIZE = 10;
@@ -199,11 +197,6 @@ function WorkspaceRow({
         )}
         {/* What the workspace runs and where it comes from: read second, so it sits under the name, not in a column. */}
         <div className="workspace-name-meta">
-          {item.driftStatus === "drifted" && (
-            <Tag color="warning" className="workspace-drift-tag">
-              Drifted
-            </Tag>
-          )}
           <span className="workspace-meta-version">
             <IacTypeLogo type={item.iacType} />
             <span>{item.terraformVersion}</span>
@@ -256,27 +249,13 @@ function WorkspaceRow({
       </div>
       <div className="workspace-col-status" role={semantic ? "cell" : undefined}>
         <WorkspaceStatusTag status={item.lastStatus} />
-        {item.driftStatus === "drifted" &&
-          (() => {
-            const driftCountsText = formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy);
-            const driftCountsAccessible = formatDriftCountsAccessible(
-              item.driftAdd,
-              item.driftChange,
-              item.driftDestroy
-            );
-            return (
-              <Tooltip title={driftCountsAccessible ?? undefined}>
-                <Tag color="warning" icon={<SwapOutlined />}>
-                  Drifted{driftCountsText ? ` (${driftCountsText})` : ""}
-                </Tag>
-              </Tooltip>
-            );
-          })()}
-        {item.driftAutoPaused && (
-          <Tag color="error" icon={<PauseCircleOutlined />}>
-            Drift paused
-          </Tag>
-        )}
+        <DriftTag
+          driftStatus={item.driftStatus}
+          driftAdd={item.driftAdd}
+          driftChange={item.driftChange}
+          driftDestroy={item.driftDestroy}
+          driftAutoPaused={item.driftAutoPaused}
+        />
       </div>
       <div className="workspace-col-policy" role={semantic ? "cell" : undefined}>
         <PolicyStatusTag

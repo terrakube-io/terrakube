@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import axiosInstance from "@/config/axiosConfig";
-import { triggerDriftCheck } from "@/modules/workspaces/driftService";
+import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
+import { resumeDriftDetection, triggerDriftCheck } from "@/modules/workspaces/driftService";
 import { Workspace } from "../../../types";
 import { WorkspaceDriftDetection } from "../DriftDetection";
 
@@ -13,8 +14,13 @@ jest.mock("@/config/axiosConfig", () => ({
   getErrorMessage: (err: any) => err?.message || "Error",
 }));
 
+jest.mock("@/modules/permissions/useOrgPermissions", () => ({
+  useOrgPermissions: jest.fn(),
+}));
+
 jest.mock("@/modules/workspaces/driftService", () => ({
   triggerDriftCheck: jest.fn(),
+  resumeDriftDetection: jest.fn(),
 }));
 
 const mockNavigate = jest.fn();
@@ -51,11 +57,16 @@ const makeWorkspace = (overrides: Partial<Workspace["attributes"]> = {}): Worksp
 describe("WorkspaceDriftDetection", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (useOrgPermissions as jest.Mock).mockReturnValue({
+      permissions: { manageWorkspace: true },
+      loading: false,
+    });
     (axiosInstance.patch as jest.Mock).mockResolvedValue({ data: {} });
     (triggerDriftCheck as jest.Mock).mockResolvedValue({ jobId: "99", status: "pending" });
+    (resumeDriftDetection as jest.Mock).mockResolvedValue(undefined);
   });
 
-  it("saves opt-in drift settings via JSON:API PATCH", async () => {
+  it("saves only changed drift settings via JSON:API PATCH", async () => {
     const onUpdate = jest.fn();
     render(
       <MemoryRouter>
@@ -76,10 +87,6 @@ describe("WorkspaceDriftDetection", () => {
             id: "ws-123",
             attributes: {
               driftDetectionEnabled: true,
-              driftScheduleMode: "NIGHTLY_BATCH",
-              driftCron: null,
-              driftTimezone: "UTC",
-              driftAutoRemediate: false,
             },
           },
         },
@@ -103,13 +110,20 @@ describe("WorkspaceDriftDetection", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText("Drift detection auto-paused")).toBeInTheDocument();
+    expect(screen.getByText("Drift detection paused")).toBeInTheDocument();
     expect(screen.getByText(/5 consecutive failed runs/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /View last failed check/i })).toHaveAttribute(
       "href",
       "/organizations/org-456/workspaces/ws-123/runs"
     );
-    expect(screen.getByRole("button", { name: "Resume drift detection" })).not.toHaveClass("ant-btn-primary");
+    const resumeButton = screen.getByRole("button", { name: "Resume drift detection" });
+    expect(resumeButton).not.toHaveClass("ant-btn-primary");
+    fireEvent.click(resumeButton);
+
+    await waitFor(() => {
+      expect(resumeDriftDetection).toHaveBeenCalledWith("org-456", "ws-123");
+      expect(axiosInstance.patch).not.toHaveBeenCalled();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Check for drift now/i }));
 
@@ -182,5 +196,120 @@ describe("WorkspaceDriftDetection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Every 6 hours" }));
     expect(screen.getByDisplayValue("0 0 */6 * * ?")).toBeInTheDocument();
+  });
+
+  it("preserves unsaved form edits across workspace poll re-renders and does not reload on Check now", async () => {
+    const onUpdate = jest.fn();
+    const { rerender } = render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection workspace={makeWorkspace()} manageWorkspace={true} onWorkspaceUpdate={onUpdate} />
+      </MemoryRouter>
+    );
+
+    const switches = screen.getAllByRole("switch");
+    fireEvent.click(switches[0]);
+    expect(switches[0]).toBeChecked();
+
+    rerender(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({ driftLastChecked: "2026-12-01T00:00:00Z" })}
+          manageWorkspace={true}
+          onWorkspaceUpdate={onUpdate}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getAllByRole("switch")[0]).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save drift settings" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check for drift now/i }));
+    await waitFor(() => expect(triggerDriftCheck).toHaveBeenCalledWith("org-456", "ws-123"));
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("disables auto-remediation and excludes it from PATCH for limited managers", async () => {
+    (useOrgPermissions as jest.Mock).mockReturnValue({
+      permissions: { manageWorkspace: false },
+      loading: false,
+    });
+
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection workspace={makeWorkspace()} manageWorkspace={true} />
+      </MemoryRouter>
+    );
+
+    const switches = screen.getAllByRole("switch");
+    expect(switches[1]).toBeDisabled();
+    expect(
+      screen.getByText(/Only organization workspace managers can enable or modify auto-remediation/i)
+    ).toBeInTheDocument();
+
+    fireEvent.click(switches[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save drift settings" }));
+
+    await waitFor(() => {
+      const payload = (axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes;
+      expect(payload).toEqual({ driftDetectionEnabled: true });
+      expect(payload).not.toHaveProperty("driftAutoRemediate");
+    });
+  });
+
+  it("rejects non-Quartz 5-field cron and both DOM/DOW wildcard expressions", async () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            driftDetectionEnabled: true,
+            driftScheduleMode: "CUSTOM",
+            driftCron: "0 0 3 * * ?",
+          })}
+          manageWorkspace={true}
+        />
+      </MemoryRouter>
+    );
+
+    const input = screen.getByPlaceholderText("0 0 3 * * ?");
+    fireEvent.change(input, { target: { value: "0 3 * * *" } });
+    expect(await screen.findByText(/Enter a valid 6-field Quartz cron schedule/i)).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "0 0 3 * * *" } });
+    expect(await screen.findByText(/Enter a valid 6-field Quartz cron schedule/i)).toBeInTheDocument();
+  });
+
+  it("disables resume and enabling drift in local effective execution mode, but allows turning existing drift off", async () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            executionMode: "remote",
+            effectiveExecutionMode: "local",
+            driftDetectionEnabled: true,
+            driftAutoPaused: true,
+          })}
+          manageWorkspace={true}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole("button", { name: "Resume drift detection" })).toBeDisabled();
+    const switches = screen.getAllByRole("switch");
+    expect(switches[0]).toBeEnabled();
+    fireEvent.click(switches[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save drift settings" }));
+
+    await waitFor(() => {
+      expect(axiosInstance.patch).toHaveBeenCalledWith(
+        "organization/org-456/workspace/ws-123",
+        expect.objectContaining({
+          data: expect.objectContaining({
+            attributes: { driftDetectionEnabled: false },
+          }),
+        }),
+        expect.anything()
+      );
+    });
   });
 });

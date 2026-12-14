@@ -140,6 +140,7 @@ export enum JobVia {
   AzureDevops = "AzureDevops",
   Schedule = "Schedule",
   WorkspaceDrift = "WorkspaceDrift",
+  WorkspaceDriftRemediate = "WorkspaceDriftRemediate",
   RunTrigger = "RunTrigger",
 }
 
@@ -170,7 +171,10 @@ export const formatJobVia = (via?: JobVia | string): string => {
       return "Schedule";
     case JobVia.WorkspaceDrift:
     case "WorkspaceDrift":
-      return "Drift Detection";
+      return "Drift detection";
+    case JobVia.WorkspaceDriftRemediate:
+    case "WorkspaceDriftRemediate":
+      return "Drift remediation";
     case JobVia.Ui:
     case "UI":
       return "UI";
@@ -630,7 +634,6 @@ export type ProjectSummaryModel = {
   compliantCount: number;
   exemptedCount: number;
   lockedCount: number;
-  driftedCount?: number;
   attentionCount: number;
   driftedCount?: number;
   // Workspaces driven from the CLI or API (no repository), and the ones that run from a repository.

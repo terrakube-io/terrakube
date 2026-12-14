@@ -202,7 +202,7 @@ function workspaceFilter(
         ? "(policyComplianceStatus=isnull=true,policyComplianceStatus==UNKNOWN)"
         : `policyComplianceStatus==${quoteRsql(policyStatus)}`
       : undefined,
-    drift ? "driftStatus=='drifted'" : undefined,
+    drift ? "driftStatus==drifted" : undefined,
     driftStatus && driftStatus !== "All"
       ? driftStatus === "drifted"
         ? "driftStatus=='drifted'"
@@ -362,10 +362,17 @@ async function listWorkspacePage(
             workspaceFilter(request, { policyStatus: key }, tagExpression),
           ])
         ),
-        driftAll: workspaceFilter(request, { driftStatus: "All" }, tagExpression),
-        ...Object.fromEntries(
-          DRIFT_COUNT_KEYS.map((key) => [`drift_${key}`, workspaceFilter(request, { driftStatus: key }, tagExpression)])
-        ),
+        ...(request.driftStatus !== undefined
+          ? {
+              driftAll: workspaceFilter(request, { driftStatus: "All" }, tagExpression),
+              ...Object.fromEntries(
+                DRIFT_COUNT_KEYS.map((key) => [
+                  `drift_${key}`,
+                  workspaceFilter(request, { driftStatus: key }, tagExpression),
+                ])
+              ),
+            }
+          : {}),
       }
     : {};
   const countAliases = Object.keys(countFilters);
@@ -400,7 +407,6 @@ async function listWorkspacePage(
                   locked
                   driftStatus
                   policyComplianceStatus
-                  driftStatus
                   driftAdd
                   driftChange
                   driftDestroy
@@ -459,7 +465,6 @@ async function listWorkspacePage(
     lastStatus: node.lastJobStatus,
     lastRun: node.lastJobDate,
     locked: node.locked,
-    driftStatus: node.driftStatus,
     policyComplianceStatus: node.policyComplianceStatus,
     driftStatus: node.driftStatus ?? null,
     driftAdd: node.driftAdd ?? null,
@@ -493,10 +498,14 @@ async function listWorkspacePage(
         All: count("policyAll"),
         ...Object.fromEntries(POLICY_COUNT_KEYS.map((key) => [key, count(`policy_${key}`)])),
       },
-      driftCounts: {
-        All: count("driftAll"),
-        ...Object.fromEntries(DRIFT_COUNT_KEYS.map((key) => [key, count(`drift_${key}`)])),
-      },
+      ...(request.driftStatus !== undefined
+        ? {
+            driftCounts: {
+              All: count("driftAll"),
+              ...Object.fromEntries(DRIFT_COUNT_KEYS.map((key) => [key, count(`drift_${key}`)])),
+            },
+          }
+        : {}),
     },
   };
 }

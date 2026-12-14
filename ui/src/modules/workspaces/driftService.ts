@@ -39,6 +39,11 @@ export async function triggerDriftCheck(
   return response.data;
 }
 
+export async function resumeDriftDetection(organizationId: string, workspaceId: string): Promise<void> {
+  const origin = apiUrl("");
+  await axiosInstance.post(`${origin}/drift/v1/organization/${organizationId}/workspace/${workspaceId}/resume`);
+}
+
 /**
  * The drift checks of a workspace, newest first: the scheduled plan-only runs the API marked as checks.
  * Only the last {@link DRIFT_WINDOW_DAYS} days are read. No first/after: Job's read permission is evaluated in memory, so Elide rejects them ("Cannot paginate job").

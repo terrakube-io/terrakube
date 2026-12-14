@@ -353,7 +353,7 @@ describe("WorkspaceFilter", () => {
     expect(screen.getByText(/Drifted \(3\)/)).toBeInTheDocument();
     expect(screen.getByText(/Clean \(7\)/)).toBeInTheDocument();
     expect(screen.getByText(/Drift enabled \(10\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Drift auto-paused \(2\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Drift paused \(2\)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText(/Drifted \(3\)/));
     expect(onDriftStatusChange).toHaveBeenCalledWith("drifted");

@@ -144,6 +144,7 @@ export default function ProjectWorkspaces({
   const requestSequence = useRef(0);
   const costSummarySequence = useRef(0);
   const costSummaryInFlight = useRef(false);
+  const loadedCountsKey = useRef("");
 
   useEffect(() => {
     // Only a search that differs from the applied one starts the timer, so opening the page, or a link to page 3, does
@@ -243,10 +244,23 @@ export default function ProjectWorkspaces({
     [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, drifted, driftStatus, tagFilters]
   );
 
+  const countsKey = useMemo(
+    () =>
+      JSON.stringify({
+        ...request,
+        first: 0,
+        after: 0,
+        sort: "",
+        costOnly: request.sort === "cost_desc" || request.sort === "cost_asc",
+      }),
+    [request]
+  );
+
   const load = useCallback(
     async (silent = false) => {
+      const includeStatusCounts = !silent && countsKey !== loadedCountsKey.current;
       const sequence = ++requestSequence.current;
-      const response = await workspaceService.listWorkspacePage(request, true);
+      const response = await workspaceService.listWorkspacePage(request, includeStatusCounts);
       if (sequence !== requestSequence.current) return;
 
       if (response.isError || !response.data) {
@@ -280,9 +294,12 @@ export default function ProjectWorkspaces({
       }
       setWorkspaces(rows);
       setTotal(pageInfo.totalRecords);
-      setStatusCounts(statuses);
-      setPolicyCounts(policies);
-      setDriftCounts(drifts);
+      if (includeStatusCounts) {
+        setStatusCounts(statuses);
+        setPolicyCounts(policies);
+        setDriftCounts(drifts);
+        loadedCountsKey.current = countsKey;
+      }
       // Ticked rows stay selected only while they are still on the page, unless every match was selected on purpose.
       if (scopeRef.current === "page") {
         setSelected((current) => current.filter((item) => rows.some((row) => row.id === item.id)));
@@ -293,7 +310,7 @@ export default function ProjectWorkspaces({
       setUpdatedAt(new Date());
       setRefreshFailed(false);
     },
-    [request, loaded]
+    [request, countsKey, loaded]
   );
 
   useEffect(() => {
