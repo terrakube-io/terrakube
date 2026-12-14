@@ -84,7 +84,7 @@ public class DynamicCredentialsService {
     private static final Pattern NOT_TAG_CHARACTER = Pattern.compile("\\W");
     private static final String DEFAULT_VAULT_AUTH_PATH = "jwt";
     private static final Pattern TRAILING_SLASHES = Pattern.compile("/+$");
-    private static final Pattern EDGE_SLASHES = Pattern.compile("^/+|/+$");
+    private static final Pattern EDGE_SLASHES = Pattern.compile("(^/+)|(/+$)");
 
     // The characters AWS allows in a session tag value, minus ':', and AWS's 256-character limit.
     private static final int MAX_SESSION_TAG_VALUE_LENGTH = 256;
@@ -360,7 +360,7 @@ public class DynamicCredentialsService {
                         "%s: %s is not a valid Vault auth path", label, authPathKey));
             }
             return login;
-        } catch (URISyntaxException e) {
+        } catch (URISyntaxException _) {
             throw new DynamicCredentialsException(String.format(
                     "%s: %s and %s do not form a valid URL (percent-encode special characters)", label, addressKey,
                     authPathKey));
