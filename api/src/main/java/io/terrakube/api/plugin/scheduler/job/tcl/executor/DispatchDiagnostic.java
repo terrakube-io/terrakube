@@ -40,14 +40,4 @@ public enum DispatchDiagnostic {
         }
         return SUBMISSION;
     }
-
-    // Older rows may contain the original exception text.
-    public static String safeStoredMessage(String stored) {
-        for (DispatchDiagnostic diagnostic : values()) {
-            if (diagnostic.message().equals(stored)) {
-                return stored;
-            }
-        }
-        return SUBMISSION.message();
-    }
 }

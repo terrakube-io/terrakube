@@ -337,7 +337,7 @@ class RemoteTfeServiceTest {
         Step policy = new Step();
         policy.setStepNumber(150);
         policy.setStatus(JobStatus.failed);
-        policy.setDispatchError("old raw proxy response from https://internal.example");
+        policy.setDispatchError("Error sending to executor: Could not prepare dynamic credentials.");
         Step apply = new Step();
         apply.setId(UUID.randomUUID());
         apply.setStepNumber(200);
@@ -353,7 +353,7 @@ class RemoteTfeServiceTest {
         service.setStepLogService(archive);
         when(archive.resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString()))
                 .thenReturn(StepLogService.StepLog.missing());
-        String expected = "\n\n\nStep 150: Error sending to executor: Executor submission failed. See the Terrakube API log for details.\n";
+        String expected = "\n\n\nStep 150: Error sending to executor: Could not prepare dynamic credentials.\n";
         assertEquals(expected, new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
         assertEquals(expected.substring(20), new String(service.getApplyLogs("token", 20, 500), StandardCharsets.UTF_8));
         assertEquals(0, service.getApplyLogs("token", expected.length(), 500).length);

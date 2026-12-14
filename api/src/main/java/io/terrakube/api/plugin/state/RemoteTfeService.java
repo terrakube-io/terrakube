@@ -2,7 +2,6 @@ package io.terrakube.api.plugin.state;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.terrakube.api.plugin.scheduler.job.tcl.executor.DispatchDiagnostic;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.security.encryption.EncryptionService;
@@ -2763,7 +2762,7 @@ public class RemoteTfeService {
             if (step.getStepNumber() == stepNumber) {
                 log.debug("Checking logs for step: {}", step.getId());
                 if (step.getStatus() == JobStatus.failed && step.getDispatchError() != null) {
-                    return dispatchLogPage(stepNumber, DispatchDiagnostic.safeStoredMessage(step.getDispatchError()), offset, limit);
+                    return dispatchLogPage(stepNumber, step.getDispatchError(), offset, limit);
                 }
                 try {
                     TextStringBuilder logsOutput = new TextStringBuilder();
@@ -2811,8 +2810,7 @@ public class RemoteTfeService {
                 .filter(step -> step.getStatus() == JobStatus.failed && step.getDispatchError() != null
                         && step.getStepNumber() < requestedStep.getStepNumber())
                 .max(Comparator.comparingInt(Step::getStepNumber))
-                .map(step -> "Step " + step.getStepNumber() + ": "
-                        + DispatchDiagnostic.safeStoredMessage(step.getDispatchError()))
+                .map(step -> "Step " + step.getStepNumber() + ": " + step.getDispatchError())
                 .map(message -> dispatchLogPage(requestedStep.getStepNumber(), message, offset, limit))
                 .orElseGet(() -> new byte[0]);
     }
