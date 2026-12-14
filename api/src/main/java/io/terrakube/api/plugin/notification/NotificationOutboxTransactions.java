@@ -66,7 +66,7 @@ public class NotificationOutboxTransactions {
                 ? outbox.getJobStatus()
                 : (job != null ? job.getStatus() : null);
         return new ClaimedOutbox(outbox.getConfiguration(), outbox.getPayload(), outbox.getAttemptCount(),
-                outbox.getLastAttemptAt(), jobId, effectiveJobStatus);
+                outbox.getLastAttemptAt(), jobId, effectiveJobStatus, outbox.getEventType());
     }
 
     // False-alarm guard for a row that has just been claimed (PENDING -> SENDING). The payload

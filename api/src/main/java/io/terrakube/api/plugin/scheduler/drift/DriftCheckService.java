@@ -145,21 +145,6 @@ public class DriftCheckService {
         Integer driftDestroy = hasCounts ? job.getPlanDestroy() : null;
         Date now = new Date();
 
-        // Drift is first seen when the workspace goes from clean (or never checked) to drifted, and stays that date
-        // for as long as it keeps drifting.
-        Date firstSeen = null;
-        if (drifted) {
-            boolean alreadyDrifted = DRIFTED.equals(workspace.getDriftStatus()) && workspace.getDriftFirstSeen() != null;
-            firstSeen = alreadyDrifted ? workspace.getDriftFirstSeen()
-                    : (job.getCreatedDate() != null ? job.getCreatedDate() : now);
-        }
-        String status = drifted ? DRIFTED : CLEAN;
-
-        String previousStatus = workspace.getDriftStatus();
-        Integer previousAdd = workspace.getDriftAdd();
-        Integer previousChange = workspace.getDriftChange();
-        Integer previousDestroy = workspace.getDriftDestroy();
-
         if (jobRepository.markDriftResultIfUnset(job.getId(), drifted ? "drift" : "clean") == 0) {
             if (isWorkspaceDrift && hasCounts) {
                 int backfilled = workspaceRepository.backfillDriftCounts(
@@ -178,33 +163,51 @@ public class DriftCheckService {
             }
             return;
         }
+
+        // Serialize concurrent record() calls for the same workspace before reading previous drift state.
+        Workspace lockedWorkspace = workspaceRepository.lockForUpdate(workspace.getId()).orElse(workspace);
+        String previousStatus = lockedWorkspace.getDriftStatus();
+        Integer previousAdd = lockedWorkspace.getDriftAdd();
+        Integer previousChange = lockedWorkspace.getDriftChange();
+        Integer previousDestroy = lockedWorkspace.getDriftDestroy();
+
+        // Drift is first seen when the workspace goes from clean (or never checked) to drifted, and stays that date
+        // for as long as it keeps drifting.
+        Date firstSeen = null;
+        if (drifted) {
+            boolean alreadyDrifted = DRIFTED.equals(previousStatus) && lockedWorkspace.getDriftFirstSeen() != null;
+            firstSeen = alreadyDrifted ? lockedWorkspace.getDriftFirstSeen()
+                    : (job.getCreatedDate() != null ? job.getCreatedDate() : now);
+        }
+        String status = drifted ? DRIFTED : CLEAN;
+
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them
         // would be flushed as an update of the whole row and could write back a status the executor changed meanwhile.
-        int recorded = workspaceRepository.updateDrift(workspace.getId(), status, firstSeen, now, job.getId(),
+        int recorded = workspaceRepository.updateDrift(lockedWorkspace.getId(), status, firstSeen, now, job.getId(),
                 driftAdd, driftChange, driftDestroy);
         if (recorded == 0) {
             log.info("Drift check of job {} on workspace {} ignored: a newer check is already recorded", job.getId(),
-                    workspace.getName());
+                    lockedWorkspace.getName());
             return;
         }
-        log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+        log.info("Drift check of workspace {} (job {}): {}", lockedWorkspace.getName(), job.getId(), status);
 
         if (drifted && driftNotificationService != null) {
             boolean transitionedToDrifted = !DRIFTED.equals(previousStatus);
-            boolean countsChanged = !Objects.equals(previousAdd, driftAdd)
-                    || !Objects.equals(previousChange, driftChange)
-                    || !Objects.equals(previousDestroy, driftDestroy);
-            if (transitionedToDrifted || countsChanged) {
+            boolean countsIncreased = previousAdd != null && previousChange != null && previousDestroy != null
+                    && driftAdd != null && driftChange != null && driftDestroy != null
+                    && (driftAdd > previousAdd || driftChange > previousChange || driftDestroy > previousDestroy);
+            if (transitionedToDrifted || countsIncreased) {
                 driftNotificationService.notifyDriftDetected(
                         job,
-                        workspace,
+                        lockedWorkspace,
                         new DriftNotificationSummary(driftAdd, driftChange, driftDestroy, firstSeen));
             }
         }
 
-        if (drifted && isWorkspaceDrift && workspace.isDriftAutoRemediate()
+        if (drifted && isWorkspaceDrift && lockedWorkspace.isDriftAutoRemediate()
                 && workspaceDriftDispatchService != null) {
-            triggerAutoRemediateAfterCommit(workspace, job.getId());
+            triggerAutoRemediateAfterCommit(lockedWorkspace, job.getId());
         }
     }
 

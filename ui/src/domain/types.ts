@@ -490,9 +490,15 @@ export type NotificationTrigger = {
   id: string;
   attributes: NotificationTriggerAttributes;
 };
-export type NotificationTriggerAttributes = {
-  jobStatus: JobStatus;
-};
+export type NotificationTriggerAttributes =
+  | {
+      eventType?: "JOB_STATUS";
+      jobStatus: JobStatus;
+    }
+  | {
+      eventType: "DRIFT_DETECTED";
+      jobStatus: null;
+    };
 
 export type ApiWorkspaceTag = {
   id: string;

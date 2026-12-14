@@ -115,4 +115,19 @@ class TeamsPayloadBuilderTest {
         assertThat(card.has("actions")).isFalse();
         assertThat(payload).doesNotContain("FactSet").doesNotContain("Run notification for");
     }
+
+    @Test
+    void simpleDriftStyleIncludesViewDriftPlanLink() throws Exception {
+        NotificationContext context = new NotificationContext(
+                "acme", "networking", 42, JobStatus.completed,
+                WORKSPACE_URL + "/runs/42", null, null, "Drift Alerts", WORKSPACE_URL,
+                NotificationMessageStyle.SIMPLE, null,
+                new DriftNotificationSummary(1, 2, 0, new java.util.Date()));
+
+        String payload = builder.build(context);
+        JsonNode root = new ObjectMapper().readTree(payload);
+        String text = root.get("attachments").get(0).get("content").get("body").get(0).get("text").asText();
+
+        assertThat(text).contains("Drift Detected").contains("[View Drift Plan](" + WORKSPACE_URL + "/runs/42)");
+    }
 }
