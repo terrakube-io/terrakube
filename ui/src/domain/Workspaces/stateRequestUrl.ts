@@ -1,3 +1,4 @@
+import axiosInstance, { axiosClient } from "../../config/axiosConfig";
 import { apiUrl } from "@/config/apiUrls";
 
 // State URLs keep the API host they were written with, so after a move to a single-domain host they
@@ -11,4 +12,11 @@ export function stateRequestUrl(url: string): string {
     // Not an absolute URL: leave it alone.
   }
   return url;
+}
+
+export function stateRequest(output: string) {
+  const url = stateRequestUrl(output);
+  const isApi = url.startsWith(apiUrl("/tfstate/v1/"));
+  // Only the Terrakube API receives the session token.
+  return { url, isApi, client: isApi ? axiosInstance : axiosClient };
 }
