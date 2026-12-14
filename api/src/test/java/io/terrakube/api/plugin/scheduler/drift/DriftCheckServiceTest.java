@@ -375,6 +375,19 @@ class DriftCheckServiceTest {
         service.record(21);
 
         verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(workspaceRepository, never()).backfillDriftCounts(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void concurrentRecordThatLosesAtomicClaimWithWorkspaceDriftCountsBackfillsWorkspace() {
+        Job job = check(22, 1, 2, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        when(jobRepository.markDriftResultIfUnset(22, "drift")).thenReturn(0);
+
+        service.record(22);
+
+        verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(workspaceRepository).backfillDriftCounts(workspace.getId(), 22, 1, 2, 0);
     }
 
     @Test

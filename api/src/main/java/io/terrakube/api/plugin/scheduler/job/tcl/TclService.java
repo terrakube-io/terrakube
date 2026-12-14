@@ -491,6 +491,47 @@ public class TclService {
         return false;
     }
 
+    /**
+     * Returns whether {@code tcl} contains an {@code approval} step with a non-blank {@code team} prior to every
+     * {@code terraformApply} / {@code terraformDestroy} step (and has at least one apply or destroy step).
+     */
+    public static boolean hasApprovalTeamBeforeApply(String tcl) {
+        if (tcl == null || tcl.isBlank()) {
+            return false;
+        }
+        try {
+            FlowConfig flowConfig = parseFlowConfig(tcl);
+            if (flowConfig == null || flowConfig.getFlow() == null) {
+                return false;
+            }
+            List<Flow> ordered = flowConfig.getFlow().stream()
+                    .sorted(Comparator.comparingInt(Flow::getStep))
+                    .toList();
+            boolean hasApplyOrDestroy = false;
+            boolean hasTeamApproval = false;
+            for (Flow flow : ordered) {
+                String type = flow.getType();
+                if (type == null) {
+                    return false;
+                }
+                if (type.equals(FlowType.approval.toString())) {
+                    if (flow.getTeam() != null && !flow.getTeam().isBlank()) {
+                        hasTeamApproval = true;
+                    }
+                } else if (type.equals(FlowType.terraformApply.toString())
+                        || type.equals(FlowType.terraformDestroy.toString())) {
+                    if (!hasTeamApproval) {
+                        return false;
+                    }
+                    hasApplyOrDestroy = true;
+                }
+            }
+            return hasApplyOrDestroy && hasTeamApproval;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** The steps of a template by step number, or null when the template cannot be read. */
     private List<Flow> orderedFlows(String templateId) {
         try {

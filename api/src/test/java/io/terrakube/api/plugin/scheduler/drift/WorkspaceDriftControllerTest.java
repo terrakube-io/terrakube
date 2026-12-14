@@ -1,11 +1,13 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ class WorkspaceDriftControllerTest {
     private WorkspaceRepository workspaceRepository;
     private JobRepository jobRepository;
     private WorkspaceDriftDispatchService dispatchService;
+    private ScheduleJobService scheduleJobService;
     private WorkspaceDriftController controller;
     private Organization org;
     private Workspace workspace;
@@ -40,7 +43,9 @@ class WorkspaceDriftControllerTest {
         workspaceRepository = Mockito.mock(WorkspaceRepository.class);
         jobRepository = Mockito.mock(JobRepository.class);
         dispatchService = Mockito.mock(WorkspaceDriftDispatchService.class);
-        controller = new WorkspaceDriftController(workspaceRepository, jobRepository, dispatchService);
+        scheduleJobService = Mockito.mock(ScheduleJobService.class);
+        controller = new WorkspaceDriftController(
+                workspaceRepository, jobRepository, dispatchService, scheduleJobService);
 
         org = new Organization();
         org.setId(UUID.randomUUID());
@@ -106,7 +111,7 @@ class WorkspaceDriftControllerTest {
     }
 
     @Test
-    void returnsConflictWhenConcurrentWriterSkipsDispatchAndResumesAutoPausedWorkspace() {
+    void returnsConflictWhenConcurrentWriterSkipsDispatchAndResumesAutoPausedWorkspace() throws Exception {
         when(workspaceRepository.findByIdWithExecutionHierarchy(workspace.getId())).thenReturn(Optional.of(workspace));
         when(jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString())).thenReturn(List.of());
         when(dispatchService.dispatchDriftCheck(workspace, "alice@example.com")).thenReturn(Optional.empty());
@@ -115,9 +120,16 @@ class WorkspaceDriftControllerTest {
                 org.getId().toString(), workspace.getId().toString(), auth);
         assertThat(conflictResp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 
+        workspace.setDriftDetectionEnabled(true);
+        workspace.setDriftScheduleMode(DriftScheduleMode.CUSTOM);
+        workspace.setDriftCron("0 0 3 * * ?");
+        workspace.setDriftTimezone("UTC");
+
         ResponseEntity<?> resumeResp = controller.resumeDriftDetection(
                 org.getId().toString(), workspace.getId().toString());
         assertThat(resumeResp.getStatusCode()).isEqualTo(HttpStatus.OK);
         verify(workspaceRepository).resetDriftFailures(workspace.getId());
+        verify(scheduleJobService).createWorkspaceDriftTrigger(
+                workspace.getId().toString(), "0 0 3 * * ?", "UTC");
     }
 }

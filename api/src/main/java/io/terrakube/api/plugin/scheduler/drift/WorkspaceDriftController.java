@@ -1,12 +1,15 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.quartz.SchedulerException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.text.ParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,7 +30,6 @@ import java.util.UUID;
  * Triggers on-demand plan-only drift check runs and resumes auto-paused drift detection for a workspace.
  */
 @Slf4j
-@AllArgsConstructor
 @RestController
 @RequestMapping("/drift/v1/organization/{organizationId}/workspace/{workspaceId}")
 public class WorkspaceDriftController {
@@ -34,6 +37,26 @@ public class WorkspaceDriftController {
     private final WorkspaceRepository workspaceRepository;
     private final JobRepository jobRepository;
     private final WorkspaceDriftDispatchService workspaceDriftDispatchService;
+    private final ScheduleJobService scheduleJobService;
+
+    public WorkspaceDriftController(
+            WorkspaceRepository workspaceRepository,
+            JobRepository jobRepository,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+        this(workspaceRepository, jobRepository, workspaceDriftDispatchService, null);
+    }
+
+    @Autowired
+    public WorkspaceDriftController(
+            WorkspaceRepository workspaceRepository,
+            JobRepository jobRepository,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService,
+            ScheduleJobService scheduleJobService) {
+        this.workspaceRepository = workspaceRepository;
+        this.jobRepository = jobRepository;
+        this.workspaceDriftDispatchService = workspaceDriftDispatchService;
+        this.scheduleJobService = scheduleJobService;
+    }
 
     @PostMapping(value = "/check", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("@workspaceDriftAccessService.hasDriftCheckPermission(authentication, #organizationId, #workspaceId)")
@@ -126,6 +149,19 @@ public class WorkspaceDriftController {
         }
 
         workspaceRepository.resetDriftFailures(wsUuid);
+        if (scheduleJobService != null
+                && workspace.isDriftDetectionEnabled()
+                && workspace.getDriftScheduleMode() == DriftScheduleMode.CUSTOM
+                && workspace.getDriftCron() != null
+                && !workspace.getDriftCron().isBlank()) {
+            try {
+                scheduleJobService.createWorkspaceDriftTrigger(
+                        wsUuid.toString(), workspace.getDriftCron().trim(), workspace.getDriftTimezone());
+            } catch (ParseException | SchedulerException e) {
+                log.warn("Failed to resync custom drift trigger on resume for workspace {}: {}",
+                        workspace.getName(), e.getMessage());
+            }
+        }
         log.info("Resumed drift detection and reset failure counter for workspace {}", workspace.getName());
 
         return ResponseEntity.ok(Map.of(

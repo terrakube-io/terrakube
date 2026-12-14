@@ -68,7 +68,7 @@ class WorkspaceDriftDispatchServiceTest {
         Optional<Job> result = service.dispatchDriftCheck(workspace, "alice");
 
         assertThat(result).contains(persisted);
-        verify(scheduleJobService).createJobContextAfterCommit(persisted);
+        verify(scheduleJobService).createJobContext(persisted);
         verify(jobNotificationTrigger).notifyStatusChanged(persisted);
     }
 
@@ -96,7 +96,7 @@ class WorkspaceDriftDispatchServiceTest {
         assertThat(service.dispatchAutoRemediateIfEligible(workspace, 50)).isEmpty();
 
         verify(jobWriter, never()).persistAutoRemediateJob(any(), any(Integer.class));
-        verify(scheduleJobService, never()).createJobContextAfterCommit(any());
+        verify(scheduleJobService, never()).createJobContext(any());
     }
 
     @Test
@@ -129,7 +129,7 @@ class WorkspaceDriftDispatchServiceTest {
 
         assertThat(result).contains(remediation);
         verify(jobWriter).persistAutoRemediateJob(eq(workspace), eq(50));
-        verify(scheduleJobService).createJobContextAfterCommit(remediation);
+        verify(scheduleJobService).createJobContext(remediation);
         verify(jobNotificationTrigger).notifyStatusChanged(remediation);
     }
 }

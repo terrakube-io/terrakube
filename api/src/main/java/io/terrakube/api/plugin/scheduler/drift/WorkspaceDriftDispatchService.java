@@ -132,7 +132,8 @@ public class WorkspaceDriftDispatchService {
 
     private void scheduleContext(Job job) {
         try {
-            scheduleJobService.createJobContextAfterCommit(job);
+            // Writer methods persist and commit each Job in REQUIRES_NEW, so schedule the Quartz job immediately.
+            scheduleJobService.createJobContext(job);
         } catch (ParseException | SchedulerException e) {
             log.error("Failed to schedule Quartz context for drift job {}: {}", job.getId(), e.getMessage(), e);
             throw new RuntimeException("Failed to schedule workspace drift job: " + e.getMessage(), e);
