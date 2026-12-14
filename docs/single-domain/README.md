@@ -22,3 +22,7 @@ step.
 
 `/callback/` and `/webhook/` stay on the shared host as legacy paths because VCS providers have
 those URLs registered. Do not move them in a later release.
+
+Finish pending CLI runs before removing `TerrakubeHostname`. If a workspace still points to a
+configuration archive at the old API address, apply a new configuration through the shared address
+before using **Run now** to reuse it.

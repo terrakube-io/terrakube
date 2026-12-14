@@ -263,7 +263,9 @@ public class EphemeralExecutorServiceTest {
 
     @Test
     public void passesJobDataToJob() throws ExecutionException {
-        subject().send(job(), context());
+        ExecutorContext context = context();
+        context.setRemoteContentApiBaseUrl("https://shared.example.com/api");
+        subject().send(job(), context);
 
         verify(namespaced, times(1)).resource(job.capture());
         Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
@@ -271,6 +273,7 @@ public class EphemeralExecutorServiceTest {
         String encryptedJobData = new String(Base64.getDecoder().decode(envVars.get("EphemeralJobData")), StandardCharsets.UTF_8);
         assertFalse(encryptedJobData.contains("ze-branch"), "Raw Base64-decoded EphemeralJobData must not contain plaintext");
         String decryptedJobData = encryptionService.decrypt(encryptedJobData);
+        assertTrue(decryptedJobData.contains("\"remoteContentApiBaseUrl\":\"https://shared.example.com/api\""));
         assertTrue(decryptedJobData.contains("ze-branch"), "Decrypted EphemeralJobData must contain original context");
     }
 

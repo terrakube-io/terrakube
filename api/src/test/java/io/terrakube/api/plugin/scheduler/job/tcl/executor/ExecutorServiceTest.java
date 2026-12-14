@@ -10,6 +10,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.terrakube.api.plugin.routing.PublicUrls;
+import io.terrakube.common.routing.RemoteContentSource;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
@@ -93,7 +95,7 @@ class ExecutorServiceTest {
 
     @BeforeEach
     void setUp() {
-        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "hostname", "localhost");
+        executorService.publicUrls = new PublicUrls("", "localhost");
 
         workspace = new Workspace();
         workspace.setName("my-workspace");
@@ -1283,25 +1285,69 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, never()).send(any(), any());
     }
 
-    @Test
-    void shouldAllowValidRemoteContentSourceInExecute() throws Exception {
-        Organization organization = new Organization();
-        organization.setId(UUID.randomUUID());
-        organization.setName("test");
-        job.setOrganization(organization);
-        workspace.setId(UUID.randomUUID());
-        workspace.setOrganization(organization);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "https://shared.example.com"})
+    void explicitHostnameWinsDuringMigration(String publicUrl) throws Exception {
+        dispatchableJob();
         workspace.setBranch("remote-content");
-        workspace.setSource("https://localhost/remote/tfe/v2/configuration-versions/"
-                + UUID.randomUUID() + "/terraformContent.tar.gz");
-        workspace.setTerraformVersion("1.14.0");
-        workspace.setIacType("terraform");
+        executorService.publicUrls = new PublicUrls(publicUrl, "localhost");
+        String path = "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+        workspace.setSource("https://localhost" + path);
 
         executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
 
         ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
-        verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
+        verify(persistentExecutorService).send(eq(job), captor.capture());
         assertThat(captor.getValue().getRemoteContentHostname()).isEqualTo("localhost");
+        assertThat(captor.getValue().getRemoteContentApiBaseUrl()).isNull();
+        job.setOverrideSource("https://shared.example.com/api" + path);
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class).hasMessageContaining("remote-content source URL is invalid");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"https://shared.example.com:8443", "http://localhost:8080"})
+    void singleDomainDispatchPersistsAppliedSourceAndReusesItForManualPlans(String publicUrl) throws Exception {
+        dispatchableJob();
+        workspace.setBranch("remote-content");
+        executorService.publicUrls = new PublicUrls(publicUrl, "");
+        String base = publicUrl + "/api";
+        String source = base + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+        workspace.setSource("empty");
+        job.setOverrideSource(source);
+
+        executorService.execute(job, "apply-step", flow(FlowType.terraformApply));
+
+        verify(workspaceRepository).updateSource(workspace.getId(), source);
+        assertThat(workspace.getSource()).isEqualTo(source);
+        Job manual = new Job();
+        manual.setId(43);
+        manual.setOrganization(job.getOrganization());
+        manual.setWorkspace(workspace);
+        executorService.execute(manual, "plan-step", flow(FlowType.terraformPlan));
+
+        verify(jobRepository).save(manual);
+        assertThat(manual.getOverrideSource()).isEqualTo(source);
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(2)).send(any(), captor.capture());
+        assertThat(captor.getAllValues()).allSatisfy(context -> {
+            assertThat(context.getRemoteContentApiBaseUrl()).isEqualTo(base);
+            assertThat(context.getRemoteContentHostname()).isNull();
+            assertThat(context.getSource()).isEqualTo(source);
+        });
+    }
+
+    @Test
+    void singleDomainRejectsLegacyPathBeforePersistenceOrDispatch() throws Exception {
+        dispatchableJob();
+        workspace.setBranch("remote-content");
+        executorService.publicUrls = new PublicUrls("https://shared.example.com", "");
+        String source = "https://shared.example.com/remote/tfe/v2/configuration-versions/abc/terraformContent.tar.gz";
+        workspace.setSource(source);
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class).hasMessageContaining("remote-content source URL is invalid");
+        verify(jobRepository, never()).save(any());
+        verify(persistentExecutorService, never()).send(any(), any());
     }
 
     @Test
@@ -1320,23 +1366,23 @@ class ExecutorServiceTest {
     }
 
     @Test
-    void shouldValidateHostnameWithPortInIsValidRemoteContentSource() {
+    void shouldValidateHostnameWithPort() {
         String id = UUID.randomUUID().toString();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+        assertThat(RemoteContentSource.matchesApiBase(
                 "https://localhost:8080/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost:8080")).isTrue();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost:8080")).isTrue();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "https://localhost:9090/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost:8080")).isFalse();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost:8080")).isFalse();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "https://localhost/remote/tfe/v2/configuration-versions/" + id + "/../other/terraformContent.tar.gz",
-                "localhost")).isFalse();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost")).isFalse();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "http://localhost/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost")).isFalse();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost")).isFalse();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "http://localhost:8080/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost:8080")).isFalse();
+                "https://localhost:8080")).isFalse();
     }
 
     @Test

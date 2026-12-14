@@ -13,13 +13,14 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.common.credentials.DynamicCredentialFlags;
+import io.terrakube.common.routing.RemoteContentSource;
+import io.terrakube.api.plugin.routing.PublicUrls;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
@@ -66,16 +67,14 @@ public class ExecutorService {
 
     private static final String EPHEMERAL_EXECUTOR_FLAG = "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR";
     static final String PLAN_ARTIFACTS_VARIABLE = "TERRAKUBE_PLAN_ARTIFACTS";
-    private static final Pattern REMOTE_CONTENT_PATH_PATTERN = Pattern.compile(
-            "^/remote/tfe/v2/configuration-versions/[a-fA-F0-9-]+/terraformContent\\.tar\\.gz$");
     private static final Set<String> DYNAMIC_CREDENTIALS_FLAGS = Set.of(
             "ENABLE_DYNAMIC_CREDENTIALS_AZURE",
             "ENABLE_DYNAMIC_CREDENTIALS_VAULT",
             "ENABLE_DYNAMIC_CREDENTIALS_AWS",
             "ENABLE_DYNAMIC_CREDENTIALS_GCP");
 
-    @Value("${io.terrakube.hostname}")
-    String hostname;
+    @Autowired
+    PublicUrls publicUrls;
 
     @Value("${io.terrakube.tools.repository}")
     String toolsRepository;
@@ -235,7 +234,6 @@ public class ExecutorService {
             executorContext.setSource(job.getOverrideSource());
         }
         executorContext.setBranch(branchFor(job));
-        executorContext.setRemoteContentHostname(hostname);
         if (WorkspaceBranches.REMOTE_CONTENT.equals(job.getOverrideBranch())) {
             executorContext.setShowHeader(false);
         }
@@ -256,10 +254,17 @@ public class ExecutorService {
                                 + "' has branch 'remote-content' but no configuration has been uploaded. "
                                 + "Upload configuration via the terraform CLI or attach a VCS connection before running.");
             }
-            if (!isValidRemoteContentSource(executorContext.getSource(), hostname)) {
+            String apiBaseUrl = publicUrls.apiBaseUrl();
+            if (!RemoteContentSource.matchesApiBase(executorContext.getSource(), apiBaseUrl)) {
                 throw new ExecutionException(
                         "Cannot run job " + job.getId()
                                 + ": remote-content source URL is invalid or does not point to this Terrakube API's configuration-version endpoint.");
+            }
+            URI base = URI.create(apiBaseUrl);
+            if ("/api".equals(base.getRawPath())) {
+                executorContext.setRemoteContentApiBaseUrl(apiBaseUrl);
+            } else {
+                executorContext.setRemoteContentHostname(base.getRawAuthority());
             }
         }
 
@@ -526,57 +531,6 @@ public class ExecutorService {
                 : null;
     }
 
-    static boolean isValidRemoteContentSource(String source, String hostname) {
-        if (source == null || source.isBlank() || hostname == null || hostname.isBlank()) {
-            return false;
-        }
-        try {
-            URI sourceUri = new URI(source.trim());
-            if (sourceUri.getUserInfo() != null || sourceUri.getRawUserInfo() != null) {
-                return false;
-            }
-            String scheme = sourceUri.getScheme();
-            if (!"https".equalsIgnoreCase(scheme)) {
-                return false;
-            }
-            if (!matchesExpectedHostname(sourceUri, hostname)) {
-                return false;
-            }
-            if (sourceUri.getRawQuery() != null || sourceUri.getRawFragment() != null) {
-                return false;
-            }
-            String rawPath = sourceUri.getRawPath();
-            String normalizedPath = sourceUri.normalize().getPath();
-            return rawPath != null
-                    && normalizedPath != null
-                    && REMOTE_CONTENT_PATH_PATTERN.matcher(rawPath).matches()
-                    && REMOTE_CONTENT_PATH_PATTERN.matcher(normalizedPath).matches();
-        } catch (URISyntaxException | IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    private static boolean matchesExpectedHostname(URI sourceUri, String hostname) throws URISyntaxException {
-        URI expectedUri = new URI("https://" + hostname.trim());
-        String sourceHost = sourceUri.getHost();
-        String expectedHost = expectedUri.getHost();
-        if (sourceHost == null || expectedHost == null || !sourceHost.equalsIgnoreCase(expectedHost)) {
-            return false;
-        }
-        if (expectedUri.getPort() != -1) {
-            return effectivePort(sourceUri) == expectedUri.getPort();
-        }
-        return sourceUri.getPort() == -1 || effectivePort(sourceUri) == defaultPort(sourceUri.getScheme());
-    }
-
-    private static int effectivePort(URI uri) {
-        return uri.getPort() != -1 ? uri.getPort() : defaultPort(uri.getScheme());
-    }
-
-    private static int defaultPort(String scheme) {
-        return "https".equalsIgnoreCase(scheme) ? 443 : 80;
-    }
-
     /**
      * Persists the resolved source directly onto the job for CLI/API driven (remote-content) jobs
      * whose overrideSource was not already set at creation time. A UI "Run now" job is the case
@@ -613,7 +567,7 @@ public class ExecutorService {
         if (resolvedSource == null || resolvedSource.isBlank() || "empty".equals(resolvedSource)) {
             return;
         }
-        if (!isValidRemoteContentSource(resolvedSource, hostname)) {
+        if (!RemoteContentSource.matchesApiBase(resolvedSource, publicUrls.apiBaseUrl())) {
             log.warn("Refusing to persist untrusted overrideSource onto job {}: {}", job.getId(), resolvedSource);
             return;
         }
@@ -647,7 +601,7 @@ public class ExecutorService {
         if (resolvedSource == null || resolvedSource.isBlank()) {
             return;
         }
-        if (!isValidRemoteContentSource(resolvedSource, hostname)) {
+        if (!RemoteContentSource.matchesApiBase(resolvedSource, publicUrls.apiBaseUrl())) {
             log.warn("Refusing to persist untrusted applied configuration source onto workspace {}: {}",
                     workspace.getName(), resolvedSource);
             return;
