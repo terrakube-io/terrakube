@@ -24,6 +24,11 @@ const enumConst = (name: string, values: readonly string[]): string => {
   if (!isIdentifier(name)) {
     throw new Error(`enum name is not a TypeScript identifier: ${JSON.stringify(name)}`);
   }
+
+  if (name === "API_FIELD_METADATA") {
+    throw new Error(`enum name conflicts with generated export: ${name}`);
+  }
+
   const members = values.map((value) => `  ${propertyKey(value)}: ${JSON.stringify(value)},`);
   return [
     `/** The values the API serialises for the \`${name}\` Java enum. */`,

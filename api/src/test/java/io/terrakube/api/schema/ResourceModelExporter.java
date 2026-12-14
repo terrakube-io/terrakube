@@ -105,8 +105,9 @@ public class ResourceModelExporter {
             boolean readRestricted = member.isAnnotationPresent(ReadPermission.class);
             optional = readRestricted;
             boolean primitive = javaType instanceof Class<?> c && c.isPrimitive();
-            nullable = !(primitive || (!computed && notNull(member)));
-            if (nullable && !computed && !readRestricted && !member.isAnnotationPresent(Transient.class)) {
+            boolean field = member instanceof Field;
+            nullable = !(primitive || (field && notNull(member)));
+            if (nullable && field && !readRestricted && !member.isAnnotationPresent(Transient.class)) {
                 nullable = !db.columnNotNull(cls, attr);
             }
         }

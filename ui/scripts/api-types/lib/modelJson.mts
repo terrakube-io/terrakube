@@ -37,12 +37,14 @@ export type ModelJson = {
 };
 
 /** The TypeScript type one descriptor's values carry; "unknown" when the export could not type them. */
-export const tsTypeOf = (descriptor: TypeDescriptorJson): string => {
+export const tsTypeOf = (descriptor: TypeDescriptorJson, path = "type"): string => {
   switch (descriptor.kind) {
     case "string":
+    case "number":
+      readScalarFormat(path, descriptor);
+      return descriptor.kind;
     case "datetime":
       return "string";
-    case "number":
     case "boolean":
     case "unknown":
       return descriptor.kind;
@@ -51,11 +53,11 @@ export const tsTypeOf = (descriptor: TypeDescriptorJson): string => {
         ? "never"
         : descriptor.values.map((value) => JSON.stringify(value)).join(" | ");
     case "array": {
-      const items = tsTypeOf(descriptor.items);
+      const items = tsTypeOf(descriptor.items, `${path}.items`);
       return descriptor.items.kind === "enum" && descriptor.items.values.length > 1 ? `(${items})[]` : `${items}[]`;
     }
     case "map":
-      return `Record<string, ${tsTypeOf(descriptor.values)}>`;
+      return `Record<string, ${tsTypeOf(descriptor.values, `${path}.values`)}>`;
     default: {
       // the JSON is parsed unchecked, so a kind newer than this reader still reaches here at runtime
       const unhandled: never = descriptor;
@@ -80,39 +82,46 @@ const checkNames = (json: ModelJson): void => {
   });
 };
 
-const readIdType = (name: string, descriptor: IdentifierTypeJson): TypeModel["idType"] => {
+const readScalarFormat = (path: string, descriptor: IdentifierTypeJson): AttributeModel["format"] => {
   const { kind, format } = descriptor ?? {};
   if (kind === "string" && (format === undefined || format === "uuid")) {
-    return format ?? kind;
+    return format;
   }
 
   if (kind === "number" && (format === undefined || format === "int32" || format === "int64" || format === "decimal")) {
-    return format ?? kind;
+    return format;
   }
 
-  throw new Error(`Unsupported ${name}.idType: ${JSON.stringify(descriptor)}`);
+  throw new Error(`Unsupported ${path}: ${JSON.stringify(descriptor)}`);
 };
 
 /**
  * Reads the exported JSON into the emitter's model, preserving the export's order and flags untouched. Throws on an
- * unsupported identifier descriptor or a `__proto__` type, attribute or relationship name.
+ * unsupported identifier, scalar format, computed flag or `__proto__` type, attribute or relationship name.
  */
 export const readModel = (json: ModelJson): ResourceModel => {
   checkNames(json);
   return {
-    types: json.types.map((type): TypeModel => ({
-      ...type,
-      idType: readIdType(type.name, type.idType),
-      attributes: type.attributes.map(({ name, type, nullable, optional, computed }): AttributeModel => ({
-        name,
-        format: type.kind === "string" || type.kind === "number" ? type.format : undefined,
-        computed,
-        tsType: tsTypeOf(type),
-        nullable,
-        optional,
-        ...(type.kind === "enum" && type.name ? { enumName: type.name, enumValues: type.values } : {}),
-      })),
-      relationships: type.relationships.map(({ name, target, many, required }): RelationshipModel => ({
+    types: json.types.map((resource): TypeModel => ({
+      ...resource,
+      idType: readScalarFormat(`${resource.name}.idType`, resource.idType) ?? resource.idType.kind,
+      attributes: resource.attributes.map(({ name, type, nullable, optional, computed }): AttributeModel => {
+        const path = `${resource.name}.${name}`;
+        if (computed !== undefined && typeof computed !== "boolean") {
+          throw new Error(`Unsupported ${path}.computed: ${JSON.stringify(computed)}`);
+        }
+
+        return {
+          name,
+          format: type.kind === "string" || type.kind === "number" ? type.format : undefined,
+          computed,
+          tsType: tsTypeOf(type, `${path}.type`),
+          nullable,
+          optional,
+          ...(type.kind === "enum" && type.name ? { enumName: type.name, enumValues: type.values } : {}),
+        };
+      }),
+      relationships: resource.relationships.map(({ name, target, many, required }): RelationshipModel => ({
         name,
         target,
         many,

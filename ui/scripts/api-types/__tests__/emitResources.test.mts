@@ -90,6 +90,14 @@ test("an enum name that is not an identifier throws", () => {
   );
 });
 
+test("an enum cannot shadow the generated field metadata export", () => {
+  const status = attr("status", { enumName: "API_FIELD_METADATA", enumValues: ["ON"] });
+  assert.throws(
+    () => emitResources(model([type("widget", { attributes: [status] })]), []),
+    /enum name conflicts with generated export: API_FIELD_METADATA/
+  );
+});
+
 test("quotes attribute and relationship names that are not identifiers", () => {
   const source = emitResources(
     model([type("widget", { attributes: [attr("display-name")], relationships: [rel("owned-by")] })]),

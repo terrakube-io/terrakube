@@ -168,6 +168,7 @@ test("readModel preserves supported identifier kinds and formats", () => {
     { kind: "number", format: "int64" },
     { kind: "number", format: "decimal" },
   ];
+
   for (const idType of identifiers) {
     assert.equal(readModel(json([widget({ idType })])).types[0]?.idType, idType.format ?? idType.kind);
   }
@@ -188,6 +189,51 @@ test("readModel rejects unsupported or malformed identifier descriptors and name
   ]) {
     const input: ModelJson = JSON.parse(JSON.stringify({ formats: {}, types: [{ ...widget({}), idType }] }));
     assert.throws(() => readModel(input), { message: `Unsupported widget.idType: ${JSON.stringify(idType)}` });
+  }
+});
+
+test("readModel rejects incompatible attribute formats and names the field", () => {
+  for (const type of [
+    { kind: "number", format: "uuid" },
+    { kind: "string", format: "int64" },
+    { kind: "number", format: "float" },
+    { kind: "string", format: null },
+  ]) {
+    const attributes = [{ name: "count", type, nullable: false, optional: false }];
+    const input: ModelJson = JSON.parse(JSON.stringify({ formats: {}, types: [{ ...widget({}), attributes }] }));
+    assert.throws(() => readModel(input), { message: `Unsupported widget.count.type: ${JSON.stringify(type)}` });
+  }
+});
+
+test("readModel rejects incompatible scalar formats inside arrays and maps with the nested path", () => {
+  const scalar = { kind: "number", format: "uuid" };
+  const type = { kind: "array", items: { kind: "map", values: scalar } };
+  const attributes = [{ name: "counts", type, nullable: false, optional: false }];
+  const input: ModelJson = JSON.parse(JSON.stringify({ formats: {}, types: [{ ...widget({}), attributes }] }));
+  assert.throws(() => readModel(input), {
+    message: `Unsupported widget.counts.type.items.values: ${JSON.stringify(scalar)}`,
+  });
+});
+
+test("readModel keeps nested scalar formats off the containing attribute", () => {
+  const type: TypeDescriptorJson = {
+    kind: "map",
+    values: { kind: "array", items: { kind: "string", format: "uuid" } },
+  };
+
+  const attributes = [{ name: "ids", type, nullable: false, optional: false }];
+  const attribute = readModel(json([widget({ attributes })])).types[0]?.attributes[0];
+  assert.equal(attribute?.tsType, "Record<string, string[]>");
+  assert.equal(attribute?.format, undefined);
+});
+
+test("readModel rejects nonboolean computed flags and names the field", () => {
+  for (const computed of ["false", 0, null]) {
+    const attributes = [{ name: "count", type: { kind: "number" }, nullable: false, optional: false, computed }];
+    const input: ModelJson = JSON.parse(JSON.stringify({ formats: {}, types: [{ ...widget({}), attributes }] }));
+    assert.throws(() => readModel(input), {
+      message: `Unsupported widget.count.computed: ${JSON.stringify(computed)}`,
+    });
   }
 });
 

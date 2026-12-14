@@ -192,6 +192,15 @@ class ResourceModelExporterTest {
     }
 
     @Test
+    void computedFieldRetainsColumnNullability() {
+        ResourceModel model = export((entity, property) -> property.equals("summary"));
+
+        ResourceModel.AttributeModel summary = attribute(type(model, "widget"), "summary");
+        assertThat(summary.computed()).isTrue();
+        assertThat(summary.nullable()).isFalse();
+    }
+
+    @Test
     void primitiveIsNonNullButInitialiserIsNot() {
         ResourceModel model = export((entity, property) -> false);
 
