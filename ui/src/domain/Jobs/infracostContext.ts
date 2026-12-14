@@ -66,17 +66,17 @@ export function extractInfracostFromContext(
 
   if (steps && steps.length > 0) {
     const sorted = [...steps].sort((a, b) => (b.stepNumber ?? 0) - (a.stepNumber ?? 0));
+    // Pass 1: executor-owned nested data.infracostSteps[step.id] across all steps first (ignore flat "infracostSteps/<id>").
     for (const step of sorted) {
       if (!step?.id) continue;
-      // ContextPatchApplier writes "infracostSteps/<stepId>" nested under data.infracostSteps[step.id].
       const nestedStepCandidate = stepsContainer?.[step.id];
       if (isRecord(nestedStepCandidate)) {
         return nestedStepCandidate as InfracostContext;
       }
-      const flatStepCandidate = data[`infracostSteps/${step.id}`];
-      if (isRecord(flatStepCandidate)) {
-        return flatStepCandidate as InfracostContext;
-      }
+    }
+    // Pass 2: legacy template-writable data.infracost[step.id] or flat "infracost/<stepId>".
+    for (const step of sorted) {
+      if (!step?.id) continue;
       const nestedLegacyCandidate = legacyContainer?.[step.id];
       if (isRecord(nestedLegacyCandidate)) {
         return nestedLegacyCandidate as InfracostContext;
@@ -88,9 +88,18 @@ export function extractInfracostFromContext(
     }
   }
 
-  const stepScopedWinner = pickLatestCandidate(collectCandidates(stepsContainer, data, "infracostSteps/", false));
-  if (stepScopedWinner) {
-    return stepScopedWinner;
+  if (stepsContainer) {
+    if (looksLikeInfracostPayload(stepsContainer)) {
+      return stepsContainer as InfracostContext;
+    }
+    const nestedStepWinner = pickLatestCandidate(
+      Object.entries(stepsContainer)
+        .filter(([, value]) => isRecord(value) && looksLikeInfracostPayload(value))
+        .map(([key, value]) => ({ key, value: value as InfracostContext }))
+    );
+    if (nestedStepWinner) {
+      return nestedStepWinner;
+    }
   }
 
   const legacyStepWinner = pickLatestCandidate(collectCandidates(legacyContainer, data, "infracost/", true));

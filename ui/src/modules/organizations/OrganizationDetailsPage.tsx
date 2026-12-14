@@ -59,6 +59,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>({});
   const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
   const costSummarySequence = useRef(0);
+  const costSummaryInFlight = useRef(false);
   const [debouncedSearch, setDebouncedSearch] = useState(filterState.search);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInformation>();
@@ -165,20 +166,32 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     };
   }, [fetchPage]);
 
-  const fetchCostSummary = useCallback(async () => {
-    if (!id) return;
-    const sequence = ++costSummarySequence.current;
-    const response = await workspaceService.getCostSummary(id, filterState.projectId);
-    if (sequence !== costSummarySequence.current) return;
-    if (!response?.isError && response?.data) {
-      setCostSummary(response.data);
-    }
-  }, [id, filterState.projectId]);
+  const fetchCostSummary = useCallback(
+    async (fromPoll = false) => {
+      if (!id) return;
+      if (fromPoll && costSummaryInFlight.current) return;
+      const sequence = ++costSummarySequence.current;
+      costSummaryInFlight.current = true;
+      try {
+        const response = await workspaceService.getCostSummary(id, filterState.projectId);
+        if (sequence !== costSummarySequence.current) return;
+        if (!response?.isError && response?.data) {
+          setCostSummary(response.data);
+        }
+      } finally {
+        if (sequence === costSummarySequence.current) {
+          costSummaryInFlight.current = false;
+        }
+      }
+    },
+    [id, filterState.projectId]
+  );
 
   useEffect(() => {
     setCostSummary(null);
     fetchCostSummary();
     return () => {
+      costSummaryInFlight.current = false;
       costSummarySequence.current += 1;
     };
   }, [fetchCostSummary]);
@@ -206,7 +219,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
 
   usePolling(
     async () => {
-      await Promise.all([fetchPage(true), fetchCostSummary()]);
+      await Promise.all([fetchPage(true), fetchCostSummary(true)]);
     },
     {
       interval: 10000,
@@ -308,9 +321,11 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
           summary={costSummary}
           title={
             costSummary
-              ? filterState.projectId
-                ? "Estimated Project Monthly Spend"
-                : "Estimated Organization Monthly Spend"
+              ? filterState.projectId === "__unassigned__"
+                ? "Estimated Unassigned Monthly Spend"
+                : filterState.projectId
+                  ? "Estimated Project Monthly Spend"
+                  : "Estimated Organization Monthly Spend"
               : "Estimated Monthly Spend (Current Page)"
           }
           showProjectBreakdown
@@ -319,8 +334,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             debouncedSearch !== "" ||
             filterState.status !== "All" ||
             filterState.policyStatus !== "All" ||
-            filterState.tagFilters.length > 0 ||
-            sortOption.startsWith("cost_")
+            filterState.tagFilters.length > 0
           }
         />
         {listViewMode === "compact" && id && (

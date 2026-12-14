@@ -1533,6 +1533,16 @@ describe("DetailsJob Infracost estimation panel", () => {
     expect(extractInfracostFromContext(mixedPayload, [step1, step2])?.totalMonthlyCost).toBe(222.2);
     expect(extractInfracostFromContext(mixedPayload)?.totalMonthlyCost).toBe(222.2);
 
+    // Two-pass precedence: executor infracostSteps on lower step 100 wins over legacy infracost on higher step 200.
+    const step100WinsPayload = {
+      "infracost/step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 9999 },
+      infracostSteps: {
+        "step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 120.5 },
+      },
+    };
+    expect(extractInfracostFromContext(step100WinsPayload, [step1, step2])?.totalMonthlyCost).toBe(120.5);
+
+    // Forged flat "infracostSteps/<stepId>" keys are ignored both with and without steps.
     const flatStepsPayload = {
       "infracostSteps/step-a": {
         status: "SUCCESS" as const,
@@ -1547,6 +1557,20 @@ describe("DetailsJob Infracost estimation panel", () => {
         timeGenerated: "2026-12-10T09:00:00Z",
       },
     };
-    expect(extractInfracostFromContext(flatStepsPayload)?.totalMonthlyCost).toBe(300);
+    expect(extractInfracostFromContext(flatStepsPayload, [step1, step2])).toBeUndefined();
+    expect(extractInfracostFromContext(flatStepsPayload)).toBeUndefined();
+
+    // Direct payload written under data.infracostSteps (when executor had no stepId) returns payload rather than summary.
+    const directNoStepPayload = {
+      infracostSteps: {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 412.75,
+        summary: { totalDetectedResources: 3, totalSupportedResources: 3 },
+      },
+    };
+    const directResult = extractInfracostFromContext(directNoStepPayload);
+    expect(directResult?.status).toBe("SUCCESS");
+    expect(directResult?.totalMonthlyCost).toBe(412.75);
   });
 });

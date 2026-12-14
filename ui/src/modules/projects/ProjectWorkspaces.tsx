@@ -134,6 +134,7 @@ export default function ProjectWorkspaces({
   const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
   const requestSequence = useRef(0);
   const costSummarySequence = useRef(0);
+  const costSummaryInFlight = useRef(false);
 
   useEffect(() => {
     // Only a search that differs from the applied one starts the timer, so opening the page, or a link to page 3, does
@@ -186,19 +187,31 @@ export default function ProjectWorkspaces({
       .catch(() => setDefaultTags(new Map()));
   }, [orgid, projectId]);
 
-  const fetchCostSummary = useCallback(async () => {
-    const sequence = ++costSummarySequence.current;
-    const response = await workspaceService.getCostSummary(orgid, projectId);
-    if (sequence !== costSummarySequence.current) return;
-    if (!response?.isError && response?.data) {
-      setCostSummary(response.data);
-    }
-  }, [orgid, projectId]);
+  const fetchCostSummary = useCallback(
+    async (fromPoll = false) => {
+      if (fromPoll && costSummaryInFlight.current) return;
+      const sequence = ++costSummarySequence.current;
+      costSummaryInFlight.current = true;
+      try {
+        const response = await workspaceService.getCostSummary(orgid, projectId);
+        if (sequence !== costSummarySequence.current) return;
+        if (!response?.isError && response?.data) {
+          setCostSummary(response.data);
+        }
+      } finally {
+        if (sequence === costSummarySequence.current) {
+          costSummaryInFlight.current = false;
+        }
+      }
+    },
+    [orgid, projectId]
+  );
 
   useEffect(() => {
     setCostSummary(null);
     fetchCostSummary();
     return () => {
+      costSummaryInFlight.current = false;
       costSummarySequence.current += 1;
     };
   }, [fetchCostSummary]);
@@ -279,7 +292,7 @@ export default function ProjectWorkspaces({
   const pausedBecause = moveExisting && selected.length === 0 ? "while a dialog is open" : "while rows are selected";
   usePolling(
     async () => {
-      if (!document.hidden) await Promise.all([load(true), fetchCostSummary()]);
+      if (!document.hidden) await Promise.all([load(true), fetchCostSummary(true)]);
     },
     { interval: POLL_INTERVAL_MS, immediate: false, enabled: !pollingPaused }
   );
@@ -541,7 +554,13 @@ export default function ProjectWorkspaces({
             summary={costSummary}
             title={costSummary ? "Estimated Project Monthly Spend" : "Estimated Project Monthly Spend (Current Page)"}
             costSortActive={costSortActive}
-            filtersActive={filtersActive}
+            filtersActive={
+              debouncedSearch !== "" ||
+              status !== WorkspaceStatusFilter.All ||
+              policyStatus !== PolicyComplianceFilter.All ||
+              tagFilters.length > 0 ||
+              drifted
+            }
           />
           {!loaded ? (
             <div role="status" aria-busy="true" aria-label="Loading workspaces">

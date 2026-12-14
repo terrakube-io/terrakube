@@ -225,4 +225,40 @@ describe("OrganizationDetailsPage project filter", () => {
     await act(async () => pollFn());
     expect(await screen.findByText("$1,120.00/mo")).toBeInTheDocument();
   });
+
+  it("skips overlapping cost summary polls while a request is in flight and handles __unassigned__ filter", async () => {
+    (projectService.listProjects as jest.Mock).mockResolvedValue({ isError: false, data: [] });
+    sessionStorage.setItem("projectFilter", "__unassigned__");
+
+    let resolveSummary!: (value: unknown) => void;
+    (workspaceService.getCostSummary as jest.Mock).mockImplementation(
+      () => new Promise((resolve) => (resolveSummary = resolve))
+    );
+
+    render(<OrganizationsDetailPage organizationName="org" setOrganizationName={jest.fn()} />);
+
+    await waitFor(() => expect(workspaceService.getCostSummary).toHaveBeenCalledWith("org-2", "__unassigned__"));
+    const pollFn = (usePolling as jest.Mock).mock.calls.at(-1)?.[0];
+    await act(async () => pollFn());
+    // Still only the initial call while in-flight
+    expect(workspaceService.getCostSummary).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      resolveSummary({
+        isError: false,
+        responseCode: 200,
+        data: {
+          organizationId: "org-2",
+          projectId: "__unassigned__",
+          totalWorkspaces: 3,
+          pricedWorkspaces: 1,
+          estimated: true,
+          currencyTotals: [{ currency: "USD", totalMonthlyCost: 45.0, pricedCount: 1 }],
+          projectTotals: [],
+        },
+      })
+    );
+    expect(await screen.findByText("Estimated Unassigned Monthly Spend")).toBeInTheDocument();
+    expect(screen.getByText("$45.00/mo")).toBeInTheDocument();
+  });
 });

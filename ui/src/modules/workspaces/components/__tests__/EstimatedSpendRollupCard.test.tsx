@@ -184,11 +184,13 @@ describe("EstimatedSpendRollupCard", () => {
           currencyTotals: [{ currency: "USD", totalMonthlyCost: 500, pricedCount: 4 }],
           projectTotals: [],
         }}
+        costSortActive
         filtersActive
       />
     );
 
     expect(screen.getByText(/4 of 10 workspaces priced/i)).toBeInTheDocument();
     expect(screen.getByText(/All workspaces \(table filters not applied\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Showing only workspaces with a cost estimate/i)).not.toBeInTheDocument();
   });
 });

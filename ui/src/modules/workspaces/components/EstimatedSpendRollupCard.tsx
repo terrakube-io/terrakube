@@ -79,12 +79,11 @@ export default function EstimatedSpendRollupCard({
           </Tooltip>
         </span>
         <Typography.Text className="estimated-spend-rollup-meta">
-          {costSortActive
-            ? aggregation.fromServer
-              ? `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`
-              : `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} priced on this page · Pre-deployment on-demand estimate`
-            : `${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`}
-          {aggregation.fromServer && filtersActive ? " · All workspaces (table filters not applied)" : ""}
+          {aggregation.fromServer
+            ? `${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate${filtersActive ? " · All workspaces (table filters not applied)" : ""}`
+            : costSortActive
+              ? `Showing only workspaces with a cost estimate · ${aggregation.totalPricedCount} priced on this page · Pre-deployment on-demand estimate`
+              : `${aggregation.totalPricedCount} of ${aggregation.totalWorkspaces} workspaces priced · Pre-deployment on-demand estimate`}
         </Typography.Text>
       </div>
 
