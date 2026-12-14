@@ -73,14 +73,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * End-to-end API lifecycle test verifying:
- * 1. Executor writes step-scoped {@code infracost/<stepId>} via {@link ContextController} (runner tampering rejected).
+ * Integration test wiring real API cost, context, notification, and rollup collaborators with mocked persistence:
+ * 1. Executor writes step-scoped {@code infracostSteps/<stepId>} via {@link ContextController} (runner tampering rejected,
+ *    legacy top-level {@code infracost} writable without eclipsing {@code infracostSteps}).
  * 2. {@link InfracostContextExtractor} resolves nested step-scoped Infracost JSON.
  * 3. {@link PrCommentService} and Slack/Teams/Webhook notification builders render cost tables, coverage, and disclaimers.
  * 4. {@link WorkspaceCostTrackingService} updates workspace cost on completed Apply and resets to 0 on Destroy.
- * 5. {@link WorkspaceCostRollupService} computes full org and project rollups across updated workspaces.
+ * 5. {@link WorkspaceCostRollupService} computes full org and project rollups from aggregate projections.
  */
-class InfracostLifecycleEndToEndTest {
+class InfracostLifecycleIntegrationTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -165,12 +166,12 @@ class InfracostLifecycleEndToEndTest {
                 sanitizer, mock(StreamingService.class), readService, writeService,
                 contextProperties, null, accessService, mock(AuthenticatedUser.class), objectMapper, null);
 
-        // Executor persists step-scoped infracost/<planStepId> via PATCH
+        // Executor persists step-scoped infracostSteps/<planStepId> via PATCH
         String patchPayload = """
                 {
                   "revision": 100,
                   "set": {
-                    "infracost/%s": {
+                    "infracostSteps/%s": {
                       "status": "SUCCESS",
                       "currency": "USD",
                       "totalMonthlyCost": 165.20,
@@ -190,18 +191,31 @@ class InfracostLifecycleEndToEndTest {
         ResponseEntity<String> patchResponse = contextController.patchContext(501, patchPayload, execAuth);
         assertThat(patchResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
 
-        // Runner token cannot overwrite step-scoped infracost via PATCH or POST
+        // Runner token cannot overwrite step-scoped or bare infracostSteps via PATCH, and POST preserves executor-owned keys
         assertThat(contextController.patchContext(501,
-                "{\"revision\":200,\"set\":{\"infracost/" + planStepId + "\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0}}}",
+                "{\"revision\":200,\"set\":{\"infracostSteps/" + planStepId + "\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0}}}",
+                runnerAuth).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(contextController.patchContext(501,
+                "{\"revision\":201,\"set\":{\"infracostSteps\":{\"tampered\":true}}}",
                 runnerAuth).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
-        contextController.saveContext(501, """
+        // Legacy templates can still write bare top-level infracost via PATCH, without overshadowing infracostSteps
+        assertThat(contextController.patchContext(501,
+                "{\"revision\":202,\"set\":{\"infracost\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0}}}",
+                runnerAuth).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> postResponse = contextController.saveContext(501, """
                 {
-                  "infracost": {
+                  "infracostSteps": {
                     "%s": {"status": "SUCCESS", "totalMonthlyCost": 0.00}
+                  },
+                  "infracost": {
+                    "status": "SUCCESS",
+                    "totalMonthlyCost": 1.00
                   }
                 }
                 """.formatted(planStepId), runnerAuth);
+        assertThat(postResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
 
         // 3. Extract summary and render PR comment + notification payloads
         StepRepository stepRepository = mock(StepRepository.class);
@@ -274,13 +288,20 @@ class InfracostLifecycleEndToEndTest {
         RbacService rbacService = mock(RbacService.class);
         when(orgRepo.findById(orgId)).thenReturn(Optional.of(org));
         when(projectRepo.findById(projectId)).thenReturn(Optional.of(prodProject));
-        when(workspaceRepo.findAllByOrganization(org)).thenReturn(List.of(workspace));
         when(authUser.isSuperUser(any())).thenReturn(false);
         when(groupService.getEffectiveGroups(any())).thenReturn(Set.of("finops-admins"));
         Team team = new Team();
         team.setName("finops-admins");
         when(teamRepo.findAllByOrganizationIdAndNameIn(eq(orgId), any())).thenReturn(List.of(team));
         when(rbacService.canManageWorkspace(team)).thenReturn(true);
+        when(workspaceRepo.aggregateOrganizationCostsForGroups(eq(orgId), eq(Set.of("finops-admins")), eq(true), eq(true)))
+                .thenAnswer(inv -> List.of(aggregateRow(
+                        projectId,
+                        "Production",
+                        workspace.getCostCurrency(),
+                        1L,
+                        workspace.getCurrentMonthlyCost() != null ? 1L : 0L,
+                        workspace.getCurrentMonthlyCost() != null ? workspace.getCurrentMonthlyCost() : BigDecimal.ZERO)));
 
         Jwt userJwt = Jwt.withTokenValue("user-jwt")
                 .header("alg", "none")
@@ -319,5 +340,45 @@ class InfracostLifecycleEndToEndTest {
 
         WorkspaceCostRollupResponse rollupAfterDestroy = rollupService.getCostSummary(orgId.toString(), null, userAuth);
         assertThat(rollupAfterDestroy.currencyTotals().get(0).totalMonthlyCost()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    private static WorkspaceRepository.WorkspaceCostAggregate aggregateRow(
+            UUID projectId,
+            String projectName,
+            String currency,
+            long totalCount,
+            long pricedCount,
+            BigDecimal totalCost) {
+        return new WorkspaceRepository.WorkspaceCostAggregate() {
+            @Override
+            public UUID getProjectId() {
+                return projectId;
+            }
+
+            @Override
+            public String getProjectName() {
+                return projectName;
+            }
+
+            @Override
+            public String getCostCurrency() {
+                return currency;
+            }
+
+            @Override
+            public long getTotalCount() {
+                return totalCount;
+            }
+
+            @Override
+            public long getPricedCount() {
+                return pricedCount;
+            }
+
+            @Override
+            public BigDecimal getTotalCost() {
+                return totalCost;
+            }
+        };
     }
 }

@@ -11,6 +11,7 @@ import io.terrakube.executor.service.opa.OpaExecutorServiceImpl;
 import io.terrakube.executor.service.opa.model.OpaEvaluationResult;
 import io.terrakube.executor.service.opa.model.ViolationStatus;
 import io.terrakube.executor.service.terraform.JobContextService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,6 +52,7 @@ class InfracostOpaEndToEndTest {
     private ObjectMapper objectMapper;
     private InfracostExecutorServiceImpl infracostService;
     private OpaExecutorServiceImpl opaService;
+    private ThreadPoolTaskExecutor pool;
 
     @BeforeEach
     void setUp() {
@@ -70,7 +72,7 @@ class InfracostOpaEndToEndTest {
                 systemEnv::get
         );
 
-        ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
+        pool = new ThreadPoolTaskExecutor();
         pool.setCorePoolSize(2);
         pool.setMaxPoolSize(4);
         pool.setThreadNamePrefix("e2e-opa-");
@@ -83,6 +85,13 @@ class InfracostOpaEndToEndTest {
                 jobContextService,
                 Mockito.mock(TerraformState.class)
         );
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (pool != null) {
+            pool.shutdown();
+        }
     }
 
     @Test
@@ -158,23 +167,32 @@ class InfracostOpaEndToEndTest {
                   echo "missing infracost-opa-data.json" >&2
                   exit 2
                 fi
-                python3 - "$INFRACOST_DATA" "$POLICY_DIR" <<'PY'
-                import json, sys, os
-                with open(sys.argv[1]) as f:
-                    data = json.load(f).get("infracost", {})
-                policy_name = os.path.basename(sys.argv[2])
-                monthly = float(data.get("totalMonthlyCost", 0) or 0)
-                diff = float(data.get("diffTotalMonthlyCost", 0) or 0)
-                unpriced = int(data.get("summary", {}).get("totalUnsupportedResources", 0))
-                val = {}
-                if policy_name == "bundle-advisory" and unpriced > 0:
-                    val["warn"] = [{"rule_id": "finops_unpriced", "msg": f"{unpriced} unpriced resources"}]
-                elif policy_name == "bundle-soft" and diff > 200:
-                    val["soft_mandatory"] = [{"rule_id": "finops_delta_limit", "msg": f"Delta ${diff:.2f} exceeds $200"}]
-                elif policy_name == "bundle-hard" and monthly > 1000:
-                    val["deny"] = [{"rule_id": "finops_hard_budget", "msg": f"Monthly ${monthly:.2f} exceeds $1000"}]
-                print(json.dumps({"result": [{"expressions": [{"value": val}]}]}))
-                PY
+                POLICY_NAME="$(basename "$POLICY_DIR")"
+                awk -v policy="$POLICY_NAME" '
+                function extract_num(json, key,    s) {
+                  if (match(json, "\\"" key "\\":[ \\t]*-?[0-9]+(\\\\.[0-9]+)?")) {
+                    s = substr(json, RSTART, RLENGTH)
+                    sub("\\"" key "\\":[ \\t]*", "", s)
+                    return s + 0
+                  }
+                  return 0
+                }
+                { json = json $0 }
+                END {
+                  monthly = extract_num(json, "totalMonthlyCost")
+                  diff = extract_num(json, "diffTotalMonthlyCost")
+                  unpriced = int(extract_num(json, "totalUnsupportedResources"))
+                  if (policy == "bundle-advisory" && unpriced > 0) {
+                    printf "{\\"result\\":[{\\"expressions\\":[{\\"value\\":{\\"warn\\":[{\\"rule_id\\":\\"finops_unpriced\\",\\"msg\\":\\"%d unpriced resources\\"}]}}]}]}\\n", unpriced
+                  } else if (policy == "bundle-soft" && diff > 200) {
+                    printf "{\\"result\\":[{\\"expressions\\":[{\\"value\\":{\\"soft_mandatory\\":[{\\"rule_id\\":\\"finops_delta_limit\\",\\"msg\\":\\"Delta $%.2f exceeds $200\\"}]}}]}]}\\n", diff
+                  } else if (policy == "bundle-hard" && monthly > 1000) {
+                    printf "{\\"result\\":[{\\"expressions\\":[{\\"value\\":{\\"deny\\":[{\\"rule_id\\":\\"finops_hard_budget\\",\\"msg\\":\\"Monthly $%.2f exceeds $1000\\"}]}}]}]}\\n", monthly
+                  } else {
+                    print "{\\"result\\":[{\\"expressions\\":[{\\"value\\":{}}]}]}"
+                  }
+                }
+                ' "$INFRACOST_DATA"
                 """);
         when(opaBinaryService.getOpaBinary(Mockito.any())).thenReturn(fakeOpa);
 
@@ -195,7 +213,7 @@ class InfracostOpaEndToEndTest {
         // Verify step-scoped /context persistence
         ArgumentCaptor<Map<String, Object>> contextCaptor = ArgumentCaptor.forClass(Map.class);
         verify(jobContextService).patchContextFresh(eq("org-1"), eq("101"), contextCaptor.capture());
-        assertTrue(contextCaptor.getValue().containsKey("infracost/step-plan-1"));
+        assertTrue(contextCaptor.getValue().containsKey("infracostSteps/step-plan-1"));
 
         // Verify numeric BigDecimal totals in infracost-opa-data.json
         JsonNode opaRoot = objectMapper.readTree(costResult.getInfracostOpaDataFile());
@@ -252,13 +270,23 @@ class InfracostOpaEndToEndTest {
                   fi
                   PREV="$arg"
                 done
-                python3 - "$INFRACOST_DATA" <<'PY'
-                import json, sys
-                with open(sys.argv[1]) as f:
-                    status = json.load(f).get("infracost", {}).get("status")
-                val = {"deny": [{"rule_id": "require_cost_eval", "msg": f"Cost status is {status}"}]} if status != "SUCCESS" else {}
-                print(json.dumps({"result": [{"expressions": [{"value": val}]}]}))
-                PY
+                awk '
+                { json = json $0 }
+                END {
+                  status = ""
+                  if (match(json, "\\"status\\":[ \\t]*\\"[^\\"]*\\"")) {
+                    s = substr(json, RSTART, RLENGTH)
+                    sub("\\"status\\":[ \\t]*\\"", "", s)
+                    sub("\\"$", "", s)
+                    status = s
+                  }
+                  if (status != "SUCCESS") {
+                    printf "{\\"result\\":[{\\"expressions\\":[{\\"value\\":{\\"deny\\":[{\\"rule_id\\":\\"require_cost_eval\\",\\"msg\\":\\"Cost status is %s\\"}]}}]}]}\\n", status
+                  } else {
+                    print "{\\"result\\":[{\\"expressions\\":[{\\"value\\":{}}]}]}"
+                  }
+                }
+                ' "$INFRACOST_DATA"
                 """);
         when(opaBinaryService.getOpaBinary(Mockito.any())).thenReturn(failClosedOpa);
         File hardDir = createPolicyBundle("bundle-fail-closed", "require-cost", "HARD_MANDATORY");
