@@ -39,8 +39,16 @@ const WorkspacePage = ({ section }: { section: string }) => {
   return <p>{`${section} ${pathname}`}</p>;
 };
 
+// A page that has not loaded its workspace yet, like the workspace page before its fetch returns.
+const LoadingPage = () => {
+  const tab = useWorkspaceTab();
+  useEffect(() => tab?.setTitle("..."), [tab]);
+  return <p>loading</p>;
+};
+
 const tabRoutes: RouteObject[] = [
   { path: "", element: <ListPage /> },
+  { path: ":id/loading", element: <LoadingPage />, handle: workspacePage },
   { path: ":id", element: <WorkspacePage section="overview" />, handle: workspacePage },
   { path: ":id/runs", element: <WorkspacePage section="runs" />, handle: workspacePage },
 ];
@@ -73,11 +81,13 @@ function setup(initial: string) {
     router,
     unmount: view.unmount,
     go: (path: string) => act(() => router.navigate(path)),
+    back: () => act(() => router.navigate(-1)),
     url: () => router.state.location.pathname,
   };
 }
 
 const tab = (name: string) => screen.getByRole("tab", { name });
+const tabNames = () => screen.getAllByRole("tab").map((item) => item.textContent);
 // antd puts a tab's close button next to the tab, in the same item.
 const closeButton = (name: string) => within(tab(name).parentElement!).queryByRole("button", { name: /remove/i });
 const visible = () => screen.getByRole("tabpanel");
@@ -169,5 +179,56 @@ describe("WorkspaceTabs", () => {
     fireEvent.click(tab("workspace ws-a"));
     await within(visible()).findByText(`overview ${wsA}`);
     expect(setManageState).toHaveBeenLastCalledWith(true);
+  });
+
+  it("goes back to the tab that was on screen instead of copying it into the current one", async () => {
+    const { go, back, url } = setup(wsA);
+    await screen.findByText(`overview ${wsA}`);
+    fireEvent.click(screen.getByRole("button", { name: /add tab/i }));
+    await go(wsB);
+    await within(visible()).findByText(`overview ${wsB}`);
+    fireEvent.click(tab("workspace ws-a"));
+    await within(visible()).findByText(`overview ${wsA}`);
+
+    await back();
+
+    expect(await within(visible()).findByText(`overview ${wsB}`)).toBeInTheDocument();
+    expect(url()).toBe(wsB);
+    expect(tabNames()).toEqual(["workspace ws-a", "workspace ws-b"]);
+
+    // Further back moves the tab on screen through its own pages.
+    await back();
+    expect(await within(visible()).findByText("workspace list")).toBeInTheDocument();
+    expect(tabNames()).toEqual(["workspace ws-a", "Workspaces"]);
+  });
+
+  it("keeps a restored tab's name while its page is still loading", async () => {
+    sessionStorage.setItem(
+      "terrakube.workspaceTabs.org-1",
+      JSON.stringify({
+        tabs: [
+          { key: "a", path: wsA, title: "workspace ws-a" },
+          { key: "b", path: `${wsB}/loading`, title: "workspace ws-b" },
+        ],
+        activeKey: "b",
+      })
+    );
+
+    setup(`${wsB}/loading`);
+
+    expect(await within(visible()).findByText("loading")).toBeInTheDocument();
+    expect(tabNames()).toEqual(["workspace ws-a", "workspace ws-b"]);
+  });
+
+  it("does not show the old workspace's name on a tab that opens on another page", async () => {
+    sessionStorage.setItem(
+      "terrakube.workspaceTabs.org-1",
+      JSON.stringify({ tabs: [{ key: "a", path: wsA, title: "workspace ws-a" }], activeKey: "a" })
+    );
+
+    setup(`${wsB}/loading`);
+
+    expect(await within(visible()).findByText("loading")).toBeInTheDocument();
+    expect(tabNames()).toEqual(["Workspaces"]);
   });
 });
