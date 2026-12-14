@@ -3,6 +3,12 @@ export default function (source: string): string {
     source = source.replace(/\.git$/, "");
   }
 
+  if (source.startsWith("ssh://")) {
+    // "ssh://[user@]host[:port]/path" -> "https://host/path". Throws away the
+    // port since ssh and http aren't on the same port.
+    source = source.replace(/^ssh:\/\/(?:[^@/]+@)?([^:/]+)(?::\d+)?\//, "https://$1/");
+  }
+
   if (source.startsWith("git@")) {
     // Convert "git@host:path" -> "https://host/path" in one step. The previous
     // two-step rewrite ("git@" -> "https://") left the colon between host and
@@ -15,6 +21,9 @@ export default function (source: string): string {
     // organization page (issue #3168, bug 2).
     source = source.replace(/^git@([^:]+):/, "https://$1/");
   }
+
+  // Legacy Azure DevOps (visualstudio.com) SSH: vs-ssh.visualstudio.com/v3/<org>/... is dev.azure.com/<org>/...
+  source = source.replace(/^https:\/\/vs-ssh\.visualstudio\.com\/v3\//, "https://dev.azure.com/");
 
   if (source.includes("dev.azure.com")) {
     // ":v3" handles HTTPS-shaped DevOps URLs that still carry the v3 segment;

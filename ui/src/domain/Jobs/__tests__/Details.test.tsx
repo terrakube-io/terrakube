@@ -1488,3 +1488,56 @@ describe("DetailsJob Infracost estimation panel", () => {
     expect((await screen.findAllByText("$188.25/mo")).length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("DetailsJob links the run to version control", () => {
+  const sha = "2d75a3a9c1f04e8b7d6a5c4b3a291807f6e5d4c3";
+  const repo = "https://git.acme.internal/platform/infra";
+
+  beforeEach(() => {
+    useStructuredOutputStreamMock.mockReturnValue(null);
+  });
+
+  // A self-hosted GitHub Enterprise workspace: its hostname names no provider, its VCS connection does.
+  const mockRun = (job: Record<string, unknown>) =>
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/context/v1/")) return Promise.resolve({ data: {} });
+      if (url.includes("/vcs/vcs-1")) {
+        return Promise.resolve({ data: { data: { attributes: { name: "Acme GHE", vcsType: "GITHUB_ENTERPRISE" } } } });
+      }
+      if (url.includes("/workspace/ws-1")) {
+        return Promise.resolve({ data: { data: { relationships: { vcs: { data: { id: "vcs-1" } } } } } });
+      }
+      return Promise.resolve({
+        data: {
+          data: { id: "1", attributes: { status: "completed", commitId: sha, createdBy: "someone", ...job } },
+          included: [
+            {
+              id: "ws-1",
+              type: "workspace",
+              attributes: { source: "git@git.acme.internal:platform/infra.git", branch: "main" },
+            },
+            { id: "plan", type: "step", attributes: { name: "Plan", status: "completed", stepNumber: 1 } },
+          ],
+        },
+      });
+    });
+
+  it("links a webhook run's pull request and commit", async () => {
+    mockRun({ via: "Github", prNumber: 7 });
+    render(<DetailsJob jobId="1" />);
+
+    expect(await screen.findByRole("link", { name: "GitHub PR #7" })).toHaveAttribute("href", `${repo}/pull/7`);
+    // The "Pull request" fact links there too, and both the short and the full commit link to the commit.
+    expect(screen.getByRole("link", { name: "PR #7" })).toHaveAttribute("href", `${repo}/pull/7`);
+    for (const name of ["2d75a3a", sha]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", `${repo}/commit/${sha}`);
+    }
+  });
+
+  it("links a run queued in the UI to its commit through the workspace's VCS connection", async () => {
+    mockRun({ via: "UI" });
+    render(<DetailsJob jobId="1" />);
+
+    expect(await screen.findByRole("link", { name: "2d75a3a" })).toHaveAttribute("href", `${repo}/commit/${sha}`);
+  });
+});

@@ -185,6 +185,10 @@ export async function setupWorkspaceIncludes(
   const includes = data.included ?? [];
   const asyncPromises: Promise<void>[] = [];
 
+  // Every load includes vcs, so a workspace without a VCS connection must clear the last one's provider, not keep it:
+  // run links are built in that provider's URL scheme.
+  setVCSProvider(includes.find((element: any) => element.type === include.VCS)?.attributes?.vcsType ?? VcsType.UNKNOWN);
+
   includes.forEach((element: any) => {
     switch (element.type) {
       case include.ORGANIZATION:
@@ -251,9 +255,6 @@ export async function setupWorkspaceIncludes(
             ?.attributes?.name,
           ...element.attributes,
         });
-        break;
-      case include.VCS:
-        setVCSProvider(element.attributes.vcsType);
         break;
       case include.VARIABLE:
         if (element.attributes.category == "ENV") {
