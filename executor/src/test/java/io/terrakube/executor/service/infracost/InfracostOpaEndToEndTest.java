@@ -229,6 +229,7 @@ class InfracostOpaEndToEndTest {
         assertEquals("WARNING", advisoryEval.getStatus());
         assertEquals(1, advisoryEval.getWarningRules());
         assertEquals(ViolationStatus.WARNING, advisoryEval.getViolations().getFirst().getStatus());
+        assertEquals("finops_unpriced", advisoryEval.getViolations().getFirst().getRuleId());
 
         OpaEvaluationResult softEval = opaService.evaluatePolicySet(
                 PolicyContext.builder().policyId("p2").policyName("finops-soft").enforcementLevel("SOFT_MANDATORY").build(),
@@ -236,6 +237,7 @@ class InfracostOpaEndToEndTest {
         assertEquals("WAITING_APPROVAL", softEval.getStatus());
         assertEquals(1, softEval.getSoftMandatoryViolations());
         assertEquals(ViolationStatus.FAILED, softEval.getViolations().getFirst().getStatus());
+        assertEquals("finops_delta_limit", softEval.getViolations().getFirst().getRuleId());
 
         OpaEvaluationResult hardEval = opaService.evaluatePolicySet(
                 PolicyContext.builder().policyId("p3").policyName("finops-hard").enforcementLevel("HARD_MANDATORY").build(),
@@ -243,6 +245,7 @@ class InfracostOpaEndToEndTest {
         assertEquals("FAILED", hardEval.getStatus());
         assertEquals(1, hardEval.getHardMandatoryViolations());
         assertEquals(ViolationStatus.FAILED, hardEval.getViolations().getFirst().getStatus());
+        assertEquals("finops_hard_budget", hardEval.getViolations().getFirst().getRuleId());
     }
 
     @Test
@@ -301,6 +304,7 @@ class InfracostOpaEndToEndTest {
         InfracostResult costResult = infracostService.evaluateCost(job, workDir, planJson, logs::append);
 
         assertEquals(InfracostResult.Status.ERROR, costResult.getStatus());
+        assertTrue(costResult.getErrorMessage().contains("API failure with key"));
         assertFalse(costResult.getErrorMessage().contains(secret));
         assertFalse(logs.toString().contains(secret));
         assertNotNull(costResult.getInfracostOpaDataFile());
@@ -310,6 +314,8 @@ class InfracostOpaEndToEndTest {
                 List.of(), workDir, planJson, hardDir, null, costResult.getInfracostOpaDataFile(), line -> {});
         assertEquals("FAILED", eval.getStatus());
         assertEquals(1, eval.getHardMandatoryViolations());
+        assertEquals("require_cost_eval", eval.getViolations().getFirst().getRuleId());
+        assertTrue(eval.getViolations().getFirst().getMessage().contains("Cost status is ERROR"));
     }
 
     private File writeScript(String name, String content) throws IOException {

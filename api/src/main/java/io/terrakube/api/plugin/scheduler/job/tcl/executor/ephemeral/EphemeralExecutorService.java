@@ -125,6 +125,10 @@ public class EphemeralExecutorService {
         if (additionalEnvVars.isPresent()) {
             Map<String, String> parsedEnvVars = parseKeyValueString(additionalEnvVars.get());
             for (Map.Entry<String, String> entry : parsedEnvVars.entrySet()) {
+                if (isOperatorOnlyInfracostEnvVar(entry.getKey())) {
+                    log.warn("Skipping operator-only Infracost environment variable {} from {}", entry.getKey(), EPHEMERAL_JOB_ENV_VARS);
+                    continue;
+                }
                 EnvVar envVar = new EnvVar();
                 envVar.setName(entry.getKey());
                 envVar.setValue(entry.getValue());
@@ -502,5 +506,16 @@ public class EphemeralExecutorService {
         }
 
         return result;
+    }
+
+    private static boolean isOperatorOnlyInfracostEnvVar(String key) {
+        if (key == null) {
+            return false;
+        }
+        String normalized = key.replaceAll("[_\\-.]", "").toLowerCase(Locale.ROOT);
+        return normalized.startsWith("executorinfracost")
+                || normalized.startsWith("ioterrakubeexecutorinfracost")
+                || "infracostpricingapiendpoint".equals(normalized)
+                || "infracostenabledashboard".equals(normalized);
     }
 }

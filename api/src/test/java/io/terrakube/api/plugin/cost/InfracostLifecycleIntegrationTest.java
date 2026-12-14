@@ -191,7 +191,7 @@ class InfracostLifecycleIntegrationTest {
         ResponseEntity<String> patchResponse = contextController.patchContext(501, patchPayload, execAuth);
         assertThat(patchResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
 
-        // Runner token cannot overwrite step-scoped or bare infracostSteps via PATCH, and POST preserves executor-owned keys
+        // Runner token cannot overwrite step-scoped or bare infracostSteps via PATCH
         assertThat(contextController.patchContext(501,
                 "{\"revision\":200,\"set\":{\"infracostSteps/" + planStepId + "\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0}}}",
                 runnerAuth).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -199,13 +199,11 @@ class InfracostLifecycleIntegrationTest {
                 "{\"revision\":201,\"set\":{\"infracostSteps\":{\"tampered\":true}}}",
                 runnerAuth).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
-        // Legacy templates can still write bare top-level infracost via PATCH, without overshadowing infracostSteps
-        assertThat(contextController.patchContext(501,
-                "{\"revision\":202,\"set\":{\"infracost\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":0}}}",
-                runnerAuth).getStatusCode()).isEqualTo(HttpStatus.OK);
-
+        // Runner POST attempting to forge a new step child (applyStepId) AND a flat "infracostSteps/<applyStepId>" key
+        // is stripped, while legacy top-level "infracost" POST succeeds and persists without overshadowing infracostSteps
         ResponseEntity<String> postResponse = contextController.saveContext(501, """
                 {
+                  "infracostSteps/%s": {"status": "SUCCESS", "totalMonthlyCost": 0.00},
                   "infracostSteps": {
                     "%s": {"status": "SUCCESS", "totalMonthlyCost": 0.00}
                   },
@@ -214,8 +212,20 @@ class InfracostLifecycleIntegrationTest {
                     "totalMonthlyCost": 1.00
                   }
                 }
-                """.formatted(planStepId), runnerAuth);
+                """.formatted(applyStepId, applyStepId), runnerAuth);
         assertThat(postResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode afterPost = objectMapper.readTree(storedContext.get());
+        assertThat(afterPost.has("infracostSteps/" + applyStepId)).isFalse();
+        assertThat(afterPost.path("infracostSteps").has(applyStepId.toString())).isFalse();
+        assertThat(afterPost.path("infracost").path("totalMonthlyCost").asDouble()).isEqualTo(1.0);
+
+        // Legacy templates can also update top-level infracost via PATCH
+        ResponseEntity<String> legacyPatch = contextController.patchContext(501,
+                "{\"revision\":202,\"set\":{\"infracost\":{\"status\":\"SUCCESS\",\"totalMonthlyCost\":77.50}}}",
+                runnerAuth);
+        assertThat(legacyPatch.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode afterLegacyPatch = objectMapper.readTree(storedContext.get());
+        assertThat(afterLegacyPatch.path("infracost").path("totalMonthlyCost").asDouble()).isEqualTo(77.5);
 
         // 3. Extract summary and render PR comment + notification payloads
         StepRepository stepRepository = mock(StepRepository.class);
