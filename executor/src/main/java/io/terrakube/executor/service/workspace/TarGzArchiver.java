@@ -38,7 +38,9 @@ public class TarGzArchiver {
      *
      * <p>Symbolic links are recreated as links, as a VCS checkout gives them (the Terraform CLI stores
      * in-tree links as symlink entries). They are created after every file, so no file is written
-     * through one, and each must stay inside the destination; see {@link #createSymbolicLinks}.
+     * through one, and nothing is created through a link that resolves outside the destination; see
+     * {@link #createSymbolicLinks}. On failure the destination may hold a partial extraction: the
+     * caller deletes it (SetupWorkspaceImpl.prepareWorkspace).
      */
     public void extract(InputStream in, String destinationFilePath) throws IOException {
         Path destinationDirectory = Path.of(destinationFilePath).toAbsolutePath().normalize();
@@ -79,10 +81,17 @@ public class TarGzArchiver {
 
     /**
      * Creates the archive's symbolic links once every file and directory is in place, keeping each
-     * link's target as written (relative links stay relative). A link must be relative and, read from
-     * its own directory, name a path inside {@code destination}. That name check alone can be fooled
-     * by a chain ({@code d -> .} then {@code e -> d/..}), so once all links exist, every link that
-     * resolves is resolved for real and must still land inside {@code destination}.
+     * link's target as written (relative links stay relative). Nothing is created through a link that
+     * resolves outside {@code destination}:
+     * <ul>
+     *   <li>a link must be relative and, read from its own directory, name a path inside the destination;</li>
+     *   <li>its missing parent directories are created one level at a time, each existing level resolved
+     *       for real and checked first ({@link #createDirectoriesInside});</li>
+     *   <li>right after it is created, the link is resolved (a dangling one up to its deepest existing
+     *       ancestor) and must land inside, so an escaping link is never used by the next entry;</li>
+     *   <li>a later link can change where an earlier one resolves ({@code a -> b/..}, then
+     *       {@code b -> self}, {@code self -> .}), so every link is resolved once more at the end.</li>
+     * </ul>
      */
     private static void createSymbolicLinks(Path destination, Map<Path, String> symbolicLinks) throws IOException {
         for (Map.Entry<Path, String> link : symbolicLinks.entrySet()) {
@@ -93,17 +102,51 @@ public class TarGzArchiver {
                     || !path.getParent().resolve(linkTarget).normalize().startsWith(destination)) {
                 throw new IOException("Symbolic link points outside of the target directory: " + entryName + " -> " + link.getValue());
             }
-            Files.createDirectories(path.getParent());
-            if (!path.getParent().toRealPath().startsWith(destination)) {
-                throw new IOException("Entry is outside of the target directory: " + entryName);
-            }
+            createDirectoriesInside(destination, path.getParent(), entryName);
             log.info("Adding symbolic link {} -> {} to workspace context", path, linkTarget);
             Files.createSymbolicLink(path, linkTarget);
+            rejectLinkResolvingOutside(destination, path);
         }
         for (Path path : symbolicLinks.keySet()) {
-            if (Files.exists(path) && !path.toRealPath().startsWith(destination)) {
-                throw new IOException("Symbolic link resolves outside of the target directory: " + destination.relativize(path));
+            rejectLinkResolvingOutside(destination, path);
+        }
+    }
+
+    /**
+     * Creates {@code directory} (inside {@code destination} by name) one level at a time. Every level
+     * that already exists is resolved for real and must be a directory inside {@code destination}
+     * before anything is created under it, so a link among the levels can never route the creation
+     * outside.
+     */
+    private static void createDirectoriesInside(Path destination, Path directory, String entryName) throws IOException {
+        Path current = destination;
+        for (Path name : destination.relativize(directory)) {
+            current = current.resolve(name);
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(current) || !current.toRealPath().startsWith(destination)) {
+                    throw new IOException("Entry is outside of the target directory: " + entryName);
+                }
+            } else {
+                Files.createDirectory(current);
             }
+        }
+    }
+
+    /**
+     * Fails when {@code link} resolves outside {@code destination}. A dangling link is followed up to
+     * its target's deepest existing ancestor, resolved for real, and the rest is appended by name: the
+     * missing part holds no link, so that is where the target would be created later.
+     */
+    private static void rejectLinkResolvingOutside(Path destination, Path link) throws IOException {
+        Path target = link.getParent().resolve(Files.readSymbolicLink(link));
+        Path existing = target;
+        while (existing != null && !Files.exists(existing)) {
+            existing = existing.getParent();
+        }
+        Path resolved = existing == null ? target.normalize()
+                : existing.toRealPath().resolve(existing.relativize(target)).normalize();
+        if (!resolved.startsWith(destination)) {
+            throw new IOException("Symbolic link resolves outside of the target directory: " + destination.relativize(link));
         }
     }
 

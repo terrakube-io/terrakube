@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -90,8 +91,9 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
 
     @Override
     public File prepareWorkspace(TerraformJob terraformJob) throws WorkspaceException {
+        File workspaceCloneFolder = null;
         try {
-            File workspaceCloneFolder = setupWorkspaceDirectory(terraformJob.getOrganizationId(),
+            workspaceCloneFolder = setupWorkspaceDirectory(terraformJob.getOrganizationId(),
                     terraformJob.getWorkspaceId());
             if ("policyEvaluation".equals(terraformJob.getType())) {
                 log.info("policyEvaluation job detected: bypassing workspace git clone and tar.gz download (headless compliance evaluation)");
@@ -128,7 +130,27 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
             }
             return workspaceCloneFolder;
         } catch (Exception e) {
+            // No partial workspace is left behind (a rejected upload, a failed clone): the job fails
+            // here and nothing else would remove the folder on a long-running executor.
+            deleteWorkspaceFolder(workspaceCloneFolder);
             throw new WorkspaceException(e);
+        }
+    }
+
+    /**
+     * Deletes the folder without following the links in it: a link (from an uploaded configuration)
+     * is removed itself, never the directory or file it points to.
+     */
+    private static void deleteWorkspaceFolder(File folder) {
+        if (folder == null) {
+            return;
+        }
+        try (var paths = Files.walk(folder.toPath())) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("Unable to delete workspace folder {} after a failure: {}", folder, e.getMessage());
         }
     }
 

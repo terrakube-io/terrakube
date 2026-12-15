@@ -3,6 +3,7 @@ package io.terrakube.executor.service.workspace;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -44,6 +45,8 @@ import io.terrakube.client.model.organization.job.Job;
 import io.terrakube.client.model.organization.job.JobAttributes;
 import io.terrakube.client.model.organization.job.step.Step;
 import io.terrakube.client.model.response.ResponseWithInclude;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.apache.commons.io.FileUtils;
 import org.apache.tools.tar.TarEntry;
@@ -1072,6 +1075,52 @@ public class SetupWorkspaceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    // Review of #4177: a rejected CLI upload leaves no partial workspace on the executor. The deletion
+    // removes the archive's links themselves: "up" points at the executor root, which a deletion that
+    // followed links would empty, sentinel included.
+    @Test
+    public void deletesTheWorkspaceWhenTheUploadIsRejected() throws Exception {
+        Path executorRoot = Files.createDirectories(testHome.resolve(".terraform-spring-boot/executor"));
+        Path sentinel = Files.writeString(executorRoot.resolve("sentinel.txt"), "keep");
+        HttpServer server = startServer(200, rejectedUploadTarGz(), null, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
+
+            WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
+
+            Assertions.assertTrue(e.getCause().getMessage().contains("outside of the target directory"), e.getCause().getMessage());
+            try (var left = Files.list(executorRoot)) {
+                Assertions.assertEquals(List.of(sentinel), left.toList());
+            }
+            Assertions.assertEquals("keep", Files.readString(sentinel));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    // main.tf, in-tree links (on disk when the extraction fails), then a link escaping through one
+    private static byte[] rejectedUploadTarGz() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (GzipCompressorOutputStream gzip = new GzipCompressorOutputStream(bytes);
+             TarArchiveOutputStream tar = new TarArchiveOutputStream(gzip)) {
+            byte[] content = "resource".getBytes(StandardCharsets.UTF_8);
+            TarArchiveEntry file = new TarArchiveEntry("main.tf");
+            file.setSize(content.length);
+            tar.putArchiveEntry(file);
+            tar.write(content);
+            tar.closeArchiveEntry();
+            for (String[] link : new String[][] {{"self", "."}, {"data", "main.tf"}, {"up", "self/.."}, {"up/evil/x", "y"}}) {
+                TarArchiveEntry entry = new TarArchiveEntry(link[0], TarArchiveEntry.LF_SYMLINK);
+                entry.setLinkName(link[1]);
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            }
+            tar.finish();
+        }
+        return bytes.toByteArray();
     }
 
     // Defense in depth for #3671: a storage read failure upstream should surface as a 503 from
