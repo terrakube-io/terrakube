@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import io.terrakube.api.plugin.token.dynamic.TfcAwsCredentials;
@@ -38,6 +39,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class DynamicCredentialsTests extends ServerApplicationTests {
@@ -776,11 +779,11 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
                 "TFC_AWS_PROVIDER_AUTH_hub", " TRUE ",
                 "TFC_AWS_PROVIDER_AUTH_central_dev", "true",
                 "TFC_AWS_PROVIDER_AUTH_unused", "false",
-                "TFC_AWS_PLAN_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub-plan",
+                "TFC_AWS_PLAN_ROLE_ARN_hub", " arn:aws:iam::123456789012:role/hub-plan ",
                 "TFC_AWS_APPLY_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub-apply",
-                "TFC_DEFAULT_AWS_RUN_ROLE_ARN", "arn:aws:iam::123456789012:role/shared",
-                "TFC_AWS_WORKLOAD_IDENTITY_AUDIENCE_hub", "hub-audience",
-                "TFC_DEFAULT_AWS_WORKLOAD_IDENTITY_AUDIENCE", "shared-audience");
+                "TFC_DEFAULT_AWS_RUN_ROLE_ARN", " arn:aws:iam::123456789012:role/shared ",
+                "TFC_AWS_WORKLOAD_IDENTITY_AUDIENCE_hub", " hub-audience ",
+                "TFC_DEFAULT_AWS_WORKLOAD_IDENTITY_AUDIENCE", " shared-audience ");
         var tags = TfcAwsCredentials.enabledTags(env);
         assertEquals(Set.of("hub", "central_dev"), tags);
         for (String phase : List.of("plan", "apply")) {
@@ -798,8 +801,8 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     @Test
     void taggedAwsProviderCoexistsWithNativeDefault() throws IOException {
         var env = new HashMap<>(Map.of("ENABLE_DYNAMIC_CREDENTIALS_AWS", "true",
-                "WORKLOAD_IDENTITY_ROLE_AWS_PLAN", "arn:aws:iam::123456789012:role/native-plan",
-                "WORKLOAD_IDENTITY_AUDIENCE_AWS", "native-audience",
+                "WORKLOAD_IDENTITY_ROLE_AWS_PLAN", " arn:aws:iam::123456789012:role/native-plan ",
+                "WORKLOAD_IDENTITY_AUDIENCE_AWS", " native-audience ",
                 "TFC_AWS_PROVIDER_AUTH_production", "true", "TFC_AWS_RUN_ROLE_ARN_production", "arn:aws:iam::123456789012:role/production"));
         var identities = dynamicCredentialsService.generateTfcAwsCredentials(
                 createMockJob(), env, TfcAwsCredentials.enabledTags(env), "plan");
@@ -810,19 +813,49 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     }
 
     @Test
+    void explicitUntaggedRoleTakesPrecedenceOverNativeDefault() {
+        String role = "arn:aws:iam::123456789012:role/default";
+        var env = new HashMap<>(Map.of("TFC_AWS_PROVIDER_AUTH", "true", "TFC_AWS_RUN_ROLE_ARN", role,
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true", "AWS_ROLE_ARN", "invalid"));
+        var identities = dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), env, TfcAwsCredentials.enabledTags(env), "apply");
+        assertEquals(role, identities.get("").roleArn());
+    }
+
+    @Test
+    void invalidNativeDefaultPreventsSigningValidAliases() {
+        var signer = mock(DynamicCredentialSigner.class);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        var env = new HashMap<>(Map.of("TFC_AWS_PROVIDER_AUTH_hub", "true",
+                "TFC_AWS_RUN_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub",
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true", "AWS_ROLE_ARN", "invalid"));
+        assertThrows(DynamicCredentialsException.class, () -> dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), env, TfcAwsCredentials.enabledTags(env), "plan"));
+        verifyNoInteractions(signer);
+    }
+
+    @Test
     void taggedAwsProviderCannotInheritTheUntaggedProvidersRole() {
+        var signer = mock(DynamicCredentialSigner.class);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
         var env = Map.of("TFC_AWS_PROVIDER_AUTH", "true", "TFC_AWS_RUN_ROLE_ARN", "arn:aws:iam::123456789012:role/default-role",
                 "TFC_AWS_PROVIDER_AUTH_hub", " TRUE ", "TFC_AWS_APPLY_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub-apply");
         assertThrows(DynamicCredentialsException.class, () -> dynamicCredentialsService.generateTfcAwsCredentials(
                 createMockJob(), new HashMap<>(env), TfcAwsCredentials.enabledTags(env), "plan"));
+        verifyNoInteractions(signer);
     }
 
     @Test
     void taggedAwsRejectsInvalidFlagsAndNamesTheVariable() {
-        for (String key : List.of("TFC_AWS_PROVIDER_AUTH_bad-tag", "TFC_AWS_PROVIDER_AUTH_TYPE")) {
-            var error = assertThrows(DynamicCredentialsException.class,
-                    () -> TfcAwsCredentials.enabledTags(Map.of(key, "true")));
-            assertTrue(error.getMessage().contains(key));
+        String prefix = "TFC_AWS_PROVIDER_AUTH_";
+        String longestTag = "a".repeat(128);
+        assertEquals(Set.of(longestTag), TfcAwsCredentials.enabledTags(Map.of(prefix + longestTag, "true")));
+        for (String tag : List.of("", "bad-tag", "TYPE", longestTag + "a")) {
+            for (String flag : List.of("true", "false", "yes")) {
+                var error = assertThrows(DynamicCredentialsException.class,
+                        () -> TfcAwsCredentials.enabledTags(Map.of(prefix + tag, flag)));
+                assertTrue(error.getMessage().startsWith("Invalid AWS dynamic credentials tag in " + prefix));
+            }
         }
         String key = "TFC_AWS_PROVIDER_AUTH_app";
         assertTrue(assertThrows(DynamicCredentialsException.class,

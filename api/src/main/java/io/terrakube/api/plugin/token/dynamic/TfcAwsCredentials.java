@@ -5,12 +5,10 @@ import io.terrakube.common.credentials.AwsWebIdentity;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
 
 /** HCP Terraform AWS settings for an untagged provider or a case-sensitive configuration tag. */
 public record TfcAwsCredentials(String roleArn, String audience) {
     private static final String AUTH = "TFC_AWS_PROVIDER_AUTH";
-    private static final Pattern TAG = Pattern.compile("[A-Za-z0-9_]+");
 
     public static Set<String> enabledTags(Map<String, String> env) {
         Set<String> tags = new TreeSet<>();
@@ -18,17 +16,17 @@ public record TfcAwsCredentials(String roleArn, String audience) {
             if (!key.equals(AUTH) && !key.startsWith(AUTH + "_")) {
                 return;
             }
+            String tag = key.equals(AUTH) ? "" : key.substring(AUTH.length() + 1);
+            // TYPE is reserved by the multiple-provider configuration convention.
+            if (!key.equals(AUTH) && !AwsWebIdentity.isProviderTag(tag)) {
+                throw new DynamicCredentialsException("Invalid AWS dynamic credentials tag in " + displayKey(key));
+            }
             String flag = value == null ? "" : value.trim();
             if ("false".equalsIgnoreCase(flag)) {
                 return;
             }
             if (!"true".equalsIgnoreCase(flag)) {
                 throw new DynamicCredentialsException("Expected true or false for " + displayKey(key));
-            }
-            String tag = key.equals(AUTH) ? "" : key.substring(AUTH.length() + 1);
-            // TYPE is reserved by the multiple-provider configuration convention.
-            if (!key.equals(AUTH) && (!TAG.matcher(tag).matches() || tag.equals("TYPE"))) {
-                throw new DynamicCredentialsException("Invalid AWS dynamic credentials tag in " + displayKey(key));
             }
             tags.add(tag);
         });
@@ -71,6 +69,6 @@ public record TfcAwsCredentials(String roleArn, String audience) {
         if (value == null || value.isBlank()) {
             value = env.get("TFC_DEFAULT_AWS_" + name);
         }
-        return value == null || value.isBlank() ? null : value;
+        return value == null || value.isBlank() ? null : value.strip();
     }
 }

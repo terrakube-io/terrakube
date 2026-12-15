@@ -83,6 +83,10 @@ public class TerraformJob {
     private String artifactsUrl;
     private String artifactsChecksum;
 
+    public String firstFolder() {
+        return folder == null ? "/" : folder.split(",", -1)[0];
+    }
+
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isSsh() {
         return vcsType != null && vcsType.startsWith("SSH");

@@ -127,7 +127,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
             var identities = terraformJob.getAwsProviderIdentities();
             if (identities != null && !identities.isEmpty() && !"policyEvaluation".equals(terraformJob.getType())) {
                 Path root = workspaceCloneFolder.toPath().toRealPath();
-                String folder = terraformJob.getFolder() == null ? "/" : terraformJob.getFolder().split(",")[0];
+                String folder = terraformJob.firstFolder();
                 Path workingDir = Path.of(root.toString(), folder).toRealPath();
                 if (!workingDir.startsWith(root)) {
                     throw new IOException("AWS provider configuration directory is outside the workspace");

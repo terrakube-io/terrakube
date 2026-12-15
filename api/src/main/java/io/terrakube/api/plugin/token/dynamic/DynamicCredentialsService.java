@@ -373,24 +373,26 @@ public class DynamicCredentialsService {
     public Map<String, AwsWebIdentity> generateTfcAwsCredentials(Job job, HashMap<String, String> env,
             Set<String> tags, String runPhase) {
         String phase = normalizeRunPhase(runPhase);
-        Map<String, Object> claims = Boolean.parseBoolean(env.get("ENABLE_AWS_SESSION_TAGS"))
-                ? Map.of("https://aws.amazon.com/tags", buildAwsSessionTags(job, phase)) : null;
-        Map<String, AwsWebIdentity> identities = new LinkedHashMap<>();
+        Map<String, TfcAwsCredentials> configs = new LinkedHashMap<>();
         for (String tag : tags) {
-            TfcAwsCredentials config = TfcAwsCredentials.resolve(env, tag, phase);
-            String token = generateJwt(job, config.audience(), claims, phase, true);
-            identities.put(tag, new AwsWebIdentity(config.roleArn(), token));
+            configs.put(tag, TfcAwsCredentials.resolve(env, tag, phase));
         }
         if (!tags.contains("") && DynamicCredentialFlags.isEnabled(env, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
-            // A workspace can keep its existing native default provider while adding tagged aliases.
-            var legacy = generateDynamicCredentialsAws(job, new HashMap<>(env), phase);
-            String role = legacy.get("AWS_ROLE_ARN");
-            String token = legacy.get("TERRAKUBE_AWS_CREDENTIALS_FILE");
-            if (role == null || role.isBlank() || token == null || token.isBlank()) {
+            var config = nativeAwsConfig(env, phase);
+            if (config.roleArn() == null || config.roleArn().isBlank()) {
                 throw new DynamicCredentialsException("Missing AWS role or token for the default provider");
             }
-            TfcAwsCredentials.validateRole("", role);
-            identities.put("", new AwsWebIdentity(role, token));
+            TfcAwsCredentials.validateRole("", config.roleArn());
+            configs.put("", config);
+        }
+
+        Map<String, AwsWebIdentity> identities = new LinkedHashMap<>();
+        for (var entry : configs.entrySet()) {
+            // The native default keeps its existing opt-in for a phase-qualified subject.
+            boolean includePhase = tags.contains(entry.getKey()) || isRunPhaseSubjectEnabled(env);
+            var config = entry.getValue();
+            String token = generateAwsToken(job, env, config.audience(), phase, includePhase);
+            identities.put(entry.getKey(), new AwsWebIdentity(config.roleArn(), token));
         }
         return identities;
     }
@@ -399,25 +401,32 @@ public class DynamicCredentialsService {
     public HashMap<String, String> generateDynamicCredentialsAws(Job job, HashMap<String, String> workspaceEnvVariables,
             String runPhase) {
         String effectiveRunPhase = normalizeRunPhase(runPhase);
-        boolean includeRunPhaseInSubject = isRunPhaseSubjectEnabled(workspaceEnvVariables);
-        Map<String, Object> extraClaims = null;
-        if (Boolean.parseBoolean(workspaceEnvVariables.get("ENABLE_AWS_SESSION_TAGS"))) {
-            extraClaims = Map.of("https://aws.amazon.com/tags",
-                    buildAwsSessionTags(job, includeRunPhaseInSubject ? effectiveRunPhase : null));
-        }
-
-        String awsWebIdentityToken = generateJwt(job, workspaceEnvVariables.get("WORKLOAD_IDENTITY_AUDIENCE_AWS"),
-                extraClaims, effectiveRunPhase, includeRunPhaseInSubject);
-
-        workspaceEnvVariables.put("TERRAKUBE_AWS_CREDENTIALS_FILE", awsWebIdentityToken);
-        String awsRoleArn = forRunPhase(workspaceEnvVariables, "WORKLOAD_IDENTITY_ROLE_AWS", effectiveRunPhase);
-        if (awsRoleArn != null) {
-            workspaceEnvVariables.put("AWS_ROLE_ARN", awsRoleArn);
+        var config = nativeAwsConfig(workspaceEnvVariables, effectiveRunPhase);
+        String token = generateAwsToken(job, workspaceEnvVariables, config.audience(), effectiveRunPhase,
+                isRunPhaseSubjectEnabled(workspaceEnvVariables));
+        workspaceEnvVariables.put("TERRAKUBE_AWS_CREDENTIALS_FILE", token);
+        if (config.roleArn() != null) {
+            workspaceEnvVariables.put("AWS_ROLE_ARN", config.roleArn());
         }
         // AWS_WEB_IDENTITY_TOKEN_FILE is set by the executor once it knows the absolute
         // path of the file it wrote (the workspace clone dir is only known there).
 
         return workspaceEnvVariables;
+    }
+
+    private static TfcAwsCredentials nativeAwsConfig(Map<String, String> env, String phase) {
+        String role = forRunPhase(env, "WORKLOAD_IDENTITY_ROLE_AWS", phase);
+        if (role == null) {
+            role = env.get("AWS_ROLE_ARN");
+        }
+        String audience = env.get("WORKLOAD_IDENTITY_AUDIENCE_AWS");
+        return new TfcAwsCredentials(role == null ? null : role.strip(), audience == null ? null : audience.strip());
+    }
+
+    private String generateAwsToken(Job job, Map<String, String> env, String audience, String phase, boolean includePhase) {
+        Map<String, Object> claims = Boolean.parseBoolean(env.get("ENABLE_AWS_SESSION_TAGS"))
+                ? Map.of("https://aws.amazon.com/tags", buildAwsSessionTags(job, includePhase ? phase : null)) : null;
+        return generateJwt(job, audience, claims, phase, includePhase);
     }
 
     @Transactional

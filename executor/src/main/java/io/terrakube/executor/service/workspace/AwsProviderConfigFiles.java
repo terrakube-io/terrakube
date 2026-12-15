@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /** Builds the Terraform input using paths that stay valid when a saved plan moves to a fresh executor. */
 public final class AwsProviderConfigFiles {
@@ -46,9 +47,14 @@ public final class AwsProviderConfigFiles {
     /** Apply to the final child environment, after workspace variables and backend settings have been merged. */
     public static HashMap<String, String> terraformEnvironment(TerraformJob job, Map<String, String> source) {
         var env = InfracostEnvSanitizer.sanitizeForTerraform(source);
+        applyAwsEnvironment(job, env::put);
+        return env;
+    }
+
+    public static void applyAwsEnvironment(TerraformJob job, BiConsumer<String, String> setVariable) {
         Path defaultConfig = job.getAwsProviderDefaultConfig();
         if (defaultConfig == null) {
-            return env;
+            return;
         }
         // terraform-client removes null entries from the inherited process environment.
         for (String key : List.of("AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY",
@@ -56,12 +62,11 @@ public final class AwsProviderConfigFiles {
                 "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_SESSION_NAME", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
                 "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
                 "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE")) {
-            env.put(key, null);
+            setVariable.accept(key, null);
         }
-        env.put("AWS_CONFIG_FILE", defaultConfig.toString());
-        env.put("AWS_SHARED_CREDENTIALS_FILE", defaultConfig.resolveSibling(EMPTY_CONFIG).toString());
-        env.put("AWS_EC2_METADATA_DISABLED", "true");
-        return env;
+        setVariable.accept("AWS_CONFIG_FILE", defaultConfig.toString());
+        setVariable.accept("AWS_SHARED_CREDENTIALS_FILE", defaultConfig.resolveSibling(EMPTY_CONFIG).toString());
+        setVariable.accept("AWS_EC2_METADATA_DISABLED", "true");
     }
 
     private static Map<String, Object> write(Path workingDirectory, Path dir,
@@ -71,7 +76,7 @@ public final class AwsProviderConfigFiles {
         for (var entry : identities.entrySet()) {
             String tag = entry.getKey();
             AwsWebIdentity identity = entry.getValue();
-            if ((!tag.isEmpty() && !tag.matches("[A-Za-z0-9_]+"))
+            if ((!tag.isEmpty() && !AwsWebIdentity.isProviderTag(tag))
                     || !AwsWebIdentity.isRoleArn(identity.roleArn())
                     || identity.token() == null || identity.token().isBlank()) {
                 throw new IOException("Invalid AWS provider credentials");

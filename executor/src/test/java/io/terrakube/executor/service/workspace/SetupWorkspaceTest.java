@@ -1196,13 +1196,14 @@ public class SetupWorkspaceTest {
                 internalApiUrl, publicHost));
     }
 
-    @Test
-    public void preparesSeparateAwsProviderConfigsInTheWorkspace() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/", ","})
+    public void preparesSeparateAwsProviderConfigsInTheWorkspace(String folder) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         HttpServer server = startServer(200, tarBytes, null, null, null);
         try {
             TerraformJob job = httpTarGzJob(server);
-            job.setFolder("/");
+            job.setFolder(folder);
             job.setAwsProviderIdentities(Map.of(
                     "", new AwsWebIdentity("arn:aws:iam::111111111111:role/default", "default-token"),
                     "hub", new AwsWebIdentity("arn:aws:iam::222222222222:role/hub", "hub-token")));
@@ -1256,6 +1257,19 @@ public class SetupWorkspaceTest {
             String pathLine = Files.readAllLines(config).get(2);
             Assertions.assertEquals(phase, Files.readString(Path.of(pathLine.substring("web_identity_token_file = ".length()))));
             FileUtils.deleteDirectory(root.toFile());
+        }
+    }
+
+    @Test
+    public void rejectsInvalidAliasTagsBeforeWritingFiles(@org.junit.jupiter.api.io.TempDir Path root) {
+        TerraformJob job = new TerraformJob();
+        job.setEnvironmentVariables(new HashMap<>());
+        var identity = new AwsWebIdentity("arn:aws:iam::111111111111:role/hub", "token");
+        for (String tag : java.util.List.of("TYPE", "a".repeat(129))) {
+            job.setAwsProviderIdentities(Map.of(tag, identity));
+            var error = Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+            Assertions.assertEquals("Invalid AWS provider credentials", error.getMessage());
+            Assertions.assertFalse(Files.exists(root.resolve(AwsProviderConfigFiles.DIRECTORY)));
         }
     }
 

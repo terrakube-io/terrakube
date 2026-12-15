@@ -175,8 +175,9 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
     public File getTerraformWorkingDir(TerraformJob terraformJob, File workingDirectory) throws IOException {
         File terraformWorkingDir = workingDirectory;
         try {
-            if (!terraformJob.getBranch().equals("remote-content") || (terraformJob.getFolder() != null && !terraformJob.getFolder().split(",")[0].equals("/"))) {
-                terraformWorkingDir = new File(Path.of(workingDirectory.getCanonicalPath(), terraformJob.getFolder().split(",")[0]).toString());
+            String folder = terraformJob.firstFolder();
+            if (!terraformJob.getBranch().equals("remote-content") || !folder.equals("/")) {
+                terraformWorkingDir = new File(Path.of(workingDirectory.getCanonicalPath(), folder).toString());
                 if (!terraformWorkingDir.getCanonicalPath().startsWith(workingDirectory.getCanonicalPath())) {
                     throw new IOException(String.format("Invalid workspace folder path traversal attempt: %s", terraformJob.getFolder()));
                 }
