@@ -53,8 +53,8 @@ public class GitHubWebhookService extends WebhookServiceBase {
     private final ObjectMapper objectMapper;
     private final TokenService tokenService;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
-    private String apiBaseUrl;
+    @Value("#{@publicUrls.webhookBaseUrl()}")
+    private String webhookBaseUrl;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;
     @Value("${io.terrakube.webhook.insecure-ssl:1}")
@@ -446,7 +446,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
         String id = webhook.getRemoteHookId();
         String secret = Base64.getEncoder()
                 .encodeToString(workspace.getId().toString().getBytes(StandardCharsets.UTF_8));
-        String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId().toString());
+        String webhookUrl = String.format("%s/webhook/v1/%s", webhookBaseUrl, webhook.getId().toString());
         String[] ownerAndRepo = extractOwnerAndRepo(workspace.getSource());
 
         String events = webhook.getEvents().stream().map(WebhookEvent::getEvent).distinct()
@@ -772,7 +772,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
     public String createOrUpdateRepoWebhook(RepoWebhook repoWebhook, Set<WebhookEventType> eventTypes,
             boolean hasPrWorkflow, boolean tagEvents) {
         String id = repoWebhook.getRemoteHookId();
-        String webhookUrl = String.format("%s/webhook/v2/%s", apiBaseUrl, repoWebhook.getId().toString());
+        String webhookUrl = String.format("%s/webhook/v2/%s", webhookBaseUrl, repoWebhook.getId().toString());
         String[] ownerAndRepo = extractOwnerAndRepo(repoWebhook.getRepositoryUrl());
 
         List<String> eventNames = new ArrayList<>(eventTypes.stream().map(e -> e.name().toLowerCase()).toList());

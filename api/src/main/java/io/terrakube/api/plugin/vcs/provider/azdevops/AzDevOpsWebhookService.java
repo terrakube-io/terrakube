@@ -91,8 +91,8 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
     private final AzDevOpsTokenService azDevOpsTokenService;
     private final WebhookProperties webhookProperties;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
-    private String apiBaseUrl;
+    @Value("#{@publicUrls.webhookBaseUrl()}")
+    private String webhookBaseUrl;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;
 
@@ -347,7 +347,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
 
         String secret = Base64.getEncoder()
                 .encodeToString(workspace.getId().toString().getBytes(StandardCharsets.UTF_8));
-        String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId());
+        String webhookUrl = String.format("%s/webhook/v1/%s", webhookBaseUrl, webhook.getId());
 
         Set<String> azureEventTypes = resolveAzureEventTypes(webhook);
 
@@ -1103,7 +1103,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
             deleteRepoWebhookSubscriptions(vcs, repo, remoteHookId);
         }
 
-        String webhookUrl = String.format("%s/webhook/v2/%s", apiBaseUrl, repoWebhook.getId().toString());
+        String webhookUrl = String.format("%s/webhook/v2/%s", webhookBaseUrl, repoWebhook.getId().toString());
         String secret = repoWebhook.getWebhookSecret();
 
         Set<String> azureEventTypes = resolveAzureEventTypesFromSet(eventTypes, tagEvents);

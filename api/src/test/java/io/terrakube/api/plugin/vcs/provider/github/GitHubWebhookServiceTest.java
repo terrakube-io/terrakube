@@ -43,6 +43,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.HttpClientErrorException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -543,6 +544,23 @@ public class GitHubWebhookServiceTest {
             assertEquals("secret", body.path("config").path("secret").asText());
             assertTrue(body.path("config").path("url").asText().endsWith("/webhook/v2/" + repoWebhook.getId()));
             assertEquals("push", body.path("events").get(0).asText());
+        }
+
+        @Test
+        void registersTheWebhookAtTheWebhookPublicUrl() throws Exception {
+            ReflectionTestUtils.setField(subjectWithRestClient, "webhookBaseUrl", "https://hooks.example.com");
+            repoWebhook.setRemoteHookId("111");
+            wireMockServer.stubFor(patch(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(404)));
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":222}")));
+
+            sync();
+
+            var request = wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst();
+            var body = new ObjectMapper().readTree(request.getBodyAsString());
+            assertEquals("https://hooks.example.com/webhook/v2/" + repoWebhook.getId(),
+                    body.path("config").path("url").asText());
         }
 
         @Test

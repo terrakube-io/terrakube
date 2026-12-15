@@ -58,7 +58,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
     private static final Duration COMMIT_STATUS_RETRY_DELAY = Duration.ofSeconds(1);
 
     private ObjectMapper objectMapper;
-    private String apiBaseUrl;
+    private String webhookBaseUrl;
     private WebClient.Builder webClientBuilder;
     private String uiUrl;
     private int pagesize = 25;
@@ -73,9 +73,9 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 + response.getStatusCode().value() + "; the hook was not saved");
     };
 
-    public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.apiBaseUrl()}") String apiBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
+    public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.webhookBaseUrl()}") String webhookBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
         this.objectMapper = objectMapper;
-        this.apiBaseUrl = apiBaseUrl;
+        this.webhookBaseUrl = webhookBaseUrl;
         this.webClientBuilder = webClientBuilder;
         this.uiUrl = uiUrl;
         this.pagesize = pageSize;
@@ -464,7 +464,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
 
         String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
         String token = workspace.getVcs().getAccessToken();
-        String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId());
+        String webhookUrl = String.format("%s/webhook/v1/%s", webhookBaseUrl, webhook.getId());
 
         // Create the headers
         HttpHeaders headers = new HttpHeaders();
@@ -1302,7 +1302,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
         Vcs vcs = repoWebhook.getVcs();
         String token = vcs.getAccessToken();
         String ownerAndRepo = extractOwnerAndRepoGitlab(repoWebhook.getRepositoryUrl());
-        String webhookUrl = String.format("%s/webhook/v2/%s", apiBaseUrl, repoWebhook.getId().toString());
+        String webhookUrl = String.format("%s/webhook/v2/%s", webhookBaseUrl, repoWebhook.getId().toString());
 
         boolean pushEvents = eventTypes.contains(WebhookEventType.PUSH);
         boolean mergeRequestsEvents = eventTypes.contains(WebhookEventType.PULL_REQUEST);

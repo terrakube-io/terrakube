@@ -15,6 +15,9 @@ import lombok.extern.slf4j.Slf4j;
  * and dedicated API hostnames keep their URLs. That is the migration path: with both set, discovery
  * advertises the {@code /api} paths while state, upload, log and webhook URLs stay on the old API
  * host until TerrakubeHostname is removed.
+ *
+ * <p>{@code io.terrakube.webhook.public-url} moves only VCS webhook URLs to another host, for
+ * deployments that keep the API private and expose {@code /webhook/v2/*} through a public relay.
  */
 @Slf4j
 @Component
@@ -22,11 +25,14 @@ public class PublicUrls {
 
     private final String publicUrl;
     private final String hostname;
+    private final String webhookPublicUrl;
 
     public PublicUrls(@Value("${io.terrakube.public-url:}") String publicUrl,
-                      @Value("${io.terrakube.hostname:}") String hostname) {
-        this.publicUrl = validatePublicUrl(publicUrl);
+                      @Value("${io.terrakube.hostname:}") String hostname,
+                      @Value("${io.terrakube.webhook.public-url:}") String webhookPublicUrl) {
+        this.publicUrl = validateBaseUrl("TerrakubePublicUrl", publicUrl);
         this.hostname = hostname == null ? "" : hostname.trim();
+        this.webhookPublicUrl = validateBaseUrl("TerrakubeWebhookPublicUrl", webhookPublicUrl);
         if (this.publicUrl.isEmpty() && this.hostname.isEmpty()) {
             throw new IllegalStateException(
                     "Set TerrakubeHostname (split-domain) or TerrakubePublicUrl (single-domain)");
@@ -65,6 +71,14 @@ public class PublicUrls {
     }
 
     /**
+     * Base for VCS webhook URLs registered with providers. Append {@code /webhook/v2/{id}}. Uses
+     * {@code io.terrakube.webhook.public-url} when set, otherwise the same base as {@link #apiBaseUrl()}.
+     */
+    public String webhookBaseUrl() {
+        return webhookPublicUrl.isEmpty() ? apiBaseUrl() : webhookPublicUrl;
+    }
+
+    /**
      * Default host for the dynamic-credential token issuer when DynamicCredentialHostname is unset:
      * an explicitly set hostname first (so migrating installations keep their issuer), then the
      * public URL's host.
@@ -78,7 +92,7 @@ public class PublicUrls {
         return isSingleDomain() ? "/api" : "";
     }
 
-    static String validatePublicUrl(String value) {
+    static String validateBaseUrl(String setting, String value) {
         if (value == null || value.isBlank()) {
             return "";
         }
@@ -87,19 +101,19 @@ public class PublicUrls {
         try {
             uri = URI.create(url);
         } catch (IllegalArgumentException e) {
-            throw invalid(url);
+            throw invalid(setting, url);
         }
         boolean httpScheme = "https".equals(uri.getScheme()) || "http".equals(uri.getScheme());
         boolean noPath = uri.getRawPath() == null || uri.getRawPath().isEmpty();
         if (!httpScheme || uri.getHost() == null || !noPath || uri.getRawQuery() != null
                 || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
-            throw invalid(url);
+            throw invalid(setting, url);
         }
         return url;
     }
 
-    private static IllegalStateException invalid(String url) {
-        return new IllegalStateException("TerrakubePublicUrl must be an absolute http(s) URL with no path, "
+    private static IllegalStateException invalid(String setting, String url) {
+        return new IllegalStateException(setting + " must be an absolute http(s) URL with no path, "
                 + "query or trailing slash, e.g. https://terrakube.example.com (got: " + url + ")");
     }
 }
