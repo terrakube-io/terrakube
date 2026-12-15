@@ -113,10 +113,34 @@ class JobApprovalRequirePermissionTests extends ServerApplicationTests {
                 .statusCode(HttpStatus.NO_CONTENT.value());
     }
 
+    @Test
+    public void approvalWithDesignatedTeamIsAllowedToAUserWithApprovePermissionOutsideThatTeam() {
+        String jobId = jobWaitingForApproval("SOME_OTHER_TEAM");
+
+        patchStatus(jobId, JobStatus.approved).statusCode(HttpStatus.NO_CONTENT.value());
+        Job approved = jobRepository.findById(Integer.parseInt(jobId)).orElseThrow();
+        assertEquals("SOME_OTHER_TEAM", approved.getApprovalTeam());
+        assertEquals(JobStatus.approved, approved.getStatus());
+    }
+
+    @Test
+    public void approvalWithDesignatedTeamIsRefusedToAUserWithoutApprovePermissionOutsideThatTeam() {
+        String jobId = jobWaitingForApproval("SOME_OTHER_TEAM");
+        developersCanManageJobs(false);
+
+        patchStatus(jobId, JobStatus.approved).statusCode(HttpStatus.FORBIDDEN.value());
+        assertEquals(JobStatus.waitingApproval, jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getStatus());
+    }
+
     private String jobWaitingForApproval() {
+        return jobWaitingForApproval(null);
+    }
+
+    private String jobWaitingForApproval(String approvalTeam) {
+        String teamLine = approvalTeam == null ? "" : "  team: " + approvalTeam + "\n";
         Template template = new Template();
         template.setName("ze-template");
-        template.setTcl(Base64.encodeBytes("flow:\n- name: Approve\n  type: approval\n".getBytes()));
+        template.setTcl(Base64.encodeBytes(("flow:\n- name: Approve\n  type: approval\n" + teamLine).getBytes()));
         template.setOrganization(organization);
         template = templateRepository.save(template);
 
