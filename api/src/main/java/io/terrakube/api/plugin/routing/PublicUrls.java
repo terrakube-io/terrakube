@@ -16,8 +16,9 @@ import lombok.extern.slf4j.Slf4j;
  * advertises the {@code /api} paths while state, upload, log and webhook URLs stay on the old API
  * host until TerrakubeHostname is removed.
  *
- * <p>{@code io.terrakube.webhook.public-url} moves only VCS webhook URLs to another host, for
+ * <p>{@code io.terrakube.webhook.public-url} moves only VCS webhook URLs to another base, for
  * deployments that keep the API private and expose {@code /webhook/v2/*} through a public relay.
+ * Unlike the public URL it may carry a path, such as an API Gateway stage or a reverse-proxy subpath.
  */
 @Slf4j
 @Component
@@ -32,16 +33,17 @@ public class PublicUrls {
                       @Value("${io.terrakube.webhook.public-url:}") String webhookPublicUrl) {
         this.publicUrl = validateBaseUrl("TerrakubePublicUrl", publicUrl);
         this.hostname = hostname == null ? "" : hostname.trim();
-        this.webhookPublicUrl = validateBaseUrl("TerrakubeWebhookPublicUrl", webhookPublicUrl);
+        this.webhookPublicUrl = validateWebhookPublicUrl(webhookPublicUrl);
         if (this.publicUrl.isEmpty() && this.hostname.isEmpty()) {
             throw new IllegalStateException(
                     "Set TerrakubeHostname (split-domain) or TerrakubePublicUrl (single-domain)");
         }
         if (!this.publicUrl.isEmpty() && !this.hostname.isEmpty()) {
+            String webhookTarget = this.webhookPublicUrl.isEmpty() ? "https://" + this.hostname : this.webhookPublicUrl;
             log.warn("Both TerrakubePublicUrl ({}) and TerrakubeHostname ({}) are set: discovery uses {}/api paths, "
-                    + "but generated state, upload, log and webhook URLs still point at https://{}. "
-                    + "Unset TerrakubeHostname once clients have moved to the shared host.",
-                    this.publicUrl, this.hostname, this.publicUrl, this.hostname);
+                    + "but generated state, upload and log URLs still point at https://{}. "
+                    + "Webhook URLs point at {}. Unset TerrakubeHostname once clients have moved to the shared host.",
+                    this.publicUrl, this.hostname, this.publicUrl, this.hostname, webhookTarget);
         }
     }
 
@@ -97,23 +99,48 @@ public class PublicUrls {
             return "";
         }
         String url = value.trim();
-        URI uri;
-        try {
-            uri = URI.create(url);
-        } catch (IllegalArgumentException e) {
-            throw invalid(setting, url);
-        }
-        boolean httpScheme = "https".equals(uri.getScheme()) || "http".equals(uri.getScheme());
+        URI uri = parseAbsoluteHttpUrl(setting, url);
         boolean noPath = uri.getRawPath() == null || uri.getRawPath().isEmpty();
-        if (!httpScheme || uri.getHost() == null || !noPath || uri.getRawQuery() != null
-                || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
-            throw invalid(setting, url);
+        if (!noPath || uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
+            throw invalid(setting, url, "an absolute http(s) URL with no path, query or trailing slash");
         }
         return url;
     }
 
-    private static IllegalStateException invalid(String setting, String url) {
-        return new IllegalStateException(setting + " must be an absolute http(s) URL with no path, "
-                + "query or trailing slash, e.g. https://terrakube.example.com (got: " + url + ")");
+    static String validateWebhookPublicUrl(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String url = value.trim();
+        if (url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        URI uri = parseAbsoluteHttpUrl("TerrakubeWebhookPublicUrl", url);
+        String rawPath = uri.getRawPath();
+        if ((rawPath != null && rawPath.endsWith("/")) || uri.getRawQuery() != null
+                || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
+            throw invalid("TerrakubeWebhookPublicUrl", url,
+                    "an absolute http(s) URL with no query, fragment or user info and no trailing slash");
+        }
+        return url;
+    }
+
+    private static URI parseAbsoluteHttpUrl(String setting, String url) {
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw invalid(setting, url, "an absolute http(s) URL");
+        }
+        boolean httpScheme = "https".equals(uri.getScheme()) || "http".equals(uri.getScheme());
+        if (!httpScheme || uri.getHost() == null) {
+            throw invalid(setting, url, "an absolute http(s) URL");
+        }
+        return uri;
+    }
+
+    private static IllegalStateException invalid(String setting, String url, String requirement) {
+        return new IllegalStateException(setting + " must be " + requirement
+                + ", e.g. https://terrakube.example.com (got: " + url + ")");
     }
 }

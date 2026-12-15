@@ -549,8 +549,6 @@ public class GitHubWebhookServiceTest {
         @Test
         void registersTheWebhookAtTheWebhookPublicUrl() throws Exception {
             ReflectionTestUtils.setField(subjectWithRestClient, "webhookBaseUrl", "https://hooks.example.com");
-            repoWebhook.setRemoteHookId("111");
-            wireMockServer.stubFor(patch(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(404)));
             wireMockServer.stubFor(post(urlEqualTo(HOOKS))
                     .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
                             .withBody("{\"id\":222}")));

@@ -66,7 +66,8 @@ class PublicUrlsTest {
 
     @Test
     void webhookBaseUrlFollowsApiBaseWhenNotConfigured() {
-        assertEquals("https://terrakube-api.example.com", new PublicUrls("", "terrakube-api.example.com", "").webhookBaseUrl());
+        assertEquals("https://terrakube-api.example.com",
+                new PublicUrls("", "terrakube-api.example.com", "").webhookBaseUrl());
         assertEquals("https://app.example.com/api", new PublicUrls("https://app.example.com", "", "").webhookBaseUrl());
     }
 
@@ -90,12 +91,25 @@ class PublicUrlsTest {
         assertEquals("https://api.example.com", new PublicUrls("", "api.example.com", "   ").webhookBaseUrl());
     }
 
+    @Test
+    void webhookPublicUrlKeepsAPath() {
+        PublicUrls urls = new PublicUrls("", "api.example.com", "https://abc.execute-api.us-east-1.amazonaws.com/prod");
+        assertEquals("https://abc.execute-api.us-east-1.amazonaws.com/prod", urls.webhookBaseUrl());
+    }
+
+    @Test
+    void webhookPublicUrlStripsASingleTrailingSlash() {
+        assertEquals("https://hooks.example.com", new PublicUrls("", "api.example.com", "https://hooks.example.com/").webhookBaseUrl());
+        assertEquals("https://relay.example.com/tf", new PublicUrls("", "api.example.com", "https://relay.example.com/tf/").webhookBaseUrl());
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {
-        "https://hooks.example.com/", "https://hooks.example.com/webhook", "hooks.example.com",
-        "ftp://hooks.example.com", "https://hooks.example.com?x=1", "https://user@hooks.example.com"
-    })
-    void malformedWebhookPublicUrlFailsStartup(String value) {
-        assertThrows(IllegalStateException.class, () -> new PublicUrls("", "api.example.com", value));
+    @ValueSource(strings = {"https://hooks.example.com//", "https://hooks.example.com?x=1", "https://hooks.example.com/#frag",
+        "https://hooks.example.com/tf?x=1", "https://hooks.example.com#frag", "ftp://hooks.example.com", "hooks.example.com",
+        "https://user@hooks.example.com"})
+    void malformedWebhookPublicUrlFailsStartupNamingTheSetting(String value) {
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> new PublicUrls("", "api.example.com", value));
+        assertTrue(e.getMessage().contains("TerrakubeWebhookPublicUrl"), e.getMessage());
     }
 }
