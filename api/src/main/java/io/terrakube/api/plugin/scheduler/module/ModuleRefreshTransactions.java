@@ -180,11 +180,25 @@ public class ModuleRefreshTransactions {
                     module.getName());
         });
 
+        // Versions whose tag was deleted from the repository. Legacy rows have no git_tag and stored the raw tag as version.
+        List<ModuleVersion> staleVersions = currentVersions.stream()
+                .filter(moduleVersion -> !canonicalVersions.containsKey(moduleVersion.getVersion()))
+                .filter(moduleVersion -> !tags.containsKey(
+                        moduleVersion.getGitTag() != null ? moduleVersion.getGitTag() : moduleVersion.getVersion()))
+                .toList();
+
         List<ModuleVersion> allVersions = new ArrayList<>(currentVersions);
-        if (newVersions.isEmpty()) {
-            log.info("No new versions found for module {}", module.getName());
-        } else {
+        if (!staleVersions.isEmpty()) {
+            staleVersions.forEach(staleVersion -> log.info("Removing version {} (tag {}) from module {}: tag no longer exists",
+                    staleVersion.getVersion(), staleVersion.getGitTag(), module.getName()));
+            moduleVersionRepository.deleteAll(staleVersions);
+            allVersions.removeAll(staleVersions);
+        }
+        if (!newVersions.isEmpty()) {
             moduleVersionRepository.saveAll(newVersions).forEach(allVersions::add);
+        }
+        if (newVersions.isEmpty() && staleVersions.isEmpty()) {
+            log.info("No version changes found for module {}", module.getName());
         }
 
         Date lastTagDetectedAt = newVersions.isEmpty() ? module.getLastTagDetectedAt() : now;

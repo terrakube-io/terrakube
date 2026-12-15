@@ -223,6 +223,48 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
                 .containsExactlyInAnyOrder("1.0.0", "1.1.0");
     }
 
+    private ModuleVersion seedVersion(Module module, String version, String gitTag) {
+        ModuleVersion moduleVersion = new ModuleVersion();
+        moduleVersion.setModule(module);
+        moduleVersion.setVersion(version);
+        moduleVersion.setGitTag(gitTag);
+        moduleVersion.setCommit("0123456789abcdef0123456789abcdef01234567");
+        return moduleVersionRepository.save(moduleVersion);
+    }
+
+    @Test
+    void versionsOfDeletedTagsAreRemovedAndLatestVersionRecalculated() {
+        Module module = seed(null);
+        seedVersion(module, "1.0.0", "v1.0.0");
+        seedVersion(module, "1.1.0", "v1.1.0");
+        seedVersion(module, "2.0.0", null);
+        Date now = nowSeconds();
+        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+
+        transactions.recordSuccess(module.getId(), plusMinutes(now, 5), canonical("v1.0.0"), refs("v1.0.0"));
+
+        assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).extracting(ModuleVersion::getVersion)
+                .containsExactly("1.0.0");
+        assertThat(reload(module).getLatestVersion()).isEqualTo("1.0.0");
+    }
+
+    @Test
+    void versionIsKeptWhileItsTagOrCanonicalVersionStillExists() {
+        Module module = seed(null);
+        // Legacy row without git_tag whose raw tag is still in the repository.
+        seedVersion(module, "v0.9.0", null);
+        // Tag recreated as 1.0.0 after v1.0.0 was deleted: the canonical version is unchanged.
+        seedVersion(module, "1.0.0", "v1.0.0");
+        Date now = nowSeconds();
+        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+
+        transactions.recordSuccess(module.getId(), plusMinutes(now, 5),
+                Map.of("1.0.0", new NormalizedVersion("1.0.0", "1.0.0")), refs("v0.9.0", "1.0.0"));
+
+        assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).extracting(ModuleVersion::getVersion)
+                .containsExactlyInAnyOrder("v0.9.0", "1.0.0");
+    }
+
     @Test
     void successThatChangesLatestVersionKeepsTheComputedNextRefresh() {
         Module module = seed(null);
