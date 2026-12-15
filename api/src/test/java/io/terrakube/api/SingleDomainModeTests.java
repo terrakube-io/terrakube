@@ -87,7 +87,7 @@ class SingleDomainModeTests extends ServerApplicationTests {
 
     @Test
     void generatedUrlsUseThePublicApiBase() {
-        assertEquals("https://app.example.com/api", ReflectionTestUtils.getField(gitHubWebhookService, "apiBaseUrl"));
+        assertEquals("https://app.example.com/api", ReflectionTestUtils.getField(gitHubWebhookService, "webhookBaseUrl"));
         assertEquals("https://app.example.com/api", ReflectionTestUtils.getField(gitLabTokenService, "apiBaseUrl"));
         assertEquals("https://app.example.com/api", ReflectionTestUtils.getField(remoteTfeService, "apiBaseUrl"));
         assertEquals("/api", ReflectionTestUtils.getField(remoteTfeService, "apiPathPrefix"));

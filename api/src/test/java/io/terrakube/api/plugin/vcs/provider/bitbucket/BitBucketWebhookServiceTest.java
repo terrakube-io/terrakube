@@ -65,7 +65,7 @@ class BitBucketWebhookServiceTest {
         server.start();
         subject = new BitBucketWebhookService(null, new ObjectMapper());
         subject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
-        ReflectionTestUtils.setField(subject, "apiBaseUrl", "https://terrakube.example.com");
+        ReflectionTestUtils.setField(subject, "webhookBaseUrl", "https://terrakube.example.com");
 
         Vcs vcs = new Vcs();
         vcs.setApiUrl("http://localhost:" + server.port());
