@@ -1298,10 +1298,14 @@ public class SetupWorkspaceTest {
         }
     }
 
-    @Test
-    public void downloadsRemoteContentFromPublicHostnameWhenApiUrlIsInternal() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    public void downloadsRemoteContentFromPublicIngressWhenApiUrlIsInternal(boolean singleDomain) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         AtomicReference<String> receivedAuthHeader = new AtomicReference<>();
+        String apiPrefix = singleDomain ? "/api" : "";
+        String archivePath = apiPrefix + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID()
+                + "/terraformContent.tar.gz";
 
         KeyPair keyPair = generateRsaKeyPair();
         long now = System.currentTimeMillis();
@@ -1322,7 +1326,12 @@ public class SetupWorkspaceTest {
 
         HttpsServer publicIngressServer = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         publicIngressServer.setHttpsConfigurator(new HttpsConfigurator(sslContext));
-        publicIngressServer.createContext("/", exchange -> {
+        publicIngressServer.createContext(archivePath, exchange -> {
+            if (!archivePath.equals(exchange.getRequestURI().getRawPath())) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
             receivedAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
             exchange.sendResponseHeaders(200, tarBytes.length);
             try (var os = exchange.getResponseBody()) {
@@ -1345,15 +1354,22 @@ public class SetupWorkspaceTest {
             }
         };
         try {
-            String publicUrl = "https://127.0.0.1:" + publicIngressServer.getAddress().getPort()
-                    + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
-            TerraformJob job = new TerraformJob();
+            String host = "127.0.0.1:" + publicIngressServer.getAddress().getPort();
+            String base = "https://" + host + apiPrefix;
+            String publicUrl = "https://" + host + archivePath;
+            String dispatch = singleDomain
+                    ? """
+                      {"remoteContentApiBaseUrl":"%s"}
+                      """.formatted(base)
+                    : """
+                      {"remoteContentHostname":"%s"}
+                      """.formatted(host);
+            TerraformJob job = new com.fasterxml.jackson.databind.ObjectMapper().readValue(dispatch, TerraformJob.class);
             job.setOrganizationId("org-split");
             job.setWorkspaceId("ws-split");
             job.setJobId("9050");
             job.setStepId("step-split");
             job.setBranch("remote-content");
-            job.setRemoteContentHostname("127.0.0.1:" + publicIngressServer.getAddress().getPort());
             job.setEnvironmentVariables(new HashMap<>());
 
             // apiUrl points to an internal cluster service URL that differs in scheme, host, and port
@@ -1373,8 +1389,9 @@ public class SetupWorkspaceTest {
         }
     }
 
-    @Test
-    public void refusesUntrustedHostEvenWhenInternalApiUrlAndPublicHostnameDiffer() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    public void refusesUntrustedHostBeforeMintingDownloadToken(boolean singleDomain) throws Exception {
         AtomicInteger attackerRequests = new AtomicInteger(0);
         HttpServer attackerServer = startServer(200, new byte[] {1, 2, 3}, null, attackerRequests, null);
         AtomicInteger scopedTokenCalls = new AtomicInteger(0);
@@ -1387,14 +1404,18 @@ public class SetupWorkspaceTest {
         };
         try {
             String maliciousUrl = "http://127.0.0.1:" + attackerServer.getAddress().getPort()
-                    + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+                    + (singleDomain ? "/api" : "") + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
             TerraformJob job = new TerraformJob();
             job.setOrganizationId("org-split");
             job.setWorkspaceId("ws-split");
             job.setJobId("9051");
             job.setStepId("step-split");
             job.setBranch("remote-content");
-            job.setRemoteContentHostname("terrakube-api.example.com");
+            if (singleDomain) {
+                job.setRemoteContentApiBaseUrl("http://127.0.0.1:8080/api");
+            } else {
+                job.setRemoteContentHostname("terrakube-api.example.com");
+            }
             job.setEnvironmentVariables(new HashMap<>());
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
@@ -1409,6 +1430,41 @@ public class SetupWorkspaceTest {
         } finally {
             attackerServer.stop(0);
         }
+    }
+
+    @Test
+    void singleDomainRequiresTheConfiguredOriginAndExactPrefix() throws IOException {
+        String path = "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+        String base = "https://shared.example.com/api";
+        String internal = "http://service:8080/client";
+        SetupWorkspaceImpl.validateConfigurationVersionSource(
+                "https://SHARED.example.com:443/api" + path, internal, null, base);
+        SetupWorkspaceImpl.validateConfigurationVersionSource(
+                "http://localhost:8080/api" + path, internal, null, "http://localhost:8080/api");
+        for (String invalid : List.of(
+                "http://shared.example.com/api" + path,
+                "https://shared.example.com:8443/api" + path,
+                "https://other.example.com/api" + path,
+                "https://user@shared.example.com/api" + path,
+                "https://shared.example.com" + path,
+                "http://service:8080/api" + path,
+                base + "/api" + path,
+                base + "/../api" + path,
+                base + "/%2e%2e/api" + path,
+                base + path + "?query",
+                base + path + "#fragment")) {
+            Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
+                    invalid, internal, null, base), invalid);
+        }
+        Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
+                base + path, internal, "shared.example.com"));
+    }
+
+    @Test
+    void allowsLegacyDownloadOnClientOriginWithSingleDomainConfigured() throws IOException {
+        SetupWorkspaceImpl.validateConfigurationVersionSource(
+                "http://service:8080/remote/tfe/v2/configuration-versions/abc/terraformContent.tar.gz",
+                "http://service:8080/client", null, "https://shared.example.com/api");
     }
 
     @Test
