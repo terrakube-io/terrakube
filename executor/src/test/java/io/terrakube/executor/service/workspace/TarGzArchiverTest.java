@@ -186,6 +186,152 @@ class TarGzArchiverTest {
     }
 
     @Test
+    void theCliUploadExtractionRecreatesSymbolicLinks(@TempDir Path base) throws Exception {
+        // as the Terraform CLI uploads a configuration that links shared files into its working directory
+        Path destination = base.resolve("work");
+        byte[] archive = tar(out -> {
+            addFile(out, "data.json", "{\"a\": 1}");
+            addSymlink(out, "tf/data.json", "../data.json");
+            addFile(out, "tf/main.tf", "resource");
+            addSymlink(out, "tf/modules", "../shared");
+            addFile(out, "shared/module.tf", "module");
+        });
+
+        archiver.extract(new ByteArrayInputStream(archive), destination.toString());
+
+        Path link = destination.resolve("tf/data.json");
+        assertTrue(Files.isSymbolicLink(link));
+        assertEquals(Path.of("../data.json"), Files.readSymbolicLink(link));
+        assertEquals("{\"a\": 1}", Files.readString(link));
+        assertTrue(Files.isSymbolicLink(destination.resolve("tf/modules")));
+        assertEquals("module", Files.readString(destination.resolve("tf/modules/module.tf")));
+    }
+
+    @Test
+    void theCliUploadExtractionAcceptsALinkToAPathNotInTheArchive(@TempDir Path base) throws Exception {
+        Path destination = base.resolve("work");
+        byte[] archive = tar(out -> addSymlink(out, "dangling", "missing.txt"));
+
+        archiver.extract(new ByteArrayInputStream(archive), destination.toString());
+
+        assertTrue(Files.isSymbolicLink(destination.resolve("dangling")));
+    }
+
+    @Test
+    void theCliUploadExtractionRefusesALinkOutOfTheDestination(@TempDir Path base) throws Exception {
+        Path destination = Files.createDirectory(base.resolve("work"));
+        Files.writeString(base.resolve("secret.txt"), "keep");
+
+        for (String linkTarget : List.of("../secret.txt", "a/../../secret.txt", base.resolve("secret.txt").toString(), "")) {
+            byte[] archive = tar(out -> addSymlink(out, "link-" + Math.abs(linkTarget.hashCode()), linkTarget));
+            assertThrows(IOException.class, () -> archiver.extract(new ByteArrayInputStream(archive), destination.toString()),
+                    "link to '" + linkTarget + "' must be refused");
+        }
+        try (var created = Files.list(destination)) {
+            assertEquals(0, created.count());
+        }
+    }
+
+    @Test
+    void theCliUploadExtractionRefusesAChainOfLinksOutOfTheDestination(@TempDir Path base) throws Exception {
+        // each link names a path inside "work", but "self/.." resolves through "self -> ." to work's parent
+        Path destination = Files.createDirectory(base.resolve("work"));
+        byte[] archive = tar(out -> {
+            addSymlink(out, "self", ".");
+            addSymlink(out, "up", "self/..");
+        });
+
+        IOException thrown = assertThrows(IOException.class,
+                () -> archiver.extract(new ByteArrayInputStream(archive), destination.toString()));
+
+        assertTrue(thrown.getMessage().contains("up"));
+    }
+
+    @Test
+    void aLinkThroughAnEscapingLinkCreatesNothingOutsideTheDestination(@TempDir Path base) throws Exception {
+        // review of #4177: "up" passes the name check but resolves to work's parent; creating the parent
+        // directories of the third entry must not follow it
+        Path destination = Files.createDirectory(base.resolve("work"));
+        byte[] archive = tar(out -> {
+            addSymlink(out, "self", ".");
+            addSymlink(out, "up", "self/..");
+            addSymlink(out, "up/evil/link3", "x");
+        });
+
+        assertThrows(IOException.class, () -> archiver.extract(new ByteArrayInputStream(archive), destination.toString()));
+
+        assertFalse(Files.exists(base.resolve("evil")));
+        try (var created = Files.list(base)) {
+            assertEquals(List.of(destination), created.toList());
+        }
+    }
+
+    @Test
+    void aDanglingLinkOutOfTheDestinationIsRefused(@TempDir Path base) throws Exception {
+        // the target doesn't exist, so it can't be resolved for real: its deepest existing ancestor is
+        Path destination = Files.createDirectory(base.resolve("work"));
+        byte[] archive = tar(out -> {
+            addSymlink(out, "self", ".");
+            addSymlink(out, "up", "self/../missing");
+        });
+
+        IOException thrown = assertThrows(IOException.class,
+                () -> archiver.extract(new ByteArrayInputStream(archive), destination.toString()));
+
+        assertTrue(thrown.getMessage().contains("up"));
+        assertFalse(Files.exists(base.resolve("missing")));
+    }
+
+    @Test
+    void aLaterLinkThatSendsAnEarlierOneOutOfTheDestinationIsRefused(@TempDir Path base) throws Exception {
+        // "a -> b/.." stays inside while b is missing; b -> self -> . then makes it work's parent
+        Path destination = Files.createDirectory(base.resolve("work"));
+        byte[] archive = tar(out -> {
+            addSymlink(out, "self", ".");
+            addSymlink(out, "a", "b/..");
+            addSymlink(out, "b", "self");
+        });
+
+        IOException thrown = assertThrows(IOException.class,
+                () -> archiver.extract(new ByteArrayInputStream(archive), destination.toString()));
+
+        assertTrue(thrown.getMessage().endsWith(": a"), thrown.getMessage());
+    }
+
+    @Test
+    void aDanglingLinkInsideTheDestinationIsKeptAndResolvesInside(@TempDir Path base) throws Exception {
+        Path destination = base.resolve("work");
+        byte[] archive = tar(out -> {
+            addFile(out, "modules/main.tf", "module");
+            addSymlink(out, "tf/generated", "../build/out.json");
+        });
+
+        archiver.extract(new ByteArrayInputStream(archive), destination.toString());
+
+        assertTrue(Files.isSymbolicLink(destination.resolve("tf/generated")));
+        assertFalse(Files.exists(destination.resolve("tf/generated")));
+        Files.createDirectories(destination.resolve("build"));
+        Files.writeString(destination.resolve("build/out.json"), "{}");
+        assertEquals("{}", Files.readString(destination.resolve("tf/generated")));
+    }
+
+    @Test
+    void theCliUploadExtractionNeverWritesAFileThroughAnArchivedLink(@TempDir Path base) throws Exception {
+        // the link comes before a file under it: files are written before any link exists, so the file can
+        // never follow it, and the link itself is refused
+        Path destination = Files.createDirectory(base.resolve("work"));
+        Path outside = Files.createDirectory(base.resolve("outside"));
+        byte[] archive = tar(out -> {
+            addSymlink(out, "shared", "../outside");
+            addFile(out, "shared/authorized_keys", "ssh-rsa AAAA");
+        });
+
+        assertThrows(IOException.class, () -> archiver.extract(new ByteArrayInputStream(archive), destination.toString()));
+
+        assertFalse(Files.exists(outside.resolve("authorized_keys")));
+    }
+
+    @Test
     void boundedExtractionRefusesToOverwriteASymlinkedFile(@TempDir Path base) throws Exception {
         Path destination = Files.createDirectory(base.resolve("work"));
         Path secret = Files.writeString(base.resolve("secret.txt"), "keep");
@@ -277,6 +423,13 @@ class TarGzArchiverTest {
 
     private void addDirectory(TarArchiveOutputStream out, String name) throws IOException {
         out.putArchiveEntry(new TarArchiveEntry(name));
+        out.closeArchiveEntry();
+    }
+
+    private void addSymlink(TarArchiveOutputStream out, String name, String linkTarget) throws IOException {
+        TarArchiveEntry entry = new TarArchiveEntry(name, TarArchiveEntry.LF_SYMLINK);
+        entry.setLinkName(linkTarget);
+        out.putArchiveEntry(entry);
         out.closeArchiveEntry();
     }
 
