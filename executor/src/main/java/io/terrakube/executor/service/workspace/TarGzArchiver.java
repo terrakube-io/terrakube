@@ -20,7 +20,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Component
@@ -33,17 +35,25 @@ public class TarGzArchiver {
      * Unpacks a workspace archive (uploaded by the CLI) into {@code destinationFilePath}, keeping the
      * executable bit recorded in the archive, as a VCS checkout does, so scripts it carries can still
      * be run (#1773). No size limit: the archive comes from the user's own upload, as before.
+     *
+     * <p>Symbolic links are recreated as links, as a VCS checkout gives them (the Terraform CLI stores
+     * in-tree links as symlink entries). They are created after every file, so no file is written
+     * through one, and each must stay inside the destination; see {@link #createSymbolicLinks}.
      */
     public void extract(InputStream in, String destinationFilePath) throws IOException {
         Path destinationDirectory = Path.of(destinationFilePath).toAbsolutePath().normalize();
         Files.createDirectories(destinationDirectory);
         Path destination = destinationDirectory.toRealPath();
+        Map<Path, String> symbolicLinks = new LinkedHashMap<>();
         try (GzipCompressorInputStream gzipIn = new GzipCompressorInputStream(in);
              TarArchiveInputStream tarIn = new TarArchiveInputStream(gzipIn)) {
             TarArchiveEntry entry;
             while ((entry = tarIn.getNextEntry()) != null) {
                 Path target = resolveInside(destination, entry.getName());
-                if (entry.isDirectory()) {
+                if (entry.isSymbolicLink()) {
+                    rejectDestinationItself(destination, target, entry);
+                    symbolicLinks.put(target, entry.getLinkName());
+                } else if (entry.isDirectory()) {
                     log.debug("Creating folder: {}", target);
                     Files.createDirectories(target);
                 } else {
@@ -62,7 +72,38 @@ public class TarGzArchiver {
                     restoreExecuteBit(entry, target);
                 }
             }
-            log.info("Untar completed successfully!");
+        }
+        createSymbolicLinks(destination, symbolicLinks);
+        log.info("Untar completed successfully!");
+    }
+
+    /**
+     * Creates the archive's symbolic links once every file and directory is in place, keeping each
+     * link's target as written (relative links stay relative). A link must be relative and, read from
+     * its own directory, name a path inside {@code destination}. That name check alone can be fooled
+     * by a chain ({@code d -> .} then {@code e -> d/..}), so once all links exist, every link that
+     * resolves is resolved for real and must still land inside {@code destination}.
+     */
+    private static void createSymbolicLinks(Path destination, Map<Path, String> symbolicLinks) throws IOException {
+        for (Map.Entry<Path, String> link : symbolicLinks.entrySet()) {
+            Path path = link.getKey();
+            Path linkTarget = Path.of(link.getValue());
+            String entryName = destination.relativize(path).toString();
+            if (link.getValue().isEmpty() || linkTarget.isAbsolute()
+                    || !path.getParent().resolve(linkTarget).normalize().startsWith(destination)) {
+                throw new IOException("Symbolic link points outside of the target directory: " + entryName + " -> " + link.getValue());
+            }
+            Files.createDirectories(path.getParent());
+            if (!path.getParent().toRealPath().startsWith(destination)) {
+                throw new IOException("Entry is outside of the target directory: " + entryName);
+            }
+            log.info("Adding symbolic link {} -> {} to workspace context", path, linkTarget);
+            Files.createSymbolicLink(path, linkTarget);
+        }
+        for (Path path : symbolicLinks.keySet()) {
+            if (Files.exists(path) && !path.toRealPath().startsWith(destination)) {
+                throw new IOException("Symbolic link resolves outside of the target directory: " + destination.relativize(path));
+            }
         }
     }
 
