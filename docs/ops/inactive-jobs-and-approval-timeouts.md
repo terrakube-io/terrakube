@@ -49,9 +49,10 @@ was found, and it never writes the rest of the workspace. Each repair is counted
 
 ## Who may approve a step without a team
 
-An `approval` step with a `team:` can only be approved or rejected by members of that team (or of the
-instance owner group). A step without one is open: any member of the organization can decide, whatever
-their permissions, read-only members included.
+An `approval` step with a `team:` can be approved or rejected by members of that team, by the instance
+owner group, or by anyone holding the `approve_job` permission (organization, project or workspace level):
+the designated team is not exclusive. A step without one is open: any member of the organization can
+decide, whatever their permissions, read-only members included.
 
 | Setting | Environment variable | Default |
 |---|---|---|
