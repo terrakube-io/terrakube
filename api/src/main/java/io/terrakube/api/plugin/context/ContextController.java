@@ -1,6 +1,5 @@
 package io.terrakube.api.plugin.context;
 
-import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -75,12 +74,18 @@ public class ContextController {
         this.planSummaryRecorder = planSummaryRecorder;
     }
 
-    public ResponseEntity<String> getContext(int jobId) {
+    static final class InvalidContextPayloadException extends RuntimeException {
+        InvalidContextPayloadException(String message) {
+            super(message);
+        }
+    }
+
+    public ResponseEntity<String> getContext(int jobId) throws IOException {
         return getContext(jobId, (Principal) null);
     }
 
     @GetMapping(value = "/{jobId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<String> getContext(@PathVariable("jobId") int jobId, Principal principal) {
+    public ResponseEntity<String> getContext(@PathVariable("jobId") int jobId, Principal principal) throws IOException {
         Authentication authentication = principal instanceof Authentication a ? a : null;
         if (jobLogAccessService != null) {
             JobLogAccessService.LogAccessResult access = jobLogAccessService.checkJobAccess(authentication, jobId);
@@ -95,70 +100,35 @@ public class ContextController {
         // The executor's only read is the apply step seeding from the plan output, which must see the
         // latest document rather than a stale per-pod cache entry; only UI polling is served from the cache.
         boolean executor = principal != null && authenticatedUser != null && authenticatedUser.isServiceAccountInternal(new User(principal));
-        String context;
-        try {
-            context = executor ? contextReadService.readFresh(jobId) : contextReadService.read(jobId);
-        } catch (RuntimeException e) {
-            log.warn("Controlled context-read failure for job {}: {}", jobId, e.getMessage());
-            return unavailable();
-        }
+        String context = executor ? contextReadService.readFresh(jobId) : contextReadService.read(jobId);
 
         // A missing object is "not persisted yet", distinct from an empty plan and from an outage.
         if (context == null || context.isBlank()) {
             return new ResponseEntity<>(PENDING_BODY, HttpStatus.OK);
         }
 
-        try {
-            return new ResponseEntity<>(contextSanitizer.sanitize(context), HttpStatus.OK);
-        } catch (IOException e) {
-            log.warn("Controlled failure sanitizing context for job {}: {}", jobId, e.getMessage());
-            return unavailable();
-        }
+        return new ResponseEntity<>(contextSanitizer.sanitize(context), HttpStatus.OK);
     }
 
-    private ResponseEntity<String> unavailable() {
-        int retryAfter = contextProperties.getRetryAfterSeconds();
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header("Retry-After", String.valueOf(retryAfter))
-                .body("{\"structuredOutputStatus\":{\"state\":\"UNAVAILABLE\"},\"retryAfterSeconds\":" + retryAfter + "}");
-    }
-
-    public ResponseEntity<String> saveContext(int jobId, String context) {
+    public ResponseEntity<String> saveContext(int jobId, String context) throws IOException {
         return saveContext(jobId, context, (Principal) null);
     }
 
     @PostMapping(value = "/{jobId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<String> saveContext(@PathVariable("jobId") int jobId, @RequestBody String context, Principal principal) {
+    public ResponseEntity<String> saveContext(@PathVariable("jobId") int jobId, @RequestBody String context, Principal principal) throws IOException {
         Authentication authentication = principal instanceof Authentication a ? a : null;
         if (jobLogAccessService != null && !jobLogAccessService.canWriteContext(authentication, jobId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        ObjectNode incoming;
-        try {
-            if (!(objectMapper.readTree(context) instanceof ObjectNode document)) {
-                log.warn("Context payload for job {} is not a JSON object", jobId);
-                return new ResponseEntity<>("{}", HttpStatus.BAD_REQUEST);
-            }
-            incoming = document;
-        } catch (JacksonException e) {
-            log.warn("Invalid context payload for job {}", jobId, e);
-            return new ResponseEntity<>("{}", HttpStatus.BAD_REQUEST);
+        if (!(objectMapper.readTree(context) instanceof ObjectNode incoming)) {
+            throw new InvalidContextPayloadException("Context payload for job " + jobId + " is not a JSON object");
         }
 
-        ContextWriteService.ReplaceResult result;
-        try {
-            // The runner token of a step is in the hands of the code the step runs. It shares the context
-            // with the executor, but what the executor records there stays the executor's.
-            result = contextWriteService.replace(jobId, incoming,
-                    isRunner(authentication) ? EXECUTOR_OWNED_KEYS : Set.of());
-        } catch (ResponseStatusException e) {
-            return new ResponseEntity<>("{}", e.getStatusCode());
-        } catch (IOException | RuntimeException e) {
-            // Includes a context write lock that could not be taken in time.
-            log.warn("Controlled failure saving context for job {}: {}", jobId, e.getMessage());
-            return unavailable();
-        }
+        // The runner token of a step is in the hands of the code the step runs. It shares the context
+        // with the executor, but what the executor records there stays the executor's.
+        ContextWriteService.ReplaceResult result = contextWriteService.replace(jobId, incoming,
+                isRunner(authentication) ? EXECUTOR_OWNED_KEYS : Set.of());
         // Runs after the write lock is released, so it is not held during policy processing.
         if (policyEvaluationService != null && result.policyChanged()) {
             policyEvaluationService.processPolicyEvaluationContext(jobId, result.saved());
@@ -166,7 +136,7 @@ public class ContextController {
         return new ResponseEntity<>(result.saved(), HttpStatus.OK);
     }
 
-    public ResponseEntity<String> patchContext(int jobId, String patch) {
+    public ResponseEntity<String> patchContext(int jobId, String patch) throws IOException {
         return patchContext(jobId, patch, (Principal) null);
     }
 
@@ -175,36 +145,21 @@ public class ContextController {
      * older than or equal to the one stored is skipped, so a retried or reordered write is a no-op.
      */
     @PostMapping(value = "/{jobId}/patch", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<String> patchContext(@PathVariable("jobId") int jobId, @RequestBody String patch, Principal principal) {
+    public ResponseEntity<String> patchContext(@PathVariable("jobId") int jobId, @RequestBody String patch, Principal principal) throws IOException {
         Authentication authentication = principal instanceof Authentication a ? a : null;
         if (jobLogAccessService != null && !jobLogAccessService.canWriteContext(authentication, jobId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
         // Validated before the write lock is taken.
-        ContextPatchApplier.Patch parsed;
-        JsonNode body;
-        try {
-            body = objectMapper.readTree(patch);
-            parsed = ContextPatchApplier.parse(body, System.currentTimeMillis());
-        } catch (JacksonException | InvalidContextPatchException e) {
-            log.warn("Invalid context patch for job {}", jobId);
-            return new ResponseEntity<>("{}", HttpStatus.BAD_REQUEST);
-        }
+        JsonNode body = objectMapper.readTree(patch);
+        ContextPatchApplier.Patch parsed = ContextPatchApplier.parse(body, System.currentTimeMillis());
         if (isRunner(authentication) && parsed.set().properties().stream().anyMatch(entry -> isExecutorOwned(entry.getKey()))) {
             log.warn("Runner token of job {} refused a context patch of an entry the executor owns", jobId);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        ContextWriteService.PatchResult result;
-        try {
-            result = contextWriteService.patch(jobId, parsed);
-        } catch (ResponseStatusException e) {
-            return new ResponseEntity<>("{}", e.getStatusCode());
-        } catch (IOException | RuntimeException e) {
-            log.warn("Controlled failure patching context for job {}: {}", jobId, e.getMessage());
-            return unavailable();
-        }
+        ContextWriteService.PatchResult result = contextWriteService.patch(jobId, parsed);
         if (policyEvaluationService != null && result.applied().contains("policyEvaluation")) {
             policyEvaluationService.processPolicyEvaluationContext(jobId, result.context());
         }

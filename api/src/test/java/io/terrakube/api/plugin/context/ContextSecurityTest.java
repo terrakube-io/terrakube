@@ -19,6 +19,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -65,7 +67,7 @@ class ContextSecurityTest {
     }
 
     @Test
-    void getContextReturns403WhenForbidden() {
+    void getContextReturns403WhenForbidden() throws IOException {
         when(jobLogAccessService.checkJobAccess(authentication, 1))
                 .thenReturn(JobLogAccessService.LogAccessResult.FORBIDDEN);
 
@@ -76,7 +78,7 @@ class ContextSecurityTest {
     }
 
     @Test
-    void getContextReturns404WhenNotFound() {
+    void getContextReturns404WhenNotFound() throws IOException {
         when(jobLogAccessService.checkJobAccess(authentication, 99))
                 .thenReturn(JobLogAccessService.LogAccessResult.NOT_FOUND);
 
@@ -87,7 +89,7 @@ class ContextSecurityTest {
     }
 
     @Test
-    void getContextReturns200WhenAllowed() {
+    void getContextReturns200WhenAllowed() throws IOException {
         when(jobLogAccessService.checkJobAccess(authentication, 1))
                 .thenReturn(JobLogAccessService.LogAccessResult.ALLOWED);
         when(storageTypeService.getContext(1)).thenReturn("{\"plan\":{}}");

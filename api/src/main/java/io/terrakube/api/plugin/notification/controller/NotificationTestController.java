@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.terrakube.api.plugin.notification.NotificationTestService;
-import io.terrakube.api.plugin.notification.sender.NotificationDeliveryException;
 import io.terrakube.api.repository.NotificationConfigurationRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.rs.Organization;
@@ -61,13 +60,8 @@ public class NotificationTestController {
         if (configuration == null) {
             return ResponseEntity.notFound().build();
         }
-        try {
-            notificationTestService.sendTest(configuration);
-            return ResponseEntity.ok().build();
-        } catch (NotificationDeliveryException e) {
-            log.warn("Test notification failed for configuration {}: {}", configId, e.getMessage());
-            return ResponseEntity.status(502).build();
-        }
+        notificationTestService.sendTest(configuration);
+        return ResponseEntity.ok().build();
     }
 
     // Lets the create form verify a destination before the configuration has ever
@@ -86,12 +80,7 @@ public class NotificationTestController {
         configuration.setChannelType(request.channelType());
         configuration.setDestinationUrl(request.destinationUrl());
         configuration.setSigningSecret(request.signingSecret());
-        try {
-            notificationTestService.sendTest(configuration);
-            return ResponseEntity.ok().build();
-        } catch (NotificationDeliveryException e) {
-            log.warn("Ad-hoc test notification failed for organization {}: {}", orgId, e.getMessage());
-            return ResponseEntity.status(502).build();
-        }
+        notificationTestService.sendTest(configuration);
+        return ResponseEntity.ok().build();
     }
 }

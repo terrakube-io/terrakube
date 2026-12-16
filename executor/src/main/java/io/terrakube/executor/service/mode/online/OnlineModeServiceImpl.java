@@ -90,12 +90,10 @@ public class OnlineModeServiceImpl {
         } catch (TaskRejectedException e) {
             // The gate was free, but the single-thread async pool (see SpringAsyncAutoConfiguration)
             // was still tearing down the previous job when this submission landed. Undo the gate
-            // acquisition and readiness change we just made and let the API scheduler retry rather
-            // than surface this as a 500.
-            log.warn("Executor pool rejected job for Organization {} Workspace {}: {}",
-                    terraformJob.getOrganizationId(), terraformJob.getWorkspaceId(), e.getMessage());
+            // acquisition and readiness change we just made and let ExecutorExceptionHandler map
+            // this to a 503 so the API scheduler retries.
             releaseGateAndAcceptTraffic();
-            return new ResponseEntity<>(HttpStatus.SERVICE_UNAVAILABLE);
+            throw e;
         }
         // Empty 202 body: PersistentExecutorService reads a bodyless entity, and serializing
         // terraformJob here races @Async SetupWorkspaceImpl mutating environmentVariables while
