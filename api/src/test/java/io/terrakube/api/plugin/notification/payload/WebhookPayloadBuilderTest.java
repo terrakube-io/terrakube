@@ -29,6 +29,7 @@ class WebhookPayloadBuilderTest {
         assertThat(root.get("runUrl").asText()).isEqualTo(context.runUrl());
         assertThat(root.get("commitId").asText()).isEqualTo("abc123");
         assertThat(root.get("failureReason").asText()).isEqualTo("apply exited with code 1");
+        assertThat(root.get("event").asText()).isEqualTo("job_status");
         assertThat(root.get("configurationName").asText()).isEqualTo("Prod Alerts");
         assertThat(root.get("workspaceUrl").asText()).isEqualTo(context.workspaceUrl());
     }

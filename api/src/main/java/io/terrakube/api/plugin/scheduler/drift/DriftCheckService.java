@@ -3,13 +3,20 @@ package io.terrakube.api.plugin.scheduler.drift;
 import java.util.Date;
 import java.util.Objects;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import io.terrakube.api.plugin.notification.DriftNotificationService;
+import io.terrakube.api.plugin.notification.payload.DriftNotificationSummary;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -45,8 +52,14 @@ public class DriftCheckService {
     @Autowired(required = false)
     private WorkspaceDriftDispatchService workspaceDriftDispatchService;
 
+    @Autowired(required = false)
+    private DriftNotificationService driftNotificationService;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
-        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD);
+        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD, null, null);
     }
 
     @Autowired
@@ -54,7 +67,7 @@ public class DriftCheckService {
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
             @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold) {
-        this(jobRepository, workspaceRepository, autoPauseThreshold, null);
+        this(jobRepository, workspaceRepository, autoPauseThreshold, null, null);
     }
 
     public DriftCheckService(
@@ -62,13 +75,23 @@ public class DriftCheckService {
             WorkspaceRepository workspaceRepository,
             int autoPauseThreshold,
             WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+        this(jobRepository, workspaceRepository, autoPauseThreshold, workspaceDriftDispatchService, null);
+    }
+
+    public DriftCheckService(
+            JobRepository jobRepository,
+            WorkspaceRepository workspaceRepository,
+            int autoPauseThreshold,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService,
+            DriftNotificationService driftNotificationService) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;
         this.workspaceDriftDispatchService = workspaceDriftDispatchService;
+        this.driftNotificationService = driftNotificationService;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(int jobId) {
         Job job = jobRepository.findById(jobId).orElse(null);
         if (job == null) {
@@ -138,16 +161,6 @@ public class DriftCheckService {
         Integer driftDestroy = hasCounts ? job.getPlanDestroy() : null;
         Date now = new Date();
 
-        // Drift is first seen when the workspace goes from clean (or never checked) to drifted, and stays that date
-        // for as long as it keeps drifting.
-        Date firstSeen = null;
-        if (drifted) {
-            boolean alreadyDrifted = DRIFTED.equals(workspace.getDriftStatus()) && workspace.getDriftFirstSeen() != null;
-            firstSeen = alreadyDrifted ? workspace.getDriftFirstSeen()
-                    : (job.getCreatedDate() != null ? job.getCreatedDate() : now);
-        }
-        String status = drifted ? DRIFTED : CLEAN;
-
         if (jobRepository.markDriftResultIfUnset(job.getId(), drifted ? "drift" : "clean") == 0) {
             if (isWorkspaceDrift && hasCounts) {
                 int backfilled = workspaceRepository.backfillDriftCounts(
@@ -166,20 +179,52 @@ public class DriftCheckService {
             }
             return;
         }
+
+        // Serialize concurrent record() calls and refresh committed state under PESSIMISTIC_WRITE
+        // so Hibernate's L1 cache cannot supply stale driftStatus/counts/driftFirstSeen from before the lock.
+        Workspace lockedWorkspace = lockAndRefreshWorkspace(workspace);
+        String previousStatus = lockedWorkspace.getDriftStatus();
+        Integer previousAdd = lockedWorkspace.getDriftAdd();
+        Integer previousChange = lockedWorkspace.getDriftChange();
+        Integer previousDestroy = lockedWorkspace.getDriftDestroy();
+
+        // Drift is first seen when the workspace goes from clean (or never checked) to drifted, and stays that date
+        // for as long as it keeps drifting.
+        Date firstSeen = null;
+        if (drifted) {
+            boolean alreadyDrifted = DRIFTED.equals(previousStatus) && lockedWorkspace.getDriftFirstSeen() != null;
+            firstSeen = alreadyDrifted ? lockedWorkspace.getDriftFirstSeen()
+                    : (job.getCreatedDate() != null ? job.getCreatedDate() : now);
+        }
+        String status = drifted ? DRIFTED : CLEAN;
+
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them
         // would be flushed as an update of the whole row and could write back a status the executor changed meanwhile.
-        int recorded = workspaceRepository.updateDrift(workspace.getId(), status, firstSeen, now, job.getId(),
+        int recorded = workspaceRepository.updateDrift(lockedWorkspace.getId(), status, firstSeen, now, job.getId(),
                 driftAdd, driftChange, driftDestroy);
         if (recorded == 0) {
             log.info("Drift check of job {} on workspace {} ignored: a newer check is already recorded", job.getId(),
-                    workspace.getName());
+                    lockedWorkspace.getName());
             return;
         }
-        log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+        log.info("Drift check of workspace {} (job {}): {}", lockedWorkspace.getName(), job.getId(), status);
 
-        if (drifted && isWorkspaceDrift && workspace.isDriftAutoRemediate()
+        if (drifted && driftNotificationService != null) {
+            boolean transitionedToDrifted = !DRIFTED.equals(previousStatus);
+            boolean countsIncreased = previousAdd != null && previousChange != null && previousDestroy != null
+                    && driftAdd != null && driftChange != null && driftDestroy != null
+                    && (driftAdd > previousAdd || driftChange > previousChange || driftDestroy > previousDestroy);
+            if (transitionedToDrifted || countsIncreased) {
+                driftNotificationService.notifyDriftDetected(
+                        job,
+                        lockedWorkspace,
+                        new DriftNotificationSummary(driftAdd, driftChange, driftDestroy, firstSeen));
+            }
+        }
+
+        if (drifted && isWorkspaceDrift && lockedWorkspace.isDriftAutoRemediate()
                 && workspaceDriftDispatchService != null) {
-            triggerAutoRemediateAfterCommit(workspace, job.getId());
+            triggerAutoRemediateAfterCommit(lockedWorkspace, job.getId());
         }
     }
 
@@ -204,7 +249,7 @@ public class DriftCheckService {
         }
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(int jobId) {
         Job job = jobRepository.findById(jobId).orElse(null);
         if (job == null || job.getStatus() != JobStatus.failed || job.getDriftResult() != null
@@ -229,5 +274,13 @@ public class DriftCheckService {
         }
         log.warn("Recorded workspace drift check failure for workspace {} (job {}); auto-pause threshold={}",
                 workspace.getName(), job.getId(), autoPauseThreshold);
+    }
+
+    private Workspace lockAndRefreshWorkspace(Workspace workspace) {
+        if (entityManager != null && entityManager.contains(workspace)) {
+            entityManager.refresh(workspace, LockModeType.PESSIMISTIC_WRITE);
+            return workspace;
+        }
+        return workspaceRepository.lockForUpdate(workspace.getId()).orElse(workspace);
     }
 }

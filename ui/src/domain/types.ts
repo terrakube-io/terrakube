@@ -2,6 +2,7 @@
 
 import { AuditFieldBase } from "@/modules/types";
 import type { VersionStatusValue } from "@/components/modals/VersionStatusModal";
+import { NotificationEventType } from "./generated/apiResources";
 
 export type RelationshipItem = {
   data: { type: string; id: string };
@@ -490,9 +491,15 @@ export type NotificationTrigger = {
   id: string;
   attributes: NotificationTriggerAttributes;
 };
-export type NotificationTriggerAttributes = {
-  jobStatus: JobStatus;
-};
+export type NotificationTriggerAttributes =
+  | {
+      eventType?: typeof NotificationEventType.JOB_STATUS;
+      jobStatus: JobStatus;
+    }
+  | {
+      eventType: typeof NotificationEventType.DRIFT_DETECTED;
+      jobStatus: null;
+    };
 
 export type ApiWorkspaceTag = {
   id: string;

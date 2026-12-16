@@ -9,6 +9,11 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -60,6 +65,10 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     private WorkspaceDriftDispatchService workspaceDriftDispatchService;
     @Autowired
     private Scheduler scheduler;
+    @Autowired
+    private io.terrakube.api.repository.NotificationConfigurationRepository notificationConfigurationRepository;
+    @Autowired
+    private io.terrakube.api.repository.NotificationTriggerRepository notificationTriggerRepository;
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -507,6 +516,68 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
                 jdbcTemplate.update("delete from job where workspace_id = ?", wsId.toString());
                 jdbcTemplate.update("delete from workspace where id = ?", wsId.toString());
             }
+        }
+    }
+
+    @Test
+    void twoConcurrentDriftJobsOnSameWorkspaceEnqueueSingleOutboxRowAndKeepFirstSeen() throws Exception {
+        Workspace ws = workspaceRepository.findById(UUID.fromString(WORKSPACE_ID)).orElseThrow();
+        io.terrakube.api.rs.notification.NotificationConfiguration config = new io.terrakube.api.rs.notification.NotificationConfiguration();
+        config.setName("drift-race-" + UUID.randomUUID());
+        config.setChannelType(io.terrakube.api.rs.notification.NotificationChannelType.WEBHOOK);
+        config.setDestinationUrl("https://hooks.example.invalid/drift");
+        config.setWorkspace(ws);
+        config.setOrganization(ws.getOrganization());
+        config.setActive(true);
+        config = notificationConfigurationRepository.saveAndFlush(config);
+
+        io.terrakube.api.rs.notification.NotificationTrigger trigger = new io.terrakube.api.rs.notification.NotificationTrigger();
+        trigger.setConfiguration(config);
+        trigger.setEventType(io.terrakube.api.rs.notification.NotificationEventType.DRIFT_DETECTED);
+        trigger.setJobStatus(null);
+        trigger = notificationTriggerRepository.saveAndFlush(trigger);
+
+        Run firstRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        Run secondRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        executorSendsTheFinalPlan(firstRun, ONE_CHANGE);
+        executorSendsTheFinalPlan(secondRun, ONE_CHANGE);
+        jdbcTemplate.update("update job set status = 'completed' where id in (?, ?)",
+                firstRun.job().getId(), secondRun.job().getId());
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Callable<Void> taskFirst = () -> {
+                ready.countDown();
+                go.await();
+                driftCheckService.record(firstRun.job().getId());
+                return null;
+            };
+            Callable<Void> taskSecond = () -> {
+                ready.countDown();
+                go.await();
+                driftCheckService.record(secondRun.job().getId());
+                return null;
+            };
+            Future<Void> f1 = pool.submit(taskFirst);
+            Future<Void> f2 = pool.submit(taskSecond);
+            ready.await();
+            go.countDown();
+            f1.get();
+            f2.get();
+
+            Integer count = jdbcTemplate.queryForObject(
+                    "select count(*) from notification_outbox where job_id in (?, ?) and event_type = 'DRIFT_DETECTED'",
+                    Integer.class,
+                    firstRun.job().getId(),
+                    secondRun.job().getId());
+            assertThat(count).isEqualTo(1);
+            assertThat(workspace().getDriftFirstSeen()).isNotNull();
+        } finally {
+            jdbcTemplate.update("delete from notification_outbox where job_id in (?, ?)",
+                    firstRun.job().getId(), secondRun.job().getId());
+            notificationTriggerRepository.delete(trigger);
+            notificationConfigurationRepository.delete(config);
         }
     }
 }
