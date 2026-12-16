@@ -95,7 +95,7 @@ class ExecutorServiceTest {
 
     @BeforeEach
     void setUp() {
-        executorService.publicUrls = new PublicUrls("", "localhost", "");
+        executorService.publicUrls = new PublicUrls("", "localhost", "", "");
 
         workspace = new Workspace();
         workspace.setName("my-workspace");
@@ -1290,7 +1290,7 @@ class ExecutorServiceTest {
     void explicitHostnameWinsDuringMigration(String publicUrl) throws Exception {
         dispatchableJob();
         workspace.setBranch("remote-content");
-        executorService.publicUrls = new PublicUrls(publicUrl, "localhost", "");
+        executorService.publicUrls = new PublicUrls(publicUrl, "localhost", "", "");
         String path = "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
         workspace.setSource("https://localhost" + path);
 
@@ -1310,7 +1310,7 @@ class ExecutorServiceTest {
     void singleDomainDispatchPersistsAppliedSourceAndReusesItForManualPlans(String publicUrl) throws Exception {
         dispatchableJob();
         workspace.setBranch("remote-content");
-        executorService.publicUrls = new PublicUrls(publicUrl, "", "");
+        executorService.publicUrls = new PublicUrls(publicUrl, "", "", "");
         String base = publicUrl + "/api";
         String source = base + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
         workspace.setSource("empty");
@@ -1341,7 +1341,7 @@ class ExecutorServiceTest {
     void singleDomainRejectsLegacyPathBeforePersistenceOrDispatch() throws Exception {
         dispatchableJob();
         workspace.setBranch("remote-content");
-        executorService.publicUrls = new PublicUrls("https://shared.example.com", "", "");
+        executorService.publicUrls = new PublicUrls("https://shared.example.com", "", "", "");
         String source = "https://shared.example.com/remote/tfe/v2/configuration-versions/abc/terraformContent.tar.gz";
         workspace.setSource(source);
         assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
