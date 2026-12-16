@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
@@ -40,6 +42,9 @@ public class DriftCheckService {
     private final WorkspaceRepository workspaceRepository;
     private final int autoPauseThreshold;
 
+    @Autowired(required = false)
+    private WorkspaceDriftDispatchService workspaceDriftDispatchService;
+
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
         this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD);
     }
@@ -49,9 +54,18 @@ public class DriftCheckService {
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
             @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold) {
+        this(jobRepository, workspaceRepository, autoPauseThreshold, null);
+    }
+
+    public DriftCheckService(
+            JobRepository jobRepository,
+            WorkspaceRepository workspaceRepository,
+            int autoPauseThreshold,
+            WorkspaceDriftDispatchService workspaceDriftDispatchService) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;
+        this.workspaceDriftDispatchService = workspaceDriftDispatchService;
     }
 
     @Transactional
@@ -65,6 +79,19 @@ public class DriftCheckService {
         }
         boolean isSchedule = JobVia.SCHEDULE.getValue().equals(job.getVia());
         boolean isWorkspaceDrift = JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia());
+        boolean isWorkspaceRemediate = JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia());
+        if (isWorkspaceRemediate) {
+            Workspace workspace = job.getWorkspace();
+            if (workspace != null) {
+                int recorded = workspaceRepository.updateDrift(workspace.getId(), CLEAN, null, new Date(),
+                        job.getId(), 0, 0, 0);
+                if (recorded > 0) {
+                    log.info("Cleared drift status to clean after auto-remediation job {} on workspace {}",
+                            job.getId(), workspace.getName());
+                }
+            }
+            return;
+        }
         if (!isSchedule && !isWorkspaceDrift) {
             return;
         }
@@ -122,8 +149,21 @@ public class DriftCheckService {
         String status = drifted ? DRIFTED : CLEAN;
 
         if (jobRepository.markDriftResultIfUnset(job.getId(), drifted ? "drift" : "clean") == 0) {
-            log.info("Drift check of job {} on workspace {} ignored: already recorded", job.getId(),
-                    workspace.getName());
+            if (isWorkspaceDrift && hasCounts) {
+                int backfilled = workspaceRepository.backfillDriftCounts(
+                        workspace.getId(),
+                        job.getId(),
+                        driftAdd,
+                        driftChange,
+                        driftDestroy);
+                if (backfilled > 0) {
+                    log.info("Backfilled drift resource counts after claim race for workspace {} (job {})",
+                            workspace.getName(), job.getId());
+                }
+            } else {
+                log.info("Drift check of job {} on workspace {} ignored: already recorded", job.getId(),
+                        workspace.getName());
+            }
             return;
         }
         // Only the columns above are written, and the entities loaded here are left untouched: a change made to them
@@ -136,6 +176,32 @@ public class DriftCheckService {
             return;
         }
         log.info("Drift check of workspace {} (job {}): {}", workspace.getName(), job.getId(), status);
+
+        if (drifted && isWorkspaceDrift && workspace.isDriftAutoRemediate()
+                && workspaceDriftDispatchService != null) {
+            triggerAutoRemediateAfterCommit(workspace, job.getId());
+        }
+    }
+
+    private void triggerAutoRemediateAfterCommit(Workspace workspace, int driftJobId) {
+        Runnable dispatch = () -> {
+            try {
+                workspaceDriftDispatchService.dispatchAutoRemediateIfEligible(workspace, driftJobId);
+            } catch (RuntimeException e) {
+                log.warn("Failed to dispatch drift auto-remediation for workspace {} (job {}): {}",
+                        workspace.getName(), driftJobId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatch.run();
+                }
+            });
+        } else {
+            dispatch.run();
+        }
     }
 
     @Transactional

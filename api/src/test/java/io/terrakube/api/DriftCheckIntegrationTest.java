@@ -4,7 +4,9 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -12,20 +14,29 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.terrakube.api.plugin.context.InMemoryContextWriteLock;
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.drift.DriftCheckService;
+import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftDispatchService;
+import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftEvaluationJob;
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
+import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.template.Template;
+import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 
 /**
@@ -45,6 +56,10 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     private WorkspaceJobStatusService workspaceJobStatusService;
     @Autowired
     private DriftCheckService driftCheckService;
+    @Autowired
+    private WorkspaceDriftDispatchService workspaceDriftDispatchService;
+    @Autowired
+    private Scheduler scheduler;
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -415,6 +430,83 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
             team.setPlanJob(prevPlan);
             team.setRole(prevRole);
             teamRepository.save(team);
+        }
+    }
+
+    @Test
+    void autoRemediationCreatesQuartzJobContextWhenDispatchedFromAfterCommit() throws Exception {
+        jdbcTemplate.update(
+                "update workspace set drift_detection_enabled = true, drift_auto_remediate = true, "
+                        + "drift_auto_paused = false, locked = false, execution_mode = 'remote' where id = ?",
+                WORKSPACE_ID);
+        Integer remediationJobId = null;
+        try {
+            Run driftRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+            executorSendsTheFinalPlan(driftRun, ONE_CHANGE);
+            finishes(driftRun, JobStatus.completed);
+
+            Job remediation = jobRepository
+                    .findFirstByWorkspaceAndViaAndTriggeredByJobIdIsNotNullOrderByIdDesc(
+                            workspace(), JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue())
+                    .orElse(null);
+            assertThat(remediation).isNotNull();
+            assertThat(remediation.getTriggeredByJobId()).isEqualTo(driftRun.job().getId());
+            remediationJobId = remediation.getId();
+
+            JobKey jobKey = new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + remediationJobId);
+            assertThat(scheduler.checkExists(jobKey)).isTrue();
+        } finally {
+            if (remediationJobId != null) {
+                scheduler.deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + remediationJobId));
+                jdbcTemplate.update("delete from job where id = ?", remediationJobId);
+            }
+            jdbcTemplate.update(
+                    "update workspace set drift_detection_enabled = false, drift_auto_remediate = false where id = ?",
+                    WORKSPACE_ID);
+        }
+    }
+
+    @Test
+    void nightlyEvaluationJobDispatchesAllBatchesAgainstRealDatabaseWithoutSkipping() throws Exception {
+        Organization organization = organizationRepository.findById(UUID.fromString(ORGANIZATION_ID)).orElseThrow();
+        List<UUID> createdWorkspaceIds = new ArrayList<>();
+        try {
+            for (int i = 0; i < 3; i++) {
+                Workspace ws = new Workspace();
+                ws.setName("nightly-batch-test-" + UUID.randomUUID());
+                ws.setSource("https://github.com/acme/repo.git");
+                ws.setBranch("main");
+                ws.setExecutionMode(ExecutionMode.remote);
+                ws.setInheritExecutionMode(false);
+                ws.setTerraformVersion("1.9.0");
+                ws.setOrganization(organization);
+                ws.setDriftDetectionEnabled(true);
+                ws.setDriftScheduleMode(DriftScheduleMode.NIGHTLY_BATCH);
+                ws.setDriftTimezone("UTC");
+                ws.setDriftAutoPaused(false);
+                ws.setLocked(false);
+                ws.setLastJobStatus(JobStatus.completed);
+                createdWorkspaceIds.add(workspaceRepository.saveAndFlush(ws).getId());
+            }
+
+            // batchSize = 2 across 3 workspaces forces multiple Page-0 passes with excludedIds.
+            WorkspaceDriftEvaluationJob evalJob = new WorkspaceDriftEvaluationJob(
+                    workspaceRepository, jobRepository, workspaceDriftDispatchService, 2, 100, 50, 2, 12);
+            evalJob.execute(Mockito.mock(JobExecutionContext.class));
+
+            for (UUID wsId : createdWorkspaceIds) {
+                Workspace ws = workspaceRepository.findById(wsId).orElseThrow();
+                Job queued = jobRepository.findFirstByWorkspaceOrderByIdDesc(ws).orElse(null);
+                assertThat(queued).isNotNull();
+                assertThat(queued.getVia()).isEqualTo(JobVia.WORKSPACE_DRIFT.getValue());
+                scheduler.deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + queued.getId()));
+                jdbcTemplate.update("delete from job where id = ?", queued.getId());
+            }
+        } finally {
+            for (UUID wsId : createdWorkspaceIds) {
+                jdbcTemplate.update("delete from job where workspace_id = ?", wsId.toString());
+                jdbcTemplate.update("delete from workspace where id = ?", wsId.toString());
+            }
         }
     }
 }

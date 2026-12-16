@@ -202,6 +202,20 @@ class DriftCheckServiceTest {
     }
 
     @Test
+    void completedAutoRemediationClearsDriftedStatusToClean() {
+        workspace.setDriftStatus("drifted");
+        Job remediate = check(30, 0, 0, 0);
+        remediate.setVia(JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
+        remediate.setTcl(flow("terraformPlan", "terraformApply"));
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        service.record(30);
+
+        verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("clean"), isNull(), any(Date.class),
+                eq(30), eq(0), eq(0), eq(0));
+    }
+
+    @Test
     void aRunWithNoChangesIsASuccessfulCheckToo() {
         Job job = check(7, 0, 0, 0);
         job.setStatus(JobStatus.noChanges);
@@ -361,6 +375,19 @@ class DriftCheckServiceTest {
         service.record(21);
 
         verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(workspaceRepository, never()).backfillDriftCounts(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void concurrentRecordThatLosesAtomicClaimWithWorkspaceDriftCountsBackfillsWorkspace() {
+        Job job = check(22, 1, 2, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        when(jobRepository.markDriftResultIfUnset(22, "drift")).thenReturn(0);
+
+        service.record(22);
+
+        verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(workspaceRepository).backfillDriftCounts(workspace.getId(), 22, 1, 2, 0);
     }
 
     @Test
@@ -372,5 +399,21 @@ class DriftCheckServiceTest {
         service.recordFailure(16);
 
         verify(workspaceRepository, never()).recordDriftCheckFailure(any(), any(Integer.class), any(Integer.class));
+    }
+
+    @Test
+    void aDriftedWorkspaceDriftRunTriggersAutoRemediationWhenEnabled() {
+        WorkspaceDriftDispatchService dispatchService = mock(WorkspaceDriftDispatchService.class);
+        DriftCheckService serviceWithRemediation = new DriftCheckService(
+                jobRepository, workspaceRepository, 5, dispatchService);
+
+        workspace.setDriftAutoRemediate(true);
+        Job job = check(17, 0, 1, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        serviceWithRemediation.record(17);
+
+        verify(dispatchService).dispatchAutoRemediateIfEligible(workspace, 17);
     }
 }
