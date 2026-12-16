@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +33,7 @@ import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
@@ -85,8 +87,11 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
     private static Map<String, Ref> refs(String... tags) {
         return Arrays.stream(tags).collect(Collectors.toMap(tag -> tag,
-                tag -> new ObjectIdRef.PeeledNonTag(Ref.Storage.NETWORK, "refs/tags/" + tag,
-                        ObjectId.fromString("0123456789abcdef0123456789abcdef01234567"))));
+                tag -> ref(tag, "0123456789abcdef0123456789abcdef01234567")));
+    }
+
+    private static Ref ref(String tag, String commit) {
+        return new ObjectIdRef.PeeledNonTag(Ref.Storage.NETWORK, "refs/tags/" + tag, ObjectId.fromString(commit));
     }
 
     private static long secondsBetween(Date from, Date to) {
@@ -224,11 +229,18 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     }
 
     private ModuleVersion seedVersion(Module module, String version, String gitTag) {
+        return seedVersion(module, version, gitTag, VersionStatus.active, null);
+    }
+
+    private ModuleVersion seedVersion(Module module, String version, String gitTag, VersionStatus status,
+            String deprecationMessage) {
         ModuleVersion moduleVersion = new ModuleVersion();
         moduleVersion.setModule(module);
         moduleVersion.setVersion(version);
         moduleVersion.setGitTag(gitTag);
         moduleVersion.setCommit("0123456789abcdef0123456789abcdef01234567");
+        moduleVersion.setStatus(status);
+        moduleVersion.setDeprecationMessage(deprecationMessage);
         return moduleVersionRepository.save(moduleVersion);
     }
 
@@ -253,16 +265,40 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module module = seed(null);
         // Legacy row without git_tag whose raw tag is still in the repository.
         seedVersion(module, "v0.9.0", null);
-        // Tag recreated as 1.0.0 after v1.0.0 was deleted: the canonical version is unchanged.
+        // Tag recreated as 1.0.0 on another commit after v1.0.0 was deleted: the canonical version is unchanged.
         seedVersion(module, "1.0.0", "v1.0.0");
+        Map<String, Ref> tags = new HashMap<>(refs("v0.9.0"));
+        tags.put("1.0.0", ref("1.0.0", "fedcba9876543210fedcba9876543210fedcba98"));
         Date now = nowSeconds();
         transactions.claim(module.getId(), plusMinutes(now, 5), now);
 
         transactions.recordSuccess(module.getId(), plusMinutes(now, 5),
-                Map.of("1.0.0", new NormalizedVersion("1.0.0", "1.0.0")), refs("v0.9.0", "1.0.0"));
+                Map.of("1.0.0", new NormalizedVersion("1.0.0", "1.0.0")), tags);
 
-        assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).extracting(ModuleVersion::getVersion)
-                .containsExactlyInAnyOrder("v0.9.0", "1.0.0");
+        assertThat(moduleVersionRepository.findAllByModuleId(module.getId()))
+                .extracting(ModuleVersion::getVersion, ModuleVersion::getGitTag, ModuleVersion::getCommit)
+                .containsExactlyInAnyOrder(
+                        tuple("v0.9.0", null, "0123456789abcdef0123456789abcdef01234567"),
+                        tuple("1.0.0", "1.0.0", "fedcba9876543210fedcba9876543210fedcba98"));
+    }
+
+    @Test
+    void deprecatedAndRemovedVersionsAreKeptWhenTheirTagIsDeleted() {
+        Module module = seed(null);
+        seedVersion(module, "1.0.0", "v1.0.0");
+        seedVersion(module, "0.9.0", "v0.9.0", VersionStatus.deprecated, "Upgrade to 1.0.0");
+        seedVersion(module, "0.8.0", "v0.8.0", VersionStatus.removed, "Removed, use 1.0.0");
+        Date now = nowSeconds();
+        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+
+        transactions.recordSuccess(module.getId(), plusMinutes(now, 5), canonical("v1.0.0"), refs("v1.0.0"));
+
+        assertThat(moduleVersionRepository.findAllByModuleId(module.getId()))
+                .extracting(ModuleVersion::getVersion, ModuleVersion::getStatus, ModuleVersion::getDeprecationMessage)
+                .containsExactlyInAnyOrder(
+                        tuple("1.0.0", VersionStatus.active, null),
+                        tuple("0.9.0", VersionStatus.deprecated, "Upgrade to 1.0.0"),
+                        tuple("0.8.0", VersionStatus.removed, "Removed, use 1.0.0"));
     }
 
     @Test
