@@ -55,7 +55,8 @@ public class ProviderRefreshJob implements Job {
     @Autowired
     private ProviderImplementationRepository providerImplementationRepository;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    @Autowired
+    private ObjectMapper objectMapper;
 
     private final WebClient webClient;
 

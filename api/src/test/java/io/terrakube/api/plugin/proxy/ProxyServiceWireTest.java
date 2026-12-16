@@ -19,6 +19,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.http.RawHttpTestServer;
 import io.terrakube.api.plugin.notification.sender.DestinationUrlValidator;
 import io.terrakube.api.repository.GlobalVarRepository;
@@ -47,7 +48,7 @@ class ProxyServiceWireTest {
         when(variableRepository.findByWorkspace(any())).thenReturn(Optional.empty());
         // block-private-destinations off: the target runs on the loopback address.
         proxyService = new ProxyService(workspaceRepository, variableRepository, globalVarRepository,
-                validator(false));
+                validator(false), new ObjectMapper());
     }
 
     @AfterEach

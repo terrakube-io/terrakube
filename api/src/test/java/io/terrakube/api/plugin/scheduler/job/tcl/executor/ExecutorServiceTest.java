@@ -79,7 +79,7 @@ class ExecutorServiceTest {
     @Mock private io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral.EphemeralExecutorService ephemeralExecutorService;
     @Mock private io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService dynamicCredentialsService;
     @Mock private io.terrakube.api.plugin.scheduler.ExecutionLease lease;
-    @Spy private JobVariablesService jobVariablesService = new JobVariablesService(encryption());
+    @Spy private JobVariablesService jobVariablesService = new JobVariablesService(encryption(), new com.fasterxml.jackson.databind.ObjectMapper());
 
     private static io.terrakube.api.plugin.security.encryption.EncryptionService encryption() {
         var encryption = new io.terrakube.api.plugin.security.encryption.EncryptionService();

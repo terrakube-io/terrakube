@@ -27,10 +27,10 @@ public class TofuJsonController {
     private static final String TOFU_STALE_REDIS_KEY = "tofuReleasesResponseStale";
     // A partial list (a later page failed) is cached briefly, so the next request soon tries the full list again.
     private static final long PARTIAL_CACHE_EXPIRATION_MINUTES = 1;
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     TofuJsonProperties tofuJsonProperties;
     RedisTemplate redisTemplate;
     DownloadReleasesService downloadReleasesService;
+    ObjectMapper objectMapper;
 
     /**
      * Serves the whole OpenTofu releases list as a single JSON array without a Link header. GitHub pages the
@@ -66,10 +66,10 @@ public class TofuJsonController {
             String releases;
             long expirationMinutes;
             if (pages.complete()) {
-                releases = OBJECT_MAPPER.writeValueAsString(pages.releases());
+                releases = objectMapper.writeValueAsString(pages.releases());
                 expirationMinutes = tofuJsonProperties.getCacheExpirationMinutes();
             } else {
-                releases = OBJECT_MAPPER.writeValueAsString(
+                releases = objectMapper.writeValueAsString(
                         withStaleReleases(pages.releases(), (String) redisTemplate.opsForValue().get(TOFU_STALE_REDIS_KEY)));
                 expirationMinutes = Math.min(PARTIAL_CACHE_EXPIRATION_MINUTES, tofuJsonProperties.getCacheExpirationMinutes());
             }
@@ -95,13 +95,13 @@ public class TofuJsonController {
      * Completes a partial list with the releases of the last good list that it is missing, so a rate limit on
      * a later page does not hide older versions. A fetched release wins over its stale copy.
      */
-    static ArrayNode withStaleReleases(ArrayNode fetched, String staleReleases) {
+    ArrayNode withStaleReleases(ArrayNode fetched, String staleReleases) {
         if (staleReleases == null || staleReleases.isEmpty()) {
             return fetched;
         }
         JsonNode stale;
         try {
-            stale = OBJECT_MAPPER.readTree(staleReleases);
+            stale = objectMapper.readTree(staleReleases);
         } catch (Exception e) {
             log.warn("Ignoring unreadable stale tofu releases: {}", e.getMessage());
             return fetched;

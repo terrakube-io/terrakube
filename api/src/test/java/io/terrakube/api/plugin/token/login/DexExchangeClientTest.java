@@ -49,7 +49,7 @@ class DexExchangeClientTest {
         TokenProperties tokenProperties = new TokenProperties();
         tokenProperties.setIssuerUri(issuer);
         tokenProperties.setClientId("terrakube-app");
-        client = new DexExchangeClient(props, tokenProperties);
+        client = new DexExchangeClient(props, tokenProperties, new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     @AfterEach

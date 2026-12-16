@@ -54,7 +54,7 @@ class AzureTerraformStateImplTest {
         when(blobServiceClient.getBlobContainerClient(anyString())).thenReturn(blobContainerClient);
         when(blobContainerClient.getBlobClient(anyString())).thenReturn(blobClient);
 
-        azureTerraformState = AzureTerraformStateImpl.builder()
+        azureTerraformState = AzureTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .resourceGroupName(resourceGroupName)
                 .storageAccountName(storageAccountName)
                 .storageContainerName(storageContainerName)

@@ -1869,7 +1869,7 @@ class RemoteTfeServiceTest {
                 stepRepository, redisTemplate, 1, tagRepository, workspaceTagRepository, teamTokenService,
                 archiveRepository, accessRepository, encryptionService, addressRepository, projectRepository,
                 variableRepository, globalVarRepository, rbacService, jobNotificationTrigger,
-                projectDefaultTagService);
+                projectDefaultTagService, new com.fasterxml.jackson.databind.ObjectMapper());
         var writer = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
         Mockito.lenient().when(writer.create(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
         Mockito.lenient().when(writer.activate(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));

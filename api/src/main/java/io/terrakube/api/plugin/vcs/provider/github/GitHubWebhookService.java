@@ -480,7 +480,6 @@ public class GitHubWebhookService extends WebhookServiceBase {
         // Extract the id from the response
         if (response != null && (response.getStatusCode().value() == 201 || response.getStatusCode().value() == 200)) {
             if (id == null) {
-                ObjectMapper objectMapper = new ObjectMapper();
                 try {
                     JsonNode rootNode = objectMapper.readTree(response.getBody());
                     id = rootNode.path("id").asText();

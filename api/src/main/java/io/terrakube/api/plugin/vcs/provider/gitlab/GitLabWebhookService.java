@@ -125,7 +125,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
 
                 result.setFileChanges(new ArrayList());
                 try {
-                    GitlabWebhookModel gitlabWebhookModel = new ObjectMapper().readValue(jsonPayload, GitlabWebhookModel.class);
+                    GitlabWebhookModel gitlabWebhookModel = objectMapper.readValue(jsonPayload, GitlabWebhookModel.class);
                     result.setCommit(gitlabWebhookModel.getCheckoutSha());
 
                     WebhookResult finalResult = result;
@@ -510,7 +510,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
 
             // Extract the id from the response
             if (response.getStatusCode().value() == 201) {
-                ObjectMapper objectMapper = new ObjectMapper();
                 try {
                     JsonNode rootNode = objectMapper.readTree(response.getBody());
                     remoteHookId = rootNode.path("id").asText();

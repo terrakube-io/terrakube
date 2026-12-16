@@ -47,7 +47,7 @@ class GcpTerraformStateImplTest {
         terraformOutputPathService = mock(TerraformOutputPathService.class);
         terraformStatePathService = mock(TerraformStatePathService.class);
 
-        gcpTerraformState = GcpTerraformStateImpl.builder()
+        gcpTerraformState = GcpTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .bucketName(bucketName)
                 .credentials(credentials)
                 .storage(storage)
@@ -86,7 +86,7 @@ class GcpTerraformStateImplTest {
     void testGetBackendStateFileWithApplicationDefaultCredentials(@TempDir Path tempDir) throws IOException {
         for (String noKey : new String[]{null, "", "   "}) {
             File workingDirectory = Files.createTempDirectory(tempDir, "ws").toFile();
-            GcpTerraformStateImpl adcState = GcpTerraformStateImpl.builder()
+            GcpTerraformStateImpl adcState = GcpTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                     .bucketName(bucketName)
                     .credentials(noKey)
                     .storage(storage)

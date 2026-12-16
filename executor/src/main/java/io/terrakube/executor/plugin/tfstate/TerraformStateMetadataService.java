@@ -13,7 +13,7 @@ public class TerraformStateMetadataService {
     private final ObjectMapper objectMapper;
 
     public TerraformStateMetadataService(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.objectMapper = java.util.Objects.requireNonNull(objectMapper, "objectMapper must not be null");
     }
 
     public TerraformStateMetadata extractMetadata(String rawState) {
