@@ -98,12 +98,12 @@ class AwsKmsDynamicCredentialSignerTest {
         var service = new DynamicCredentialsService();
         service.signingProvider = provider;
         service.hostname = "tf.example.com";
-        service.overrideHostname = "";
-        service.kid = "test-key";
-        service.dynamicCredentialTtl = 30;
+        service.properties.setHostname("");
+        service.properties.setKid("test-key");
+        service.properties.setTtl(30);
         var jwks = new JwksController();
         jwks.signingProvider = provider;
-        jwks.kid = service.kid;
+        jwks.properties.setKid(service.properties.getKid());
 
         var organization = new Organization();
         organization.setId(UUID.randomUUID());
@@ -183,9 +183,9 @@ class AwsKmsDynamicCredentialSignerTest {
         var service = new DynamicCredentialsService();
         service.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms);
         service.hostname = "tf.example.com";
-        service.overrideHostname = "";
-        service.kid = "test-key";
-        service.dynamicCredentialTtl = 30;
+        service.properties.setHostname("");
+        service.properties.setKid("test-key");
+        service.properties.setTtl(30);
         var organization = new Organization();
         organization.setId(UUID.randomUUID());
         organization.setName("platform");
@@ -271,7 +271,7 @@ class AwsKmsDynamicCredentialSignerTest {
         var provider = new AwsKmsDynamicCredentialSigner("key", kms);
         var jwks = new JwksController();
         jwks.signingProvider = provider;
-        jwks.kid = "test-key";
+        jwks.properties.setKid("test-key");
         var expectedStatus = denied ? org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR
                 : org.springframework.http.HttpStatus.OK;
         try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
@@ -318,7 +318,7 @@ class AwsKmsDynamicCredentialSignerTest {
                         .signingAlgorithms(SigningAlgorithmSpec.RSASSA_PKCS1_V1_5_SHA_512).build());
         var jwks = new JwksController();
         jwks.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms, ticks::get);
-        jwks.kid = "test-key";
+        jwks.properties.setKid("test-key");
         assertThat(jwks.jwksEndpoint().getStatusCode().value()).isEqualTo(503);
         assertThat(jwks.jwksEndpoint().getStatusCode().value()).isEqualTo(503);
         verify(kms, times(1)).getPublicKey(any(GetPublicKeyRequest.class));
@@ -500,7 +500,7 @@ class AwsKmsDynamicCredentialSignerTest {
                 calls.add(() -> {
                     var jwks = new JwksController();
                     jwks.signingProvider = provider;
-                    jwks.kid = "test-key";
+                    jwks.properties.setKid("test-key");
                     return jwks.jwksEndpoint().getBody().getKeys().getFirst().getKid();
                 });
             }

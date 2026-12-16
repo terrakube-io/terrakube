@@ -1,6 +1,7 @@
 package io.terrakube.executor.service.scripts;
 
 import com.diogonunes.jcolor.AnsiFormat;
+import io.terrakube.executor.configuration.ToolsRepositoryProperties;
 import io.terrakube.executor.service.mode.Command;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.bash.BashEngine;
@@ -12,7 +13,6 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
@@ -39,8 +39,15 @@ public class ScriptEngineService {
 
     @Autowired
     public ScriptEngineService(GroovyEngine groovyEngine, BashEngine bashEngine,
-            @Value("${io.terrakube.tools.repository}") String toolsRepository,
-            @Value("${io.terrakube.tools.branch}") String toolsBranch) {
+            ToolsRepositoryProperties toolsRepositoryProperties) {
+        this(groovyEngine, bashEngine,
+                toolsRepositoryProperties.getRepository(),
+                toolsRepositoryProperties.getBranch());
+    }
+
+    public ScriptEngineService(GroovyEngine groovyEngine, BashEngine bashEngine,
+            String toolsRepository,
+            String toolsBranch) {
         this.groovyEngine = groovyEngine;
         this.bashEngine = bashEngine;
         this.toolsRepository = toolsRepository;

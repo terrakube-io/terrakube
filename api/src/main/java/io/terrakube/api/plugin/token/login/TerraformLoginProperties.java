@@ -5,11 +5,9 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 import java.net.URI;
 
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.token.login")
@@ -23,6 +21,8 @@ public class TerraformLoginProperties {
     private int defaultDays = 30;
     private int maxDays = 365;
     private String apiUrl;
+    private String dexTokenUrl = "";
+    private String dexJwkSetUrl = "";
     private int cleanupIntervalMs = 300000;
 
     /** Single-domain public URL (TerrakubePublicUrl); the broker then defaults to {@code <public>/api}. */

@@ -1,7 +1,8 @@
 package io.terrakube.api.plugin.streaming;
 
+import io.terrakube.api.plugin.logs.LogsProperties;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.stream.*;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -33,15 +34,20 @@ public class StreamingService {
     final JobRepository jobRepository;
 
     /** A context stream is closed after this long; the client resumes with Last-Event-ID. */
-    @Value("${io.terrakube.logs.sse-max-stream-duration:30m}")
     Duration maxStreamDuration = Duration.ofMinutes(30);
 
     /** Max trailing lines the running-step plain GET returns from the Redis stream. */
     final int liveTailRecords;
 
+    @Autowired
     public StreamingService(StepRepository stepRepository, RedisStreamReader redisStreamReader,
-                            JobRepository jobRepository,
-                            @Value("${io.terrakube.logs.live-tail-records:5000}") int liveTailRecords) {
+                            JobRepository jobRepository, LogsProperties logsProperties) {
+        this(stepRepository, redisStreamReader, jobRepository, logsProperties.getLiveTailRecords());
+        this.maxStreamDuration = logsProperties.getSseMaxStreamDuration();
+    }
+
+    public StreamingService(StepRepository stepRepository, RedisStreamReader redisStreamReader,
+                            JobRepository jobRepository, int liveTailRecords) {
         this.stepRepository = stepRepository;
         this.redisStreamReader = redisStreamReader;
         this.jobRepository = jobRepository;

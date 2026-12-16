@@ -62,12 +62,8 @@ public class JobNotificationTrigger {
     @Value("${io.terrakube.ui.url:}")
     private String uiUrl;
 
-    // How long to hold a notification for a potentially-transient status (RECOVERABLE_STATUSES)
-    // before the poller may deliver it, giving the executor's own status callback time to
-    // correct a dispatch-error flip. Only delays the delivery of these rows; every other status
-    // is still dispatched immediately.
-    @Value("${io.terrakube.notification.recoverableStatusGraceSeconds:90}")
-    private long recoverableStatusGraceSeconds;
+    @org.springframework.beans.factory.annotation.Autowired
+    private NotificationProperties notificationProperties = new NotificationProperties();
 
     public JobNotificationTrigger(NotificationConfigResolver notificationConfigResolver,
             NotificationPayloadRenderer notificationPayloadRenderer,
@@ -126,8 +122,8 @@ public class JobNotificationTrigger {
         outbox.setStatus(NotificationOutboxStatus.PENDING);
         outbox.setJobStatus(job.getStatus());
         if (deferred) {
-            outbox.setNextAttemptAt(
-                    new Date(System.currentTimeMillis() + recoverableStatusGraceSeconds * 1000L));
+            outbox.setNextAttemptAt(new Date(
+                    System.currentTimeMillis() + notificationProperties.getRecoverableStatusGraceSeconds() * 1000L));
         }
         notificationOutboxRepository.save(outbox);
         return outbox.getId();

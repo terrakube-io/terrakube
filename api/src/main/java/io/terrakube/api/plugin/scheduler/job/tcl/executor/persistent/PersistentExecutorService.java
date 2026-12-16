@@ -41,26 +41,23 @@ import javax.crypto.SecretKey;
 @Service
 public class PersistentExecutorService {
 
-    @Value("${io.terrakube.executor.url}")
-    private String executorUrl;
+    private final String executorUrl;
 
-    @Autowired
-    private GlobalVarRepository globalVarRepository;
+    private final GlobalVarRepository globalVarRepository;
 
-    @Autowired
-    private WebClient.Builder webClientBuilder;
+    private final WebClient.Builder webClientBuilder;
 
-    @Value("${io.terrakube.token.internal}")
-    private String base64KeyInternal;
+    private final String base64KeyInternal;
 
     @Autowired(required = false)
     private AgentUrlValidator agentUrlValidator;
 
     // Manual all-args constructor because Lombok will not copy @Value
+    @Autowired
     public PersistentExecutorService(
         @Value("${io.terrakube.executor.url}") String executorUrl,
-        @Autowired GlobalVarRepository globalVarRepository,
-        @Autowired WebClient.Builder webClientBuilder,
+        GlobalVarRepository globalVarRepository,
+        WebClient.Builder webClientBuilder,
         @Value("${io.terrakube.token.internal}") String internalJwtSecret) {
             this.executorUrl = executorUrl;
             this.globalVarRepository = globalVarRepository;

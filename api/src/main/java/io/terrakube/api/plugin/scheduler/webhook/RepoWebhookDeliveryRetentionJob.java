@@ -6,10 +6,11 @@ import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import io.terrakube.api.plugin.vcs.RepoWebhookDeliveryTransactions;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -26,8 +27,14 @@ public class RepoWebhookDeliveryRetentionJob implements Job {
     private final RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions;
     private final long retentionMillis;
 
+    @Autowired
     public RepoWebhookDeliveryRetentionJob(RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
-            @Value("${io.terrakube.webhook.delivery.retentionDays:30}") long retentionDays) {
+            WebhookProperties webhookProperties) {
+        this(repoWebhookDeliveryTransactions, webhookProperties.getDelivery().getRetentionDays());
+    }
+
+    public RepoWebhookDeliveryRetentionJob(RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
+            long retentionDays) {
         this.repoWebhookDeliveryTransactions = repoWebhookDeliveryTransactions;
         this.retentionMillis = retentionDays * 24 * 60 * 60 * 1000L;
     }

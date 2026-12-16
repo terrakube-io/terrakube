@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.FeignException;
 import feign.RetryableException;
 import io.terrakube.client.TerrakubeClient;
+import io.terrakube.executor.configuration.ExecutorContextProperties;
 import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import lombok.extern.slf4j.Slf4j;
@@ -54,8 +55,18 @@ public class JobContextService {
             ObjectMapper objectMapper,
             @Value("${io.terrakube.api.url}") String terrakubeApiUrl,
             TerrakubeClient terrakubeClient,
-            @Value("${io.terrakube.executor.context.connect-timeout-ms:5000}") int connectTimeoutMs,
-            @Value("${io.terrakube.executor.context.read-timeout-ms:15000}") int readTimeoutMs) {
+            ExecutorContextProperties contextProperties) {
+        this(workspaceSecurity, objectMapper, terrakubeApiUrl, terrakubeClient,
+                contextProperties.getConnectTimeoutMs(), contextProperties.getReadTimeoutMs());
+    }
+
+    public JobContextService(
+            WorkspaceSecurity workspaceSecurity,
+            ObjectMapper objectMapper,
+            String terrakubeApiUrl,
+            TerrakubeClient terrakubeClient,
+            int connectTimeoutMs,
+            int readTimeoutMs) {
         this.workspaceSecurity = workspaceSecurity;
         this.objectMapper = objectMapper;
         this.terrakubeApiUrl = terrakubeApiUrl;

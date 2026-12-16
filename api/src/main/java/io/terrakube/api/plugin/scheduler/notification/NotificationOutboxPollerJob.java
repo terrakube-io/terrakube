@@ -8,12 +8,13 @@ import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import io.terrakube.api.plugin.notification.NotificationDispatchService;
 import io.terrakube.api.plugin.notification.NotificationOutboxTransactions;
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import io.terrakube.api.repository.NotificationOutboxRepository;
 import io.terrakube.api.rs.notification.NotificationOutbox;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
@@ -33,11 +34,21 @@ public class NotificationOutboxPollerJob implements Job {
     private final int batchSize;
     private final long stuckSendingThresholdMillis;
 
+    @Autowired
     public NotificationOutboxPollerJob(NotificationOutboxRepository notificationOutboxRepository,
             NotificationDispatchService notificationDispatchService,
             NotificationOutboxTransactions notificationOutboxTransactions,
-            @Value("${io.terrakube.notification.poller.batchSize:200}") int batchSize,
-            @Value("${io.terrakube.notification.poller.stuckSendingThresholdMinutes:5}") long stuckSendingThresholdMinutes) {
+            NotificationProperties notificationProperties) {
+        this(notificationOutboxRepository, notificationDispatchService, notificationOutboxTransactions,
+                notificationProperties.getPoller().getBatchSize(),
+                notificationProperties.getPoller().getStuckSendingThresholdMinutes());
+    }
+
+    public NotificationOutboxPollerJob(NotificationOutboxRepository notificationOutboxRepository,
+            NotificationDispatchService notificationDispatchService,
+            NotificationOutboxTransactions notificationOutboxTransactions,
+            int batchSize,
+            long stuckSendingThresholdMinutes) {
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.notificationOutboxTransactions = notificationOutboxTransactions;

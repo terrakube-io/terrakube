@@ -3,12 +3,10 @@ package io.terrakube.api.plugin.vcs;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 /**
  * Configuration properties for VCS webhooks.
  */
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.webhook")
@@ -22,7 +20,22 @@ public class WebhookProperties {
      */
     private boolean prBaseBranchFilter = false;
 
+    /**
+     * Optional public base URL registered with VCS providers for inbound webhook callbacks.
+     */
+    private String publicUrl = "";
+
+    /**
+     * Legacy GitHub webhook insecure_ssl flag ("1" disables SSL verification on GitHub webhook config).
+     */
+    private String insecureSsl = "1";
+
     private V1 v1 = new V1();
+    private Dispatch dispatch = new Dispatch();
+    private WorkspaceFanout workspaceFanout = new WorkspaceFanout();
+    private Poller poller = new Poller();
+    private Delivery delivery = new Delivery();
+    private OrphanSweep orphanSweep = new OrphanSweep();
 
     @Getter
     @Setter
@@ -38,5 +51,72 @@ public class WebhookProperties {
          * Only takes effect when {@link #disabled} is true.
          */
         private boolean migrationOnStartup = true;
+    }
+
+    @Getter
+    @Setter
+    public static class Dispatch {
+        private Executor executor = new Executor();
+        private Http http = new Http();
+
+        @Getter
+        @Setter
+        public static class Executor {
+            /** Core threads for immediate shared-webhook dispatch. */
+            private int corePoolSize = 10;
+
+            /** Maximum threads for immediate shared-webhook dispatch. */
+            private int maxPoolSize = 20;
+
+            /** Bounded queue capacity for immediate shared-webhook dispatch. */
+            private int queueCapacity = 200;
+        }
+
+        @Getter
+        @Setter
+        public static class Http {
+            /** TCP connect timeout in seconds for VCS webhook API calls. */
+            private long connectTimeoutSeconds = 5;
+
+            /** Socket response timeout in seconds for VCS webhook API calls. */
+            private long responseTimeoutSeconds = 30;
+
+            /** Pool lease wait timeout in seconds for VCS webhook API calls. */
+            private long connectionRequestTimeoutSeconds = 2;
+        }
+    }
+
+    @Getter
+    @Setter
+    public static class WorkspaceFanout {
+        /** Maximum workspaces processed concurrently for a single shared webhook delivery. */
+        private int concurrency = 4;
+
+        /** Bounded queue capacity for workspace fan-out tasks. */
+        private int queueCapacity = 200;
+    }
+
+    @Getter
+    @Setter
+    public static class Poller {
+        /** Maximum pending webhook deliveries dispatched per poller tick. */
+        private int batchSize = 200;
+
+        /** Minutes after which a delivery stuck in PROCESSING is reclaimed by the poller. */
+        private long stuckProcessingThresholdMinutes = 5;
+    }
+
+    @Getter
+    @Setter
+    public static class Delivery {
+        /** Retention period in days for terminal shared-webhook delivery rows. */
+        private long retentionDays = 30;
+    }
+
+    @Getter
+    @Setter
+    public static class OrphanSweep {
+        /** Quartz cron expression for sweeping unused shared repository webhooks. */
+        private String cron = "0 20 * * * ?";
     }
 }

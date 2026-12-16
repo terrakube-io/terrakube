@@ -1,12 +1,12 @@
 package io.terrakube.executor.service.opa;
 
+import io.terrakube.executor.configuration.OpaProperties;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.service.common.BinaryPlatformUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -32,7 +32,14 @@ public class OpaBinaryService {
     public OpaBinaryService(
             TerraformState terraformState,
             @Autowired(required = false) RedisTemplate<String, Object> redisTemplate,
-            @Value("${io.terrakube.executor.opa.default-version:1.20.2}") String defaultOpaVersion) {
+            OpaProperties opaProperties) {
+        this(terraformState, redisTemplate, opaProperties.getDefaultVersion());
+    }
+
+    public OpaBinaryService(
+            TerraformState terraformState,
+            RedisTemplate<String, Object> redisTemplate,
+            String defaultOpaVersion) {
         this.terraformState = terraformState;
         this.redisTemplate = redisTemplate;
         this.defaultOpaVersion = (defaultOpaVersion != null && !defaultOpaVersion.isBlank())

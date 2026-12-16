@@ -4,7 +4,6 @@ import com.nimbusds.jose.jwk.RSAKey;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -23,8 +22,8 @@ public class JwksController {
     @Autowired
     DynamicCredentialSigner signingProvider;
 
-    @Value("${io.terrakube.dynamic.credentials.kid}")
-    String kid;
+    @Autowired
+    DynamicCredentialsProperties properties = new DynamicCredentialsProperties();
 
     private volatile JwkData jwkData;
 
@@ -63,7 +62,7 @@ public class JwksController {
         jwkElement.setKty("RSA");
         jwkElement.setN(rsa.getModulus().toString());
         jwkElement.setE(rsa.getPublicExponent().toString());
-        jwkElement.setKid(kid);
+        jwkElement.setKid(properties.getKid());
         jwkElement.setUse("sig");
         jwkElement.setAlg(DynamicCredentialSigner.ALGORITHM.getName());
 

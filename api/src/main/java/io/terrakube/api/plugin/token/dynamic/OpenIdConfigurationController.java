@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,11 +23,8 @@ public class OpenIdConfigurationController {
     @Value("#{@publicUrls.issuerHost()}")
     String hostname;
 
-    @Value("${io.terrakube.dynamic.credentials.hostname}")
-    String overrideHostname;
-
-    @Value("${io.terrakube.dynamic.credentials.run-phase.enabled:true}")
-    boolean runPhaseEnabled = true;
+    @Autowired
+    DynamicCredentialsProperties properties = new DynamicCredentialsProperties();
 
     OpenIdConfiguration openIdConfiguration;
 
@@ -44,6 +42,7 @@ public class OpenIdConfigurationController {
         log.info("Loading default OpenId Configuration data...");
         OpenIdConfiguration openIdData = new OpenIdConfiguration();
 
+        String overrideHostname = properties.getHostname() != null ? properties.getHostname() : "";
         String issuer = String.format("https://%s", overrideHostname.isEmpty() ? hostname: overrideHostname);
 
         openIdData.setIssuer(issuer);
@@ -64,7 +63,7 @@ public class OpenIdConfigurationController {
         openIdData.getClaimsSupported().add("terrakube_workspace_name");
         openIdData.getClaimsSupported().add("terrakube_organization_name");
         openIdData.getClaimsSupported().add("terrakube_project_name");
-        if (runPhaseEnabled) {
+        if (properties.getRunPhase().isEnabled()) {
             openIdData.getClaimsSupported().add("terrakube_run_phase");
         }
         openIdData.getClaimsSupported().add("https://aws.amazon.com/tags");

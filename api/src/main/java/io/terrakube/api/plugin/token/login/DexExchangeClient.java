@@ -3,7 +3,8 @@ package io.terrakube.api.plugin.token.login;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
-import org.springframework.beans.factory.annotation.Value;
+import io.terrakube.api.plugin.token.TokenProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -35,11 +36,20 @@ public class DexExchangeClient {
         .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(5), Duration.ofSeconds(10)))
         .build();
 
+    @Autowired
+    public DexExchangeClient(TerraformLoginProperties loginProperties, TokenProperties tokenProperties) {
+        this(loginProperties,
+                tokenProperties.getIssuerUri(),
+                loginProperties.getDexTokenUrl(),
+                loginProperties.getDexJwkSetUrl(),
+                tokenProperties.getClientId());
+    }
+
     public DexExchangeClient(TerraformLoginProperties loginProperties,
-                             @Value("${io.terrakube.token.issuer-uri}") String issuerUri,
-                             @Value("${io.terrakube.token.login.dex-token-url:}") String dexTokenUrl,
-                             @Value("${io.terrakube.token.login.dex-jwk-set-url:}") String dexJwkSetUrl,
-                             @Value("${io.terrakube.token.client-id}") String dexClientId) {
+                             String issuerUri,
+                             String dexTokenUrl,
+                             String dexJwkSetUrl,
+                             String dexClientId) {
         this.loginProperties = loginProperties;
         this.issuerUri = issuerUri.endsWith("/") ? issuerUri.substring(0, issuerUri.length() - 1) : issuerUri;
         this.tokenUrl = dexTokenUrl == null || dexTokenUrl.isBlank()

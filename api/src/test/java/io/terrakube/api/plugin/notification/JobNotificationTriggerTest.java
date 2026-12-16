@@ -49,7 +49,9 @@ class JobNotificationTriggerTest {
 
     @BeforeEach
     void setGraceWindow() {
-        ReflectionTestUtils.setField(subject, "recoverableStatusGraceSeconds", 90L);
+        NotificationProperties props = new NotificationProperties();
+        props.setRecoverableStatusGraceSeconds(90L);
+        ReflectionTestUtils.setField(subject, "notificationProperties", props);
     }
 
     @AfterEach

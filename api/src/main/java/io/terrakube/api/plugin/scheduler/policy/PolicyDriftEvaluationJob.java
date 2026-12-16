@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.policy;
 
+import io.terrakube.api.plugin.policy.PolicyProperties;
 import io.terrakube.api.plugin.policy.PolicyResolutionService;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -19,7 +20,6 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
@@ -103,11 +103,27 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             ScheduleJobService scheduleJobService,
             PolicyResolutionService policyResolutionService,
             PolicyDriftDispatchTransactions policyDriftDispatchTransactions,
-            @Value("${io.terrakube.policy.drift.batchSize:50}") int batchSize,
-            @Value("${io.terrakube.policy.drift.maxJobsPerRun:100}") int maxJobsPerRun,
-            @Value("${io.terrakube.policy.drift.maxActiveJobs:5}") int maxActiveJobs,
-            @Value("${io.terrakube.policy.drift.followUpDelayMinutes:2}") int followUpDelayMinutes,
-            @Value("${io.terrakube.policy.drift.cooldownHours:12}") int cooldownHours) {
+            PolicyProperties policyProperties) {
+        this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
+                policyDriftDispatchTransactions,
+                policyProperties.getDrift().getBatchSize(),
+                policyProperties.getDrift().getMaxJobsPerRun(),
+                policyProperties.getDrift().getMaxActiveJobs(),
+                policyProperties.getDrift().getFollowUpDelayMinutes(),
+                policyProperties.getDrift().getCooldownHours());
+    }
+
+    public PolicyDriftEvaluationJob(
+            WorkspaceRepository workspaceRepository,
+            JobRepository jobRepository,
+            ScheduleJobService scheduleJobService,
+            PolicyResolutionService policyResolutionService,
+            PolicyDriftDispatchTransactions policyDriftDispatchTransactions,
+            int batchSize,
+            int maxJobsPerRun,
+            int maxActiveJobs,
+            int followUpDelayMinutes,
+            int cooldownHours) {
         this.workspaceRepository = workspaceRepository;
         this.jobRepository = jobRepository;
         this.scheduleJobService = scheduleJobService;
