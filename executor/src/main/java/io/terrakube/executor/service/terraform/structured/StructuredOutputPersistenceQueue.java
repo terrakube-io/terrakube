@@ -3,22 +3,30 @@ package io.terrakube.executor.service.terraform.structured;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.terrakube.executor.configuration.ExecutorFlagsProperties;
+import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import io.terrakube.executor.configuration.StructuredOutputProperties;
 import io.terrakube.executor.service.terraform.ContextRevision;
 import io.terrakube.executor.service.terraform.structured.StructuredSnapshot.Key;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -64,11 +72,15 @@ public class StructuredOutputPersistenceQueue {
     private final int recoveryMaxRetained;
     private final MeterRegistry meterRegistry;
     private final StructuredSnapshotPersister persister;
+    private final ThreadPoolTaskExecutor persistenceExecutor;
+    private final TaskScheduler recoveryScheduler;
+    private final boolean ownsExecutors;
 
     private volatile boolean running;
     private volatile boolean persisting;
-    private Thread worker;
-    private ScheduledExecutorService recoveryScheduler;
+    private Future<?> workerFuture;
+    private CountDownLatch workerDone;
+    private ScheduledFuture<?> recoveryFuture;
     // Test seam: runs on the worker after a snapshot leaves `pending` and before it is persisted.
     volatile Runnable afterDequeue = () -> { };
 
@@ -87,13 +99,38 @@ public class StructuredOutputPersistenceQueue {
         }
     }
 
+    @Autowired
     public StructuredOutputPersistenceQueue(StructuredOutputProperties properties,
                                             ExecutorFlagsProperties flags,
                                             MeterRegistry meterRegistry,
                                             // @Lazy breaks the construction cycle: the persister
                                             // depends (transitively) on Plan/ApplyStructuredOutputService,
                                             // which depend on this queue.
-                                            @Lazy StructuredSnapshotPersister persister) {
+                                            @Lazy StructuredSnapshotPersister persister,
+                                            @Qualifier("structuredOutputPersistenceExecutor") ThreadPoolTaskExecutor persistenceExecutor,
+                                            @Qualifier("structuredOutputRecoveryScheduler") TaskScheduler recoveryScheduler) {
+        this(properties, flags, meterRegistry, persister, persistenceExecutor, recoveryScheduler, false);
+    }
+
+    public StructuredOutputPersistenceQueue(StructuredOutputProperties properties,
+                                            ExecutorFlagsProperties flags,
+                                            MeterRegistry meterRegistry,
+                                            StructuredSnapshotPersister persister) {
+        this(properties, flags, meterRegistry, persister,
+                ExecutorThreadPoolConfiguration.createStructuredOutputPersistenceExecutor(),
+                flags.isStructuredOutputRecovery()
+                        ? ExecutorThreadPoolConfiguration.createStructuredOutputRecoveryScheduler()
+                        : null,
+                true);
+    }
+
+    private StructuredOutputPersistenceQueue(StructuredOutputProperties properties,
+                                             ExecutorFlagsProperties flags,
+                                             MeterRegistry meterRegistry,
+                                             StructuredSnapshotPersister persister,
+                                             ThreadPoolTaskExecutor persistenceExecutor,
+                                             TaskScheduler recoveryScheduler,
+                                             boolean ownsExecutors) {
         this.capacity = Math.max(1, properties.getQueueCapacity());
         this.queueMaxBytes = properties.getQueueMaxBytes();
         this.recoveryMaxRetainedBytes = properties.getRecoveryMaxRetainedBytes();
@@ -107,6 +144,9 @@ public class StructuredOutputPersistenceQueue {
         this.recoveryMaxRetained = Math.max(1, properties.getRecoveryMaxRetained());
         this.meterRegistry = meterRegistry;
         this.persister = persister;
+        this.persistenceExecutor = persistenceExecutor;
+        this.recoveryScheduler = recoveryScheduler;
+        this.ownsExecutors = ownsExecutors;
         Gauge.builder("terrakube.executor.structured.output.queue.depth", pending, Map::size)
                 .description("Structured-output snapshots waiting to be persisted")
                 .register(meterRegistry);
@@ -124,16 +164,11 @@ public class StructuredOutputPersistenceQueue {
             return;
         }
         running = true;
-        worker = new Thread(this::runLoop, "structured-output-persistence");
-        worker.setDaemon(true);
-        worker.start();
-        if (recoveryEnabled) {
-            recoveryScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "structured-output-recovery");
-                t.setDaemon(true);
-                return t;
-            });
-            recoveryScheduler.scheduleWithFixedDelay(this::recoverRetained, 5, 5, TimeUnit.SECONDS);
+        workerDone = new CountDownLatch(1);
+        workerFuture = persistenceExecutor.submit(this::runLoop);
+        if (recoveryEnabled && recoveryScheduler != null) {
+            recoveryFuture = recoveryScheduler.scheduleWithFixedDelay(
+                    this::recoverRetained, Instant.now().plusSeconds(5), Duration.ofSeconds(5));
         }
     }
 
@@ -144,16 +179,26 @@ public class StructuredOutputPersistenceQueue {
         }
         running = false;
         signal.release();
-        if (worker != null) {
-            worker.interrupt();
+        if (workerFuture != null) {
+            workerFuture.cancel(true);
             try {
-                worker.join(Duration.ofSeconds(5).toMillis());
+                if (workerDone != null) {
+                    workerDone.await(5, TimeUnit.SECONDS);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            workerFuture = null;
         }
-        if (recoveryScheduler != null) {
-            recoveryScheduler.shutdownNow();
+        if (recoveryFuture != null) {
+            recoveryFuture.cancel(true);
+            recoveryFuture = null;
+        }
+        if (ownsExecutors) {
+            persistenceExecutor.shutdown();
+            if (recoveryScheduler instanceof ThreadPoolTaskScheduler ownedScheduler) {
+                ownedScheduler.shutdown();
+            }
         }
         // Best-effort single pass over anything still retained - bounded, never blocks pod exit
         // beyond the small window below.
@@ -296,17 +341,24 @@ public class StructuredOutputPersistenceQueue {
     }
 
     private void runLoop() {
-        while (running) {
-            try {
-                signal.acquire();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
+        try {
+            while (running) {
+                try {
+                    signal.acquire();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                signal.drainPermits();
+                drainOnce();
             }
-            signal.drainPermits();
             drainOnce();
+        } finally {
+            CountDownLatch done = workerDone;
+            if (done != null) {
+                done.countDown();
+            }
         }
-        drainOnce();
     }
 
     private void drainOnce() {

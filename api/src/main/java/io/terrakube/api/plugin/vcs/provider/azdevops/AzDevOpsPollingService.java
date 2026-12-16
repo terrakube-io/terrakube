@@ -2,17 +2,13 @@ package io.terrakube.api.plugin.vcs.provider.azdevops;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-
-import jakarta.annotation.PreDestroy;
 
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.plugin.vcs.WebhookService;
@@ -42,41 +38,23 @@ public class AzDevOpsPollingService {
 
     private static final String KEY_PREFIX = "azdo-poll:";
     private static final List<VcsType> AZURE_TYPES = List.of(VcsType.AZURE_DEVOPS, VcsType.AZURE_SP_MI);
-    private static final int MAX_POLL_THREADS = 8;
-    private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();
 
     private final WebhookRepository webhookRepository;
     private final AzDevOpsWebhookService azDevOpsWebhookService;
     private final WebhookService webhookService;
     private final RedisTemplate<String, Object> redisTemplate;
-    private final ExecutorService pollExecutor;
+    private final TaskExecutor pollExecutor;
 
     public AzDevOpsPollingService(WebhookRepository webhookRepository,
             AzDevOpsWebhookService azDevOpsWebhookService, WebhookService webhookService,
-            RedisTemplate<String, Object> redisTemplate) {
+            RedisTemplate<String, Object> redisTemplate,
+            @Qualifier("azDevOpsPollingExecutor") TaskExecutor pollExecutor) {
         this.webhookRepository = webhookRepository;
         this.azDevOpsWebhookService = azDevOpsWebhookService;
         this.webhookService = webhookService;
         this.redisTemplate = redisTemplate;
-        this.pollExecutor = Executors.newFixedThreadPool(MAX_POLL_THREADS, runnable -> {
-            Thread thread = new Thread(runnable, "azdo-poll-" + THREAD_COUNTER.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        });
+        this.pollExecutor = pollExecutor;
         log.info("Azure DevOps commit polling is enabled");
-    }
-
-    @PreDestroy
-    public void shutdown() {
-        pollExecutor.shutdown();
-        try {
-            if (!pollExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
-                pollExecutor.shutdownNow();
-            }
-        } catch (InterruptedException _) {
-            pollExecutor.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
     }
 
     @Scheduled(fixedDelayString = "${io.terrakube.vcs.azuredevops.polling.interval:15000}",

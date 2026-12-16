@@ -3,6 +3,7 @@ package io.terrakube.executor.service.infracost;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import io.terrakube.executor.configuration.InfracostExecutorProperties;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.bash.ProcessLauncher;
@@ -11,6 +12,8 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
@@ -29,7 +32,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -60,15 +62,17 @@ public class InfracostExecutorServiceImpl implements InfracostExecutorService {
     private final JobContextService jobContextService;
     private final ObjectMapper objectMapper;
     private final Function<String, String> systemEnvLookup;
-    private final ExecutorService processExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService processExecutor;
+    private final ThreadPoolTaskExecutor ownedExecutor;
 
     @Autowired
     public InfracostExecutorServiceImpl(
             InfracostBinaryService binaryService,
             InfracostExecutorProperties properties,
             JobContextService jobContextService,
-            ObjectMapper objectMapper) {
-        this(binaryService, properties, jobContextService, objectMapper, System::getenv);
+            ObjectMapper objectMapper,
+            @Qualifier("processLauncherExecutor") ThreadPoolTaskExecutor processLauncherExecutor) {
+        this(binaryService, properties, jobContextService, objectMapper, System::getenv, processLauncherExecutor, false);
     }
 
     InfracostExecutorServiceImpl(
@@ -77,16 +81,32 @@ public class InfracostExecutorServiceImpl implements InfracostExecutorService {
             JobContextService jobContextService,
             ObjectMapper objectMapper,
             Function<String, String> systemEnvLookup) {
+        this(binaryService, properties, jobContextService, objectMapper, systemEnvLookup,
+                ExecutorThreadPoolConfiguration.createProcessLauncherExecutor(), true);
+    }
+
+    private InfracostExecutorServiceImpl(
+            InfracostBinaryService binaryService,
+            InfracostExecutorProperties properties,
+            JobContextService jobContextService,
+            ObjectMapper objectMapper,
+            Function<String, String> systemEnvLookup,
+            ThreadPoolTaskExecutor processLauncherExecutor,
+            boolean ownsExecutor) {
         this.binaryService = binaryService;
         this.properties = properties != null ? properties : new InfracostExecutorProperties();
         this.jobContextService = jobContextService;
         this.objectMapper = objectMapper;
         this.systemEnvLookup = systemEnvLookup;
+        this.processExecutor = processLauncherExecutor.getThreadPoolExecutor();
+        this.ownedExecutor = ownsExecutor ? processLauncherExecutor : null;
     }
 
     @PreDestroy
     void shutdown() {
-        processExecutor.shutdownNow();
+        if (ownedExecutor != null) {
+            ownedExecutor.shutdown();
+        }
     }
 
     @Override

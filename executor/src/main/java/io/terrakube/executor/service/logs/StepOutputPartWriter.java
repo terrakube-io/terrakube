@@ -1,13 +1,16 @@
 package io.terrakube.executor.service.logs;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.time.Instant;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -49,7 +52,12 @@ public class StepOutputPartWriter {
     private final int maxParts;
     private final LongSupplier clock;
     private final String description;
-    private ScheduledExecutorService scheduler;
+    private final TaskScheduler externalScheduler;
+    private final Object lifecycleLock = new Object();
+    private final Object tickMonitor = new Object();
+    private ThreadPoolTaskScheduler ownedScheduler;
+    private ScheduledFuture<?> scheduledFuture;
+    private boolean tickRunning;
     private MeterRegistry meterRegistry;
 
     private long uploaded;
@@ -58,13 +66,21 @@ public class StepOutputPartWriter {
     private int failures;
     private long retryNotBefore;
     private boolean capLogged;
-    private boolean stopped;
+    private volatile boolean stopped;
 
     public StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description) {
-        this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis);
+        this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis, null);
+    }
+
+    public StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description, TaskScheduler scheduler) {
+        this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis, scheduler);
     }
 
     StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description, LongSupplier clock) {
+        this(buffer, sink, partBytes, interval, maxParts, description, clock, null);
+    }
+
+    private StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description, LongSupplier clock, TaskScheduler scheduler) {
         this.buffer = buffer;
         this.sink = sink;
         this.partBytes = Math.max(1, partBytes);
@@ -72,6 +88,7 @@ public class StepOutputPartWriter {
         this.maxParts = Math.max(1, maxParts);
         this.clock = clock;
         this.description = description;
+        this.externalScheduler = scheduler;
         this.lastWrite = clock.getAsLong();
     }
 
@@ -87,37 +104,57 @@ public class StepOutputPartWriter {
         }
     }
 
-    public synchronized void start() {
-        if (scheduler != null || stopped) {
-            return;
+    public void start() {
+        synchronized (lifecycleLock) {
+            if (scheduledFuture != null || stopped) {
+                return;
+            }
+            TaskScheduler activeScheduler = externalScheduler;
+            if (activeScheduler == null) {
+                ownedScheduler = ExecutorThreadPoolConfiguration.createStepOutputPartsScheduler();
+                activeScheduler = ownedScheduler;
+            }
+            scheduledFuture = activeScheduler.scheduleWithFixedDelay(
+                    this::safeTick,
+                    Instant.now().plusMillis(POLL_MILLIS),
+                    Duration.ofMillis(POLL_MILLIS));
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "step-output-parts");
-            thread.setDaemon(true);
-            return thread;
-        });
-        scheduler.scheduleWithFixedDelay(this::safeTick, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     /** Stops the writer, waits for an upload in progress, and returns the number of parts written. */
     public int stop() {
-        ScheduledExecutorService toStop;
-        synchronized (this) {
+        ScheduledFuture<?> toCancel;
+        ThreadPoolTaskScheduler toShutdown;
+        synchronized (lifecycleLock) {
             stopped = true;
-            toStop = scheduler;
-            scheduler = null;
+            toCancel = scheduledFuture;
+            scheduledFuture = null;
+            toShutdown = ownedScheduler;
+            ownedScheduler = null;
         }
-        if (toStop != null) {
-            toStop.shutdown();
-            try {
-                if (!toStop.awaitTermination(30, TimeUnit.SECONDS)) {
-                    toStop.shutdownNow();
-                    log.warn("Step output part upload for {} did not finish in time, leftover parts are removed with the job", description);
+        if (toCancel != null) {
+            toCancel.cancel(false);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            synchronized (tickMonitor) {
+                while (tickRunning) {
+                    long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                    if (remainingMillis <= 0) {
+                        toCancel.cancel(true);
+                        log.warn("Step output part upload for {} did not finish in time, leftover parts are removed with the job", description);
+                        break;
+                    }
+                    try {
+                        tickMonitor.wait(remainingMillis);
+                    } catch (InterruptedException _) {
+                        toCancel.cancel(true);
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
-            } catch (InterruptedException _) {
-                toStop.shutdownNow();
-                Thread.currentThread().interrupt();
             }
+        }
+        if (toShutdown != null) {
+            toShutdown.shutdown();
         }
         synchronized (this) {
             return parts;
@@ -125,10 +162,21 @@ public class StepOutputPartWriter {
     }
 
     private void safeTick() {
+        synchronized (tickMonitor) {
+            if (stopped) {
+                return;
+            }
+            tickRunning = true;
+        }
         try {
             tick();
         } catch (RuntimeException e) {
             log.warn("Unable to archive a part of the output of {}: {}", description, e.toString());
+        } finally {
+            synchronized (tickMonitor) {
+                tickRunning = false;
+                tickMonitor.notifyAll();
+            }
         }
     }
 

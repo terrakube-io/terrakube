@@ -4,6 +4,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.service.mode.TerraformJob;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -19,15 +22,25 @@ public class StepOutputArchiveService {
     private final TerraformState terraformState;
     private final ExecutorLogsProperties properties;
     private final MeterRegistry meterRegistry;
+    private final TaskScheduler stepOutputPartsScheduler;
 
-    public StepOutputArchiveService(TerraformState terraformState, ExecutorLogsProperties properties, MeterRegistry meterRegistry) {
+    @Autowired
+    public StepOutputArchiveService(TerraformState terraformState,
+                                    ExecutorLogsProperties properties,
+                                    MeterRegistry meterRegistry,
+                                    @Qualifier("stepOutputPartsScheduler") TaskScheduler stepOutputPartsScheduler) {
         this.terraformState = terraformState;
         this.properties = properties;
         this.meterRegistry = meterRegistry;
+        this.stepOutputPartsScheduler = stepOutputPartsScheduler;
         if (properties.isArchiveEnabled() && (properties.getArchivePartBytes() < 1 || properties.getArchiveIntervalSeconds() < 0 || properties.getArchiveMaxParts() < 1)) {
             log.warn("Output archive settings out of range (partBytes={}, intervalSeconds={}, maxParts={}), the minimum allowed is used instead",
                     properties.getArchivePartBytes(), properties.getArchiveIntervalSeconds(), properties.getArchiveMaxParts());
         }
+    }
+
+    public StepOutputArchiveService(TerraformState terraformState, ExecutorLogsProperties properties, MeterRegistry meterRegistry) {
+        this(terraformState, properties, meterRegistry, null);
     }
 
     public void start(StepOutputBuffer buffer, TerraformJob job) {
@@ -49,7 +62,8 @@ public class StepOutputArchiveService {
                 properties.getArchivePartBytes(),
                 Duration.ofSeconds(properties.getArchiveIntervalSeconds()),
                 properties.getArchiveMaxParts(),
-                "job " + jobId + " step " + stepId).withMetrics(meterRegistry);
+                "job " + jobId + " step " + stepId,
+                stepOutputPartsScheduler).withMetrics(meterRegistry);
         buffer.attachArchiver(writer);
         writer.start();
     }

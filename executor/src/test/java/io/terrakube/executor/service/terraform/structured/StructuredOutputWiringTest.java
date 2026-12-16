@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.configuration.ExecutorFlagsProperties;
+import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import io.terrakube.executor.configuration.StructuredOutputProperties;
 import io.terrakube.executor.service.logs.ProcessLogs;
 import io.terrakube.executor.service.terraform.ApplyStructuredOutputService;
@@ -14,6 +15,8 @@ import io.terrakube.executor.service.terraform.PlanStructuredOutputService;
 import io.terrakube.terraform.TerraformClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -42,7 +45,8 @@ class StructuredOutputWiringTest {
     @Test
     void theStructuredOutputBeanGraphStartsWithoutACircularDependency() {
         new ApplicationContextRunner()
-                .withUserConfiguration(Collaborators.class)
+                .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+                .withUserConfiguration(Collaborators.class, ExecutorThreadPoolConfiguration.class)
                 .withBean(StructuredOutputPersistenceQueue.class)
                 .withBean(DefaultStructuredSnapshotPersister.class)
                 .withBean(PlanStructuredOutputService.class)
