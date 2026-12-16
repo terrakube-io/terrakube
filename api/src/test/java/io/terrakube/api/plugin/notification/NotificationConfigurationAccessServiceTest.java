@@ -91,14 +91,17 @@ class NotificationConfigurationAccessServiceTest {
         return configuration;
     }
 
+    // GHSA-jh8m-j8wq-fx4j: an executor service token is the identity of one job, not of an administrator
     @Test
-    void hasManagePermission_executorServiceAllowed() {
+    void hasManagePermission_executorServiceDenied() {
         JwtAuthenticationToken token = authWithClaims(Map.of(
                 "iss", "TerrakubeInternal",
-                "sub", "TerrakubeInternal (EXECUTOR)"
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42"
         ));
 
-        assertThat(subject.hasManagePermission(token, configId.toString())).isTrue();
+        assertThat(subject.hasManagePermission(token, configId.toString())).isFalse();
+        assertThat(subject.hasManagePermissionForOrganization(token, UUID.randomUUID().toString())).isFalse();
     }
 
     @Test
@@ -238,13 +241,14 @@ class NotificationConfigurationAccessServiceTest {
     }
 
     @Test
-    void hasManagePermissionForWorkspace_executorServiceAllowed() {
+    void hasManagePermissionForWorkspace_executorServiceDenied() {
         JwtAuthenticationToken token = authWithClaims(Map.of(
                 "iss", "TerrakubeInternal",
-                "sub", "TerrakubeInternal (EXECUTOR)"
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42"
         ));
 
-        assertThat(subject.hasManagePermissionForWorkspace(token, workspaceId.toString())).isTrue();
+        assertThat(subject.hasManagePermissionForWorkspace(token, workspaceId.toString())).isFalse();
     }
 
     @Test

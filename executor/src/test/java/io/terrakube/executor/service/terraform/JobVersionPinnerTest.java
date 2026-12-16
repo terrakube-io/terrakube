@@ -40,7 +40,9 @@ class JobVersionPinnerTest {
         });
         server.start();
         WorkspaceSecurity security = Mockito.mock(WorkspaceSecurity.class);
-        when(security.generateAccessToken(1)).thenReturn("token");
+        // The token is for the job that is pinned, never a token of the executor as such
+        when(security.generateServiceToken(Mockito.eq(1), Mockito.eq("org-1"), Mockito.eq("42"), Mockito.isNull()))
+                .thenReturn("token");
         pinner = new JobVersionPinner(security, mapper, "http://localhost:" + server.getAddress().getPort());
     }
 

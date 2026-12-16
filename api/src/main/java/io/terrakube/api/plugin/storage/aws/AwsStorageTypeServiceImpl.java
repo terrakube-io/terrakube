@@ -1,14 +1,14 @@
 package io.terrakube.api.plugin.storage.aws;
 
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.StringUtils;
-import org.apache.sshd.common.util.io.IoUtils;
 import io.terrakube.api.plugin.storage.StepOutputPartsReader;
 import io.terrakube.api.plugin.storage.StorageRetryMetrics;
 import io.terrakube.api.plugin.storage.StorageTypeService;
-import io.terrakube.api.plugin.storage.StorageUnavailableException;
+import io.terrakube.api.plugin.storage.UploadSpool;
 import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.storage.model.StepOutputPart;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
@@ -22,6 +22,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 
 @Slf4j
@@ -71,19 +74,20 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
     }
 
     private void uploadStringToBucket(String bucketName, String blobKey, String data) {
-        uploadBytesToBucket(bucketName, blobKey, data.getBytes(StandardCharsets.UTF_8), null);
+        uploadToBucket(bucketName, blobKey, RequestBody.fromBytes(data.getBytes(StandardCharsets.UTF_8)), null);
     }
 
     // Shared by every write path (state, context, policy evaluation, and the CLI-driven
     // configuration tarball) - a failed write now fails the caller instead of logging and
-    // returning as if it succeeded (#3671).
-    private void uploadBytesToBucket(String bucketName, String blobKey, byte[] data, String contentType) {
+    // returning as if it succeeded (#3671). The body must be re-readable (bytes or a file) so a
+    // retry can resend it.
+    private void uploadToBucket(String bucketName, String blobKey, RequestBody body, String contentType) {
         storageRetryMetrics.withRetry("aws", "write", () -> {
             PutObjectRequest.Builder requestBuilder = PutObjectRequest.builder().bucket(bucketName).key(blobKey);
             if (contentType != null) {
                 requestBuilder.contentType(contentType);
             }
-            s3client.putObject(requestBuilder.build(), RequestBody.fromBytes(data));
+            s3client.putObject(requestBuilder.build(), body);
             log.info("Upload Object {} completed", blobKey);
             return null;
         });
@@ -190,7 +194,7 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
     public void saveCurrentTerraformState(String organizationId, String workspaceId, byte[] stateData) {
         String blobKey = String.format("tfstate/%s/%s/terraform.tfstate", organizationId, workspaceId);
         log.info("Saving current terraformStateFile: {}", blobKey);
-        uploadBytesToBucket(bucketName, blobKey, stateData, "application/json");
+        uploadToBucket(bucketName, blobKey, RequestBody.fromBytes(stateData), "application/json");
     }
 
     @Override
@@ -244,16 +248,12 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
         String blobKey = String.format(TERRAFORM_TAR_GZ, contentId);
         log.info("context file: {}", blobKey);
 
-        byte[] content;
+        Path spooled = UploadSpool.spool(contentId, inputStream, null);
         try {
-            content = IoUtils.toByteArray(inputStream);
-        } catch (IOException e) {
-            // Reading the upload's own request body failed - can't be retried (it's a one-shot
-            // stream), so fail the upload instead of silently marking it uploaded (#3671).
-            throw new StorageUnavailableException("Unable to read uploaded content for " + contentId, e);
+            uploadToBucket(bucketName, blobKey, RequestBody.fromFile(spooled), "application/gzip");
+        } finally {
+            UploadSpool.delete(spooled);
         }
-
-        uploadBytesToBucket(bucketName, blobKey, content, "application/gzip");
     }
 
     @Override
@@ -270,6 +270,57 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
     public void deleteModuleStorage(String organizationName, String moduleName, String providerName) {
         String registryPath = String.format("registry/%s/%s/%s/", organizationName, moduleName, providerName);
         deleteFolderFromBucket(registryPath);
+    }
+
+    // A provider package can be hundreds of MiB, far beyond what the client's short read-oriented call timeouts
+    // allow for one PUT. Registry objects get their own deadline, scaled to the file size.
+    static final long REGISTRY_WRITE_MIN_SECONDS = 60;
+    static final long REGISTRY_WRITE_BYTES_PER_SECOND = 1024L * 1024;
+
+    static Duration registryWriteTimeout(long sizeBytes) {
+        return Duration.ofSeconds(Math.max(REGISTRY_WRITE_MIN_SECONDS, REGISTRY_WRITE_MIN_SECONDS + sizeBytes / REGISTRY_WRITE_BYTES_PER_SECOND));
+    }
+
+    @Override
+    public void writeRegistryObject(String key, Path file, String contentType) {
+        String blobKey = StorageTypeService.requireRegistryKey(key, false);
+        Duration timeout;
+        try {
+            timeout = registryWriteTimeout(Files.size(file));
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to read " + file, e);
+        }
+        storageRetryMetrics.withRetry("aws", "write", () -> {
+            PutObjectRequest.Builder request = PutObjectRequest.builder().bucket(bucketName).key(blobKey)
+                    .overrideConfiguration(override -> override.apiCallTimeout(timeout).apiCallAttemptTimeout(timeout));
+            if (contentType != null) {
+                request.contentType(contentType);
+            }
+            s3client.putObject(request.build(), RequestBody.fromFile(file));
+            log.info("Upload Object {} completed", blobKey);
+            return null;
+        });
+    }
+
+    @Override
+    public boolean registryObjectExists(String key) {
+        try {
+            s3client.headObject(HeadObjectRequest.builder().bucket(bucketName)
+                    .key(StorageTypeService.requireRegistryKey(key, false)).build());
+            return true;
+        } catch (NoSuchKeyException _) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw new StorageUnavailableException("Unable to check " + key + " in S3", e);
+        }
+    }
+
+    @Override
+    public void deleteRegistryObjects(String keyPrefix) {
+        deleteAllUnder(StorageTypeService.requireRegistryPrefix(keyPrefix));
     }
 
     @Override
@@ -313,10 +364,10 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
                         .bucket(bucketName).delete(Delete.builder().objects(keys).quiet(true).build()).build());
                 if (deleted.hasErrors() && !deleted.errors().isEmpty()) {
                     S3Error first = deleted.errors().get(0);
-                    throw new IllegalStateException("Could not delete " + deleted.errors().size() + " plan artifact(s) under "
+                    throw new IllegalStateException("Could not delete " + deleted.errors().size() + " object(s) under "
                             + prefix + ", first " + first.key() + ": " + first.code() + " " + first.message());
                 }
-                log.info("Deleted {} plan artifact(s) under {}", keys.size(), prefix);
+                log.info("Deleted {} object(s) under {}", keys.size(), prefix);
             }
             continuationToken = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
         } while (continuationToken != null);

@@ -18,7 +18,7 @@ import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import ResourceCard from "./components/ResourceCard";
 import { relativeTime } from "@/modules/utils/dates";
-import { getCallbackUrl, getConnectUrl, getVcsTypeExtended, usesOAuthFlow, vcsLabel } from "./vcsProviders";
+import { getCallbackUrl, getVcsTypeExtended, startVcsConnect, usesOAuthFlow, vcsLabel } from "./vcsProviders";
 
 type Props = {
   vcsMode?: "new" | "edit" | "list";
@@ -44,6 +44,17 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
   const [error, setError] = useState<string>();
   const [vcs, setVCS] = useState<VcsModel[]>([]);
   const [pendingDelete, setPendingDelete] = useState<VcsModel | null>(null);
+  // One connect at a time: a second state request would replace the first one's state.
+  const [connectingId, setConnectingId] = useState<string>();
+
+  // Back from the provider, the browser may restore this page as it was left, with a connect in flight.
+  useEffect(() => {
+    const reset = (event: PageTransitionEvent) => {
+      if (event.persisted) setConnectingId(undefined);
+    };
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
 
   const mode: "list" | "new" | "edit" = vcsMode ?? "list";
   const closeEditor = () => navigate(`/organizations/${orgid}/settings/vcs`);
@@ -128,9 +139,24 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
         </Typography.Text>
         <Button
           size="small"
-          target="_blank"
-          disabled={!managePermission}
-          href={getConnectUrl(attrs.vcsType, attrs.clientId, getCallbackUrl(attrs.callback ?? item.id), attrs.endpoint)}
+          disabled={!managePermission || (connectingId !== undefined && connectingId !== item.id)}
+          loading={connectingId === item.id}
+          onClick={() => {
+            if (connectingId) return;
+            setConnectingId(item.id);
+            startVcsConnect(
+              item.id,
+              attrs.vcsType,
+              attrs.clientId,
+              getCallbackUrl(attrs.callback ?? item.id),
+              attrs.endpoint
+            )
+              .then((url) => window.location.assign(url))
+              .catch((error) => {
+                setConnectingId(undefined);
+                message.error(`Could not start the connection: ${getErrorMessage(error)}`);
+              });
+          }}
         >
           Connect to {provider}
         </Button>

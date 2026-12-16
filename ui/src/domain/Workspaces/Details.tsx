@@ -20,14 +20,15 @@ import {
 } from "@ant-design/icons";
 import { Alert, Avatar, Button, Col, Empty, message, Row, Space, Table, Tabs, Tag, Typography, Modal } from "antd";
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useJobStatusSubscription, usePolling } from "../../hooks";
 import { BiTerminal } from "react-icons/bi";
 import { FiGitCommit } from "react-icons/fi";
 import { HiOutlineExternalLink } from "react-icons/hi";
 import { Link, useParams } from "react-router-dom";
+import DisabledReason from "@/modules/projects/DisabledReason";
 const ActionLoader = lazy(() => import("../../ActionLoader"));
-import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
+import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { CreateJob } from "../Jobs/Create";
 import AccessChip from "@/components/display/AccessChip/AccessChip";
@@ -60,7 +61,7 @@ import { UNLOCK_CONFIRM_TEXT } from "./Settings/lockingCopy";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import { LinkButton } from "@/components/navigation/LinkButton";
-import RunList from "@/modules/workspaces/components/RunList";
+import RunList, { PolicyReadState } from "@/modules/workspaces/components/RunList";
 import WorkspaceStates from "@/modules/workspaces/components/WorkspaceStates";
 import { PolicyResult, listRunPolicyResults } from "@/modules/workspaces/runPolicyService";
 import PlanSummaryText from "@/modules/workspaces/components/PlanSummaryText";
@@ -69,13 +70,15 @@ import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 
 import {
   setupWorkspaceIncludes,
+  getResourceAddress,
   isValidUrl,
   fixSshURL,
   StateOutputVariableWithName,
-  WORKSPACE_PAGE_QUERY,
+  workspacePageRequest,
+  addsCollection,
 } from "./workspaceDataUtils";
 import VcsLogo from "@/components/display/VcsLogo";
-import { formatDateTime, formatDuration, relativeTime } from "@/modules/utils/dates";
+import { formatDateTime, formatDuration, relativeTime, NEVER_RUN_LABEL } from "@/modules/utils/dates";
 import { computeWorkspaceMetrics, FINISHED_JOB_STATUSES } from "./workspaceMetrics";
 import { selectCurrentRun } from "./currentRun";
 import { CurrentRunApproval } from "./components/CurrentRunApproval";
@@ -87,14 +90,27 @@ const WorkspaceSettings = lazy(() =>
 
 const { Paragraph } = Typography;
 
+// The tabs of the workspace page, by the key the address and the tab bar use.
+const TAB_OVERVIEW = "1";
+/** The heading of a failed load follows the HTTP status, not the wording of the server's message. */
+const loadErrorTitle = (status?: number) =>
+  status === 401 || status === 403 ? "Access Denied" : status === 404 ? "Workspace not found" : "Error";
+
+const TAB_RUNS = "2";
+const TAB_SETTINGS = "6";
+const TAB_STATES = "3";
+const TAB_VARIABLES = "4";
+const TAB_SCHEDULES = "5";
+const TAB_TRIGGERS = "7";
+
 const WORKSPACE_SECTION_LABELS: Record<string, string> = {
-  "1": "Overview",
-  "2": "Runs",
-  "3": "States",
-  "4": "Variables",
-  "5": "Schedules",
-  "6": "Settings",
-  "7": "Run triggers",
+  [TAB_OVERVIEW]: "Overview",
+  [TAB_RUNS]: "Runs",
+  [TAB_STATES]: "States",
+  [TAB_VARIABLES]: "Variables",
+  [TAB_SCHEDULES]: "Schedules",
+  [TAB_SETTINGS]: "Settings",
+  [TAB_TRIGGERS]: "Run triggers",
 };
 
 const WORKSPACE_SETTINGS_SECTION_LABELS: Record<string, string> = {
@@ -133,9 +149,10 @@ export const WorkspaceDetails = ({
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
   }
   const organizationId = sessionStorage.getItem(ORGANIZATION_ARCHIVE)!;
-  sessionStorage.setItem(WORKSPACE_ARCHIVE, id!);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [manageWorkspace, setManageWorkspace] = useState(false);
+  // A second click while the first is still on its way would send the same change twice.
+  const [lockPending, setLockPending] = useState(false);
   const [manageState, setManageState] = useState(false);
   const [planJob, setPlanJob] = useState(false);
   const [approveJob, setApproveJob] = useState(false);
@@ -146,27 +163,28 @@ export const WorkspaceDetails = ({
     teams: string[];
   }>();
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
-  const [variables, setVariables] = useState<FlatVariable[]>([]);
+  // Tab collections stay null until a load that carries them lands.
+  const [variables, setVariables] = useState<FlatVariable[] | null>(null);
   const [collectionVariables, setCollectionVariables] = useState<any[]>([]);
   const [collectionEnvVariables, setCollectionEnvVariables] = useState<any[]>([]);
   const [globalVariables, setGlobalVariables] = useState<FlatVariable[]>([]);
   const [globalEnvVariables, setGlobalEnvVariables] = useState<FlatVariable[]>([]);
   const [history, setHistory] = useState<FlatJobHistory[]>([]);
-  const [schedule, setSchedule] = useState<FlatSchedule[]>([]);
+  const [schedule, setSchedule] = useState<FlatSchedule[] | null>(null);
   const [open, setOpen] = useState(false);
   const [resource, setResource] = useState<Resource>();
-  const [envVariables, setEnvVariables] = useState<FlatVariable[]>([]);
-  const [jobs, setJobs] = useState<FlatJob[]>([]);
+  const [envVariables, setEnvVariables] = useState<FlatVariable[] | null>(null);
+  const [jobs, setJobs] = useState<FlatJob[] | null>(null);
   const [stateDetailsVisible, setStateDetailsVisible] = useState(false);
   const [jobId, setJobId] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorStatus, setLoadErrorStatus] = useState<number | undefined>();
   const [jobVisible, setJobVisible] = useState(false);
   const [organizationNameLocal, setOrganizationNameLocal] = useState<string>();
   const [workspaceName, setWorkspaceName] = useState("...");
-  const [activeKey, setActiveKey] = useState(selectedTab ?? "1");
+  const [activeKey, setActiveKey] = useState(selectedTab ?? TAB_OVERVIEW);
   const [templates, setTemplates] = useState([]);
-  const [lastRun, setLastRun] = useState("");
   const [executionMode, setExecutionMode] = useState("...");
   const [orgTemplates, setOrgTemplates] = useState([]);
   const [vcsProvider, setVCSProvider] = useState<VcsType>(VcsType.UNKNOWN);
@@ -299,6 +317,7 @@ export const WorkspaceDetails = ({
       .get(`organization/${organizationId}/template`)
       .then((response) => {
         setOrgTemplates(response.data.data);
+        setTemplates(response.data.data);
       })
       .catch((err) => {
         console.error("Failed to load org templates:", err);
@@ -342,7 +361,22 @@ export const WorkspaceDetails = ({
     }
   };
 
+  // The page stays mounted across tabs and runs, so only a collection the last request lacked needs a load;
+  // the poll and job events keep the rest current.
+  const tabRequest = workspacePageRequest(selectedTab ?? TAB_OVERVIEW, Boolean(runid));
+  const loadedRequest = useRef(tabRequest);
+
   useEffect(() => {
+    // A load only replaces the collections its tab asks for, so another workspace's must not outlive the switch.
+    setJobs(null);
+    setVariables(null);
+    setEnvVariables(null);
+    setSchedule(null);
+    setCollectionVariables([]);
+    setCollectionEnvVariables([]);
+    setGlobalVariables([]);
+    setGlobalEnvVariables([]);
+    loadedRequest.current = tabRequest;
     setLoading(true);
     setLoadError(null);
     loadWorkspace(true, true, true);
@@ -356,8 +390,14 @@ export const WorkspaceDetails = ({
   }, [manageState, setWorkspaceManageState]);
 
   useEffect(() => {
-    setActiveKey(selectedTab ?? "1");
+    setActiveKey(selectedTab ?? TAB_OVERVIEW);
   }, [selectedTab]);
+
+  useEffect(() => {
+    const loaded = loadedRequest.current;
+    loadedRequest.current = tabRequest;
+    if (addsCollection(tabRequest, loaded)) loadWorkspace(false);
+  }, [tabRequest]);
 
   // Keep the Runs view in sync with the URL: viewing /runs/:runid shows that job's
   // details, but navigating back to the bare /runs list (e.g. via the sidebar) must
@@ -369,6 +409,16 @@ export const WorkspaceDetails = ({
     } else {
       setJobVisible(false);
     }
+  }, [runid]);
+
+  // The page stays mounted across runs, so a run change refreshes what a page load fetches besides the workspace.
+  const previousRunid = useRef(runid);
+  useEffect(() => {
+    if (previousRunid.current === runid) return;
+    previousRunid.current = runid;
+    loadPermissionSet();
+    loadOrgTemplates();
+    fetchActions();
   }, [runid]);
 
   // Polling for workspace updates
@@ -390,7 +440,7 @@ export const WorkspaceDetails = ({
   const changeJob = (id: string) => {
     setJobId(id);
     setJobVisible(true);
-    setActiveKey("2");
+    setActiveKey(TAB_RUNS);
   };
 
   const loadPermissionSet = () => {
@@ -447,38 +497,39 @@ export const WorkspaceDetails = ({
           return template.data.data;
         })
       : Promise.resolve(templates);
+    const request = workspacePageRequest(selectedTab ?? TAB_OVERVIEW, Boolean(runid));
     templatesRequest
       .then((templateList) => {
         axiosInstance
-          .get(`organization/${organizationId}/workspace/${id}?${WORKSPACE_PAGE_QUERY}`)
+          .get(`organization/${organizationId}/workspace/${id}?${request.query}`)
           .then(async (response) => {
             if (_loadPermissionSet) loadPermissionSet();
 
             setWorkspace(response.data.data);
 
-            if (response.data.included) {
-              await setupWorkspaceIncludes(
-                response.data,
-                setVariables,
-                setJobs,
-                setEnvVariables,
-                setHistory,
-                setSchedule,
-                templateList,
-                setLastRun,
-                setVCSProvider,
-                setCurrentStateId,
-                currentStateId,
-                axiosInstance,
-                setResources,
-                setOutputs,
-                setContextState,
-                setCollectionVariables,
-                setCollectionEnvVariables,
-                setGlobalVariables,
-                setGlobalEnvVariables
-              );
-            }
+            await setupWorkspaceIncludes(
+              response.data,
+              request,
+              setVariables,
+              setJobs,
+              setEnvVariables,
+              setHistory,
+              setSchedule,
+              templateList,
+              setVCSProvider,
+              setCurrentStateId,
+              currentStateId,
+              axiosInstance,
+              setResources,
+              setOutputs,
+              setContextState,
+              setCollectionVariables,
+              setCollectionEnvVariables,
+              setGlobalVariables,
+              setGlobalEnvVariables,
+              organizationId,
+              id!
+            );
 
             const organization: Organization | undefined = response.data.included?.find(
               (item: IncludedItem<Organization>) => item.type === "organization"
@@ -503,13 +554,17 @@ export const WorkspaceDetails = ({
             }
             setOrganizationNameLocal(sessionStorage.getItem(ORGANIZATION_NAME)!);
             setWorkspaceName(response.data.data.attributes.name);
-            setExecutionMode(response.data.data.attributes.executionMode ?? "remote");
-            if (runid && _loadVersions) changeJob(runid); // if runid is provided, show the job details
+            setExecutionMode(
+              response.data.data.attributes.effectiveExecutionMode ??
+                response.data.data.attributes.executionMode ??
+                "remote"
+            );
             if (_loadVersions) fetchActions();
             setLoadError(null);
           })
           .catch((err) => {
             setLoadError(getErrorMessage(err));
+            setLoadErrorStatus(err?.response?.status);
           })
           .finally(() => {
             setLoading(false);
@@ -517,6 +572,7 @@ export const WorkspaceDetails = ({
       })
       .catch((err) => {
         setLoadError(getErrorMessage(err));
+        setLoadErrorStatus(err?.response?.status);
         setLoading(false);
       });
   };
@@ -541,6 +597,8 @@ export const WorkspaceDetails = ({
   };
 
   const handleLockButton = (locked: boolean) => {
+    if (lockPending) return;
+    setLockPending(true);
     const body = {
       data: {
         type: "workspace",
@@ -563,37 +621,54 @@ export const WorkspaceDetails = ({
       })
       .catch((error) => {
         const newstatus = locked ? "unlock" : "lock";
-        message.error("Workspace " + newstatus + " failed: " + error.response.data.errors[0].detail);
-      });
+        message.error("Workspace " + newstatus + " failed: " + getErrorMessage(error));
+      })
+      .finally(() => setLockPending(false));
   };
 
   // The policy result of every run, read when the Runs tab is opened and again whenever a run is added or changes
   // status. A run is created before its policy is evaluated, and the result appears when it reaches waitingApproval,
   // so a count of runs would never read it again for the newest run.
   const [policyByRun, setPolicyByRun] = useState<Record<string, PolicyResult>>({});
-  const runStatuses = jobs.map((job) => `${job.id}:${job.status}`).join(",");
+  const [policyState, setPolicyState] = useState<PolicyReadState>("loading");
+  const runStatuses = (jobs ?? []).map((job) => `${job.id}:${job.status}`).join(",");
+  // Another workspace has other runs: what was read for the last one says nothing about this one.
   useEffect(() => {
-    if (activeKey !== "2" || !id || !organizationId) return;
+    setPolicyByRun({});
+  }, [id, organizationId]);
+  useEffect(() => {
+    if (activeKey !== TAB_RUNS || !id || !organizationId) return;
     let alive = true;
+    // Approving waits for every read, not only the first: a status change can bring a policy result that the last read
+    // did not have, and no result is not a clean result.
+    setPolicyState("loading");
     listRunPolicyResults(organizationId, id)
-      .then((results) => alive && setPolicyByRun(results))
-      .catch(() => alive && setPolicyByRun({}));
+      .then((results) => {
+        if (!alive) return;
+        setPolicyByRun(results);
+        setPolicyState("ready");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setPolicyByRun({});
+        setPolicyState("failed");
+      });
     return () => {
       alive = false;
     };
   }, [activeKey, id, organizationId, runStatuses]);
 
-  const currentRun = selectCurrentRun(jobs);
+  const currentRun = selectCurrentRun(jobs ?? []);
   const latestJob = currentRun?.job;
   const runCardTitle = currentRun?.active ? "Current run" : "Latest run";
-  const metrics = computeWorkspaceMetrics(jobs);
+  const metrics = computeWorkspaceMetrics(jobs ?? []);
 
   const renderSection = (workspace: Workspace) => {
     switch (activeKey) {
-      case "1":
+      case TAB_OVERVIEW:
         return (
           <Row>
-            <Col span={18} className="workspace-overview-main">
+            <Col xs={24} lg={18} className="workspace-overview-main">
               <WorkspaceStates
                 orgId={organizationId}
                 workspace={workspace}
@@ -609,7 +684,7 @@ export const WorkspaceDetails = ({
                 <div>
                   <div className="latest-run-header">
                     <Typography.Title level={3}>{runCardTitle}</Typography.Title>
-                    {jobs.length > 0 && (
+                    {jobs && jobs.length > 0 && (
                       <Link to={`/organizations/${organizationId}/workspaces/${id}/runs`}>
                         View all runs <ArrowRightOutlined aria-hidden />
                       </Link>
@@ -717,6 +792,8 @@ export const WorkspaceDetails = ({
                         </LinkButton>
                       </div>
                     </article>
+                  ) : jobs === null ? (
+                    <LoadingFallback />
                   ) : (
                     <div className="latest-run latest-run--empty">
                       <Empty
@@ -738,7 +815,13 @@ export const WorkspaceDetails = ({
                         key: "1",
                         // Fills the column; scrolls only when it is narrower than 560px.
                         children: (
-                          <Table size="middle" dataSource={resources} columns={resourceColumns} scroll={{ x: 560 }} />
+                          <Table
+                            size="middle"
+                            dataSource={resources}
+                            columns={resourceColumns}
+                            rowKey={getResourceAddress}
+                            scroll={{ x: 560 }}
+                          />
                         ),
                       },
                       {
@@ -749,6 +832,7 @@ export const WorkspaceDetails = ({
                             size="middle"
                             dataSource={outputs}
                             columns={outputColumns}
+                            rowKey="name"
                             scroll={{ x: "max-content" }}
                           />
                         ),
@@ -760,7 +844,7 @@ export const WorkspaceDetails = ({
                 </div>
               )}
             </Col>
-            <Col span={6}>
+            <Col xs={24} lg={6}>
               <aside className="workspace-rail" aria-label="Workspace details">
                 <ul className="workspace-rail-facts">
                   <li>
@@ -855,22 +939,30 @@ export const WorkspaceDetails = ({
             </Col>
           </Row>
         );
-      case "2":
-        return jobVisible ? (
-          <Suspense fallback={<LoadingFallback />}>
-            <DetailsJob jobId={jobId!} workspaceName={workspaceName} canApprove={approveJob} />
-          </Suspense>
+      case TAB_RUNS:
+        if (jobVisible) {
+          return (
+            <Suspense fallback={<LoadingFallback />}>
+              <DetailsJob key={jobId} jobId={jobId!} workspaceName={workspaceName} canApprove={approveJob} />
+            </Suspense>
+          );
+        }
+        return jobs === null ? (
+          <LoadingFallback />
         ) : (
           <RunList
+            key={id}
+            workspaceId={id}
             jobs={jobs}
             onRunClick={changeJob}
             runLink={runLink}
             canApprove={approveJob}
             policyByRun={policyByRun}
+            policyState={policyState}
             onApproved={() => loadWorkspace(false)}
           />
         );
-      case "3":
+      case TAB_STATES:
         return (
           <Suspense fallback={<LoadingFallback />}>
             <States
@@ -883,9 +975,12 @@ export const WorkspaceDetails = ({
             />
           </Suspense>
         );
-      case "4":
+      case TAB_VARIABLES:
+        if (variables === null || envVariables === null) return <LoadingFallback />;
         return (
           <Variables
+            organizationId={organizationId}
+            workspaceId={id!}
             vars={variables}
             env={envVariables}
             manageWorkspace={manageWorkspace}
@@ -896,13 +991,19 @@ export const WorkspaceDetails = ({
             reload={() => loadWorkspace(false)}
           />
         );
-      case "5":
-        return templates ? (
-          <Schedules schedules={schedule} manageWorkspace={manageWorkspace} reload={() => loadWorkspace(false)} />
+      case TAB_SCHEDULES:
+        return templates && schedule ? (
+          <Schedules
+            organizationId={organizationId}
+            workspaceId={id!}
+            schedules={schedule}
+            manageWorkspace={manageWorkspace}
+            reload={() => loadWorkspace(false)}
+          />
         ) : (
-          <p>Loading...</p>
+          <LoadingFallback />
         );
-      case "7":
+      case TAB_TRIGGERS:
         return (
           <RunTriggers
             organizationId={organizationId}
@@ -911,7 +1012,7 @@ export const WorkspaceDetails = ({
             manageWorkspace={manageWorkspace}
           />
         );
-      case "6":
+      case TAB_SETTINGS:
         return (
           <Suspense fallback={<LoadingFallback />}>
             <WorkspaceSettings
@@ -950,15 +1051,15 @@ export const WorkspaceDetails = ({
         ? [{ label: "Inbox", path: origin.path }]
         : [{ label: "Workspaces", path: `/organizations/${organizationId}/workspaces` }]),
     { label: workspaceName, path: `/organizations/${organizationId}/workspaces/${id}` },
-    ...(activeKey === "6" && settingsSection
+    ...(activeKey === TAB_SETTINGS && settingsSection
       ? [
           { label: "Settings", path: `/organizations/${organizationId}/workspaces/${id}/settings/general` },
           { label: WORKSPACE_SETTINGS_SECTION_LABELS[settingsSection] ?? "General" },
         ]
-      : [{ label: WORKSPACE_SECTION_LABELS[activeKey ?? "1"] ?? "Overview" }]),
+      : [{ label: WORKSPACE_SECTION_LABELS[activeKey ?? TAB_OVERVIEW] ?? "Overview" }]),
   ];
 
-  const isSettings = activeKey === "6";
+  const isSettings = activeKey === TAB_SETTINGS;
   // Settings pages drop the header entirely; General settings shows the ID as a field.
   const showWorkspaceId = !isSettings;
 
@@ -990,8 +1091,8 @@ export const WorkspaceDetails = ({
                   settings: action.settings,
                 });
                 if (settings) {
-                  action.settings = settings; // Attach settings to the action
-                  acc.push(action);
+                  // A copy: the action is state, and render must not change it.
+                  acc.push({ ...action, settings });
                   break;
                 }
               }
@@ -1021,16 +1122,24 @@ export const WorkspaceDetails = ({
             items={workspaceCapabilities(workspaceAccess.permissions)}
           />
         )}
-        <Button
-          type="default"
-          htmlType="button"
-          onClick={() => confirmLockButton(workspace.attributes.locked)}
-          icon={workspace.attributes.locked ? <UnlockOutlined /> : <LockOutlined />}
+        <DisabledReason
           disabled={!manageWorkspace}
+          reason="Locking or unlocking a workspace needs the Manage Workspaces permission."
         >
-          {workspace.attributes.locked ? "Unlock" : "Lock"}
-        </Button>
+          <Button
+            type="default"
+            htmlType="button"
+            onClick={() => confirmLockButton(workspace.attributes.locked)}
+            icon={workspace.attributes.locked ? <UnlockOutlined /> : <LockOutlined />}
+            disabled={!manageWorkspace}
+            loading={lockPending}
+          >
+            {workspace.attributes.locked ? "Unlock" : "Lock"}
+          </Button>
+        </DisabledReason>
         <CreateJob
+          organizationId={organizationId}
+          workspaceId={id!}
           changeJob={changeJob}
           planJob={planJob}
           resources={resources}
@@ -1048,12 +1157,8 @@ export const WorkspaceDetails = ({
       title={workspaceName}
       showTitle={!isSettings}
       breadcrumbs={pageBreadcrumbs}
-      error={
-        loadError
-          ? { title: loadError.includes("permission") ? "Access Denied" : "Error", message: loadError }
-          : undefined
-      }
-      loading={!loadError && (loading || !workspace || !variables || !jobs)}
+      error={loadError ? { title: loadErrorTitle(loadErrorStatus), message: loadError } : undefined}
+      loading={!loadError && (loading || !workspace)}
       loadingText="Loading Workspace..."
       actions={pageActions}
     >
@@ -1067,69 +1172,71 @@ export const WorkspaceDetails = ({
               </Paragraph>
             )}
             {isSettings ? null : workspace.attributes?.description === "" ? (
-              <Link className="workspace-button" to={workspaceSettingsPath} onClick={() => setActiveKey("6")}>
+              <Link className="workspace-button" to={workspaceSettingsPath} onClick={() => setActiveKey(TAB_SETTINGS)}>
                 Add workspace description
               </Link>
             ) : (
               <Typography.Text type="secondary">{workspace.attributes.description}</Typography.Text>
             )}
+            {!isSettings && workspace.attributes.locked && (
+              <Alert
+                className="workspace-status-lock"
+                title="Workspace locked"
+                description={workspace.attributes.lockDescription}
+                type="warning"
+                showIcon
+              />
+            )}
             {!isSettings && (
               <div className="workspace-status-strip">
-                <Typography.Text>
-                  {workspace.attributes.locked ? (
-                    <>
-                      <LockOutlined /> Locked
-                    </>
-                  ) : (
-                    <>
-                      <UnlockOutlined /> Unlocked
-                    </>
+                {/* What needs a decision first: whether runs can start, whether it drifted, whether policy passes. */}
+                <div className="workspace-status-group">
+                  {/* Only a lock is news: the header button already says whether the workspace can be locked or unlocked. */}
+                  {workspace.attributes.driftStatus === "drifted" && (
+                    <Tag color="warning" className="workspace-status-drift">
+                      {workspace.attributes.driftJobId != null ? (
+                        <Link
+                          to={`/organizations/${organizationId}/workspaces/${id}/runs/${workspace.attributes.driftJobId}`}
+                        >
+                          Drifted {shortAgo(workspace.attributes.driftFirstSeen)}
+                        </Link>
+                      ) : (
+                        <span>Drifted {shortAgo(workspace.attributes.driftFirstSeen)}</span>
+                      )}
+                    </Tag>
                   )}
-                </Typography.Text>
-                {workspace.attributes.driftStatus === "drifted" && (
-                  <Tag color="warning" className="workspace-status-drift">
-                    <Link
-                      to={
-                        workspace.attributes.driftJobId != null
-                          ? `/organizations/${organizationId}/workspaces/${id}/runs/${workspace.attributes.driftJobId}`
-                          : `/organizations/${organizationId}/workspaces/${id}`
-                      }
-                    >
-                      Drifted {shortAgo(workspace.attributes.driftFirstSeen)}
-                    </Link>
-                  </Tag>
-                )}
-                <PolicyStatusTag
-                  status={workspace.attributes?.policyComplianceStatus}
-                  organizationId={organizationId}
-                  workspaceId={id}
-                  clickable
-                />
-                <Typography.Text>
-                  <ProfileOutlined /> Resources <span className="workspace-status-value">{resources.length}</span>
-                </Typography.Text>
-                <span className="workspace-status-iac">
-                  {getIaCIconById(workspace.attributes?.iacType)}
-                  <Typography.Text>
-                    {getIaCNameById(workspace.attributes?.iacType)}{" "}
-                    <Link to={workspaceSettingsPath} onClick={() => setActiveKey("6")} className="workspace-button">
-                      {workspace.attributes.terraformVersion}
-                    </Link>
-                  </Typography.Text>
-                </span>
-                <Typography.Text>
-                  <ClockCircleOutlined /> Updated{" "}
-                  <span className="workspace-status-value">{relativeTime(lastRun) ?? "never executed"}</span>
-                </Typography.Text>
-                {workspace.attributes.locked && (
-                  <Alert
-                    className="workspace-status-lock"
-                    title="Lock Description"
-                    description={workspace.attributes.lockDescription}
-                    type="warning"
-                    showIcon
+                  <PolicyStatusTag
+                    status={workspace.attributes?.policyComplianceStatus}
+                    organizationId={organizationId}
+                    workspaceId={id}
+                    clickable
                   />
-                )}
+                </div>
+                {/* What describes the workspace. */}
+                <div className="workspace-status-group workspace-status-meta">
+                  <Typography.Text>
+                    <ProfileOutlined /> Resources <span className="workspace-status-value">{resources.length}</span>
+                  </Typography.Text>
+                  <span className="workspace-status-iac">
+                    {getIaCIconById(workspace.attributes?.iacType)}
+                    <Typography.Text>
+                      {getIaCNameById(workspace.attributes?.iacType)}{" "}
+                      <Link
+                        to={workspaceSettingsPath}
+                        onClick={() => setActiveKey(TAB_SETTINGS)}
+                        className="workspace-button"
+                      >
+                        {workspace.attributes.terraformVersion}
+                      </Link>
+                    </Typography.Text>
+                  </span>
+                  <Typography.Text>
+                    <ClockCircleOutlined /> Last run{" "}
+                    <span className="workspace-status-value">
+                      {relativeTime(workspace.attributes.lastJobDate) ?? NEVER_RUN_LABEL}
+                    </span>
+                  </Typography.Text>
+                </div>
               </div>
             )}
           </Space>

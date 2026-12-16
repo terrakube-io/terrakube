@@ -4,18 +4,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import org.springframework.http.HttpEntity;
+import jakarta.annotation.PreDestroy;
+
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.vcs.discovery.VcsGroupSummary;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryDiscoveryProvider;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryPage;
@@ -31,9 +32,19 @@ public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
     private static final int PAGE_SIZE = 50;
     private static final String PERSONAL_NAMESPACE_GROUP = "@me";
     private final ObjectMapper objectMapper;
+    // Built once, reused, and closed on shutdown: a new HttpComponentsClientHttpRequestFactory per call
+    // opened a new, never-closed connection pool for every request.
+    private final HttpComponentsClientHttpRequestFactory requestFactory = RestClientFactory.systemHttpClient(
+            RestClientFactory.DEFAULT_CONNECT_TIMEOUT, RestClientFactory.DEFAULT_READ_TIMEOUT);
+    private final RestClient restClient = RestClientFactory.builder(requestFactory).build();
 
     public GitLabRepositoryDiscoveryService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    @PreDestroy
+    void closeHttpClient() throws Exception {
+        requestFactory.destroy();
     }
 
     @Override
@@ -75,9 +86,12 @@ public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "Bearer " + vcs.getAccessToken());
         try {
-            RestTemplate restTemplate = new RestTemplate(new HttpComponentsClientHttpRequestFactory());
-            ResponseEntity<String> response = restTemplate.exchange(builder.toUriString(), HttpMethod.GET,
-                    new HttpEntity<>(headers), String.class);
+            ResponseEntity<String> response = restClient.get()
+                    .uri(builder.toUriString())
+                    .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .retrieve()
+                    .toEntity(String.class);
             List<VcsRepositorySummary> items = new ArrayList<>();
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 for (JsonNode project : objectMapper.readTree(response.getBody())) {
@@ -108,8 +122,12 @@ public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "Bearer " + token);
         try {
-            RestTemplate restTemplate = new RestTemplate(new HttpComponentsClientHttpRequestFactory());
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            ResponseEntity<String> response = restClient.get()
+                    .uri(url)
+                    .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers))
+                    .retrieve()
+                    .toEntity(String.class);
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 return Optional.of(objectMapper.readTree(response.getBody()));
             }

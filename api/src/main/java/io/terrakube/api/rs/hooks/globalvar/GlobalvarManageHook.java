@@ -8,7 +8,7 @@ import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.rs.globalvar.Globalvar;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 
 import java.util.Optional;
 
@@ -42,7 +42,7 @@ public class GlobalvarManageHook implements LifeCycleHook<Globalvar> {
                     globalvar.getOrganization(), globalvar.getKey());
             boolean conflict = match.isPresent() && !match.get().getId().equals(globalvar.getId());
             if (conflict) {
-                throw new GlobalvarManagementException(HttpStatus.SC_CONFLICT,
+                throw new GlobalvarManagementException(HttpStatus.CONFLICT.value(),
                         "A global variable with key '" + globalvar.getKey() + "' already exists in this organization.");
             }
         }

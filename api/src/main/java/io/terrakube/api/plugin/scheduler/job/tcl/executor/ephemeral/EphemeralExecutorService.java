@@ -182,7 +182,13 @@ public class EphemeralExecutorService {
 
         Optional<String> serviceAccountInfo = Optional.ofNullable(
                 executorContext.getEnvironmentVariables().getOrDefault(SERVICE_ACCOUNT, null));
-        String serviceAccount = serviceAccountInfo.orElse(null);
+        String serviceAccount = serviceAccountInfo
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElseGet(() -> {
+                    String configured = ephemeralConfiguration.getServiceAccountName();
+                    return (configured != null && !configured.isBlank()) ? configured.trim() : null;
+                });
 
         // Volume and VolumeMount for ConfigMap if specified
         List<Volume> volumes = new ArrayList<>();

@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler.provider;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.repository.ProviderImplementationRepository;
 import io.terrakube.api.repository.ProviderRepository;
 import io.terrakube.api.repository.ProviderVersionRepository;
@@ -68,6 +69,7 @@ public class ProviderRefreshJob implements Job {
                 .codecs(configurer -> configurer
                         .defaultCodecs()
                         .maxInMemorySize(16 * 1024 * 1024))
+                .clientConnector(ReactorNettyWebClientFactory.connector())
                 .build();
     }
 
@@ -97,6 +99,11 @@ public class ProviderRefreshJob implements Job {
      * compares with existing versions in the DB, and imports any new ones.
      */
     private void refreshProvider(Provider provider) {
+        // Terrakube stores a hosted provider's files itself: nothing upstream may add versions to it.
+        if (provider.isHosted()) {
+            log.warn("Provider '{}' is hosted by Terrakube, skipping refresh", provider.getName());
+            return;
+        }
         // Use the dedicated registryNamespace field for imported providers
         if (!provider.isImported() || provider.getRegistryNamespace() == null || provider.getRegistryNamespace().isEmpty()) {
             log.warn("Provider '{}' is not an imported provider or has no registryNamespace, skipping refresh", provider.getName());

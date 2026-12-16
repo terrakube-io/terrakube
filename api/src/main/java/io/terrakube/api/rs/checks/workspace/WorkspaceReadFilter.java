@@ -15,6 +15,9 @@ import com.yahoo.elide.core.security.checks.FilterExpressionCheck;
 import com.yahoo.elide.core.type.Type;
 import io.terrakube.api.plugin.security.groups.GroupService;
 import io.terrakube.api.plugin.security.rbac.RbacService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
+import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.AllArgsConstructor;
 
@@ -32,18 +35,34 @@ public class WorkspaceReadFilter extends FilterExpressionCheck<Workspace> {
 
     private final GroupService groupService;
     private final RbacService rbacService;
+    private final ExecutorServiceScope executorServiceScope;
 
     @Override
     public FilterExpression getFilterExpression(Type<?> entityClass, RequestScope requestScope) {
         if (requestScope.getUser() != null && requestScope.getUser().getPrincipal() instanceof JwtAuthenticationToken jwt) {
             Map<String, Object> claims = jwt.getTokenAttributes();
-            if ("TerrakubeInternal".equals(claims.get("iss")) && claims.get("workspaceId") != null) {
+            InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
+            if (tokenType == InternalTokenType.WORKSPACE_EXECUTOR) {
                 try {
                     UUID wsId = UUID.fromString(claims.get("workspaceId").toString());
                     return new InPredicate(path(entityClass, requestScope, "id"), wsId);
                 } catch (IllegalArgumentException e) {
                     return new FalsePredicate(path(entityClass, requestScope, "id"));
                 }
+            }
+            // The executor daemon reads the workspace of the job its token names, and no other. It is decided
+            // here, as a filter, and not by a check of its own next to this one in the read permission: any
+            // check that needs the loaded row would stop Elide from paginating workspaces for everyone.
+            if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
+                return executorServiceScope.boundJob(claims)
+                        .map(job -> job.getWorkspace())
+                        .map(Workspace::getId)
+                        .<FilterExpression>map(id -> new InPredicate(path(entityClass, requestScope, "id"), id))
+                        .orElseGet(() -> new FalsePredicate(path(entityClass, requestScope, "id")));
+            }
+            // Every other internal token is in no team: this filter shows it nothing
+            if (tokenType != InternalTokenType.NOT_INTERNAL) {
+                return new FalsePredicate(path(entityClass, requestScope, "id"));
             }
         }
 
@@ -70,13 +89,20 @@ public class WorkspaceReadFilter extends FilterExpressionCheck<Workspace> {
             Workspace workspace, FilterPredicate predicate, RequestScope requestScope) {
         if (requestScope.getUser() != null && requestScope.getUser().getPrincipal() instanceof JwtAuthenticationToken jwt) {
             Map<String, Object> claims = jwt.getTokenAttributes();
-            if ("TerrakubeInternal".equals(claims.get("iss")) && claims.get("workspaceId") != null) {
+            InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
+            if (tokenType == InternalTokenType.WORKSPACE_EXECUTOR) {
                 try {
                     UUID wsId = UUID.fromString(claims.get("workspaceId").toString());
                     return workspace.getId() != null && workspace.getId().equals(wsId);
                 } catch (IllegalArgumentException e) {
                     return false;
                 }
+            }
+            if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
+                return executorServiceScope.coversWorkspace(claims, workspace);
+            }
+            if (tokenType != InternalTokenType.NOT_INTERNAL) {
+                return false;
             }
         }
 

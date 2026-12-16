@@ -12,7 +12,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.TeamRepository;
@@ -21,11 +22,13 @@ import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.team.Team;
 
 /** #3728: unlocking a workspace through the API wakes the FIFO queue head. */
+// Same overrides as the RemoteTfe*Tests, so these classes share one Spring context.
+@TestPropertySource(properties = "spring.quartz.auto-startup=false")
 class WorkspaceUnlockWakesQueueTests extends ServerApplicationTests {
 
     private static final String WORKSPACE_PATH = "/api/v1/organization/d9b58bd3-f3fc-4056-a026-1163297e80a8/workspace/5ed411ca-7ab8-4d2f-b591-02d0d5788afc";
 
-    @MockitoSpyBean
+    @MockitoBean
     private ScheduleJobService scheduleJobService;
 
     private static final UUID WORKSPACE_ID = UUID.fromString("5ed411ca-7ab8-4d2f-b591-02d0d5788afc");

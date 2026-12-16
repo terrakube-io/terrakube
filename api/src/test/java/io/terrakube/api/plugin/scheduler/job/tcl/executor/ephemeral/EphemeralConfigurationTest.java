@@ -74,6 +74,7 @@ public class EphemeralConfigurationTest {
         properties.put("io.terrakube.executor.ephemeral.backoffLimit", "2");
         properties.put("io.terrakube.executor.ephemeral.ttlSecondsAfterFinished", "60");
         properties.put("io.terrakube.executor.ephemeral.terminationGracePeriodSeconds", "90");
+        properties.put("io.terrakube.executor.ephemeral.serviceAccountName", "terrakube-executor-irsa");
 
         EphemeralConfiguration config = bind(properties);
 
@@ -81,6 +82,7 @@ public class EphemeralConfigurationTest {
         assertEquals(2, config.getBackoffLimit());
         assertEquals(60, config.getTtlSecondsAfterFinished());
         assertEquals(90L, config.getTerminationGracePeriodSeconds());
+        assertEquals("terrakube-executor-irsa", config.getServiceAccountName());
     }
 
     /**

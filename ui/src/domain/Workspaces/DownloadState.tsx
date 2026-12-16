@@ -2,7 +2,7 @@ import { FileJpgOutlined } from "@ant-design/icons";
 import { Dropdown } from "antd";
 import { toJpeg, toPng, toSvg } from "html-to-image";
 import { BsFiletypeJson, BsFiletypePng, BsFiletypeSvg } from "react-icons/bs";
-import axiosInstance from "../../config/axiosConfig";
+import { stateRequest } from "./stateRequestUrl";
 
 type Props = {
   stateUrl: string;
@@ -67,7 +67,8 @@ export const DownloadState = ({ stateUrl, manageState }: Props) => {
   };
 
   const downloadJSON = () => {
-    axiosInstance.request({ url: stateUrl, method: "GET", responseType: "blob" }).then((response) => {
+    const { url, client } = stateRequest(stateUrl);
+    client.get(url, { responseType: "blob" }).then((response) => {
       const href = window.URL.createObjectURL(response.data);
 
       const anchorElement = document.createElement("a");

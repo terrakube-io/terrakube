@@ -31,11 +31,14 @@ public class TerraformJob {
     private String terraformVersion;
     private String source;
     private String remoteContentHostname;
+    // Single-domain API base including /api. The public ingress can differ from the executor client URL.
+    private String remoteContentApiBaseUrl;
     private String branch;
     private String folder;
     private String vcsType;
     @ToString.Exclude
     private String accessToken;
+    private boolean exposeVcsTokenToScripts;
     private String connectionType;
     @ToString.Exclude
     private String terraformOutput;
@@ -75,5 +78,10 @@ public class TerraformJob {
     // Set by the plan step once it stored the bundle: where, and its sha256. Recorded on the job.
     private String artifactsUrl;
     private String artifactsChecksum;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isSsh() {
+        return vcsType != null && vcsType.startsWith("SSH");
+    }
 
 }

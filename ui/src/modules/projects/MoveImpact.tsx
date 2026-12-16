@@ -97,7 +97,7 @@ export default function MoveImpact({ orgid, sourceProjectId, targetProjectId, ta
   }, [orgid, sourceProjectId, targetProjectId]);
 
   if (failed) {
-    return <Alert type="warning" showIcon message="The impact of this move could not be worked out." />;
+    return <Alert type="warning" showIcon title="The impact of this move could not be worked out." />;
   }
   if (!loaded) return <Skeleton active paragraph={{ rows: 3 }} />;
 
@@ -169,7 +169,7 @@ export default function MoveImpact({ orgid, sourceProjectId, targetProjectId, ta
           ))}
         </dl>
       ) : (
-        <Alert type="info" showIcon message="Nothing changes for access, policy, variables or tags." />
+        <Alert type="info" showIcon title="Nothing changes for access, policy, variables or tags." />
       )}
       <p className="project-move-impact-note">Access granted directly on a workspace is kept.</p>
     </div>

@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.scheduler.policy;
 
 import io.terrakube.api.plugin.policy.PolicyResolutionService;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyContext;
 import io.terrakube.api.repository.JobRepository;
@@ -51,9 +52,10 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             WorkspaceRepository workspaceRepository,
             JobRepository jobRepository,
             ScheduleJobService scheduleJobService,
-            PolicyResolutionService policyResolutionService) {
+            PolicyResolutionService policyResolutionService,
+            JobCreationWriter jobCreationWriter) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, scheduleJobService), 50, 100, 5, 2, 12);
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService), 50, 100, 5, 2, 12);
     }
 
     public PolicyDriftEvaluationJob(
@@ -71,10 +73,11 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             JobRepository jobRepository,
             ScheduleJobService scheduleJobService,
             PolicyResolutionService policyResolutionService,
+            JobCreationWriter jobCreationWriter,
             int batchSize,
             int maxJobsPerRun) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, scheduleJobService), batchSize, maxJobsPerRun, 5, 2, 12);
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService), batchSize, maxJobsPerRun, 5, 2, 12);
     }
 
     public PolicyDriftEvaluationJob(
@@ -82,13 +85,14 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             JobRepository jobRepository,
             ScheduleJobService scheduleJobService,
             PolicyResolutionService policyResolutionService,
+            JobCreationWriter jobCreationWriter,
             int batchSize,
             int maxJobsPerRun,
             int maxActiveJobs,
             int followUpDelayMinutes,
             int cooldownHours) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, scheduleJobService),
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
                 batchSize, maxJobsPerRun, maxActiveJobs, followUpDelayMinutes, cooldownHours);
     }
 

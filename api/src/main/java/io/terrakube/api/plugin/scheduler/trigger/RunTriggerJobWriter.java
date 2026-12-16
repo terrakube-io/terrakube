@@ -1,6 +1,6 @@
 package io.terrakube.api.plugin.scheduler.trigger;
 
-import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.JobVia;
@@ -35,7 +35,7 @@ import java.util.Date;
 @AllArgsConstructor
 class RunTriggerJobWriter {
 
-    private final JobRepository jobRepository;
+    private final JobCreationWriter jobCreationWriter;
 
     /**
      * The destination and its organization arrive detached, from the caller's own read. That is
@@ -62,6 +62,6 @@ class RunTriggerJobWriter {
         job.setCreatedDate(now);
         job.setUpdatedDate(now);
 
-        return jobRepository.save(job);
+        return jobCreationWriter.create(job);
     }
 }

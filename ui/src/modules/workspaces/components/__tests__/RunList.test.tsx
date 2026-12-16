@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe, toHaveNoViolations } from "jest-axe";
+import { Modal } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import RunList from "../RunList";
 import { FlatJob, JobStatus } from "@/domain/types";
@@ -41,6 +42,116 @@ const renderList = (jobs: FlatJob[]) =>
 
 describe("RunList", () => {
   beforeEach(() => sessionStorage.clear());
+  afterEach(() => Modal.destroyAll());
+
+  it("remembers the status filter of each workspace on its own, so one workspace never filters another", () => {
+    const jobs = [job("1", JobStatus.Completed), job("2", JobStatus.Failed)];
+    const inWorkspace = (workspaceId: string) => (
+      <MemoryRouter>
+        <RunList workspaceId={workspaceId} jobs={jobs} onRunClick={jest.fn()} runLink={(id) => `/runs/${id}`} />
+      </MemoryRouter>
+    );
+    const first = render(inWorkspace("ws-a"));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: "Failed 1" })
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    first.unmount();
+
+    render(inWorkspace("ws-b"));
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("shows what one approval does before it is confirmed: the plan, a destroy warning, the policy result", async () => {
+    sessionStorage.setItem(ORGANIZATION_ARCHIVE, "org-1");
+    render(
+      <MemoryRouter>
+        <RunList
+          jobs={[job("5", JobStatus.WaitingApproval, { planAdd: 2, planChange: 1, planDestroy: 4 })]}
+          onRunClick={jest.fn()}
+          runLink={(id) => `/runs/${id}`}
+          canApprove
+          policyByRun={{ "5": "OVERRIDDEN" }}
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Approving will destroy 4 resources")).toBeInTheDocument();
+    expect(within(dialog).getByText("2 to add, 1 to change, 4 to destroy.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/violation on this run was overridden/)).toBeInTheDocument();
+  });
+
+  it("holds back a run whose policy check found violations, as the bulk approval does, and says where to approve it", () => {
+    render(
+      <MemoryRouter>
+        <RunList
+          jobs={[job("5", JobStatus.WaitingApproval)]}
+          onRunClick={jest.fn()}
+          runLink={(id) => `/runs/${id}`}
+          canApprove
+          policyByRun={{ "5": "FAILED" }}
+        />
+      </MemoryRouter>
+    );
+
+    const row = screen.getByRole("listitem");
+    expect(within(row).getByRole("button", { name: /Approve/ })).toBeDisabled();
+    expect(screen.getByText(/The policy check failed on this run/)).toBeInTheDocument();
+  });
+
+  it("does not hold back a run with only advisory warnings, which the server and the bulk approval let through", () => {
+    render(
+      <MemoryRouter>
+        <RunList
+          jobs={[job("5", JobStatus.WaitingApproval)]}
+          onRunClick={jest.fn()}
+          runLink={(id) => `/runs/${id}`}
+          canApprove
+          policyByRun={{ "5": "WARNING" }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(within(screen.getByRole("listitem")).getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("waits for the policy results before a run can be approved, and says so", () => {
+    render(
+      <MemoryRouter>
+        <RunList
+          jobs={[job("5", JobStatus.WaitingApproval)]}
+          onRunClick={jest.fn()}
+          runLink={(id) => `/runs/${id}`}
+          canApprove
+          policyState="loading"
+        />
+      </MemoryRouter>
+    );
+
+    expect(within(screen.getByRole("listitem")).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByText(/still being read/)).toBeInTheDocument();
+  });
+
+  it("says in the approval that the policy result could not be read, instead of showing a run that looks clean", async () => {
+    render(
+      <MemoryRouter>
+        <RunList
+          jobs={[job("5", JobStatus.WaitingApproval, { planAdd: 1, planChange: 0, planDestroy: 0 })]}
+          onRunClick={jest.fn()}
+          runLink={(id) => `/runs/${id}`}
+          canApprove
+          policyState="failed"
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(within(screen.getByRole("listitem")).getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByText(/The policy result could not be read/)).toBeInTheDocument();
+  });
 
   it("shows the count, only statuses that have runs, and a byline with commit and duration", async () => {
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, "org-1");
@@ -126,7 +237,37 @@ describe("RunList", () => {
   it("marks a run that was a drift check with what it found", () => {
     renderList([job("1", JobStatus.Completed, { driftResult: "drift", planAdd: 0, planChange: 2, planDestroy: 0 })]);
 
-    expect(screen.getByText("Drift check: drift")).toBeInTheDocument();
+    expect(screen.getByText("Drift detected")).toBeInTheDocument();
+  });
+
+  it("does not call a drift check that did not finish clean", () => {
+    renderList([job("1", JobStatus.Completed, { driftResult: "failed" as any })]);
+
+    expect(screen.getByText("Drift check did not finish")).toBeInTheDocument();
+    expect(screen.queryByText("No drift")).not.toBeInTheDocument();
+  });
+
+  it("opens one approval dialog however often Approve is clicked", async () => {
+    sessionStorage.setItem(ORGANIZATION_ARCHIVE, "org-1");
+    render(
+      <MemoryRouter>
+        <RunList
+          jobs={[job("5", JobStatus.WaitingApproval, { planAdd: 1, planChange: 0, planDestroy: 0 })]}
+          onRunClick={jest.fn()}
+          runLink={(id) => `/runs/${id}`}
+          canApprove
+          policyByRun={{}}
+        />
+      </MemoryRouter>
+    );
+
+    const approve = screen.getByRole("button", { name: "Approve" });
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+
+    await screen.findByRole("dialog");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 
   it("names the pull request that started a run", () => {

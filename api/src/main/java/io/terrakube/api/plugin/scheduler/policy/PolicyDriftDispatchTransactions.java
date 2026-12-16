@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler.policy;
 
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.JobVia;
@@ -37,6 +38,7 @@ public class PolicyDriftDispatchTransactions {
             "    name: OPA Policy Drift Evaluation\n";
 
     private final JobRepository jobRepository;
+    private final JobCreationWriter jobCreationWriter;
     private final ScheduleJobService scheduleJobService;
 
     @Transactional
@@ -71,10 +73,10 @@ public class PolicyDriftDispatchTransactions {
             job.setCreatedDate(now);
             job.setUpdatedDate(now);
 
-            job = jobRepository.save(job);
+            job = jobCreationWriter.create(job);
             log.info("Dispatched policyEvaluation job {} for Workspace {} via {}", job.getId(), workspace.getName(), job.getVia());
 
-            scheduleJobService.createJobContext(job);
+            scheduleJobService.createJobContextAfterCommit(job);
             return job;
         } catch (Exception e) {
             log.error("Failed to dispatch policy evaluation job for Workspace {}: {}", workspace.getName(), e.getMessage());

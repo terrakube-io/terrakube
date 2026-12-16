@@ -8,6 +8,8 @@ type Props = {
   /** "counts" lists every status with its number under the bar, as on the project overview. */
   legend?: "none" | "labels" | "counts";
   size?: "small" | "large";
+  /** Spells out the failed and waiting counts under the bar, so the numbers do not hide behind a hover. */
+  caption?: boolean;
   /** When given, each status in the legend links to the workspaces with that status. */
   /** The page a part of the bar links to, or undefined for a part with no list that shows exactly its number. */
   hrefFor?: (key: HealthKey) => string | undefined;
@@ -22,14 +24,14 @@ function describe(segments: HealthSegment[]): string {
 
 /** The key to the colours, shown once under a list of bars. */
 export function HealthLegend() {
-  const labels: { key: string; label: string }[] = [
+  const labels: { key: string; label: string; hint?: string }[] = [
     { key: "completed", label: "Completed" },
     { key: "failed", label: "Failed" },
     { key: "running", label: "Running" },
     { key: "queued", label: "Queued" },
     { key: "waiting", label: "Waiting approval" },
-    { key: "never", label: "Never executed" },
-    { key: "noStatus", label: "No run status" },
+    { key: "never", label: "Never executed", hint: "no run yet" },
+    { key: "noStatus", label: "No run status", hint: "its last run reported none" },
   ];
   return (
     <ul className="project-health-legend" aria-label="Health colours">
@@ -37,6 +39,7 @@ export function HealthLegend() {
         <li key={item.key}>
           <span className={`project-health-swatch health-${item.key}`} aria-hidden />
           {item.label}
+          {item.hint && <span className="project-health-legend-hint"> ({item.hint})</span>}
         </li>
       ))}
     </ul>
@@ -44,7 +47,7 @@ export function HealthLegend() {
 }
 
 /** Status roll-up of a project's workspaces. Colour is always paired with a label, and queued is hatched. */
-export function ProjectHealthBar({ summary, legend = "none", size = "small", hrefFor }: Props) {
+export function ProjectHealthBar({ summary, legend = "none", size = "small", caption = false, hrefFor }: Props) {
   const segments = healthSegments(summary);
   if (summary.workspaceCount === 0) {
     return <span className="project-health-empty">No workspaces</span>;
@@ -54,7 +57,8 @@ export function ProjectHealthBar({ summary, legend = "none", size = "small", hre
 
   return (
     <div className={`project-health project-health-${size}`}>
-      <Tooltip title={description}>
+      <Tooltip title={description} trigger={["hover", "focus"]}>
+        {/* Not a tab stop: a list of fifty would add fifty. Its label carries the counts, and the Attention links lead on. */}
         <div className="project-health-bar" role="img" aria-label={description}>
           {present.map((segment) => (
             <span
@@ -65,6 +69,16 @@ export function ProjectHealthBar({ summary, legend = "none", size = "small", hre
           ))}
         </div>
       </Tooltip>
+      {caption && (summary.failedCount > 0 || summary.waitingApprovalCount > 0) && (
+        <span className="project-health-caption" aria-hidden>
+          {[
+            summary.failedCount > 0 && `${summary.failedCount} failed`,
+            summary.waitingApprovalCount > 0 && `${summary.waitingApprovalCount} waiting`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      )}
       {legend !== "none" && (
         <ul className="project-health-legend">
           {(legend === "counts" ? present : segments).map((segment) => (

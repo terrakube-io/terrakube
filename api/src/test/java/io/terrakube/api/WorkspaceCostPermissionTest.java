@@ -73,7 +73,7 @@ class WorkspaceCostPermissionTest extends ServerApplicationTests {
                                 "type": "workspace",
                                 "attributes": {
                                   "name": "%s",
-                                  "source": "https://github.com/AzBuilder/terraform-sample-repository.git",
+                                  "source": "https://github.com/terrakube-io/terraform-sample-repository.git",
                                   "branch": "main",
                                   "terraformVersion": "1.5.7",
                                   %s
@@ -87,7 +87,7 @@ class WorkspaceCostPermissionTest extends ServerApplicationTests {
                     .extract().statusCode();
 
             assertThat(createStatus).as("POST with %s", extraAttr).isEqualTo(HttpStatus.FORBIDDEN.value());
-            assertThat(workspaceRepository.findAllByOrganizationNameAndName("simple", workspaceName)).isEmpty();
+            assertThat(workspaceRepository.getByOrganizationNameAndName("simple", workspaceName)).isNull();
         }
 
         int patchStatus = given()
@@ -117,7 +117,7 @@ class WorkspaceCostPermissionTest extends ServerApplicationTests {
                             "type": "workspace",
                             "attributes": {
                               "name": "%s",
-                              "source": "https://github.com/AzBuilder/terraform-sample-repository.git",
+                              "source": "https://github.com/terrakube-io/terraform-sample-repository.git",
                               "branch": "main",
                               "terraformVersion": "1.5.7"
                             }

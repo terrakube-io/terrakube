@@ -50,6 +50,7 @@ class PolicyDriftEvaluationJobTest {
 
     private WorkspaceRepository workspaceRepository;
     private JobRepository jobRepository;
+    private io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
     private ScheduleJobService scheduleJobService;
     private PolicyResolutionService policyResolutionService;
     private PolicyDriftEvaluationJob driftJob;
@@ -58,6 +59,8 @@ class PolicyDriftEvaluationJobTest {
     void setUp() {
         workspaceRepository = Mockito.mock(WorkspaceRepository.class);
         jobRepository = Mockito.mock(JobRepository.class);
+        jobCreationWriter = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        Mockito.doAnswer(inv -> jobRepository.save(inv.getArgument(0))).when(jobCreationWriter).create(any());
         scheduleJobService = Mockito.mock(ScheduleJobService.class);
         policyResolutionService = Mockito.mock(PolicyResolutionService.class);
 
@@ -66,6 +69,7 @@ class PolicyDriftEvaluationJobTest {
                 jobRepository,
                 scheduleJobService,
                 policyResolutionService,
+                jobCreationWriter,
                 50,
                 100,
                 5,
@@ -126,7 +130,7 @@ class PolicyDriftEvaluationJobTest {
 
         String decodedTcl = new String(Base64.getDecoder().decode(dispatched.getTcl()), StandardCharsets.UTF_8);
         assertTrue(decodedTcl.contains("type: policyEvaluation"));
-        verify(scheduleJobService).createJobContext(savedJob);
+        verify(scheduleJobService).createJobContextAfterCommit(savedJob);
     }
 
     @Test
@@ -239,6 +243,7 @@ class PolicyDriftEvaluationJobTest {
                 jobRepository,
                 scheduleJobService,
                 policyResolutionService,
+                jobCreationWriter,
                 10,
                 2,
                 10,

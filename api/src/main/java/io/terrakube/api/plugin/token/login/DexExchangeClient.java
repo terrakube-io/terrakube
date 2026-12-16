@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.token.login;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -16,6 +17,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,10 +32,7 @@ public class DexExchangeClient {
     private final String dexClientId;
     private final JwtDecoder jwtDecoder;
     private final WebClient webClient = WebClient.builder()
-        .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(
-            reactor.netty.http.client.HttpClient.create()
-                .option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
-                .responseTimeout(java.time.Duration.ofSeconds(10))))
+        .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(5), Duration.ofSeconds(10)))
         .build();
 
     public DexExchangeClient(TerraformLoginProperties loginProperties,

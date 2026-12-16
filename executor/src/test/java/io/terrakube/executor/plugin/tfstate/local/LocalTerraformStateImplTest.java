@@ -25,6 +25,12 @@ import static org.mockito.Mockito.*;
 
 class LocalTerraformStateImplTest {
 
+    // The tests below write under ~/.terraform-spring-boot and delete it recursively. A private
+    // user.home keeps them away from the directory api and registry tests use in parallel builds.
+    @TempDir
+    Path home;
+
+    private String originalHome;
     private TerrakubeClient terrakubeClient;
     private TerraformOutputPathService terraformOutputPathService;
     private TerraformStatePathService terraformStatePathService;
@@ -32,6 +38,8 @@ class LocalTerraformStateImplTest {
 
     @BeforeEach
     void setUp() {
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
         terrakubeClient = mock(TerrakubeClient.class, Answers.RETURNS_DEEP_STUBS);
         terraformOutputPathService = mock(TerraformOutputPathService.class);
         terraformStatePathService = mock(TerraformStatePathService.class);
@@ -448,6 +456,7 @@ class LocalTerraformStateImplTest {
     void removeOutputPartsOfTheTest() {
         FileUtils.deleteQuietly(new File(FileUtils.getUserDirectoryPath().concat(
                 FilenameUtils.separatorsToSystem("/.terraform-spring-boot/local/output/orgParts"))));
+        System.setProperty("user.home", originalHome);
     }
 
     @Test

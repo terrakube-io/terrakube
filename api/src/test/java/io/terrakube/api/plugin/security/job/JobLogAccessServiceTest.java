@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.security.job;
 
 import io.terrakube.api.plugin.security.groups.GroupService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
@@ -61,7 +62,8 @@ class JobLogAccessServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new JobLogAccessService(jobRepository, stepRepository, teamRepository, groupService, authenticatedUser, instanceOwner);
+        service = new JobLogAccessService(jobRepository, stepRepository, teamRepository, groupService, authenticatedUser,
+                new ExecutorServiceScope(jobRepository), instanceOwner);
         // A regular token: the effective groups are the groups claim. Tests for federated tokens override it.
         lenient().when(groupService.getEffectiveGroups(any())).thenAnswer(invocation -> {
             Object claim = jwt.getTokenAttributes().get("groups");
@@ -85,8 +87,18 @@ class JobLogAccessServiceTest {
         step.setJob(job);
     }
 
-    // The token the executor daemon sends: no job and no workspace of its own.
+    // The token the executor daemon sends for this job: it names the job, and no workspace.
     private Map<String, Object> executorServiceToken() {
+        return executorServiceToken(jobId);
+    }
+
+    private Map<String, Object> executorServiceToken(int tokenJobId) {
+        return Map.of("iss", "TerrakubeInternal", "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", String.valueOf(tokenJobId), "organizationId", orgId.toString());
+    }
+
+    // What the executor daemon sent before GHSA-jh8m-j8wq-fx4j: a token for no job in particular.
+    private Map<String, Object> unboundExecutorServiceToken() {
         return Map.of("iss", "TerrakubeInternal", "sub", "TerrakubeInternal (EXECUTOR)");
     }
 
@@ -305,9 +317,29 @@ class JobLogAccessServiceTest {
 
     @Test
     void testCanWriteContext_RunnerToken_MatchingJobId_ReturnsTrue() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
         when(jwt.getTokenAttributes()).thenReturn(runnerToken(String.valueOf(jobId)));
 
         assertTrue(service.canWriteContext(jwt, jobId));
+    }
+
+    // As for reading: a runner token that names the job but another workspace than the job's writes nothing
+    @Test
+    void testCanWriteContext_RunnerTokenOfAnotherWorkspaceIsRefused() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
+        when(jwt.getTokenAttributes()).thenReturn(Map.of(
+                "iss", "TerrakubeInternal", "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", String.valueOf(jobId), "workspaceId", UUID.randomUUID().toString()));
+
+        assertFalse(service.canWriteContext(jwt, jobId));
+    }
+
+    @Test
+    void testCanWriteContext_RunnerTokenOfAJobThatDoesNotExistIsRefused() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.empty());
+        when(jwt.getTokenAttributes()).thenReturn(runnerToken(String.valueOf(jobId)));
+
+        assertFalse(service.canWriteContext(jwt, jobId));
     }
 
     @Test
@@ -478,9 +510,66 @@ class JobLogAccessServiceTest {
 
     @Test
     void testCanWriteContext_ExecutorServiceTokenIsAllowed() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
         when(jwt.getTokenAttributes()).thenReturn(executorServiceToken());
 
         assertTrue(service.canWriteContext(jwt, jobId));
+    }
+
+    // --- GHSA-jh8m-j8wq-fx4j: the executor service token is for one job ---------------------------------
+
+    @Test
+    void testCanWriteContext_ExecutorServiceTokenOfAnotherJobIsRefused() {
+        lenient().when(jobRepository.findById(jobId + 1)).thenReturn(Optional.of(jobOfAnotherOrganization(jobId + 1)));
+        when(jwt.getTokenAttributes()).thenReturn(executorServiceToken(jobId + 1));
+
+        assertFalse(service.canWriteContext(jwt, jobId));
+    }
+
+    @Test
+    void testCanWriteContext_ExecutorServiceTokenWithoutAJobIsRefused() {
+        when(jwt.getTokenAttributes()).thenReturn(unboundExecutorServiceToken());
+
+        assertFalse(service.canWriteContext(jwt, jobId));
+    }
+
+    @Test
+    void testCheckAccess_ExecutorServiceTokenOfAnotherJobIsForbidden() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
+        when(jwt.getTokenAttributes()).thenReturn(executorServiceToken(jobId + 1));
+
+        assertEquals(JobLogAccessService.LogAccessResult.FORBIDDEN, service.checkJobAccess(jwt, jobId));
+    }
+
+    @Test
+    void testCheckAccess_ExecutorServiceTokenWithoutAJobIsForbidden() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
+        when(jwt.getTokenAttributes()).thenReturn(unboundExecutorServiceToken());
+
+        assertEquals(JobLogAccessService.LogAccessResult.FORBIDDEN, service.checkJobAccess(jwt, jobId));
+    }
+
+    @Test
+    void testCheckAccess_ExecutorServiceTokenThatNamesAnotherOrganizationIsForbidden() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
+        when(jwt.getTokenAttributes()).thenReturn(Map.of("iss", "TerrakubeInternal",
+                "sub", "TerrakubeInternal (EXECUTOR)", "jobId", String.valueOf(jobId),
+                "organizationId", UUID.randomUUID().toString()));
+
+        assertEquals(JobLogAccessService.LogAccessResult.FORBIDDEN, service.checkJobAccess(jwt, jobId));
+    }
+
+    private Job jobOfAnotherOrganization(int id) {
+        Organization other = new Organization();
+        other.setId(UUID.randomUUID());
+        Workspace otherWorkspace = new Workspace();
+        otherWorkspace.setId(UUID.randomUUID());
+        otherWorkspace.setOrganization(other);
+        Job otherJob = new Job();
+        otherJob.setId(id);
+        otherJob.setOrganization(other);
+        otherJob.setWorkspace(otherWorkspace);
+        return otherJob;
     }
 
     // --- Instance owner ------------------------------------------------------------------------------
@@ -542,25 +631,50 @@ class JobLogAccessServiceTest {
     // --- canWriteLogs tests --------------------------------------------------------------------------
 
     @Test
-    void testCanWriteLogs_ExecutorServiceToken_ReturnsTrue() {
+    void testCanWriteLogs_ExecutorServiceTokenOfTheJob_ReturnsTrue() {
+        when(jobRepository.findById(jobId)).thenReturn(Optional.of(job));
         when(jwt.getTokenAttributes()).thenReturn(executorServiceToken());
-        assertTrue(service.canWriteLogs(jwt));
+        assertTrue(service.canWriteLogs(jwt, jobId));
+        assertTrue(service.canWriteLogs(jwt, String.valueOf(jobId)));
+        assertTrue(service.isExecutorDaemon(jwt));
+    }
+
+    @Test
+    void testCanWriteLogs_ExecutorServiceTokenOfAnotherJob_ReturnsFalse() {
+        when(jwt.getTokenAttributes()).thenReturn(executorServiceToken(jobId + 1));
+        assertFalse(service.canWriteLogs(jwt, jobId));
+    }
+
+    @Test
+    void testCanWriteLogs_ExecutorServiceTokenWithoutAJob_ReturnsFalse() {
+        when(jwt.getTokenAttributes()).thenReturn(unboundExecutorServiceToken());
+        assertFalse(service.canWriteLogs(jwt, jobId));
+        assertFalse(service.isExecutorDaemon(jwt));
+    }
+
+    @Test
+    void testCanWriteLogs_JobIdThatIsNotANumber_ReturnsFalse() {
+        lenient().when(jwt.getTokenAttributes()).thenReturn(executorServiceToken());
+        assertFalse(service.canWriteLogs(jwt, "not-a-number"));
+        assertFalse(service.canWriteLogs(jwt, (String) null));
     }
 
     @Test
     void testCanWriteLogs_RunnerToken_ReturnsFalse() {
         when(jwt.getTokenAttributes()).thenReturn(runnerToken(String.valueOf(jobId)));
-        assertFalse(service.canWriteLogs(jwt));
+        assertFalse(service.canWriteLogs(jwt, jobId));
+        assertFalse(service.isExecutorDaemon(jwt));
     }
 
     @Test
     void testCanWriteLogs_UserToken_ReturnsFalse() {
         when(jwt.getTokenAttributes()).thenReturn(Map.of("iss", "https://idp.example.com", "email", "alice@corp.com"));
-        assertFalse(service.canWriteLogs(jwt));
+        assertFalse(service.canWriteLogs(jwt, jobId));
     }
 
     @Test
     void testCanWriteLogs_NullAuthentication_ReturnsFalse() {
-        assertFalse(service.canWriteLogs(null));
+        assertFalse(service.canWriteLogs(null, jobId));
+        assertFalse(service.isExecutorDaemon(null));
     }
 }

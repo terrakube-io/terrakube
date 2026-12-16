@@ -60,7 +60,10 @@ describe("attentionFilter", () => {
     expect(attentionFilter({ ...base, waitingApprovalCount: 2, nonCompliantCount: 3 })).toEqual({
       status: "waitingApproval",
     });
-    expect(attentionFilter({ ...base, nonCompliantCount: 3 })).toEqual({ policy: "NON_COMPLIANT" });
+    expect(attentionFilter({ ...base, nonCompliantCount: 3, driftedCount: 2 })).toEqual({
+      policy: "NON_COMPLIANT",
+    });
+    expect(attentionFilter({ ...base, driftedCount: 2 })).toEqual({ drift: "1" });
     expect(attentionFilter(base)).toEqual({});
   });
 });

@@ -6,6 +6,7 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import io.terrakube.client.TerrakubeClient;
+import io.terrakube.client.model.organization.job.step.StepRequest;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
 import io.terrakube.executor.configuration.security.InternalSecretLoader;
 import io.terrakube.executor.service.mode.TerraformJob;
@@ -69,55 +70,91 @@ class TerrakubeClientConfigurationTest {
         JobContextHolder.clear();
     }
 
+    // GHSA-jh8m-j8wq-fx4j: every request carries a token for the job it is about, never a token of the
+    // executor as such.
+
     @Test
-    void securityEnabled_generatesOneMinuteExecutorServiceToken() {
-        when(mockWorkspaceSecurity.generateAccessToken(1)).thenReturn("test-executor-service-token-123");
+    void securityEnabled_aRequestAboutAJobCarriesTheTokenOfThatJob() {
+        when(mockWorkspaceSecurity.generateServiceToken(1, "org-123", "42", null)).thenReturn("token-of-job-42");
 
-        RestClientProperties properties = new RestClientProperties();
-        properties.setUrl("http://localhost:" + port);
-        properties.setEnableSecurity(true);
-
-        TerrakubeClientConfiguration config = new TerrakubeClientConfiguration();
-        TerrakubeClient client = config.terrakubeClient(properties, mockWorkspaceSecurity);
-
-        assertNotNull(client);
+        TerrakubeClient client = securedClient();
         try {
-            client.getAllOrganizations();
+            client.getJobById("org-123", "42");
         } catch (Exception ignored) {
         }
 
-        assertEquals("Bearer test-executor-service-token-123", lastAuthHeader.get());
-        verify(mockWorkspaceSecurity, times(1)).generateAccessToken(1);
+        assertEquals("Bearer token-of-job-42", lastAuthHeader.get());
+        verify(mockWorkspaceSecurity, times(1)).generateServiceToken(1, "org-123", "42", null);
         verify(mockWorkspaceSecurity, never()).generateAccessToken(anyInt(), anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
-    void securityEnabled_withJobContext_stillGeneratesExecutorServiceTokenWithoutStepScope() {
-        TerraformJob job = new TerraformJob();
-        job.setOrganizationId("org-123");
-        job.setWorkspaceId("ws-456");
-        job.setJobId("job-789");
-        job.setStepId("step-abc");
-        JobContextHolder.set(job);
+    void securityEnabled_aRequestThatChangesAStepNamesTheStep() {
+        when(mockWorkspaceSecurity.generateServiceToken(1, "org-123", "42", "step-abc")).thenReturn("token-of-the-step");
 
-        when(mockWorkspaceSecurity.generateAccessToken(1)).thenReturn("pure-executor-service-token");
-
-        RestClientProperties properties = new RestClientProperties();
-        properties.setUrl("http://localhost:" + port);
-        properties.setEnableSecurity(true);
-
-        TerrakubeClientConfiguration config = new TerrakubeClientConfiguration();
-        TerrakubeClient client = config.terrakubeClient(properties, mockWorkspaceSecurity);
-
+        TerrakubeClient client = securedClient();
         try {
-            client.getAllOrganizations();
+            client.updateStep(new StepRequest(), "org-123", "42", "step-abc");
         } catch (Exception ignored) {
         }
 
-        assertEquals("Bearer pure-executor-service-token", lastAuthHeader.get());
-        // Must strictly request a 1-minute service token and NEVER request a workspace/step scoped runner token
-        verify(mockWorkspaceSecurity, times(1)).generateAccessToken(1);
+        assertEquals("Bearer token-of-the-step", lastAuthHeader.get());
+    }
+
+    @Test
+    void securityEnabled_theJobInThePathWinsOverTheJobTheThreadRuns() {
+        JobContextHolder.set(job("org-123", "ws-456", "789", "step-abc"));
+        when(mockWorkspaceSecurity.generateServiceToken(1, "org-123", "42", null)).thenReturn("token-of-job-42");
+
+        TerrakubeClient client = securedClient();
+        try {
+            client.getJobById("org-123", "42");
+        } catch (Exception ignored) {
+        }
+
+        assertEquals("Bearer token-of-job-42", lastAuthHeader.get());
+    }
+
+    @Test
+    void securityEnabled_aRequestWithoutAJobInItsPathCarriesTheTokenOfTheRunningJob() {
+        JobContextHolder.set(job("org-123", "ws-456", "789", "step-abc"));
+        when(mockWorkspaceSecurity.generateServiceToken(1, "org-123", "789", "step-abc")).thenReturn("token-of-job-789");
+
+        TerrakubeClient client = securedClient();
+        try {
+            client.getWorkspaceById("org-123", "ws-456");
+        } catch (Exception ignored) {
+        }
+
+        assertEquals("Bearer token-of-job-789", lastAuthHeader.get());
         verify(mockWorkspaceSecurity, never()).generateAccessToken(anyInt(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void securityEnabled_aRequestForNoJobIsNotSent() {
+        TerrakubeClient client = securedClient();
+
+        assertThrows(IllegalStateException.class, client::getAllOrganizations);
+        assertThrows(IllegalStateException.class, () -> client.getWorkspaceById("org-123", "ws-456"));
+
+        assertNull(lastAuthHeader.get(), "the request must not reach the API");
+        verifyNoInteractions(mockWorkspaceSecurity);
+    }
+
+    private TerrakubeClient securedClient() {
+        RestClientProperties properties = new RestClientProperties();
+        properties.setUrl("http://localhost:" + port);
+        properties.setEnableSecurity(true);
+        return new TerrakubeClientConfiguration().terrakubeClient(properties, mockWorkspaceSecurity);
+    }
+
+    private static TerraformJob job(String organizationId, String workspaceId, String jobId, String stepId) {
+        TerraformJob job = new TerraformJob();
+        job.setOrganizationId(organizationId);
+        job.setWorkspaceId(workspaceId);
+        job.setJobId(jobId);
+        job.setStepId(stepId);
+        return job;
     }
 
     @Test
@@ -139,7 +176,7 @@ class TerrakubeClientConfigurationTest {
     }
 
     @Test
-    void realWorkspaceSecurity_generatedTokenIsExecutorServiceWithOneMinuteExpiration() {
+    void realWorkspaceSecurity_theServiceTokenNamesItsJobAndLastsOneMinute() {
         String secret = Base64.getEncoder().encodeToString(RandomStringUtils.secure().nextAlphanumeric(64).getBytes(StandardCharsets.UTF_8));
         RestClientProperties restProperties = new RestClientProperties();
         restProperties.setUrl("http://localhost:" + port);
@@ -151,8 +188,7 @@ class TerrakubeClientConfigurationTest {
         );
 
         Instant before = Instant.now();
-        String token = realWorkspaceSecurity.generateAccessToken(1);
-        Instant after = Instant.now();
+        String token = realWorkspaceSecurity.generateServiceToken(1, "org-123", "42", "step-abc");
 
         assertNotNull(token);
 
@@ -164,13 +200,63 @@ class TerrakubeClientConfigurationTest {
 
         assertEquals("TerrakubeInternal", claims.getIssuer());
         assertEquals("TerrakubeInternal (EXECUTOR)", claims.getSubject());
+        // The workspaceId claim is what makes a token a runner token: the service token never has it
         assertNull(claims.get("workspaceId"), "Service token must NOT contain workspaceId claim");
-        assertNull(claims.get("jobId"), "Service token must NOT contain jobId claim");
-        assertNull(claims.get("stepId"), "Service token must NOT contain stepId claim");
+        assertEquals("42", claims.get("jobId"), "Service token must name its job");
+        assertEquals("org-123", claims.get("organizationId"));
+        assertEquals("step-abc", claims.get("stepId"));
 
         Date expiration = claims.getExpiration();
         assertNotNull(expiration);
         long validitySeconds = Duration.between(before, expiration.toInstant()).getSeconds();
         assertTrue(validitySeconds >= 55 && validitySeconds <= 65, "Token must be valid for ~60 seconds (1 minute), was: " + validitySeconds);
+
+        // The organization and the step are optional, the job is not
+        Claims jobOnly = Jwts.parser()
+                .setSigningKey(Keys.hmacShaKeyFor(Decoders.BASE64URL.decode(secret)))
+                .build()
+                .parseClaimsJws(realWorkspaceSecurity.generateServiceToken(1, null, "42", null))
+                .getBody();
+        assertEquals("42", jobOnly.get("jobId"));
+        assertNull(jobOnly.get("organizationId"));
+        assertNull(jobOnly.get("stepId"));
+        assertNull(jobOnly.get("workspaceId"));
+    }
+
+    @Test
+    void realWorkspaceSecurity_thereIsNoServiceTokenWithoutAJob() {
+        String secret = Base64.getEncoder().encodeToString(RandomStringUtils.secure().nextAlphanumeric(64).getBytes(StandardCharsets.UTF_8));
+        WorkspaceSecurity realWorkspaceSecurity = new WorkspaceSecurityImpl(
+                new RestClientProperties(),
+                "terrakube-registry.localhost",
+                "https://terrakube-api.localhost",
+                new InternalSecretLoader(secret, null)
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> realWorkspaceSecurity.generateServiceToken(1, "org-123", null, null));
+        assertThrows(IllegalArgumentException.class, () -> realWorkspaceSecurity.generateServiceToken(1, "org-123", " ", "step"));
+    }
+
+    // The other way round: what is handed to the code of a job is always a runner token. Without a workspace
+    // it would be the executor's own token, so it is not minted at all.
+    @Test
+    void realWorkspaceSecurity_thereIsNoRunnerTokenWithoutAWorkspace() {
+        String secret = Base64.getEncoder().encodeToString(RandomStringUtils.secure().nextAlphanumeric(64).getBytes(StandardCharsets.UTF_8));
+        WorkspaceSecurity realWorkspaceSecurity = new WorkspaceSecurityImpl(
+                new RestClientProperties(),
+                "terrakube-registry.localhost",
+                "https://terrakube-api.localhost",
+                new InternalSecretLoader(secret, null)
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> realWorkspaceSecurity.generateAccessToken(5, "org-123", null, "42", "step"));
+        assertThrows(IllegalArgumentException.class, () -> realWorkspaceSecurity.generateAccessToken(5, "org-123", " ", "42", "step"));
+
+        Claims runner = Jwts.parser()
+                .setSigningKey(Keys.hmacShaKeyFor(Decoders.BASE64URL.decode(secret)))
+                .build()
+                .parseClaimsJws(realWorkspaceSecurity.generateAccessToken(5, "org-123", "ws-456", "42", "step"))
+                .getBody();
+        assertEquals("ws-456", runner.get("workspaceId"));
     }
 }

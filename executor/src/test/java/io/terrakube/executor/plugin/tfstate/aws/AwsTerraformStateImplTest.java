@@ -87,6 +87,30 @@ class AwsTerraformStateImplTest {
     }
 
     @Test
+    void testGetBackendStateFile_OmitsBlankKeysEvenWhenIncludeBackendKeysIsTrue(@TempDir Path tempDir) throws IOException {
+        awsTerraformState.setIncludeBackendKeys(true);
+        awsTerraformState.setAccessKey("");
+        awsTerraformState.setSecretKey(null);
+
+        awsTerraformState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.10.0");
+
+        String content = FileUtils.readFileToString(new File(tempDir.toFile(), "aws_backend_override.tf"), Charset.defaultCharset());
+        assertFalse(content.contains("access_key"), "IRSA / Pod Identity deployments must never write empty or null access_key");
+        assertFalse(content.contains("secret_key"), "IRSA / Pod Identity deployments must never write empty or null secret_key");
+    }
+
+    @Test
+    void testGetBackendStateFile_OmitsRegionWhenUnset(@TempDir Path tempDir) throws IOException {
+        awsTerraformState.setRegion(null);
+
+        awsTerraformState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.10.0");
+
+        String content = FileUtils.readFileToString(new File(tempDir.toFile(), "aws_backend_override.tf"), Charset.defaultCharset());
+        assertTrue(content.contains("bucket     = \"test-bucket\""));
+        assertFalse(content.contains("region     ="));
+    }
+
+    @Test
     void testGetBackendStateFile_NoLockfileByDefault(@TempDir Path tempDir) throws IOException {
         awsTerraformState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.13.0");
 
@@ -685,6 +709,43 @@ class AwsTerraformStateImplTest {
 
         assertThrows(io.terrakube.executor.plugin.tfstate.TerraformStateUnavailableException.class,
                 () -> awsTerraformState.downloadArtifacts("org1", "ws1", "job1", new File(tempDir.toFile(), "x")));
+    }
+
+    @Test
+    void aMissingBundleFollowedByAnInterruptedBackoffIsAnOutageNotMissing(@TempDir Path tempDir) {
+        recordedArtifacts("https://s3.amazonaws.com/test-bucket/" + ARTIFACT_KEY, "abc123");
+        when(s3Client.getObject(any(GetObjectRequest.class), any(ResponseTransformer.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            throw NoSuchKeyException.builder().message("no such key").build();
+        });
+
+        try {
+            assertThrows(io.terrakube.executor.plugin.tfstate.TerraformStateUnavailableException.class,
+                    () -> awsTerraformState.downloadArtifacts("org1", "ws1", "job1", new File(tempDir.toFile(), "x")));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        verify(s3Client, times(1)).getObject(any(GetObjectRequest.class), any(ResponseTransformer.class));
+    }
+
+    @Test
+    void aMissingPlanJsonFollowedByAnInterruptedBackoffIsAnOutageNotMissing(@TempDir Path tempDir) {
+        when(terrakubeClient.getJobById("org1", "job1").getData().getAttributes().getTerraformPlan())
+                .thenReturn("https://s3.amazonaws.com/test-bucket/tfstate/org1/ws1/job1/step1/terraformLibrary.tfPlan");
+        when(s3Client.getObject(any(GetObjectRequest.class), any(ResponseTransformer.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            throw NoSuchKeyException.builder().message("Not found").build();
+        });
+
+        try {
+            assertThrows(io.terrakube.executor.plugin.tfstate.TerraformStateUnavailableException.class,
+                    () -> awsTerraformState.downloadTerraformPlanJson("org1", "ws1", "job1", "step1", tempDir.toFile()));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        verify(s3Client, times(1)).getObject(any(GetObjectRequest.class), any(ResponseTransformer.class));
     }
 
     @Test

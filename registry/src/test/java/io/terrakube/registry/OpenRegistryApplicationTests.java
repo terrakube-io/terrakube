@@ -9,6 +9,8 @@ import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -18,22 +20,35 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 @ActiveProfiles("test")
 class OpenRegistryApplicationTests {
 
-	WireMockServer wireMockServer;
+	// One server per test JVM on a free port, so parallel builds cannot collide on a fixed one. It
+	// outlives each class because cached Spring contexts keep pointing their API client at it.
+	private static final WireMockServer API_SERVER = startApiServer();
+
+	WireMockServer wireMockServer = API_SERVER;
 
 	@LocalServerPort
 	int port;
 
+	private static WireMockServer startApiServer() {
+		WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort().bindAddress("localhost"));
+		server.start();
+		return server;
+	}
+
+	@DynamicPropertySource
+	static void apiUrl(DynamicPropertyRegistry registry) {
+		registry.add("io.terrakube.client.url", API_SERVER::baseUrl);
+	}
+
 	@BeforeAll
 	public void setUp() {
 		RestAssured.port = port;
-		wireMockServer = new WireMockServer(WireMockConfiguration.options().port(9999).bindAddress("localhost"));
-		wireMockServer.start();
-		WireMock.configureFor("localhost", 9999);
+		WireMock.configureFor("localhost", API_SERVER.port());
 	}
 
 	@AfterAll
-	public void stopServer() {
-		wireMockServer.stop();
+	public void resetServer() {
+		API_SERVER.resetAll();
 	}
 
 	@Test

@@ -123,3 +123,33 @@ describe("a step that was not executed", () => {
     expect(screen.getByTestId("terminal")).toHaveTextContent("This step was not executed.");
   });
 });
+
+it("renders the UI template from the job context without active content", () => {
+  mockUseStepLog.mockReturnValue({ state: "success", text: "", truncated: false, incomplete: false, retry: jest.fn() });
+
+  const { container } = render(
+    <StepConsole
+      item={item}
+      jobId="j"
+      organizationId="o"
+      structured={{
+        hasStructuredView: true,
+        template:
+          '<table class="report"><tr><td>cost</td></tr></table>' +
+          '<a href="https://example.test/report" style="position: fixed; inset: 0; color: red">report</a>' +
+          '<iframe srcdoc="<script>alert(1)</script>"></iframe><img src="x" onerror="alert(1)">',
+      }}
+      uiType="structured"
+    />
+  );
+
+  expect(screen.getByText("cost")).toBeInTheDocument();
+  expect(container.querySelector("table.report")).not.toBeNull();
+  expect(container.querySelector("iframe")).toBeNull();
+  expect(container.querySelector("img")?.getAttribute("onerror")).toBeNull();
+
+  const link = screen.getByRole("link", { name: "report" });
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(link.getAttribute("style") ?? "").not.toMatch(/position\s*:/i);
+  expect(link.closest('[style*="contain: paint"]')).not.toBeNull();
+});

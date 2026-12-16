@@ -93,41 +93,6 @@ class InternalTokenSecurityTest {
     }
 
     @Test
-    void testIsExecutorService_Check() {
-        IsExecutorService check = new IsExecutorService();
-
-        User executorUser = createUserWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "sub", "TerrakubeInternal (EXECUTOR)"
-        ));
-        assertTrue(check.ok(executorUser));
-
-        User workspaceScopedUser = createUserWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "workspaceId", UUID.randomUUID().toString()
-        ));
-        assertFalse(check.ok(workspaceScopedUser));
-
-        User registryUser = createUserWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "sub", "TerrakubeInternal (REGISTRY)"
-        ));
-        assertFalse(check.ok(registryUser));
-
-        User legacyInternalUser = createUserWithClaims(Map.of(
-                "iss", "TerrakubeInternal",
-                "sub", "TerrakubeInternal (TOKEN)"
-        ));
-        assertFalse(check.ok(legacyInternalUser));
-
-        User externalUser = createUserWithClaims(Map.of(
-                "iss", "https://dex.example.com"
-        ));
-        assertFalse(check.ok(externalUser));
-        assertFalse(check.ok(null));
-    }
-
-    @Test
     void testIsRegistryService_Check() {
         IsRegistryService check = new IsRegistryService();
 

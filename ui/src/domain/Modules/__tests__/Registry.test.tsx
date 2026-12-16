@@ -1,11 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import axiosInstance from "../../../config/axiosConfig";
 import { Registry } from "../Registry";
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
-  default: { get: jest.fn() },
+  default: { get: jest.fn(), post: jest.fn() },
   getErrorMessage: (err: any) => err?.message || "Error",
 }));
 
@@ -15,7 +15,7 @@ const moduleItem = (id: string, name: string, description = "") => ({
   attributes: { name, description, provider: "aws", latestVersion: "1.0.0", downloadQuantity: 3 },
 });
 
-let permissions = { manageModule: true };
+let permissions = { manageModule: true, manageProvider: false };
 jest.mock("@/modules/permissions/useOrgPermissions", () => ({
   useOrgPermissions: () => ({ permissions, loading: false }),
 }));
@@ -47,6 +47,7 @@ const renderRegistry = (modules: unknown[], initialEntries = ["/organizations/or
           path="/organizations/:orgid/registry"
           element={<Registry organizationName="acme" setOrganizationName={jest.fn()} />}
         />
+        <Route path="/organizations/:orgid/registry/providers/:providerid" element={<div>Provider page</div>} />
       </Routes>
     </MemoryRouter>
   );
@@ -54,7 +55,7 @@ const renderRegistry = (modules: unknown[], initialEntries = ["/organizations/or
 
 describe("Registry", () => {
   beforeEach(() => {
-    permissions = { manageModule: true };
+    permissions = { manageModule: true, manageProvider: false };
   });
 
   it("counts the modules that match the search", async () => {
@@ -89,11 +90,41 @@ describe("Registry", () => {
   });
 
   it("offers publishing only to members who can manage modules", async () => {
-    permissions = { manageModule: false };
+    permissions = { manageModule: false, manageProvider: false };
     renderRegistry([]);
 
     expect(await screen.findByText(/There are no modules in acme yet/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Publish module/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /Search public registry/ }).length).toBeGreaterThan(0);
+  });
+
+  it("offers Publish provider on the providers tab only to members who can manage providers", async () => {
+    renderRegistry([], ["/organizations/org-1/registry?tab=providers"]);
+    expect(await screen.findByRole("heading", { name: "Providers (1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Publish provider/ })).not.toBeInTheDocument();
+  });
+
+  it("creates a custom provider and opens it", async () => {
+    permissions = { manageModule: true, manageProvider: true };
+    (axiosInstance.post as jest.Mock).mockResolvedValue({ data: { data: { id: "p-2", type: "provider" } } });
+    renderRegistry([], ["/organizations/org-1/registry?tab=providers"]);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Publish provider/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "-internal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create provider" }));
+    expect(await within(dialog).findByText(/not starting or ending with a hyphen/)).toBeInTheDocument();
+    expect(axiosInstance.post).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "internal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create provider" }));
+    await waitFor(() =>
+      expect(axiosInstance.post).toHaveBeenCalledWith(
+        "organization/org-1/provider",
+        { data: { type: "provider", attributes: { name: "internal", description: "", hosted: true } } },
+        expect.anything()
+      )
+    );
+    expect(await screen.findByText("Provider page")).toBeInTheDocument();
   });
 });

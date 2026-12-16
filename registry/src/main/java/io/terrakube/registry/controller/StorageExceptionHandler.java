@@ -1,6 +1,7 @@
 package io.terrakube.registry.controller;
 
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
+import io.terrakube.registry.service.git.InvalidModuleSourceException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -22,5 +23,11 @@ public class StorageExceptionHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(HttpHeaders.RETRY_AFTER, "5")
                 .build();
+    }
+
+    @ExceptionHandler(InvalidModuleSourceException.class)
+    public ResponseEntity<Void> handleInvalidModuleSource(InvalidModuleSourceException exception) {
+        log.warn("Rejected invalid module source or folder: {}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
     }
 }

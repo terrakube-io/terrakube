@@ -315,4 +315,74 @@ public class ProjectTests extends ServerApplicationTests {
                 .then()
                 .statusCode(HttpStatus.NO_CONTENT.value());
     }
+
+    @Test
+    void invalidProjectNamesAreRejectedWithBadRequestAndSpacesAreAllowed() {
+        for (String invalidName : new String[] {"core:prod", "core#prod", " leading", "trailing ", "x".repeat(257)}) {
+            createProject(invalidName, HttpStatus.BAD_REQUEST.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"projects\",\"attributes\":{\"name\":\"" + invalidName + "\"}}}")
+                    .when()
+                    .post("/remote/tfe/v2/organizations/simple/projects")
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        }
+
+        String elideId = createProject("Platform Core", HttpStatus.CREATED.value());
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"project\",\"id\":\"" + elideId + "\",\"attributes\":{\"name\":\"bad:rename\"}}}")
+                    .when()
+                    .patch("/api/v1/organization/" + ORG + "/project/" + elideId)
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        } finally {
+            deleteProject(elideId);
+        }
+
+        String tfeId = given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":{\"type\":\"projects\",\"attributes\":{\"name\":\"Cloud Ops\"}}}")
+                .when()
+                .post("/remote/tfe/v2/organizations/simple/projects")
+                .then()
+                .statusCode(HttpStatus.CREATED.value())
+                .extract()
+                .path("data.id");
+        projectRepository.deleteById(UUID.fromString(tfeId));
+    }
+
+    @Test
+    void legacyProjectNameRemainsEditableForOtherFields() {
+        var organization = organizationRepository.findById(UUID.fromString(ORG)).orElseThrow();
+        io.terrakube.api.rs.project.Project legacy = new io.terrakube.api.rs.project.Project();
+        legacy.setName("legacy.project");
+        legacy.setOrganization(organization);
+        legacy = projectRepository.save(legacy);
+
+        try {
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"project\",\"id\":\"" + legacy.getId()
+                            + "\",\"attributes\":{\"description\":\"Updated legacy project\"}}}")
+                    .when()
+                    .patch("/api/v1/organization/" + ORG + "/project/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"project\",\"id\":\"" + legacy.getId()
+                            + "\",\"attributes\":{\"name\":\"bad:x\"}}}")
+                    .when()
+                    .patch("/api/v1/organization/" + ORG + "/project/" + legacy.getId())
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+        } finally {
+            projectRepository.deleteById(legacy.getId());
+        }
+    }
 }

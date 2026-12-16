@@ -58,9 +58,6 @@ public class NotificationConfigurationAccessService {
 
     @Transactional
     public boolean hasManagePermission(Authentication authentication, String configurationId) {
-        if (isExecutorService(authentication)) {
-            return true;
-        }
         if (isInternalToken(authentication)) {
             return false;
         }
@@ -77,9 +74,6 @@ public class NotificationConfigurationAccessService {
 
     @Transactional
     public boolean hasManagePermissionForOrganization(Authentication authentication, String organizationId) {
-        if (isExecutorService(authentication)) {
-            return true;
-        }
         if (isInternalToken(authentication)) {
             return false;
         }
@@ -92,9 +86,6 @@ public class NotificationConfigurationAccessService {
 
     @Transactional
     public boolean hasManagePermissionForWorkspace(Authentication authentication, String workspaceId) {
-        if (isExecutorService(authentication)) {
-            return true;
-        }
         if (isInternalToken(authentication)) {
             return false;
         }
@@ -103,13 +94,6 @@ public class NotificationConfigurationAccessService {
             return false;
         }
         return hasManagePermissionForWorkspace(authentication, workspace);
-    }
-
-    private boolean isExecutorService(Authentication authentication) {
-        if (authentication instanceof JwtAuthenticationToken jwt) {
-            return InternalTokenClassifier.classify(jwt.getTokenAttributes()) == InternalTokenType.EXECUTOR_SERVICE;
-        }
-        return false;
     }
 
     private boolean isInternalToken(Authentication authentication) {

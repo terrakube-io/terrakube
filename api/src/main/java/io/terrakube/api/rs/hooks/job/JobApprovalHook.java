@@ -1,6 +1,7 @@
 package io.terrakube.api.rs.hooks.job;
 
 import java.util.Optional;
+import java.util.Set;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding.Operation;
 import com.yahoo.elide.annotation.LifeCycleHookBinding.TransactionPhase;
@@ -13,6 +14,9 @@ import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.policy.PolicyBlocksApprovalException;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.plugin.security.audit.JobApprovalService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
+import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +30,15 @@ public class JobApprovalHook implements LifeCycleHook<Job> {
     private final PolicyApprovalGuard policyApprovalGuard;
     private final TclService tclService;
     private final JobRunRights rights;
+
+    // What the executor reports about the job it runs (UpdateJobStatusImpl): it started, it finished one way
+    // or the other, it goes back to wait for its next step, or its plan has to be approved first.
+    static final Set<JobStatus> REPORTED_BY_THE_EXECUTOR = Set.of(JobStatus.running, JobStatus.pending,
+            JobStatus.completed, JobStatus.failed, JobStatus.waitingApproval);
+
+    // The statuses a job has while one of its steps is with an executor. In every other status nothing is
+    // executing, so there is nothing for an executor to report.
+    static final Set<JobStatus> WHILE_AN_EXECUTOR_RUNS_IT = ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Job job, RequestScope scope,
@@ -61,6 +74,24 @@ public class JobApprovalHook implements LifeCycleHook<Job> {
                     "Job %d is cancelled and cannot be moved to status '%s'.",
                     job.getId(), fromCancelled.get().getModified()));
         }
+        // An internal token reports how a run goes: the executor daemon moves its job between the statuses of
+        // a run that is executing. Approving, rejecting or cancelling a run is a decision of a person (or of an
+        // API token that stands for a team), so no internal token makes it, whatever the field permission
+        // allows. The same holds for taking a run out of a status it is held in: a job that waits for approval
+        // goes on when it is approved, not when a token reports it pending, which would send its apply to an
+        // executor past the approval and the policy checks.
+        Optional<ChangeSpec> statusChange = changes.filter(change -> "status".equals(change.getFieldName()));
+        if (statusChange.isPresent() && isInternalToken(scope)) {
+            Object from = statusChange.get().getOriginal();
+            Object to = statusChange.get().getModified();
+            boolean executing = from instanceof JobStatus original && WHILE_AN_EXECUTOR_RUNS_IT.contains(original);
+            boolean reported = to instanceof JobStatus modified && REPORTED_BY_THE_EXECUTOR.contains(modified);
+            if (!executing || !reported) {
+                throw new JobRightForbiddenException(String.format(
+                        "Job %d cannot be moved from status '%s' to '%s' by an internal token: only a user can decide on a run.",
+                        job.getId(), from, to));
+            }
+        }
         Optional<ChangeSpec> approval = changes
                 .filter(change -> "status".equals(change.getFieldName()))
                 .filter(change -> JobStatus.approved.equals(change.getModified()));
@@ -86,5 +117,14 @@ public class JobApprovalHook implements LifeCycleHook<Job> {
             throw new PolicyBlocksApprovalException(blockingReason.get());
         }
         jobApprovalService.recordApproval(job, (JwtAuthenticationToken) scope.getUser().getPrincipal());
+    }
+
+    // Fails closed: a request whose identity cannot be read is treated like an internal token.
+    private static boolean isInternalToken(RequestScope scope) {
+        if (scope == null || scope.getUser() == null
+                || !(scope.getUser().getPrincipal() instanceof JwtAuthenticationToken jwt)) {
+            return true;
+        }
+        return InternalTokenClassifier.classify(jwt.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL;
     }
 }

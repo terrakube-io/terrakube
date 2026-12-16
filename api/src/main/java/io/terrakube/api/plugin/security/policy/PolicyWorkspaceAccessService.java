@@ -8,6 +8,7 @@ import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +30,7 @@ public class PolicyWorkspaceAccessService {
     private final WorkspaceRepository workspaceRepository;
     private final RbacService rbacService;
     private final TeamTokenService teamTokenService;
+    private final ExecutorServiceScope executorServiceScope;
     private final String instanceOwner;
 
     public PolicyWorkspaceAccessService(
@@ -36,11 +38,13 @@ public class PolicyWorkspaceAccessService {
             WorkspaceRepository workspaceRepository,
             RbacService rbacService,
             TeamTokenService teamTokenService,
+            ExecutorServiceScope executorServiceScope,
             @Value("${io.terrakube.owner}") String instanceOwner) {
         this.teamRepository = teamRepository;
         this.workspaceRepository = workspaceRepository;
         this.rbacService = rbacService;
         this.teamTokenService = teamTokenService;
+        this.executorServiceScope = executorServiceScope;
         this.instanceOwner = instanceOwner;
     }
 
@@ -67,7 +71,15 @@ public class PolicyWorkspaceAccessService {
                     }
                     return true;
                 } else if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-                    return true;
+                    // The executor daemon, for the workspace of the job its token names and no other
+                    boolean covered = executorServiceScope != null
+                            && executorServiceScope.coversWorkspaceInOrganization(principalJwt.getTokenAttributes(),
+                                    organizationId, workspaceId);
+                    if (!covered) {
+                        log.warn("Policy evaluation access denied: executor service token for job {} does not cover workspace {}",
+                                principalJwt.getTokenAttributes().get("jobId"), workspaceId);
+                    }
+                    return covered;
                 }
                 log.warn("Internal token cannot evaluate policy: {}", principalJwt.getTokenAttributes().get("sub"));
                 return false;

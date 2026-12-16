@@ -137,7 +137,7 @@ public class PolicyResolutionService {
             String accessToken = null;
             if (ps.getVcs() != null) {
                 try {
-                    accessToken = tokenService.getAccessToken(ps.getRepository(), ps.getVcs());
+                    accessToken = tokenService.getReadOnlyRepositoryAccessToken(ps.getRepository(), ps.getVcs());
                 } catch (JsonProcessingException | NoSuchAlgorithmException | InvalidKeySpecException
                          | URISyntaxException
                          | io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException e) {

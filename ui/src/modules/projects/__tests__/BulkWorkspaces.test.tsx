@@ -1,5 +1,5 @@
-import { Modal } from "antd";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Modal, message } from "antd";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axiosAuxiliary } from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import workspaceService from "@/modules/workspaces/workspaceService";
@@ -49,8 +49,17 @@ const item = (id: string, overrides: Partial<WorkspaceListItem> = {}): Workspace
   ...overrides,
 });
 
+// A toast left by the test before would put its own Undo button in the page.
+const clearToasts = async () => {
+  act(() => message.destroy());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument());
+};
+
 describe("bulk workspace actions", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    message.destroy();
+  });
 
   it("reports each workspace separately so one failure does not hide the rest", async () => {
     assign.mockImplementation((_org: string, id: string) =>
@@ -126,7 +135,10 @@ describe("bulk workspace actions", () => {
 });
 
 describe("bulk plan and approve", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    message.destroy();
+  });
 
   it("starts one run per workspace from the template, and a failure on one does not stop the others", async () => {
     post.mockImplementation((_url: string, body: any) =>
@@ -214,6 +226,11 @@ describe("BulkWorkspaceBar", () => {
       />
     );
 
+  const openMore = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    return screen.findByRole("menu");
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
     (projectService.listProjectSummaries as jest.Mock).mockResolvedValue({
@@ -235,13 +252,32 @@ describe("BulkWorkspaceBar", () => {
     expect(container.querySelector(".project-bulk-bar-idle")).toBeInTheDocument();
   });
 
-  it("offers Remove from project only to someone who may take workspaces out of projects", () => {
+  it("keeps Plan, Approve and Move to project in view and puts the rest under More", async () => {
+    renderBar([item("w1")]);
+
+    expect(screen.getByRole("button", { name: "Plan" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to project" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add tag" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Lock/ })).not.toBeInTheDocument();
+
+    const menu = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Add tag" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Lock 1 workspace" })).toBeInTheDocument();
+  });
+
+  it("offers Remove from project only to someone who may take workspaces out of projects", async () => {
     const { unmount } = renderBar([item("w1")]);
-    expect(screen.queryByRole("button", { name: "Remove from project" })).not.toBeInTheDocument();
+    const withheld = within(await openMore()).getByRole("menuitem", { name: /Remove from project/ });
+    expect(withheld).toHaveAttribute("aria-disabled", "true");
+    expect(within(withheld).getByText("Needs Manage Workspaces in the organization")).toBeInTheDocument();
     unmount();
 
     renderBar([item("w1")], jest.fn(), true);
-    expect(screen.getByRole("button", { name: "Remove from project" })).toBeInTheDocument();
+    expect(within(await openMore()).getByRole("menuitem", { name: "Remove from project" })).not.toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
   });
 
   it("says how many are selected and that the selection covers this page only", () => {
@@ -251,13 +287,17 @@ describe("BulkWorkspaceBar", () => {
     expect(screen.getByText("(this page only)")).toBeInTheDocument();
   });
 
-  it("offers Unlock when every selected workspace is locked, and Lock otherwise", () => {
+  it("offers Lock and Unlock apart, each with the number of workspaces it applies to", async () => {
     const { unmount } = renderBar([item("w1", { locked: true })]);
-    expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
+    const only = within(await openMore());
+    expect(only.getByRole("menuitem", { name: "Unlock 1 workspace" })).toBeInTheDocument();
+    expect(only.queryByRole("menuitem", { name: /^Lock/ })).not.toBeInTheDocument();
     unmount();
 
-    renderBar([item("w1", { locked: true }), item("w2")]);
-    expect(screen.getByRole("button", { name: "Lock" })).toBeInTheDocument();
+    renderBar([item("w1", { locked: true }), item("w2"), item("w3")]);
+    const mixed = within(await openMore());
+    expect(mixed.getByRole("menuitem", { name: "Lock 2 workspaces" })).toBeInTheDocument();
+    expect(mixed.getByRole("menuitem", { name: "Unlock 1 workspace" })).toBeInTheDocument();
   });
 
   it("asks before locking the selection, and locks only once that is confirmed", async () => {
@@ -265,13 +305,12 @@ describe("BulkWorkspaceBar", () => {
     const onDone = jest.fn();
     renderBar([item("w1"), item("w2")], onDone);
 
-    fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Lock 2 workspaces" }));
 
-    expect(await screen.findByText("Lock 2 workspaces?")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "Lock 2 workspaces?" });
     expect(patch).not.toHaveBeenCalled();
 
-    const confirm = screen.getAllByRole("button", { name: "Lock" }).find((button) => button.closest(".ant-popover"));
-    fireEvent.click(confirm!);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lock" }));
 
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(patch).toHaveBeenCalledTimes(2);
@@ -295,6 +334,42 @@ describe("BulkWorkspaceBar", () => {
     expect(assign).toHaveBeenCalledWith("org", "w1", "p2");
   });
 
+  it("lists the workspaces being removed and offers Undo, which puts them back in this project", async () => {
+    await clearToasts();
+    remove.mockResolvedValue(undefined);
+    assign.mockResolvedValue(undefined);
+    renderBar([item("w1"), item("w2")], jest.fn(), true);
+
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Remove from project" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("ws-w1, ws-w2")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+    expect(assign).toHaveBeenCalledWith("org", expect.stringMatching(/^w[12]$/), "p1");
+  });
+
+  it("offers Undo after locking, and unlocks the same workspaces again", async () => {
+    await clearToasts();
+    patch.mockResolvedValue({});
+    renderBar([item("w1"), item("w2")]);
+
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Lock 2 workspaces" }));
+    const dialog = await screen.findByRole("dialog", { name: "Lock 2 workspaces?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lock" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(4));
+    expect(patch).toHaveBeenLastCalledWith(
+      expect.stringContaining("workspace/w"),
+      expect.objectContaining({ data: expect.objectContaining({ attributes: { locked: false } }) }),
+      expect.anything()
+    );
+  });
+
   it("starts a run on every selected workspace once a template is chosen", async () => {
     (projectService.listOrganizationTemplates as jest.Mock).mockResolvedValue([
       { id: "tpl-plan", name: "Plan only", planOnly: true },
@@ -306,17 +381,49 @@ describe("BulkWorkspaceBar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "Start 2 runs" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Plan 2 workspaces" })).toBeDisabled();
     expect(within(dialog).getByText(/One plan starts on each workspace/)).toBeInTheDocument();
     fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Template" }));
     expect(await screen.findByTitle("Plan only")).toBeInTheDocument();
     // A template that applies is not offered for a bulk plan.
     expect(screen.queryByTitle("Plan and apply")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTitle("Plan only"));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Start 2 runs" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Plan 2 workspaces" }));
 
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the workspaces that failed, keeps just them selected, and clears the selection when none failed", async () => {
+    post.mockRejectedValueOnce(new Error("locked by someone"));
+    post.mockResolvedValue({});
+    (projectService.listOrganizationTemplates as jest.Mock).mockResolvedValue([
+      { id: "tpl-plan", name: "Plan only", planOnly: true },
+    ]);
+    const onKeepSelected = jest.fn();
+    const onClear = jest.fn();
+    render(
+      <BulkWorkspaceBar
+        orgid="org"
+        projectId="p1"
+        selected={[item("w1"), item("w2")]}
+        total={2}
+        tags={[]}
+        onClear={onClear}
+        onKeepSelected={onKeepSelected}
+        onDone={jest.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Template" }));
+    fireEvent.click(await screen.findByTitle("Plan only"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Plan 2 workspaces" }));
+
+    await waitFor(() => expect(onKeepSelected).toHaveBeenCalledTimes(1));
+    expect(onKeepSelected.mock.calls[0][0]).toHaveLength(1);
+    expect(onClear).not.toHaveBeenCalled();
   });
 
   it("only offers Approve when a selected workspace is waiting for approval", () => {
@@ -435,6 +542,79 @@ describe("BulkWorkspaceBar", () => {
     ).toBeInTheDocument();
   });
 
+  it("makes approving runs that destroy resources a deliberate act: a danger button behind a checkbox", async () => {
+    graphql.mockResolvedValue({
+      isError: false,
+      data: {
+        organization: {
+          edges: [
+            {
+              node: {
+                job: {
+                  edges: [
+                    {
+                      node: {
+                        id: 8,
+                        planAdd: 0,
+                        planChange: 2,
+                        planDestroy: 4,
+                        workspace: { edges: [{ node: { id: "w1" } }] },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+    patch.mockResolvedValue({});
+    const onDone = jest.fn();
+    renderBar([item("w1", { lastStatus: "waitingApproval" as never })], onDone);
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const ok = await screen.findByRole("button", { name: "Approve 1 run" });
+    expect(ok).toBeDisabled();
+    expect(ok).toHaveClass("ant-btn-dangerous");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "I understand 4 resources will be destroyed" }));
+    expect(ok).toBeEnabled();
+    fireEvent.click(ok);
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the first few names of a large selection and counts the rest", async () => {
+    const many = Array.from({ length: 9 }, (_, index) => item(`w${index}`, { name: `ws-${index}` }));
+    renderBar(many);
+
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("ws-0, ws-1, ws-2, ws-3, ws-4 and 4 more")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/ws-8/)).not.toBeInTheDocument();
+  });
+
+  it("offers Undo after a move, and puts the workspaces back in this project", async () => {
+    await clearToasts();
+    assign.mockResolvedValue(undefined);
+    const onDone = jest.fn();
+    renderBar([item("w1"), item("w2")], onDone);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move to project" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.mouseDown(within(dialog).getByRole("combobox"));
+    fireEvent.click(await screen.findByTitle("Other project"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move 2 workspaces" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(4));
+    expect(assign).toHaveBeenLastCalledWith("org", expect.stringMatching(/^w[12]$/), "p1");
+  });
+
   it("says approving will not destroy anything when no run destroys", async () => {
     graphql.mockResolvedValue({
       isError: false,
@@ -524,7 +704,7 @@ describe("BulkWorkspaceBar", () => {
     const onDone = jest.fn();
     renderBar([item("w1")], onDone);
 
-    fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    fireEvent.click(within(await openMore()).getByRole("menuitem", { name: "Add tag" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Tag to add" }));
     fireEvent.click(await screen.findByTitle("env"));
@@ -536,5 +716,62 @@ describe("BulkWorkspaceBar", () => {
       { data: { type: "workspacetag", attributes: { tagId: "t1", value: null } } },
       expect.anything()
     );
+  });
+  it("offers to select every match once the whole page is ticked, and says what the selection covers", () => {
+    const onSelectAll = jest.fn();
+    render(
+      <BulkWorkspaceBar
+        orgid="org"
+        projectId="p1"
+        selected={[item("w1"), item("w2")]}
+        total={18}
+        tags={[]}
+        onSelectAll={onSelectAll}
+        onClear={jest.fn()}
+        onDone={jest.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all 18 matching" }));
+
+    expect(onSelectAll).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("(this page only)")).toBeInTheDocument();
+  });
+
+  it("says the selection reaches every page when all matches are selected, and has no select-all button", () => {
+    render(
+      <BulkWorkspaceBar
+        orgid="org"
+        projectId="p1"
+        selected={[item("w1"), item("w2")]}
+        total={2}
+        tags={[]}
+        scope="all"
+        onClear={jest.fn()}
+        onDone={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText("(across all pages)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Select all/ })).not.toBeInTheDocument();
+  });
+
+  it("explains why select-all is off when more workspaces match than a bulk action reaches", () => {
+    render(
+      <BulkWorkspaceBar
+        orgid="org"
+        projectId="p1"
+        selected={[item("w1")]}
+        total={900}
+        tags={[]}
+        onSelectAll={jest.fn()}
+        selectAllDisabledReason="Narrow the filters first."
+        onClear={jest.fn()}
+        onDone={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "Select all 900 matching" })).toBeDisabled();
+    expect(screen.getByRole("group", { name: /Narrow the filters first\./ })).toBeInTheDocument();
   });
 });

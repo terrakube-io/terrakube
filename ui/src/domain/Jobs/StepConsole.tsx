@@ -1,6 +1,7 @@
 import { CheckCircleOutlined } from "@ant-design/icons";
 import { Alert, Button, Spin } from "antd";
 import parse from "html-react-parser";
+import { sanitizeHtml } from "@/modules/utils/sanitizeHtml";
 import { useStepLog } from "../../hooks";
 import { JobStep } from "../types";
 import { ContextAvailability } from "./contextAvailability";
@@ -251,7 +252,7 @@ export const StepConsole = ({
       />
     </>
   ) : (
-    <div>{parse(structured.template ?? "")}</div>
+    <div style={{ contain: "paint" }}>{parse(sanitizeHtml(structured.template ?? ""))}</div>
   );
 
   // Both views stay mounted; the hidden attribute toggles visibility so flipping the switch never resets

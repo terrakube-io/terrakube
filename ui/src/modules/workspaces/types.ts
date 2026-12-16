@@ -27,6 +27,8 @@ export type WorkspaceListItem = {
   projectId?: string;
   projectName?: string;
   locked?: boolean;
+  /** "drifted" when the last drift check found changes. */
+  driftStatus?: string;
   policyComplianceStatus?: string;
   currentMonthlyCost?: number | null;
   costCurrency?: string | null;
@@ -60,6 +62,8 @@ export type WorkspacePageRequest = {
   search?: string;
   status?: string;
   policyStatus?: string;
+  /** Only the workspaces whose last drift check found changes. */
+  drift?: boolean;
   tagFilters?: WorkspaceTagFilter[];
   projectId?: string | null;
   sort:

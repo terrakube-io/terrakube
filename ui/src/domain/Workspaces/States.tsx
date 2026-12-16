@@ -1,4 +1,3 @@
-import { apiUrl } from "@/config/apiUrls";
 import { ArrowLeftOutlined, LeftOutlined, RightOutlined, RollbackOutlined, UserOutlined } from "@ant-design/icons";
 import { Alert, Avatar, Button, Empty, Skeleton, Space, Tabs, Typography, message } from "antd";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -18,11 +17,12 @@ import "reactflow/dist/style.css";
 import JsonViewer from "@/components/display/JsonViewer";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
-import axiosInstance, { axiosClient, getErrorMessage } from "../../config/axiosConfig";
+import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { ErrorResource, FlatJobHistory, Resource, StateOutput, StateOutputResource, Workspace } from "../types";
 import { ResourceDrawer } from "../Workspaces/ResourceDrawer";
 import { DownloadState } from "./DownloadState";
 import NodeResource from "./NodeResource";
+import { stateRequest } from "./stateRequestUrl";
 import { StateChanges } from "./StateChanges";
 import { diffState } from "./stateDiff";
 
@@ -40,24 +40,9 @@ type Loaded = { data?: unknown; error?: string; unavailable?: boolean } | undefi
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// State URLs keep the API host they were written with, so after a move to a single-domain host they
-// can still name the old API host. Rebuild Terrakube state URLs on the current API instead.
-export function stateRequestUrl(url: string): string {
-  try {
-    const { pathname, search } = new URL(url);
-    const legacyPath = pathname.replace(/^\/api(?=\/tfstate\/v1\/)/, "");
-    if (legacyPath.startsWith("/tfstate/v1/")) return apiUrl(legacyPath + search);
-  } catch {
-    // Not an absolute URL: leave it alone.
-  }
-  return url;
-}
-
-const isApiUrl = (url: string) => stateRequestUrl(url).startsWith(apiUrl("/tfstate/v1/"));
-
-// State files on the Terrakube API need the session token; other storage URLs are fetched without it.
-function fetchJson(url: string): Promise<NonNullable<Loaded>> {
-  return (isApiUrl(url) ? axiosInstance : axiosClient).get(stateRequestUrl(url)).then(
+function fetchJson(output: string): Promise<NonNullable<Loaded>> {
+  const { url, client } = stateRequest(output);
+  return client.get(url).then(
     (response) => ({ data: response.data }),
     (error) => ({ error: getErrorMessage(error) })
   );
@@ -258,9 +243,9 @@ export const States = ({
         if (loaded.data) loadData(loaded.data as StateOutput);
       })
     );
-    if (isApiUrl(item.output)) fetchJson(rawUrl(item.output)).then(latest(setRawState));
+    if (stateRequest(item.output).isApi) fetchJson(rawUrl(item.output)).then(latest(setRawState));
     else setRawState(UNAVAILABLE);
-    if (older && isApiUrl(older.output)) fetchJson(rawUrl(older.output)).then(latest(setPreviousRawState));
+    if (older && stateRequest(older.output).isApi) fetchJson(rawUrl(older.output)).then(latest(setPreviousRawState));
     else if (older) setPreviousRawState(UNAVAILABLE);
   };
 
@@ -280,9 +265,15 @@ export const States = ({
   );
 
   const handleRollback = () => {
+    const { url, isApi } = stateRequest(current!.output);
+    if (!isApi) {
+      message.error("Failed to roll back the state: the state is not stored on the Terrakube API.");
+      setRollbackOpen(false);
+      return;
+    }
     setRollingBack(true);
     axiosInstance
-      .put(current!.output.replace("/state/", "/rollback/"))
+      .put(url.replace("/state/", "/rollback/"))
       .then(() => {
         message.success(
           `Rolled back to state version #${current!.id}. Check that the workspace's version is compatible with this state.`

@@ -1,36 +1,11 @@
 import { Card } from "antd";
 import { ReactNode } from "react";
-import {
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  CloseCircleOutlined,
-  MinusCircleOutlined,
-  SyncOutlined,
-} from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { RingSegment, StatusCounts, ringGradient, ringSegments, segmentColor } from "./overviewModel";
+import { Tone } from "./statusBadge";
 import "./OverviewCards.css";
 
-export type Tone = "error" | "warning" | "accent" | "success";
-
-/** The badge for the tone of a run status: red cross, amber clock, green check, spinner, or a dash. */
-export function badgeForStatusTone(tone: "success" | "danger" | "info" | "warning" | "neutral"): {
-  tone: Tone;
-  icon: ReactNode;
-} {
-  switch (tone) {
-    case "danger":
-      return { tone: "error", icon: <CloseCircleOutlined /> };
-    case "warning":
-      return { tone: "warning", icon: <ClockCircleOutlined /> };
-    case "success":
-      return { tone: "success", icon: <CheckCircleOutlined /> };
-    case "info":
-      return { tone: "accent", icon: <SyncOutlined /> };
-    default:
-      return { tone: "accent", icon: <MinusCircleOutlined /> };
-  }
-}
+export type { Tone };
 
 /** A tinted square with an icon in it: the status of a row or a card at a glance. */
 export function StatusBadge({ tone, children }: { tone: Tone; children: ReactNode }) {

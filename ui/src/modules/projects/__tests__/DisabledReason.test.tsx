@@ -12,7 +12,7 @@ describe("DisabledReason", () => {
     );
 
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("You need something.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 
   it("gives a disabled control a reason that keyboard and screen reader users can reach", () => {
@@ -24,7 +24,8 @@ describe("DisabledReason", () => {
       </DisabledReason>
     );
 
-    const wrapper = screen.getByLabelText("You need Manage Workspaces to create projects.");
+    // The group is named by the control and then the reason, so a screen reader still hears which control it is.
+    const wrapper = screen.getByRole("group", { name: "New project You need Manage Workspaces to create projects." });
     expect(wrapper).toHaveAttribute("tabindex", "0");
     expect(wrapper).toContainElement(screen.getByRole("button", { name: "New project" }));
   });

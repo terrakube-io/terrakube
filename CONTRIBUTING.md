@@ -29,8 +29,8 @@ Please test your change locally before opening a pull request. Run the checks
 that apply to the files you changed:
 
 ```sh
-# Backend or shared changes
-mvn -B verify -Dspring-boot.build-image.skip=true
+# Backend or shared changes (-T 1C builds registry and executor while api runs its tests)
+mvn -B -T 1C verify -Dspring-boot.build-image.skip=true
 
 # UI changes
 cd ui

@@ -17,9 +17,28 @@ function reasonFor(error: any): string {
 // A bulk action on many workspaces must not start all its requests together.
 const MAX_PARALLEL_CHANGES = 5;
 
+type ProgressListener = (done: number, total: number) => void;
+let progressListener: ProgressListener | undefined;
+
+/** Hears how far the bulk change in flight has got. One bar is on screen at a time, so one listener is enough. */
+export function onBulkProgress(listener: ProgressListener): () => void {
+  progressListener = listener;
+  return () => {
+    if (progressListener === listener) progressListener = undefined;
+  };
+}
+
 // Applies one change per workspace and reports each result, so one failure never hides the others.
 async function runBulk(ids: string[], apply: (id: string) => Promise<void>): Promise<BulkOutcome> {
-  const results = await mapWithLimit(ids, MAX_PARALLEL_CHANGES, (id) => apply(id));
+  let done = 0;
+  progressListener?.(0, ids.length);
+  const results = await mapWithLimit(ids, MAX_PARALLEL_CHANGES, async (id) => {
+    try {
+      return await apply(id);
+    } finally {
+      progressListener?.(++done, ids.length);
+    }
+  });
   const outcome: BulkOutcome = { succeeded: [], failed: [] };
   results.forEach((result, index) => {
     if (result.status === "fulfilled") outcome.succeeded.push(ids[index]);

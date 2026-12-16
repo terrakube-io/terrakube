@@ -20,16 +20,19 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
-import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder;
-import org.eclipse.jgit.util.FS;
+import io.terrakube.common.ssh.JGitSshDefaults;
 import org.springframework.stereotype.Service;
 import org.zeroturnaround.zip.ZipUtil;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.nio.charset.Charset;
-import java.security.PublicKey;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.net.InetSocketAddress;
 import java.util.*;
 
 @Slf4j
@@ -37,7 +40,15 @@ import java.util.*;
 public class GitServiceImpl implements GitService {
 
     private static final String GIT_DIRECTORY = "/.terraform-spring-boot/git/";
-    private static final String SSH_REGISTRY_DIRECTORY = "%s/.terraform-spring-boot/ssh/registry/%s/id_%s";
+    private static final String SSH_REGISTRY_FOLDER = "%s/.terraform-spring-boot/ssh/registry/%s";
+    private static final String SSH_REGISTRY_DIRECTORY = SSH_REGISTRY_FOLDER + "/id_%s";
+
+    // Verifies the git server's host key on SSH clones (GHSA-rm8m-crfj-q73q).
+    private final ServerKeyDatabase serverKeyDatabase;
+
+    public GitServiceImpl(ServerKeyDatabase serverKeyDatabase) {
+        this.serverKeyDatabase = Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
+    }
 
     @Override
     public void withModuleZip(ModuleVersionDownload download, ModuleZipHandler handler) throws IOException {
@@ -93,23 +104,60 @@ public class GitServiceImpl implements GitService {
 
             File gitCloneRepository = gitCloneRoot;
             if (folder != null && !folder.isEmpty()) {
-                gitRepositoryPath = userHomeDirectory.concat(
-                        FilenameUtils.separatorsToSystem(
-                                GIT_DIRECTORY + "/" + tempFolder + folder));
-                gitCloneRepository = new File(gitRepositoryPath);
+                if (folder.contains("\\") || folder.contains("\0")) {
+                    throw new InvalidModuleSourceException(String.format("Module folder %s is invalid", folder));
+                }
+                String sanitizedFolder = FilenameUtils.separatorsToSystem(folder);
+                File candidate = new File(gitCloneRoot, sanitizedFolder);
+                Path canonicalRoot = gitCloneRoot.toPath().toRealPath();
+                Path canonicalCandidate = Files.exists(candidate.toPath())
+                        ? candidate.toPath().toRealPath()
+                        : candidate.getCanonicalFile().toPath();
+                if (!canonicalCandidate.startsWith(canonicalRoot)) {
+                    throw new InvalidModuleSourceException(String.format("Module folder %s is outside the repository", folder));
+                }
+                if (!Files.isDirectory(canonicalCandidate)) {
+                    throw new InvalidModuleSourceException(String.format("Module folder %s does not exist in the repository", folder));
+                }
+                gitCloneRepository = canonicalCandidate.toFile();
             }
 
+            rejectSymbolicLinks(gitCloneRepository.toPath());
             ZipUtil.pack(gitCloneRepository, moduleZip);
             handler.accept(moduleZip);
         } finally {
             FileUtils.deleteQuietly(gitCloneRoot);
             FileUtils.deleteQuietly(moduleZip);
+            // SSH private keys are written per download and must not outlive it.
+            FileUtils.deleteQuietly(new File(String.format(SSH_REGISTRY_FOLDER, userHomeDirectory, tempFolder)));
         }
     }
 
     // Git metadata is never part of the module, and is most of the archive size
     void deleteGitMetadata(File gitCloneRoot) throws IOException {
         FileUtils.deleteDirectory(new File(gitCloneRoot, ".git"));
+    }
+
+    private static void rejectSymbolicLinks(Path root) throws IOException {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                if (attrs.isSymbolicLink() || Files.isSymbolicLink(dir)) {
+                    throw new InvalidModuleSourceException(
+                            "Module repository contains a symbolic link, which is not allowed: " + root.relativize(dir));
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                if (attrs.isSymbolicLink() || Files.isSymbolicLink(file)) {
+                    throw new InvalidModuleSourceException(
+                            "Module repository contains a symbolic link, which is not allowed: " + root.relativize(file));
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     CredentialsProvider setupCredentials(String vcsType, String vcsConnectionType, String accessToken) {
@@ -227,27 +275,9 @@ public class GitServiceImpl implements GitService {
 
     private TransportConfigCallback setupTransportConfigCallback(String vcsType, String privateKey, String folderName) {
         if (vcsType.startsWith("SSH")) {
-            SshdSessionFactory registrySshFactory = new SshdSessionFactoryBuilder()
-                    .setServerKeyDatabase((h, s) -> new ServerKeyDatabase() {
-                        @Override
-                        public List<PublicKey> lookup(String connectAddress,
-                                InetSocketAddress remoteAddress,
-                                Configuration config) {
-                            return Collections.emptyList();
-                        }
-
-                        @Override
-                        public boolean accept(String connectAddress,
-                                InetSocketAddress remoteAddress,
-                                PublicKey serverKey, Configuration config,
-                                CredentialsProvider provider) {
-                            return true;
-                        }
-
-                    })
+            SshdSessionFactory registrySshFactory = JGitSshDefaults.builder(serverKeyDatabase)
                     .setPreferredAuthentications("publickey")
                     .setSshDirectory(generateRegistrySshFolder(vcsType, privateKey, folderName))
-                    .setHomeDirectory(FS.DETECTED.userHome())
                     .build(new JGitKeyCache());
             return transport -> {
                 ((SshTransport) transport).setSshSessionFactory(registrySshFactory);

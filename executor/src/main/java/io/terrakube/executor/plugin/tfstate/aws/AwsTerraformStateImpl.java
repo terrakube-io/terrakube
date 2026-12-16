@@ -139,14 +139,16 @@ public class AwsTerraformStateImpl implements TerraformState {
             awsBackendHcl.appendln("terraform {");
             awsBackendHcl.appendln("  backend \"s3\" {");
             awsBackendHcl.appendln("    bucket     = \"" + bucketName + "\"");
-            awsBackendHcl.appendln("    region     = \"" + region.toString() + "\"");
+            if (region != null) {
+                awsBackendHcl.appendln("    region     = \"" + region.toString() + "\"");
+            }
             awsBackendHcl.appendln("    key        = \"tfstate/" + organizationId + "/" + workspaceId + "/terraform.tfstate" + "\"");
-            if(includeBackendKeys) {
-                log.info("Including backend information");
+            if (includeBackendKeys && hasStaticCredentials()) {
+                log.info("Including static backend credentials in S3 backend override");
                 awsBackendHcl.appendln("    access_key = \"" + accessKey + "\"");
                 awsBackendHcl.appendln("    secret_key = \"" + secretKey + "\"");
             } else {
-              log.warn("No including backend information");
+                log.info("Omitting static backend credentials from S3 backend override (using AWS default credential chain / IRSA / Pod Identity)");
             }
 
             // Native S3 locking, off by default. Turning it on makes concurrent runs on
@@ -195,6 +197,11 @@ public class AwsTerraformStateImpl implements TerraformState {
             awsBackend = null;
         }
         return awsBackend;
+    }
+
+    private boolean hasStaticCredentials() {
+        return accessKey != null && !accessKey.isBlank()
+                && secretKey != null && !secretKey.isBlank();
     }
 
     @Override

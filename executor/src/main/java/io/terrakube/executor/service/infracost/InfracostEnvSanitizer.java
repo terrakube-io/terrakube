@@ -10,19 +10,22 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Strips operator/Infracost secrets and control settings before launching Terraform, Bash,
- * Groovy, or OPA subprocesses so user-supplied code or workspace templates cannot read them.
+ * Strips operator/Infracost secrets, control settings, and internal VCS tokens such as
+ * {@code TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN} before launching Terraform, Bash, Groovy, or OPA
+ * subprocesses so user-supplied code or workspace templates cannot read them.
  */
 public final class InfracostEnvSanitizer {
 
     public static final String INFRACOST_API_KEY = "INFRACOST_API_KEY";
     public static final String INFRACOST_PRICING_API_ENDPOINT = "INFRACOST_PRICING_API_ENDPOINT";
     public static final String INFRACOST_ENABLE_DASHBOARD = "INFRACOST_ENABLE_DASHBOARD";
+    public static final String TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN = "TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN";
 
     private static final Set<String> SENSITIVE_KEYS = Set.of(
             INFRACOST_API_KEY,
             INFRACOST_PRICING_API_ENDPOINT,
-            INFRACOST_ENABLE_DASHBOARD
+            INFRACOST_ENABLE_DASHBOARD,
+            TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN
     );
 
     private InfracostEnvSanitizer() {

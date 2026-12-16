@@ -32,7 +32,7 @@ class VcsRepositoryControllerTest {
     void setup() {
         discoveryFacade = mock(VcsRepositoryDiscoveryFacade.class);
         vcsRepository = mock(VcsRepository.class);
-        subject = new VcsRepositoryController(discoveryFacade, vcsRepository);
+        subject = new VcsRepositoryController(discoveryFacade, vcsRepository, mock(io.terrakube.api.plugin.vcs.VcsOAuthStateService.class));
     }
 
     private Vcs vcs() {

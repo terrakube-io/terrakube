@@ -98,7 +98,7 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
         options={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))}
         notFoundContent="No workspaces in this project"
       />
-      {failed && <Alert type="warning" showIcon message="Variables could not be loaded for this workspace." />}
+      {failed && <Alert type="warning" showIcon title="Variables could not be loaded for this workspace." />}
       {!workspaceId ? null : rows === null && !failed ? (
         <Skeleton active paragraph={{ rows: 3 }} />
       ) : (

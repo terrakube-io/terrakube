@@ -14,6 +14,7 @@ import {
 } from "./projectSummaryService";
 import {
   listOrganizationTemplates,
+  listOrganizationTeamNames,
   applyProjectDefaultTags,
   listProjectPolicySets,
   listProjectDefaultTags,
@@ -88,7 +89,11 @@ async function listProjects(organizationId: string): Promise<ApiResponse<Project
   };
 }
 
-async function createProject(organizationId: string, data: { name: string; description?: string }): Promise<void> {
+/** Returns the id of the new project, when the server sends it back. */
+async function createProject(
+  organizationId: string,
+  data: { name: string; description?: string }
+): Promise<string | undefined> {
   const body = {
     data: {
       type: "project",
@@ -99,9 +104,10 @@ async function createProject(organizationId: string, data: { name: string; descr
     },
   };
 
-  await axiosInstance.post(`organization/${organizationId}/project`, body, {
+  const response = await axiosInstance.post(`organization/${organizationId}/project`, body, {
     headers: { "Content-Type": "application/vnd.api+json" },
   });
+  return response?.data?.data?.id;
 }
 
 async function updateProject(
@@ -113,6 +119,8 @@ async function updateProject(
     landingTab?: string | null;
     defaultTerraformVersion?: string | null;
     defaultExecutionMode?: string | null;
+    inheritAgent?: boolean;
+    defaultAgentId?: string | null;
     defaultTemplate?: string | null;
     ownerTeam?: string | null;
   }
@@ -130,9 +138,17 @@ async function updateProject(
           ? { defaultTerraformVersion: data.defaultTerraformVersion }
           : {}),
         ...(data.defaultExecutionMode !== undefined ? { defaultExecutionMode: data.defaultExecutionMode } : {}),
+        ...(data.inheritAgent !== undefined ? { inheritAgent: data.inheritAgent } : {}),
         ...(data.defaultTemplate !== undefined ? { defaultTemplate: data.defaultTemplate } : {}),
         ...(data.ownerTeam !== undefined ? { ownerTeam: data.ownerTeam } : {}),
       },
+      ...(data.defaultAgentId !== undefined
+        ? {
+            relationships: {
+              defaultAgent: { data: data.defaultAgentId ? { type: "agent", id: data.defaultAgentId } : null },
+            },
+          }
+        : {}),
     },
   };
 
@@ -149,6 +165,7 @@ async function getProject(organizationId: string, projectId: string): Promise<Ap
           node {
             projectLandingTab
             executionMode
+            defaultAgent { edges { node { id name } } }
             project(ids: ["${projectId}"]) {
               edges {
                 node {
@@ -158,6 +175,8 @@ async function getProject(organizationId: string, projectId: string): Promise<Ap
                   landingTab
                   defaultTerraformVersion
                   defaultExecutionMode
+                  inheritAgent
+                  defaultAgent { edges { node { id name } } }
                   defaultTemplate
                   ownerTeam
                 }
@@ -197,6 +216,10 @@ async function getProject(organizationId: string, projectId: string): Promise<Ap
       organizationLandingTab: organization?.projectLandingTab ?? undefined,
       defaultTerraformVersion: node?.defaultTerraformVersion ?? undefined,
       defaultExecutionMode: node?.defaultExecutionMode ?? undefined,
+      inheritAgent: node?.inheritAgent ?? true,
+      defaultAgentId: node?.defaultAgent?.edges?.[0]?.node?.id ?? undefined,
+      organizationAgentId: organization?.defaultAgent?.edges?.[0]?.node?.id ?? undefined,
+      organizationAgentName: organization?.defaultAgent?.edges?.[0]?.node?.name ?? undefined,
       defaultTemplate: node?.defaultTemplate ?? undefined,
       ownerTeam: node?.ownerTeam ?? undefined,
       organizationExecutionMode: organization?.executionMode ?? undefined,
@@ -217,6 +240,7 @@ const methods = {
   getDelivery,
   getProjectSummary,
   listOrganizationTemplates,
+  listOrganizationTeamNames,
   listProjectTeams,
   getWorkspaceVariableData,
   getDeletePreflight,

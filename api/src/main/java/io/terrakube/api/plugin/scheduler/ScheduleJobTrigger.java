@@ -5,7 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
-import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.ScheduleRepository;
 import io.terrakube.api.repository.TemplateRepository;
 import io.terrakube.api.rs.job.Job;
@@ -35,7 +35,7 @@ public class ScheduleJobTrigger implements org.quartz.Job {
     public static final String TRIGGER_TCL = "triggerTcl";
 
     ScheduleRepository scheduleRepository;
-    JobRepository jobRepository;
+    JobCreationWriter jobCreationWriter;
     TemplateRepository templateRepository;
     ScheduleJobService scheduleJobService;
     // See ScheduleJob's field of the same name/type: this job's status-setting save() also
@@ -81,7 +81,7 @@ public class ScheduleJobTrigger implements org.quartz.Job {
             job.setCreatedDate(triggerDate);
             job.setUpdatedDate(triggerDate);
 
-            job = jobRepository.save(job);
+            job = jobCreationWriter.create(job);
             jobNotificationTrigger.notifyStatusChanged(job);
             log.info("New jobId: {}", job.getId());
             try {

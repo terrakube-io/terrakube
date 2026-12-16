@@ -127,7 +127,7 @@ class ExecutorTokenIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void createHistoryAsExecutorToken_MatchingWorkspace_Success() {
+    void createHistoryAsExecutorToken_MatchingWorkspace_Forbidden() {
         String token = createMatchingToken();
 
         given()
@@ -137,6 +137,29 @@ class ExecutorTokenIntegrationTest extends ServerApplicationTests {
                         "    \"type\": \"history\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"output\": \"executorOutput\"\n" +
+                        "    }\n" +
+                        "  }\n" +
+                        "}")
+                .when()
+                .post("/api/v1/organization/" + ORG_ID + "/workspace/" + WORKSPACE_ID + "/history")
+                .then()
+                .assertThat()
+                .statusCode(HttpStatus.FORBIDDEN.value());
+    }
+
+    @Test
+    void createHistoryAsExecutorServiceToken_Success() {
+        // The executor daemon, for a job of this workspace (GHSA-jh8m-j8wq-fx4j)
+        String token = generateExecutorToken(activeStep.getJob().getId());
+
+        given()
+                .headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("{\n" +
+                        "  \"data\": {\n" +
+                        "    \"type\": \"history\",\n" +
+                        "    \"attributes\": {\n" +
+                        "      \"output\": \"executorOutput\",\n" +
+                        "      \"jobReference\": \"" + activeStep.getJob().getId() + "\"\n" +
                         "    }\n" +
                         "  }\n" +
                         "}")
@@ -244,18 +267,39 @@ class ExecutorTokenIntegrationTest extends ServerApplicationTests {
                 .assertThat()
                 .statusCode(HttpStatus.OK.value());
 
-        // Update step status: OK
+        // Update step status: forbidden. The runner token is held by the code the step runs, which would be
+        // reporting its own result (GHSA-jh8m-j8wq-fx4j); the executor daemon reports it with its own token.
+        String stepUpdate = "{\n" +
+                "  \"data\": {\n" +
+                "    \"type\": \"step\",\n" +
+                "    \"id\": \"" + stepId + "\",\n" +
+                "    \"attributes\": {\n" +
+                "      \"status\": \"completed\"\n" +
+                "    }\n" +
+                "  }\n" +
+                "}";
         given()
                 .headers("Authorization", "Bearer " + matchingToken, "Content-Type", "application/vnd.api+json")
-                .body("{\n" +
-                        "  \"data\": {\n" +
-                        "    \"type\": \"step\",\n" +
-                        "    \"id\": \"" + stepId + "\",\n" +
-                        "    \"attributes\": {\n" +
-                        "      \"status\": \"completed\"\n" +
-                        "    }\n" +
-                        "  }\n" +
-                        "}")
+                .body(stepUpdate)
+                .when()
+                .patch("/api/v1/organization/" + ORG_ID + "/job/" + jobId + "/step/" + stepId)
+                .then()
+                .assertThat()
+                .statusCode(HttpStatus.FORBIDDEN.value());
+        // The daemon's token for the job alone does not change a step either: it has to name the step
+        given()
+                .headers("Authorization", "Bearer " + generateExecutorToken(jobId),
+                        "Content-Type", "application/vnd.api+json")
+                .body(stepUpdate)
+                .when()
+                .patch("/api/v1/organization/" + ORG_ID + "/job/" + jobId + "/step/" + stepId)
+                .then()
+                .assertThat()
+                .statusCode(HttpStatus.FORBIDDEN.value());
+        given()
+                .headers("Authorization", "Bearer " + generateExecutorToken(jobId, stepId),
+                        "Content-Type", "application/vnd.api+json")
+                .body(stepUpdate)
                 .when()
                 .patch("/api/v1/organization/" + ORG_ID + "/job/" + jobId + "/step/" + stepId)
                 .then()

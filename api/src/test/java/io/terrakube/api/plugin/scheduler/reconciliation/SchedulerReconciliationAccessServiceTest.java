@@ -35,14 +35,18 @@ class SchedulerReconciliationAccessServiceTest {
         return token;
     }
 
+    // GHSA-jh8m-j8wq-fx4j: an executor service token is the identity of one job, not of an administrator
     @Test
-    void testIsAdmin_ExecutorService_ReturnsTrue() {
-        JwtAuthenticationToken token = mockJwt(Map.of(
+    void testIsAdmin_ExecutorService_ReturnsFalse() {
+        assertThat(accessService.isAdmin(mockJwt(Map.of(
                 "iss", "TerrakubeInternal",
                 "sub", "TerrakubeInternal (EXECUTOR)"
-        ));
-
-        assertThat(accessService.isAdmin(token)).isTrue();
+        )))).isFalse();
+        assertThat(accessService.isAdmin(mockJwt(Map.of(
+                "iss", "TerrakubeInternal",
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42"
+        )))).isFalse();
     }
 
     @Test

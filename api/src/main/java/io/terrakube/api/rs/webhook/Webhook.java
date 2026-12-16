@@ -8,6 +8,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.hooks.webhook.WebhookManageHook;
+import io.terrakube.api.rs.hooks.webhook.WebhookV1RevertGuardHook;
 import io.terrakube.api.rs.workspace.Workspace;
 
 import com.yahoo.elide.annotation.CreatePermission;
@@ -56,6 +57,7 @@ public class Webhook extends GenericAuditFields {
     @OneToOne(fetch = FetchType.LAZY, optional = false)
     private Workspace workspace;
     
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = WebhookV1RevertGuardHook.class)
     @Column(name = "migrated_v2")
     private boolean migratedV2 = false;
 

@@ -35,7 +35,8 @@ export function chipFilter(chip: ProjectSummaryQuery["chip"], groups: string[] =
     case "empty":
       return "workspaceCount==0";
     case "stale":
-      return `lastRunAt=lt=${new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000).toISOString()}`;
+      // A project whose workspaces never ran has no last run at all, and `lt` does not match a NULL.
+      return `(lastRunAt=lt=${new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000).toISOString()},lastRunAt=isnull=true);workspaceCount=gt=0`;
     default:
       return undefined;
   }
@@ -81,7 +82,7 @@ export async function listProjectSummaries(
               edges {
                 node {
                   id name description ownerTeam workspaceCount completedCount failedCount runningCount queuedCount
-                  waitingApprovalCount neverRunCount nonCompliantCount hardViolationCount softViolationCount compliantCount exemptedCount lockedCount attentionCount cliDrivenCount vcsDrivenCount noRunStatusCount lastRunAt queuedJobCount queuedSince teamCount
+                  waitingApprovalCount neverRunCount nonCompliantCount hardViolationCount softViolationCount compliantCount exemptedCount lockedCount attentionCount driftedCount cliDrivenCount vcsDrivenCount noRunStatusCount lastRunAt queuedJobCount queuedSince teamCount
                 }
               }
               pageInfo { totalRecords }
@@ -214,7 +215,8 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
         ${count("nonCompliant", "policyComplianceStatus=='NON_COMPLIANT'")}
         ${count("compliant", "policyComplianceStatus=='COMPLIANT'")}
         ${count("locked", "locked==true")}
-        ${count("attention", "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT')")}
+        ${count("drifted", "driftStatus=='drifted'")}
+        ${count("attention", "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT',driftStatus=='drifted')")}
         ${count("cli", "branch=='remote-content';vcs=isnull=true;ssh=isnull=true")}
         ${count("noStatus", "branch=='remote-content';vcs=isnull=true;ssh=isnull=true;executionMode==local;lastJobStatus=='NeverExecuted'")}
         latest: workspace(first: "1", after: "0", sort: "-lastJobDate", filter: "${base};lastJobDate=isnull=false") { edges { node { lastJobDate } } }
@@ -245,6 +247,7 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
     queuedJobCount: 0,
     lockedCount: 0,
     attentionCount: 0,
+    driftedCount: 0,
     cliDrivenCount: 0,
     vcsDrivenCount: 0,
     noRunStatusCount: 0,
@@ -269,6 +272,7 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
       compliantCount: total("compliant"),
       lockedCount: total("locked"),
       attentionCount: total("attention"),
+      driftedCount: total("drifted"),
       cliDrivenCount: total("cli"),
       vcsDrivenCount: total("total") - total("cli"),
       noRunStatusCount: total("noStatus"),
@@ -279,12 +283,22 @@ export async function getUnassignedSummary(organizationId: string): Promise<ApiR
 
 // The runs a project's workspaces started in the last days, for the delivery numbers. Job's read permission is
 // evaluated in memory, so Elide rejects first/after ("Cannot paginate job"): the window and its default cap bound it.
+const NEAR_CAP = 0.9;
+
+export type DeliveryWithPrevious = Delivery & {
+  /** The same numbers for the window before this one, or null when it was not read whole. */
+  previous: Delivery | null;
+};
+
 export async function getDelivery(
   organizationId: string,
   projectId: string,
   days = 30
-): Promise<ApiResponse<Delivery>> {
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+): Promise<ApiResponse<DeliveryWithPrevious>> {
+  // Two windows are read at once: the one asked for, and the one before it, so the numbers have a baseline.
+  const dayMs = 24 * 60 * 60 * 1000;
+  const windowStart = Date.now() - days * dayMs;
+  const since = new Date(windowStart - days * dayMs).toISOString();
   const body = {
     query: `query ($orgId: String!, $filter: String) {
       organization(ids: [$orgId]) { edges { node {
@@ -306,12 +320,25 @@ export async function getDelivery(
     return { isError: true, responseCode: result.responseCode, error: result.error, data: undefined as never };
   }
   const connection = result.data?.organization?.edges?.[0]?.node?.job;
-  const jobs: DeliveryJob[] = (connection?.edges ?? []).map((edge: any) => edge.node);
+  const all: DeliveryJob[] = (connection?.edges ?? []).map((edge: any) => edge.node);
+  // A run without a usable start is in neither window: it must not pad the earlier one.
+  const windows = all.map((job) => ({ job, at: job.createdDate ? new Date(job.createdDate).getTime() : NaN }));
+  const jobs = windows.filter(({ at }) => Number.isFinite(at) && at >= windowStart).map(({ job }) => job);
+  const earlier = windows
+    .filter(({ at }) => Number.isFinite(at) && at < windowStart && at >= windowStart - days * dayMs)
+    .map(({ job }) => job);
+  // Job cannot be paged, and the newest runs come first. A read that came back with the cap's worth of rows was cut
+  // short at its oldest end: that is the earlier window, unless it did not even reach back to it.
+  // Elide checks who may read a job after the rows are read, so a read that was cut at the cap can come back with a few
+  // rows less than the cap. Anything near the cap is therefore treated as cut. The exact answer is a count from the
+  // server, and Job cannot give one.
+  const capped = all.length >= JOB_READ_CAP * NEAR_CAP;
+  const current = summarizeDelivery(jobs, jobs.length, capped && earlier.length === 0 ? jobs.length : undefined);
   return {
     isError: false,
     responseCode: result.responseCode,
-    // Job cannot be paged, so a read that came back with the cap's worth of rows may have been cut short.
-    data: summarizeDelivery(jobs, jobs.length, JOB_READ_CAP),
+    // A window with no runs is a result too: 40 runs against none is the comparison that matters.
+    data: { ...current, previous: capped ? null : summarizeDelivery(earlier, earlier.length) },
   };
 }
 
@@ -373,12 +400,12 @@ async function listProjectWorkspaceBriefs(
   };
 }
 
-// Failed, waiting for approval or breaking policy.
+// Failed, waiting for approval, breaking policy, or drifted.
 export function listAttentionWorkspaces(organizationId: string, projectId: string, limit = 5) {
   return listProjectWorkspaceBriefs(
     organizationId,
     projectId,
-    "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT')",
+    "(lastJobStatus=in=('failed','waitingApproval'),policyComplianceStatus=='NON_COMPLIANT',driftStatus=='drifted')",
     limit
   );
 }

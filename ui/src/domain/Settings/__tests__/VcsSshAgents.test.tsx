@@ -8,7 +8,7 @@ import { VCSSettings } from "../VCS";
 import { AddVCS } from "../AddVCS";
 import { FederatedCredentials } from "../FederatedCredentials";
 import { EditFederatedCredential } from "../EditFederatedCredential";
-import { getConnectUrl } from "../vcsProviders";
+import { getConnectUrl, startVcsConnect } from "../vcsProviders";
 import { VcsType } from "../../types";
 
 jest.spyOn(crypto, "randomUUID").mockReturnValue("uuid-1" as ReturnType<typeof crypto.randomUUID>);
@@ -181,9 +181,38 @@ describe("VCS providers", () => {
     renderList();
 
     expect(await screen.findByRole("heading", { name: "VCS providers (2)" })).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: /Connect to/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /Connect to/ })).toHaveLength(1);
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.getByText("https://terrakube-api.test/callback/v1/vcs/cb-1")).toHaveClass("resource-mono");
+  });
+
+  it("asks the API for a one-time OAuth state when Connect is clicked", async () => {
+    get.mockResolvedValueOnce({ data: { data: [provider({})] } });
+    const post = axiosInstance.post as jest.Mock;
+    post.mockRejectedValueOnce(new Error("forbidden"));
+    const errorSpy = jest.spyOn(message, "error");
+    renderList();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Connect to/ }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith("https://terrakube-api.test/vcs/v1/v1/oauth-state"));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Could not start the connection: forbidden"));
+    // A failed request gives the button back.
+    await waitFor(() => expect(screen.getByRole("button", { name: /Connect to/ })).toBeEnabled());
+  });
+
+  it("asks for one state per connect, however often Connect is clicked", async () => {
+    get.mockResolvedValueOnce({ data: { data: [provider({})] } });
+    const post = axiosInstance.post as jest.Mock;
+    post.mockClear();
+    post.mockReturnValueOnce(new Promise(() => {}));
+    renderList();
+
+    const connect = await screen.findByRole("button", { name: /Connect to/ });
+    fireEvent.click(connect);
+    fireEvent.click(connect);
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   });
 
   it("refuses to delete a provider that workspaces still use, with the count", async () => {
@@ -329,6 +358,25 @@ describe("Add VCS provider", () => {
   it("sends self-managed GitLab editions to GitLab's OAuth page", () => {
     expect(getConnectUrl(VcsType.GITLAB, "id", "cb", "https://git.example.com")).toMatch(
       /^https:\/\/git\.example\.com\/oauth\/authorize\?client_id=id/
+    );
+  });
+
+  it("starts every OAuth connection with a one-time state from the API", async () => {
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({ data: { state: "one time/state" } });
+
+    const url = await startVcsConnect("v1", VcsType.GITHUB, "client", "cb", null);
+
+    expect(axiosInstance.post).toHaveBeenCalledWith("https://terrakube-api.test/vcs/v1/v1/oauth-state");
+    expect(url).toBe(
+      "https://github.com/login/oauth/authorize?client_id=client&allow_signup=false&scope=repo&state=one%20time%2Fstate"
+    );
+  });
+
+  it("refuses to start a connection without a state", async () => {
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({ data: {} });
+
+    await expect(startVcsConnect("v1", VcsType.GITHUB, "client", "cb", null)).rejects.toThrow(
+      "Terrakube did not return a connection state"
     );
   });
 });

@@ -146,3 +146,36 @@ describe("axiosAuxiliary client", () => {
     expect(getBackendError()).toBe(503);
   });
 });
+
+describe("axiosConfig request interceptor", () => {
+  const captureAuthorization = async (url: string, requestConfig?: { baseURL?: string }) => {
+    const { axiosAuxiliary } = await import("../axiosConfig");
+    let authorization: unknown;
+    axiosAuxiliary.defaults.adapter = (config) => {
+      authorization = config.headers?.Authorization;
+      return Promise.resolve({ data: {}, status: 200, statusText: "OK", headers: {}, config });
+    };
+    await axiosAuxiliary.get(url, requestConfig);
+    return authorization;
+  };
+
+  it("attaches the token to relative and same-origin API requests", async () => {
+    expect(await captureAuthorization("/context/v1/1")).toBe("Bearer token");
+    expect(await captureAuthorization("context/v1/1", { baseURL: "https://terrakube-api.test" })).toBe("Bearer token");
+    expect(await captureAuthorization("https://terrakube-api.test/tfstate/v1/state.json")).toBe("Bearer token");
+  });
+
+  it("attaches the token to the configured registry", async () => {
+    expect(await captureAuthorization("https://terrakube-registry.test/terraform/modules/v1/a/b/c/1.0.0/details")).toBe(
+      "Bearer token"
+    );
+  });
+
+  it("does not attach the token to other origins", async () => {
+    expect(await captureAuthorization("https://attacker.test/state.json")).toBeUndefined();
+    expect(await captureAuthorization("//attacker.test/state.json")).toBeUndefined();
+    expect(await captureAuthorization("https://terrakube-api.test.attacker.test/state.json")).toBeUndefined();
+    expect(await captureAuthorization("http://terrakube-api.test/state.json")).toBeUndefined();
+    expect(await captureAuthorization("data://text/plain,hello")).toBeUndefined();
+  });
+});

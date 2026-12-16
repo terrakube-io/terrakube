@@ -37,13 +37,18 @@
 }
 
 /* General settings: delete section. */
+/* A danger zone: boxed and in the error colour, so it does not read as one more setting. */
 .project-delete-section {
   margin-top: 40px;
+  padding: 16px 20px;
+  border: 1px solid var(--tk-status-error);
+  border-radius: 8px;
 }
 
 .project-delete-title {
-  margin-top: 24px;
-  margin-bottom: 16px;
+  margin-top: 0;
+  margin-bottom: 8px;
+  color: var(--tk-status-error);
 }
 
 .project-delete-notice {
@@ -152,41 +157,43 @@
   border-radius: 2px;
 }
 
+/* The same colours as every other status in the app, so a failed pill and a failed segment are one red. */
 .health-completed {
-  background: var(--ant-color-success, #52c41a);
+  background: var(--tk-status-success);
 }
 
 .health-failed {
-  background: var(--ant-color-error, #ff4d4f);
+  background: var(--tk-status-error);
 }
 
 .health-running {
-  background: var(--ant-color-info, #1677ff);
-}
-
-/* Hatched, so queued does not rely on colour alone. */
-.health-queued {
-  background: repeating-linear-gradient(
-    45deg,
-    var(--tk-border-secondary, #bfbfbf),
-    var(--tk-border-secondary, #bfbfbf) 3px,
-    var(--tk-bg-container, #fff) 3px,
-    var(--tk-bg-container, #fff) 6px
-  );
+  background: var(--tk-status-info);
 }
 
 .health-waiting {
-  background: var(--ant-color-warning, #faad14);
+  background: var(--tk-status-warning);
 }
 
+/* The three parts with no result are drawn in lines, not in fills, so none of them rests on a pale grey that
+   disappears on the card: hollow for never executed, hatched for queued, dotted for no run status.
+   --tk-text-tertiary clears 3:1 against the card in both themes. */
 .health-never {
-  background: var(--tk-border-secondary, #d9d9d9);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--tk-text-tertiary);
 }
 
-/* Dotted, so "no run status" does not rely on being a lighter grey than "never executed". */
+.health-queued {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--tk-text-tertiary),
+    var(--tk-text-tertiary) 2px,
+    var(--tk-bg-container) 2px,
+    var(--tk-bg-container) 5px
+  );
+}
+
 .health-noStatus {
-  background: radial-gradient(circle, var(--tk-text-quaternary, #bfbfbf) 1px, var(--tk-bg-container, #fff) 1.5px) 0 0 /
-    4px 4px;
+  background: radial-gradient(circle, var(--tk-text-tertiary) 1px, var(--tk-bg-container) 1.5px) 0 0 / 4px 4px;
 }
 
 .project-health-legend {
@@ -220,13 +227,8 @@
   margin-bottom: 16px;
 }
 
-/* A card that is a link fills its grid cell, so cards of a row are as wide and as tall as each other. */
-.projects-card-grid > a {
-  display: block;
-  min-width: 0;
-}
-
 .project-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -255,10 +257,52 @@
   white-space: nowrap;
 }
 
+/* Two lines at most, as in the table, so the cards of a row stay about as tall as each other. */
 .project-card-description {
   margin: 0;
   font-size: 13px;
   color: var(--tk-text-secondary, #8c8c8c);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.search-shortcut {
+  padding: 0 6px;
+  border: 1px solid var(--tk-border-secondary, #d9d9d9);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+/* The whole card opens the project: the name link stretches over it, and what else is in the card sits above it. */
+
+a.project-card-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.project-card:has(a.project-card-name):hover {
+  border-color: var(--tk-text-tertiary);
+}
+
+.project-card-badge-link,
+.project-card .project-health-bar,
+.project-card-footer a,
+.project-card-footer [tabindex],
+.project-card-last-run {
+  position: relative;
+  z-index: 1;
+}
+
+.project-health-caption {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--tk-text-secondary);
 }
 
 .project-card-footer {
@@ -345,6 +389,24 @@
   color: var(--tk-text-secondary);
 }
 
+.project-overview-detail-note {
+  display: block;
+  font-size: 13px;
+}
+
+.project-delivery-definitions {
+  margin: 0;
+  max-width: 320px;
+}
+
+.project-delivery-definitions dt {
+  font-weight: 600;
+}
+
+.project-delivery-definitions dd {
+  margin: 0 0 8px;
+}
+
 .project-overview-details dd {
   margin: 0;
 }
@@ -426,48 +488,56 @@ a.project-badge,
   cursor: not-allowed;
 }
 
-.search-shortcut {
-  padding: 0 6px;
-  border: 1px solid var(--tk-border-secondary, #d9d9d9);
-  border-radius: 4px;
-  font-size: 11px;
-  color: var(--tk-text-secondary, #8c8c8c);
+/* The bulk bar stays in view while a long list scrolls under it. */
+.project-health-legend-hint {
+  color: var(--tk-text-secondary);
 }
 
-/* The bulk bar: dark like the design, and it holds its place when nothing is ticked. */
+.project-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .project-bulk-bar-active {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
   min-height: 48px;
-}
-
-/* Nothing selected: no reserved space. The bar appears when a row is ticked. */
-.project-bulk-bar-idle {
-  height: 0;
-  margin: 0;
-}
-
-.project-bulk-bar-active {
   padding: 8px 12px;
+  border: 1px solid var(--tk-bar-border);
   border-radius: 6px;
-  background: #1f1d2b;
-  color: #fff;
+  background: var(--tk-bar-bg);
+  color: var(--tk-bar-text);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+/* The room is kept while nothing is ticked, so the first tick does not push the rows down under the pointer. */
+.project-bulk-bar-idle {
+  height: 48px;
 }
 
 .project-bulk-bar-active .ant-typography {
-  color: #fff;
+  color: var(--tk-bar-text);
 }
 
 .project-bulk-bar-active .ant-typography.ant-typography-secondary {
-  color: rgba(255, 255, 255, 0.65);
+  color: var(--tk-bar-text-secondary);
 }
 
 .project-bulk-bar-active .ant-btn-link {
-  color: #d3cfff;
+  color: var(--tk-bar-link);
 }
 
 .project-bulk-bar-active .ant-btn:disabled {
   background: rgba(255, 255, 255, 0.12);
   border-color: transparent;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--tk-bar-text-secondary);
 }
 
 /* The project lists wear the look of the workspace list: a bordered table with a quiet uppercase header. */
@@ -485,6 +555,11 @@ a.project-badge,
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+}
+
+/* Secondary text on the dark header fill is 3.9:1; primary clears 4.5. */
+[data-theme="dark"] .projects-table .ant-table-thead > tr > th {
+  color: var(--tk-text-primary);
 }
 
 .projects-table .ant-table-tbody > tr > td {
@@ -506,4 +581,49 @@ a.project-badge,
 
 .project-chips {
   margin-bottom: 16px;
+}
+
+/* The page-wide box of the cards view sits above the grid, where the table has its header box. */
+.projects-card-select-page {
+  margin-bottom: 12px;
+}
+
+.project-bulk-acknowledge {
+  display: flex;
+  margin-top: 12px;
+}
+
+.projects-load-error {
+  margin-bottom: 12px;
+}
+
+/* In the cards view the key to the health colours sits in the toolbar, so it pushes the view switch to the edge. */
+.projects-toolbar .projects-health-key {
+  margin-left: auto;
+}
+
+.projects-chip-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+/* The stretched link is the card's one focus target, so the ring goes around the whole card. */
+.project-card:has(a.project-card-name:focus-visible) {
+  outline: 2px solid var(--tk-accent);
+  outline-offset: 2px;
+}
+
+.project-personal-settings {
+  margin-top: 24px;
+}
+
+/* The rows on screen are from before a refetch that failed: keep them, but not as if they were current. */
+.projects-results-stale {
+  opacity: 0.55;
+}
+
+.projects-toast-link {
+  padding: 0 4px;
+  height: auto;
 }

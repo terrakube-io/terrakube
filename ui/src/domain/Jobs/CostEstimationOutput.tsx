@@ -44,7 +44,7 @@ type FlattenedCostResource = {
   subresources: InfracostResource[];
 };
 
-export function sanitizeInfracostShareUrl(raw?: string): string | undefined {
+function sanitizeInfracostShareUrl(raw?: string): string | undefined {
   if (!raw) {
     return undefined;
   }

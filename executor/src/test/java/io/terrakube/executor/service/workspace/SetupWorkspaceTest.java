@@ -3,6 +3,7 @@ package io.terrakube.executor.service.workspace;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -15,6 +16,7 @@ import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.PublicKey;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.nio.charset.Charset;
@@ -25,6 +27,9 @@ import java.nio.file.Path;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +45,8 @@ import io.terrakube.client.model.organization.job.Job;
 import io.terrakube.client.model.organization.job.JobAttributes;
 import io.terrakube.client.model.organization.job.step.Step;
 import io.terrakube.client.model.response.ResponseWithInclude;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.apache.commons.io.FileUtils;
 import org.apache.tools.tar.TarEntry;
@@ -50,6 +57,11 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import io.terrakube.common.ssh.JGitSshDefaults;
+import io.terrakube.common.ssh.KnownHostKeys;
+import io.terrakube.common.ssh.SshHostKeyPins;
+import io.terrakube.common.ssh.VerifyingServerKeyDatabase;
+import org.apache.sshd.common.config.keys.PublicKeyEntry;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.InvalidRemoteException;
@@ -57,6 +69,13 @@ import org.eclipse.jgit.api.errors.RefNotFoundException;
 import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.junit.ssh.SshTestGitServer;
 import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.transport.CredentialsProvider;
+import org.eclipse.jgit.transport.SshTransport;
+import org.eclipse.jgit.transport.sshd.JGitKeyCache;
+import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
+import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
+import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder;
+import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.AfterEach;
@@ -153,7 +172,8 @@ public class SetupWorkspaceTest {
     private SetupWorkspace standardSetupWorkspaceImpl(TerraformJob job) {
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                "https://terrakube-api.example.com", terrakubeClient(overrideSource), new TarGzArchiver());
+                "https://terrakube-api.example.com", terrakubeClient(overrideSource), new TarGzArchiver(),
+                pinOnFirstUse());
     }
 
     private static TerrakubeClient terrakubeClient(String overrideSource) {
@@ -182,17 +202,18 @@ public class SetupWorkspaceTest {
 
     private static class NoopWorkspaceSecurity implements WorkspaceSecurity {
         @Override
-        public void addTerraformCredentials(String workspaceId) {
+        public void addTerraformCredentials(String organizationId, String organizationName, String workspaceId,
+                                            String jobId, String stepId) {
             // no-op: this test double doesn't exercise credential setup
         }
 
         @Override
-        public String generateAccessToken(String workspaceId) {
+        public String generateAccessToken(int minutes, String organizationId, String workspaceId, String jobId, String stepId) {
             return "test-token";
         }
 
         @Override
-        public String generateAccessToken(int minutes) {
+        public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
             return "test-token";
         }
     }
@@ -254,7 +275,8 @@ public class SetupWorkspaceTest {
 
         UnshallowRecordingSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver());
+                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
+                    pinOnFirstUse());
         }
 
         @Override
@@ -270,7 +292,8 @@ public class SetupWorkspaceTest {
 
         RejectingShaFetchSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver());
+                    "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
+                    pinOnFirstUse());
         }
 
         @Override
@@ -738,6 +761,174 @@ public class SetupWorkspaceTest {
         }
     }
 
+    /** Pins kept in memory, so each test starts with nothing pinned. */
+    private static final class MemoryPins implements SshHostKeyPins {
+        private final Map<String, String> pins = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<String> find(String host) {
+            return Optional.ofNullable(pins.get(host));
+        }
+
+        @Override
+        public boolean canPin() {
+            return true;
+        }
+
+        @Override
+        public String pinIfAbsent(String host, String key) {
+            pins.putIfAbsent(host, key);
+            return pins.get(host);
+        }
+    }
+
+    private static VerifyingServerKeyDatabase pinOnFirstUse() {
+        return new VerifyingServerKeyDatabase(KnownHostKeys.load(null), new MemoryPins(), true);
+    }
+
+    private SetupWorkspace setupWorkspaceVerifyingWith(VerifyingServerKeyDatabase serverKeyDatabase) {
+        return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
+                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(), serverKeyDatabase);
+    }
+
+    // GHSA-rm8m-crfj-q73q: a server that answers with another host key than the pinned one is
+    // refused before anything is cloned.
+    @Test
+    public void refusesToCloneOverSshWhenTheHostKeyChanged() throws Exception {
+        File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
+        KeyPair clientKey = generateRsaKeyPair();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "main.tf", "impostor");
+            String branch = sourceGit.getRepository().getBranch();
+
+            SshTestGitServer server = new SshTestGitServer("git", clientKey.getPublic(),
+                    sourceGit.getRepository(), generateRsaKeyPair());
+            int port = server.start();
+            try {
+                MemoryPins pins = new MemoryPins();
+                pins.pinIfAbsent("[localhost]:" + port, PublicKeyEntry.toString(generateRsaKeyPair().getPublic()));
+                TerraformJob job = sshJob(port, branch, clientKey);
+
+                SetupWorkspace setup = setupWorkspaceVerifyingWith(
+                        new VerifyingServerKeyDatabase(KnownHostKeys.load(null), pins, true));
+
+                Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
+            } finally {
+                server.stop();
+            }
+        } finally {
+            FileUtils.deleteDirectory(sourceRepository);
+        }
+    }
+
+    // Job code runs as the same user and can write an OpenSSH config file. A HostName there would
+    // send a clone of a trusted host to another server, whose key is then checked (and pinned on
+    // first use) under that server's name, so the session factories read no config file at all.
+    @Test
+    public void readsNoSshConfigFile() throws Exception {
+        File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
+        File sshDirectory = Files.createTempDirectory("terrakube-ssh").toFile();
+        KeyPair clientKey = generateRsaKeyPair();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "main.tf", "redirected");
+            SshTestGitServer server = new SshTestGitServer("git", clientKey.getPublic(),
+                    sourceGit.getRepository(), generateRsaKeyPair());
+            int port = server.start();
+            try {
+                FileUtils.writeStringToFile(new File(sshDirectory, "id_rsa"), privateKeyPem(clientKey), StandardCharsets.UTF_8);
+                FileUtils.writeStringToFile(new File(sshDirectory, "config"),
+                        "Host trusted.invalid\n  HostName localhost\n  Port " + port + "\n", StandardCharsets.UTF_8);
+                String uri = "ssh://git@trusted.invalid/terrakube-source";
+
+                // Read, the config file redirects the clone to the local server.
+                List<String> redirected = new java.util.concurrent.CopyOnWriteArrayList<>();
+                cloneWith(uri, new SshdSessionFactoryBuilder().setHomeDirectory(FS.DETECTED.userHome()), sshDirectory, redirected);
+                Assertions.assertEquals(List.of("[localhost]:" + port), redirected);
+
+                // Not read, the clone goes to the host it names, which does not exist.
+                List<String> checked = new java.util.concurrent.CopyOnWriteArrayList<>();
+                Assertions.assertThrows(TransportException.class,
+                        () -> cloneWith(uri, JGitSshDefaults.builder(null), sshDirectory, checked));
+                Assertions.assertEquals(List.of(), checked);
+            } finally {
+                server.stop();
+            }
+        } finally {
+            FileUtils.deleteDirectory(sourceRepository);
+            FileUtils.deleteDirectory(sshDirectory);
+        }
+    }
+
+    /** Clones uri with the builder's factory, recording the hosts whose keys were checked in checked. */
+    private static void cloneWith(String uri, SshdSessionFactoryBuilder builder, File sshDirectory, List<String> checked)
+            throws Exception {
+        File cloneDirectory = Files.createTempDirectory("terrakube-clone").toFile();
+        SshdSessionFactory factory = builder
+                .setServerKeyDatabase((home, directory) -> acceptAll(checked))
+                .setPreferredAuthentications("publickey")
+                .setSshDirectory(sshDirectory)
+                .build(new JGitKeyCache());
+        try (Git ignored = Git.cloneRepository().setURI(uri).setDirectory(cloneDirectory)
+                .setTransportConfigCallback(transport -> ((SshTransport) transport).setSshSessionFactory(factory))
+                .call()) {
+            // cloned
+        } finally {
+            factory.close();
+            FileUtils.deleteDirectory(cloneDirectory);
+        }
+    }
+
+    private static ServerKeyDatabase acceptAll(List<String> checked) {
+        return new ServerKeyDatabase() {
+            @Override
+            public List<PublicKey> lookup(String connectAddress, InetSocketAddress remoteAddress, Configuration config) {
+                return List.of();
+            }
+
+            @Override
+            public boolean accept(String connectAddress, InetSocketAddress remoteAddress, PublicKey serverKey,
+                    Configuration config, CredentialsProvider provider) {
+                checked.add(connectAddress);
+                return true;
+            }
+        };
+    }
+
+    @Test
+    public void clonesOverSshWhenTheHostKeyIsInTheKnownHostsFile() throws Exception {
+        File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
+        File knownHosts = Files.createTempFile("known_hosts", "").toFile();
+        KeyPair clientKey = generateRsaKeyPair();
+        KeyPair hostKey = generateRsaKeyPair();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "main.tf", "trusted");
+            String branch = sourceGit.getRepository().getBranch();
+
+            SshTestGitServer server = new SshTestGitServer("git", clientKey.getPublic(),
+                    sourceGit.getRepository(), hostKey);
+            int port = server.start();
+            try {
+                FileUtils.writeStringToFile(knownHosts, "[localhost]:" + port + " "
+                        + PublicKeyEntry.toString(hostKey.getPublic()) + "\n", StandardCharsets.UTF_8);
+                MemoryPins pins = new MemoryPins();
+                TerraformJob job = sshJob(port, branch, clientKey);
+
+                File workspaceDir = setupWorkspaceVerifyingWith(new VerifyingServerKeyDatabase(
+                        KnownHostKeys.load(knownHosts.getAbsolutePath()), pins, true)).prepareWorkspace(job);
+
+                Assertions.assertEquals("trusted", FileUtils.readFileToString(
+                        FileUtils.getFile(workspaceDir, "main.tf"), StandardCharsets.UTF_8));
+                // A host listed in known_hosts is not pinned.
+                Assertions.assertTrue(pins.find("[localhost]:" + port).isEmpty());
+            } finally {
+                server.stop();
+            }
+        } finally {
+            FileUtils.deleteDirectory(sourceRepository);
+            FileUtils.deleteQuietly(knownHosts);
+        }
+    }
+
     private TerraformJob sshJob(int port, String branch, KeyPair clientKey) throws IOException {
         TerraformJob job = baseGitJob();
         job.setVcsType("SSH~id_rsa");
@@ -838,7 +1029,8 @@ public class SetupWorkspaceTest {
         String apiUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(security, false, new NoopTerraformExecutor(),
-                apiUrl, terrakubeClient(overrideSource), new TarGzArchiver());
+                apiUrl, terrakubeClient(overrideSource), new TarGzArchiver(),
+                pinOnFirstUse());
     }
 
     @Test
@@ -885,6 +1077,52 @@ public class SetupWorkspaceTest {
         }
     }
 
+    // Review of #4177: a rejected CLI upload leaves no partial workspace on the executor. The deletion
+    // removes the archive's links themselves: "up" points at the executor root, which a deletion that
+    // followed links would empty, sentinel included.
+    @Test
+    public void deletesTheWorkspaceWhenTheUploadIsRejected() throws Exception {
+        Path executorRoot = Files.createDirectories(testHome.resolve(".terraform-spring-boot/executor"));
+        Path sentinel = Files.writeString(executorRoot.resolve("sentinel.txt"), "keep");
+        HttpServer server = startServer(200, rejectedUploadTarGz(), null, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
+
+            WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
+
+            Assertions.assertTrue(e.getCause().getMessage().contains("outside of the target directory"), e.getCause().getMessage());
+            try (var left = Files.list(executorRoot)) {
+                Assertions.assertEquals(List.of(sentinel), left.toList());
+            }
+            Assertions.assertEquals("keep", Files.readString(sentinel));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    // main.tf, in-tree links (on disk when the extraction fails), then a link escaping through one
+    private static byte[] rejectedUploadTarGz() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (GzipCompressorOutputStream gzip = new GzipCompressorOutputStream(bytes);
+             TarArchiveOutputStream tar = new TarArchiveOutputStream(gzip)) {
+            byte[] content = "resource".getBytes(StandardCharsets.UTF_8);
+            TarArchiveEntry file = new TarArchiveEntry("main.tf");
+            file.setSize(content.length);
+            tar.putArchiveEntry(file);
+            tar.write(content);
+            tar.closeArchiveEntry();
+            for (String[] link : new String[][] {{"self", "."}, {"data", "main.tf"}, {"up", "self/.."}, {"up/evil/x", "y"}}) {
+                TarArchiveEntry entry = new TarArchiveEntry(link[0], TarArchiveEntry.LF_SYMLINK);
+                entry.setLinkName(link[1]);
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            }
+            tar.finish();
+        }
+        return bytes.toByteArray();
+    }
+
     // Defense in depth for #3671: a storage read failure upstream should surface as a 503 from
     // the api module, but if one still slips through as empty bytes, this must fail clearly
     // instead of letting gzip parsing produce the confusing "Input is not in the .gz format".
@@ -919,7 +1157,8 @@ public class SetupWorkspaceTest {
         job.setBranch("remote-content");
         job.setEnvironmentVariables(new HashMap<String, String>());
         SetupWorkspace setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver());
+                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
+                    pinOnFirstUse());
 
         WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -935,7 +1174,7 @@ public class SetupWorkspaceTest {
         AtomicInteger scopedTokenCalls = new AtomicInteger(0);
         WorkspaceSecurity recordingSecurity = new NoopWorkspaceSecurity() {
             @Override
-            public String generateAccessToken(int minutes) {
+            public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
                 bareTokenCalls.incrementAndGet();
                 return "bare-executor-token";
             }
@@ -959,7 +1198,8 @@ public class SetupWorkspaceTest {
             job.setEnvironmentVariables(new HashMap<>());
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
-                    "https://terrakube-api.example.com", terrakubeClient(maliciousUrl), new TarGzArchiver());
+                    "https://terrakube-api.example.com", terrakubeClient(maliciousUrl), new TarGzArchiver(),
+                pinOnFirstUse());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1030,8 +1270,8 @@ public class SetupWorkspaceTest {
         AtomicReference<String> capturedArgs = new AtomicReference<>();
         WorkspaceSecurity recordingSecurity = new NoopWorkspaceSecurity() {
             @Override
-            public String generateAccessToken(int minutes) {
-                throw new AssertionError("Bare EXECUTOR_SERVICE token must not be minted for remote-content download");
+            public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
+                throw new AssertionError("The EXECUTOR_SERVICE token must not be minted for remote-content download");
             }
 
             @Override
@@ -1058,10 +1298,14 @@ public class SetupWorkspaceTest {
         }
     }
 
-    @Test
-    public void downloadsRemoteContentFromPublicHostnameWhenApiUrlIsInternal() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    public void downloadsRemoteContentFromPublicIngressWhenApiUrlIsInternal(boolean singleDomain) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         AtomicReference<String> receivedAuthHeader = new AtomicReference<>();
+        String apiPrefix = singleDomain ? "/api" : "";
+        String archivePath = apiPrefix + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID()
+                + "/terraformContent.tar.gz";
 
         KeyPair keyPair = generateRsaKeyPair();
         long now = System.currentTimeMillis();
@@ -1082,7 +1326,12 @@ public class SetupWorkspaceTest {
 
         HttpsServer publicIngressServer = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         publicIngressServer.setHttpsConfigurator(new HttpsConfigurator(sslContext));
-        publicIngressServer.createContext("/", exchange -> {
+        publicIngressServer.createContext(archivePath, exchange -> {
+            if (!archivePath.equals(exchange.getRequestURI().getRawPath())) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
             receivedAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
             exchange.sendResponseHeaders(200, tarBytes.length);
             try (var os = exchange.getResponseBody()) {
@@ -1105,20 +1354,28 @@ public class SetupWorkspaceTest {
             }
         };
         try {
-            String publicUrl = "https://127.0.0.1:" + publicIngressServer.getAddress().getPort()
-                    + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
-            TerraformJob job = new TerraformJob();
+            String host = "127.0.0.1:" + publicIngressServer.getAddress().getPort();
+            String base = "https://" + host + apiPrefix;
+            String publicUrl = "https://" + host + archivePath;
+            String dispatch = singleDomain
+                    ? """
+                      {"remoteContentApiBaseUrl":"%s"}
+                      """.formatted(base)
+                    : """
+                      {"remoteContentHostname":"%s"}
+                      """.formatted(host);
+            TerraformJob job = new com.fasterxml.jackson.databind.ObjectMapper().readValue(dispatch, TerraformJob.class);
             job.setOrganizationId("org-split");
             job.setWorkspaceId("ws-split");
             job.setJobId("9050");
             job.setStepId("step-split");
             job.setBranch("remote-content");
-            job.setRemoteContentHostname("127.0.0.1:" + publicIngressServer.getAddress().getPort());
             job.setEnvironmentVariables(new HashMap<>());
 
             // apiUrl points to an internal cluster service URL that differs in scheme, host, and port
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
-                    "http://terrakube-api-service:8080", terrakubeClient(publicUrl), new TarGzArchiver());
+                    "http://terrakube-api-service:8080", terrakubeClient(publicUrl), new TarGzArchiver(),
+                pinOnFirstUse());
 
             File workspaceDir = setup.prepareWorkspace(job);
 
@@ -1132,8 +1389,9 @@ public class SetupWorkspaceTest {
         }
     }
 
-    @Test
-    public void refusesUntrustedHostEvenWhenInternalApiUrlAndPublicHostnameDiffer() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    public void refusesUntrustedHostBeforeMintingDownloadToken(boolean singleDomain) throws Exception {
         AtomicInteger attackerRequests = new AtomicInteger(0);
         HttpServer attackerServer = startServer(200, new byte[] {1, 2, 3}, null, attackerRequests, null);
         AtomicInteger scopedTokenCalls = new AtomicInteger(0);
@@ -1146,18 +1404,23 @@ public class SetupWorkspaceTest {
         };
         try {
             String maliciousUrl = "http://127.0.0.1:" + attackerServer.getAddress().getPort()
-                    + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+                    + (singleDomain ? "/api" : "") + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
             TerraformJob job = new TerraformJob();
             job.setOrganizationId("org-split");
             job.setWorkspaceId("ws-split");
             job.setJobId("9051");
             job.setStepId("step-split");
             job.setBranch("remote-content");
-            job.setRemoteContentHostname("terrakube-api.example.com");
+            if (singleDomain) {
+                job.setRemoteContentApiBaseUrl("http://127.0.0.1:8080/api");
+            } else {
+                job.setRemoteContentHostname("terrakube-api.example.com");
+            }
             job.setEnvironmentVariables(new HashMap<>());
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
-                    "http://terrakube-api-service:8080", terrakubeClient(maliciousUrl), new TarGzArchiver());
+                    "http://terrakube-api-service:8080", terrakubeClient(maliciousUrl), new TarGzArchiver(),
+                pinOnFirstUse());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1167,6 +1430,41 @@ public class SetupWorkspaceTest {
         } finally {
             attackerServer.stop(0);
         }
+    }
+
+    @Test
+    void singleDomainRequiresTheConfiguredOriginAndExactPrefix() throws IOException {
+        String path = "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+        String base = "https://shared.example.com/api";
+        String internal = "http://service:8080/client";
+        SetupWorkspaceImpl.validateConfigurationVersionSource(
+                "https://SHARED.example.com:443/api" + path, internal, null, base);
+        SetupWorkspaceImpl.validateConfigurationVersionSource(
+                "http://localhost:8080/api" + path, internal, null, "http://localhost:8080/api");
+        for (String invalid : List.of(
+                "http://shared.example.com/api" + path,
+                "https://shared.example.com:8443/api" + path,
+                "https://other.example.com/api" + path,
+                "https://user@shared.example.com/api" + path,
+                "https://shared.example.com" + path,
+                "http://service:8080/api" + path,
+                base + "/api" + path,
+                base + "/../api" + path,
+                base + "/%2e%2e/api" + path,
+                base + path + "?query",
+                base + path + "#fragment")) {
+            Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
+                    invalid, internal, null, base), invalid);
+        }
+        Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
+                base + path, internal, "shared.example.com"));
+    }
+
+    @Test
+    void allowsLegacyDownloadOnClientOriginWithSingleDomainConfigured() throws IOException {
+        SetupWorkspaceImpl.validateConfigurationVersionSource(
+                "http://service:8080/remote/tfe/v2/configuration-versions/abc/terraformContent.tar.gz",
+                "http://service:8080/client", null, "https://shared.example.com/api");
     }
 
     @Test
@@ -1193,14 +1491,15 @@ public class SetupWorkspaceTest {
                 internalApiUrl, publicHost));
     }
 
-    @Test
-    public void injectsAwsCredentialsWhenAsked() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"true", " TRUE ", "1", "", "yes", "0"})
+    public void injectsAwsCredentialsWhenAsked(String value) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         HttpServer server = startServer(200, tarBytes, null, null, null);
         try {
             TerraformJob job = httpTarGzJob(server);
             SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
-            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", "true");
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", value);
             job.getEnvironmentVariables().put("TERRAKUBE_AWS_CREDENTIALS_FILE", "ze-secret");
             File workspaceDir = setup.prepareWorkspace(job);
             File credsFile = FileUtils.getFile(workspaceDir, "terrakube_config_dynamic_credentials_aws.txt");
@@ -1211,14 +1510,15 @@ public class SetupWorkspaceTest {
         }
     }
 
-    @Test
-    public void injectsGcpCredentialsWhenAsked() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"true", " TRUE ", "1", "", "yes", "0"})
+    public void injectsGcpCredentialsWhenAsked(String value) throws Exception {
         byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
         HttpServer server = startServer(200, tarBytes, null, null, null);
         try {
             TerraformJob job = httpTarGzJob(server);
             SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
-            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", "true");
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", value);
             job.getEnvironmentVariables().put("TERRAKUBE_GCP_CREDENTIALS_FILE", "{\"access_token\":\"ze-jwt\"}");
             job.getEnvironmentVariables().put("TERRAKUBE_GCP_CREDENTIALS_CONFIG_FILE",
                     "{\"credential_source\":{\"file\":\"${WORKSPACE_DIRECTORY}/terrakube_dynamic_credentials.json\"}}");
@@ -1237,4 +1537,23 @@ public class SetupWorkspaceTest {
             server.stop(0);
         }
     }
+
+    @Test
+    public void disabledDynamicCredentialsDoNotWriteCredentialFiles() throws Exception {
+        byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
+        HttpServer server = startServer(200, tarBytes, null, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            SetupWorkspace setup = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity());
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", "false");
+            job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", " FALSE ");
+            File workspaceDir = setup.prepareWorkspace(job);
+            Assertions.assertFalse(new File(workspaceDir, "terrakube_config_dynamic_credentials_aws.txt").exists());
+            Assertions.assertFalse(new File(workspaceDir, "terrakube_dynamic_credentials.json").exists());
+            Assertions.assertFalse(new File(workspaceDir, "terrakube_config_dynamic_credentials.json").exists());
+        } finally {
+            server.stop(0);
+        }
+    }
+
 }

@@ -159,7 +159,7 @@ class ExecutorManagerResolverTest {
                 "https://api.example.com",
                 secret
         );
-        String executorServiceToken = workspaceSecurity.generateAccessToken(1);
+        String executorServiceToken = workspaceSecurity.generateServiceToken(1, "org-1", "42", null);
 
         ExecutorManagerResolver resolver = ExecutorManagerResolver.builder()
                 .internalJwtSecret(secret)

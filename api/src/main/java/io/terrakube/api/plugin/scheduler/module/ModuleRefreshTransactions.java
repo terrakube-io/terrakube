@@ -36,10 +36,9 @@ import lombok.extern.slf4j.Slf4j;
 public class ModuleRefreshTransactions {
 
     static final int MAX_ERROR_LENGTH = 1024;
-    // The connections whose shared repository webhook the API can register (RepoWebhookService). Bitbucket has
-    // none, so its modules rely on polling.
+    // The connections whose shared repository webhook the API can register (RepoWebhookService).
     public static final Set<VcsType> WEBHOOK_VCS_TYPES =
-            Set.of(VcsType.GITHUB, VcsType.GITLAB, VcsType.AZURE_DEVOPS, VcsType.AZURE_SP_MI);
+            Set.of(VcsType.GITHUB, VcsType.GITLAB, VcsType.AZURE_DEVOPS, VcsType.AZURE_SP_MI, VcsType.BITBUCKET);
     // scheme://user:secret@host: JGit messages quote the remote URL, which can carry credentials.
     private static final Pattern URL_USER_INFO = Pattern.compile("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\\s]+@");
 

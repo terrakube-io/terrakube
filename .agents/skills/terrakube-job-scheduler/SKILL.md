@@ -114,11 +114,11 @@ Within a single workspace, only one state-modifying job may execute at a time:
 
 ### Tier 2: Executor Capacity Gating & Pre-Dispatch Checks
 * **Persistent Executor Capacity & SSRF**: Persistent executor pods enforce single-tenant concurrency via `ExecutorCapacityGate`. When busy, an executor sets its readiness probe to `REFUSING_TRAFFIC` and returns `503 SERVICE_UNAVAILABLE`. `PersistentExecutorService.getExecutorUrl()` validates workspace/org-configured executor URLs (`workspace.getAgent().getUrl()`, `TERRAKUBE_DEFAULT_EXECUTOR`) via `AgentUrlValidator` (`io.terrakube.agent.ssrf.blockPrivateNetworks=true`), while exempting the operator-configured fallback `io.terrakube.executor.url`.
-* **Dynamic Credentials & Bounded Vault Login**: `ExecutorService.loadOtherEnvironmentVariables()` invokes `DynamicCredentialsService` (including `DynamicCredentialsService.runPhase(job, flow)` when `io.terrakube.dynamic.credentials.run-phase.enabled` is active to separate plan vs apply identities via `TERRAKUBE_RUN_PHASE` / `TF_VAR_terrakube_run_phase`). `DynamicCredentialsService.loginToVault()` uses `WebClient` with `ReactorNettyWebClientFactory.connector(...)`, bounded by `3s` connect timeout, `10s` read timeout, `20s` Reactor `.timeout()` deadline, and `VAULT_MAX_ATTEMPTS = 2`; failures throw `DynamicCredentialsException` -> `ExecutionException` (failing the job immediately rather than entering dispatch retry).
+* **Dynamic Credentials & Bounded Vault Login**: `ExecutorService.loadOtherEnvironmentVariables()` invokes `DynamicCredentialsService` (including `DynamicCredentialsService.runPhase(job, flow)` when `io.terrakube.dynamic.credentials.run-phase.enabled` is active to separate plan vs apply identities via `TERRAKUBE_RUN_PHASE` / `TF_VAR_terrakube_run_phase`). `DynamicCredentialsService.postVaultLogin()` uses a `WebClient` built once per `generateDynamicCredentialsVault` call with `ReactorNettyWebClientFactory.connector(...)`, bounded by `3s` connect timeout, `10s` read timeout, `20s` Reactor `.timeout()` deadline, and `VAULT_MAX_ATTEMPTS = 2`. Besides the default configuration, a workspace can enable up to 10 tagged ones (`ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>` with `_<TAG>` settings, output `VAULT_TOKEN_<TAG>` and `TF_VAR_terrakube_vault_token_<tag>`): all are resolved and checked (required settings, an `http`/`https` `VAULT_ADDR`, a valid auth path) before the first JWT is signed and every JWT is signed before the first login, a blank auth path means `jwt` and a blank namespace sends no `X-Vault-Namespace`, one `WebClient` serves all the logins, each login is bounded by the per-login deadline and all of them together by `io.terrakube.dynamic.credentials.vault.total-deadline-seconds` (`40s`), and `generateDynamicCredentialsVault` is not `@Transactional`, so no database connection is held during the logins. Credential failures throw `DynamicCredentialsException`. Terminal failures become `ExecutionException` and fail the job immediately; transient KMS failures (throttling, 5xx, network I/O, and SDK timeouts) preserve their retry classification through Nimbus and become `DispatchRetryableException`, using the existing bounded dispatch retry policy. KMS calls have a 10s total deadline and a 3s attempt deadline. Public keys have a best-effort background warm-up on `ApplicationReadyEvent` and lazy fallback: one lookup at a time, successful results cached for the key ARN, and failures cached for 10s. Signing and JWKS wait up to 3s for an in-flight lookup and reuse its result. Retryable JWKS failures return HTTP 503 with `Retry-After: 10`; permanent failures return HTTP 500 without a retry header. Both use `Cache-Control: no-store`; failed responses are not cached by the controller. Key lookup failures are logged at their source without raw exception causes, once per actual KMS lookup rather than per cached retry. Warm-up failures are logged and never block readiness; warm-up validates `GetPublicKey` access and RS512 compatibility, while `Sign` permission is exercised only when issuing tokens. The API and executor share `DynamicCredentialFlags`: absent flags disable credentials; present flags enable them unless explicitly `false` (case-insensitive, trimmed), which applies to every `ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>` too. Legacy values such as `1` and empty strings must still require credentials before dispatch. The JWT `sub` joins names with `:` (`organization:<org>[:project:<p>]:workspace:<ws>[:run_phase:<phase>]`), so `generateJwt` refuses any organization, workspace or in-subject project name containing `:` (GHSA-46v9-49r4-cgrj). With `ENABLE_AWS_SESSION_TAGS=true`, each session tag is the name itself: `requireTagValue` refuses a name that is blank or not 1-256 characters of `[A-Za-z0-9 _./=+@-]` instead of rewriting it.
 
 ---
 
-## 4. Global FIFO Queue & 3-Tier Admission Ladder
+## 4. FIFO Queue per Executor Target & 3-Tier Admission Ladder
 
 ### Monotonic Sequential Key
 The primary key `id` is a sequential integer generated by PostgreSQL. Lower `id` values represent older, higher-priority jobs.
@@ -129,12 +129,25 @@ Before dispatching a job, `ScheduleJob` evaluates the 3-tier admission query:
 ```java
 boolean admissionGuard = reconciliationProperties.isAdmissionGuardEnabled();
 boolean deferralGuard = dispatchRetryProperties.isAdmissionDeferralActive(admissionGuard);
+boolean perTarget = reconciliationProperties.isPerTargetFifoEnabled();
 boolean oldest = deferralGuard
-        ? jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId())
+        ? jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId(), perTarget)
         : admissionGuard
-            ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId())
-            : jobRepository.isJobNextInDispatchOrder(job.getId());
+            ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId(), perTarget)
+            : jobRepository.isJobNextInDispatchOrder(job.getId(), perTarget);
 ```
+
+### One Queue per Executor Target (TK-49)
+With `io.terrakube.api.scheduler.reconciliation.per-target-fifo-enabled` (`SchedulerReconciliationPerTargetFifoEnabled`, default `true`), an earlier job blocks a candidate only when both are sent to the same executor, so an executor that is down or saturated no longer stalls jobs bound for another one. The target key (`JobRepository.JOB_TARGET` / `EARLIER_TARGET` / `CANDIDATE_TARGET`, computed from the job's joined workspace, project and organization in the same pass that reads the job) mirrors `PersistentExecutorService.getExecutorUrl`:
+* `agent:<id>` for the workspace's effective agent (`ExecutionSettings.agent`: its own agent, else its project's default agent unless the project inherits, else the organization's default agent);
+* `org:<id>` when there is no agent and the organization sets the `TERRAKUBE_DEFAULT_EXECUTOR` global variable;
+* `default` otherwise (the cluster's `io.terrakube.executor.url`).
+
+Ordering stays FIFO within a target and per workspace; the locked-workspace, zero-pending-step and dispatch-retry rules apply inside each queue unchanged. Agents or organizations configured with the same URL count as different targets. Ephemeral runs keep bypassing the queue (`isEphemeralCandidate`). The one-argument repository methods keep the single global queue (flag off). A candidate whose target cannot be read (its workspace is gone) fails closed to the global queue: every earlier job blocks it.
+
+* **Queue heads** (`JobRepository.findPerTargetQueueHeads(admissionGuard, deferralGuard)`, returning `QueueHead(jobId, target)`): the oldest job holding a place in each queue, from one `MIN(id) … GROUP BY target` over a derived table, so the cost is linear in the backlog. Never compare the target of every pair of jobs in a query that runs per wake. The guarded variants add the rare dispatchable job that holds no place because an earlier job of its workspace is open with nothing left to run, when it is older than the head of its queue.
+* **Target lookup** for code that needs a job's queue (`findExecutorTarget`, `findExecutorTargets`) uses the same SQL expression; do not re-implement it in Java.
+* **CLI queue position**: `RemoteTfeService.getRunsQueue` counts only the runs ahead for the same executor target, and adds the executor count that `getOrgCapacity` reports as running, because the Terraform CLI prints `position-in-queue - running`.
 
 ```mermaid
 flowchart TD
@@ -161,7 +174,12 @@ flowchart TD
 
 ### Low-Latency Doorbell (Redis Pub/Sub)
 1. When an executor finishes a run, it releases its `ExecutorCapacityGate` and publishes an empty message to Redis channel `terrakube:executor-available`.
-2. `ExecutorAvailabilityListener` receives the message, queries `jobRepository.findNextDispatchableExecutableNotDeferredJobId()` (or active ladder equivalent), and triggers `ScheduleJobService.createJobContextNow(jobId)`.
+2. `ExecutorAvailabilityListener` receives the message and calls `ScheduleJobService.wakeQueueHead()`. With per-target FIFO it wakes the head of every executor queue (`findPerTargetQueueHeads`), since the doorbell does not say which executor freed up (an executor does not know which agent or organization it serves). With the flag off it wakes the single global head (`findNextDispatchable*JobId`). `JobReconciliationService` and workspace unlocks use the same wake.
+   * **After a dispatch** `ScheduleJob` calls `ScheduleJobService.onDispatched(jobId)`, which wakes only the head of that job's own queue: the other queues did not move.
+   * **Unreachable executors** (`QueueWakeSignals`, Redis key `executor-target-unreachable:<target>`, 30s TTL, seen by every replica): `ExecutorUnavailableException.targetUnreachable()` is true for connection/DNS failures, timeouts and gateway 502/504, and `ScheduleJobService.onExecutorUnavailable` then leaves that queue's head to its own 30s tick, so a dead executor's head does not redo its dispatch preparation (VCS token, variables, dynamic credentials) on every wake. A 503 means the executor is only full: it stays wakeable, since it rings the doorbell when a slot frees. A successful dispatch clears the key; other refusals (a 503, an ephemeral run's Kubernetes error) leave it alone.
+   * **One pending wake per head** (`QueueWakeSignals`, Redis key `queue-head-wake:<jobId>`, `SET NX`, 60s TTL): a head with a wake scheduled but not started is not scheduled again, so a doorbell heard by every API replica or a burst of dispatches adds one Quartz one-shot per head. `ScheduleJob.execute` releases the key when the wake (marked `ScheduleJobService.QUEUE_HEAD_WAKE` in its job data) starts, before taking the lock. Both signals fail open when Redis cannot be read: the woken run still takes the `ExecutionLease`.
+   * At most `MAX_QUEUE_HEADS_WOKEN` (50) heads are woken at once, in a window that moves on each wake so every queue gets its turn.
+   * The one-shot `createJobContextNow` jobs are non-durable, so Quartz deletes them after they fire even when the run had to wait.
 3. The next eligible job is dispatched in **< 5 milliseconds**, eliminating the need to wait for the 30-second Quartz polling tick.
 
 ---
@@ -289,10 +307,10 @@ Always run the following automated test suites after making changes to the sched
 
 ### Core Scheduler & Dispatch Tests
 ```bash
-mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest"
+mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ### Full Queue, Metrics & Reconciliation Suite
 ```bash
-mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest,SchedulerReconciliationAccessServiceTest,SchedulerReconciliationControllerTest,SchedulerThreadPoolValidationTest,ScheduleJobServiceWakeQueueHeadTest,SpoolRecoveryServiceTest,SpoolRecoveryJobTest,SchedulerQueueMetricsTest"
+mvn test -Dtest="ScheduleJobTest,DispatchRetryCalculatorTest,InactiveJobsTest,InactiveJobsPropertiesTest,JobReconciliationServiceTest,JobReconciliationSweepTest,SchedulerReconciliationAccessServiceTest,SchedulerReconciliationControllerTest,SchedulerThreadPoolValidationTest,ScheduleJobServiceWakeQueueHeadTest,SpoolRecoveryServiceTest,SpoolRecoveryJobTest,SchedulerQueueMetricsTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```

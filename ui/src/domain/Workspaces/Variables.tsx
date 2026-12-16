@@ -1,7 +1,6 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Collapse, Form, message, Popconfirm, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Collapse, Flex, Form, message, Popconfirm, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { useState, type KeyboardEvent } from "react";
-import { ORGANIZATION_ARCHIVE, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { CreateVariableForm, FlatVariable, VariableCategory } from "../types";
 import SettingsSection from "@/components/settings/SettingsSection/SettingsSection";
@@ -113,10 +112,11 @@ const COLLECTION_VARIABLES_COLUMNS = () => [
     defaultSortOrder: "ascend" as const,
     render: (_: string, record: any) => {
       return (
-        <div>
-          {record.key} &nbsp;&nbsp;&nbsp;&nbsp; {record.hcl && <Tag color="blue">HCL</Tag>}{" "}
+        <Flex gap={8} align="center" wrap>
+          {record.key}
+          {record.hcl && <Tag color="blue">HCL</Tag>}
           {record.sensitive && <Tag color="orange">Sensitive</Tag>}
-        </div>
+        </Flex>
       );
     },
   },
@@ -181,10 +181,11 @@ const GLOBAL_VARIABLES_COLUMNS = () => [
     defaultSortOrder: "ascend" as const,
     render: (_: string, record: FlatVariable) => {
       return (
-        <div>
-          {record.key} &nbsp;&nbsp;&nbsp;&nbsp; {record.hcl && <Tag color="blue">HCL</Tag>}{" "}
+        <Flex gap={8} align="center" wrap>
+          {record.key}
+          {record.hcl && <Tag color="blue">HCL</Tag>}
           {record.sensitive && <Tag color="orange">Sensitive</Tag>}
-        </div>
+        </Flex>
       );
     },
   },
@@ -222,6 +223,8 @@ const GLOBAL_VARIABLES_COLUMNS = () => [
 ];
 
 type Props = {
+  organizationId: string;
+  workspaceId: string;
   vars: FlatVariable[];
   env: FlatVariable[];
   manageWorkspace: boolean;
@@ -233,6 +236,8 @@ type Props = {
 };
 
 export const Variables = ({
+  organizationId,
+  workspaceId,
   vars,
   env,
   manageWorkspace,
@@ -242,8 +247,6 @@ export const Variables = ({
   globalEnvVariables,
   reload,
 }: Props) => {
-  const workspaceId = sessionStorage.getItem(WORKSPACE_ARCHIVE);
-  const organizationId = sessionStorage.getItem(ORGANIZATION_ARCHIVE);
   const [form] = Form.useForm<CreateVariableForm>();
   const [visible, setVisible] = useState(false);
   const [variableName, setVariableName] = useState("");
@@ -486,6 +489,9 @@ export const Variables = ({
           if (mode === "create") onCreate(values);
           else onUpdate(values);
         }}
+        existingKeys={[...vars, ...env]
+          .filter((variable) => mode === "create" || variable.id !== variableId)
+          .map((variable) => variable.key)}
       />
     </div>
   );

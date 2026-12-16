@@ -21,6 +21,7 @@ import {
   Alert,
 } from "antd";
 import parse from "html-react-parser";
+import { sanitizeHtml } from "@/modules/utils/sanitizeHtml";
 import { useEffect, useState } from "react";
 import { IconContext } from "react-icons";
 import { BiBookBookmark, BiTerminal, BiUpload } from "react-icons/bi";
@@ -1324,7 +1325,10 @@ export const ImportWorkspace = () => {
           renderItem={(item) => (
             <List.Item>
               {" "}
-              <List.Item.Meta title={item.name} description={<ul>{parse(item.status || "Waiting...")}</ul>} />
+              <List.Item.Meta
+                title={item.name}
+                description={<ul>{parse(sanitizeHtml(item.status || "Waiting..."))}</ul>}
+              />
             </List.Item>
           )}
         ></List>

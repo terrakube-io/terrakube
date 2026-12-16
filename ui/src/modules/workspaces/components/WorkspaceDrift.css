@@ -68,10 +68,16 @@
   border-radius: 1px;
 }
 
+/* Drift is taller as well as another colour, so it reads without telling hues apart. */
 .workspace-drift-block-clean {
+  height: 9px;
   background: var(--tk-status-success);
 }
 
 .workspace-drift-block-drift {
   background: var(--tk-status-warning);
+}
+
+.workspace-drift-block-failed {
+  background: var(--tk-status-danger, #ff4d4f);
 }

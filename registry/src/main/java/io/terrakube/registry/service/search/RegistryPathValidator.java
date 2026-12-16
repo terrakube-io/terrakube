@@ -18,6 +18,18 @@ public final class RegistryPathValidator {
         return value != null && IDENTIFIER_PATTERN.matcher(value).matches();
     }
 
+    public static boolean isValidIdentifiers(String... values) {
+        if (values == null || values.length == 0) {
+            return false;
+        }
+        for (String value : values) {
+            if (!isValidIdentifier(value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static boolean isValidVersion(String value) {
         return value != null && VERSION_PATTERN.matcher(value).matches();
     }

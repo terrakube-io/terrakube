@@ -1,6 +1,6 @@
 import { Tooltip } from "antd";
 import { ClockCircleOutlined } from "@ant-design/icons";
-import { formatDateTimeWithZone, relativeTime } from "@/modules/utils/dates";
+import { formatDateTimeWithZone, relativeTime, NEVER_RUN_LABEL } from "@/modules/utils/dates";
 import "./LastRun.css";
 
 type Props = {
@@ -16,7 +16,7 @@ export default function LastRun({ lastRun }: Props) {
     <span className="workspace-last-run-line">
       <ClockCircleOutlined aria-hidden />
       {!lastRun || !relative ? (
-        <span>Never executed</span>
+        <span>{NEVER_RUN_LABEL}</span>
       ) : (
         <Tooltip title={formatDateTimeWithZone(lastRun)} trigger={["hover", "focus"]}>
           {/* The exact time has to be reachable without a pointer, so this text takes focus. */}

@@ -44,12 +44,15 @@ public class ModuleLatestVersion {
             if (Objects.equals(latestVersion, module.getLatestVersion())) {
                 return;
             }
-            module.setLatestVersion(latestVersion);
+            // A targeted UPDATE instead of an entity save: the module was loaded before this write, and
+            // saving it would also write a field the API changed in between (e.g. description) back to
+            // its older value. Not calling module.setLatestVersion(...) is intentional too, so a managed
+            // Module is not dirtied and flushed back at transaction commit.
             log.info("Latest module {}/{} version {}", module.getOrganization().getName(), module.getName(), latestVersion);
-            moduleRepository.save(module);
+            moduleRepository.updateLatestVersion(module.getId(), latestVersion);
         } catch (Exception e) {
             // Broad catch is intentional: a bad version string must not stop the refresh job or a version update.
-            log.error("Failed to calculate latest module version {}/{}", module.getOrganization().getName(), module.getName());
+            log.error("Failed to calculate latest module version {}/{}", module.getOrganization().getName(), module.getName(), e);
         }
     }
 }

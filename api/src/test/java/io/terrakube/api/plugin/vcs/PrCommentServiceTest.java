@@ -47,6 +47,10 @@ import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
 import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.repository.WebhookEventRepository;
+import io.terrakube.api.rs.webhook.PrApplyRequirement;
+import io.terrakube.api.rs.webhook.WebhookEvent;
+import io.terrakube.api.rs.webhook.WebhookEventType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -63,6 +67,7 @@ public class PrCommentServiceTest {
     StepOutputReader stepOutputReader;
     ObjectMapper objectMapper;
 
+    WebhookEventRepository webhookEventRepository;
     PrCommentService subject;
 
     @BeforeEach
@@ -80,6 +85,7 @@ public class PrCommentServiceTest {
         stepOutputReader = new StepOutputReader(storageTypeService, streamingService);
         objectMapper = new ObjectMapper();
 
+        webhookEventRepository = mock(WebhookEventRepository.class);
         subject = new PrCommentService(
                 gitHubWebhookService,
                 gitLabWebhookService,
@@ -88,7 +94,8 @@ public class PrCommentServiceTest {
                 stepRepository,
                 storageTypeService,
                 stepOutputReader,
-                objectMapper);
+                objectMapper,
+                webhookEventRepository);
     }
 
     /**
@@ -667,6 +674,29 @@ public class PrCommentServiceTest {
     }
 
     @Test
+    public void postPlanResultEscapesPipesInResourceAddresses() throws Exception {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+
+        Map<String, Object> change = Map.of(
+                "address", "snowflake_grant.grants[\"WH_BI_PROD_RAPID|ANALYST\"]", "action", "create");
+        String contextJson = objectMapper.writeValueAsString(Map.of(
+                "planStructuredOutput", Map.of("step-1", List.of(change))));
+        doReturn(contextJson).when(storageTypeService).getContext(job.getId());
+
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService, times(1)).postPrComment(eq(job), markdownCaptor.capture());
+
+        // An unescaped "|" ends the table cell, pushing the rest of the key into the Action column.
+        assertTrue(markdownCaptor.getValue().contains(
+                "| `snowflake_grant.grants[\"WH_BI_PROD_RAPID\\|ANALYST\"]` | create |"));
+    }
+
+    @Test
     public void postApplyResultRendersStructuredChangesTable() throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
         stubStepOutput("Apply complete! Resources: 1 added, 0 changed, 0 destroyed.");
@@ -791,6 +821,73 @@ public class PrCommentServiceTest {
         assertTrue(markdown.contains("Apply via PR comment is disabled"));
         assertTrue(markdown.contains("Allow Apply via PR Comment"));
         assertTrue(markdown.contains("terrakube plan"));
+    }
+
+    @Test
+    public void postPlanResultAsksForAnApprovalFirstWhenTheOrganizationRequiresIt() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        job.getWorkspace().getOrganization().setPrApplyMinRequirement(PrApplyRequirement.APPROVED);
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService, times(1)).postPrComment(eq(job), markdownCaptor.capture());
+        assertTrue(markdownCaptor.getValue().contains("requires an approved pull request. Once it is approved"));
+        assertTrue(markdownCaptor.getValue().contains("`terrakube apply`"));
+    }
+
+    @Test
+    public void postPlanResultDoesNotInviteAnApplyThatBitbucketCannotCheck() {
+        Job job = createJob(VcsType.BITBUCKET, 5, JobStatus.completed);
+        job.getWorkspace().getOrganization().setPrApplyMinRequirement(PrApplyRequirement.APPROVED);
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+        doReturn("12345").when(bitBucketWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(bitBucketWebhookService, times(1)).postPrComment(eq(job), markdownCaptor.capture());
+        assertTrue(markdownCaptor.getValue().contains("cannot check on this VCS provider yet"));
+        assertFalse(markdownCaptor.getValue().contains("`terrakube apply`"));
+    }
+
+    @Test
+    public void postPlanResultKeepsTheOrganizationMinimumWhenTheTriggersCannotBeRead() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        job.getWorkspace().setId(UUID.randomUUID());
+        job.getWorkspace().getOrganization().setPrApplyMinRequirement(PrApplyRequirement.APPROVED);
+        doThrow(new IllegalStateException("no session")).when(webhookEventRepository)
+                .findByWebhookWorkspaceIdAndEvent(any(), any());
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService, times(1)).postPrComment(eq(job), markdownCaptor.capture());
+        assertTrue(markdownCaptor.getValue().contains("requires an approved pull request. Once it is approved"));
+    }
+
+    @Test
+    public void postPlanResultAsksForAnApprovalFirstWhenAnApplyTriggerRequiresIt() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        job.getWorkspace().setId(UUID.randomUUID());
+        WebhookEvent trigger = new WebhookEvent();
+        trigger.setPrWorkflowEnabled(true);
+        trigger.setPrApplyEnabled(true);
+        trigger.setPrApplyRequirement(PrApplyRequirement.APPROVED);
+        doReturn(List.of(trigger)).when(webhookEventRepository)
+                .findByWebhookWorkspaceIdAndEvent(job.getWorkspace().getId(), WebhookEventType.PULL_REQUEST);
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService, times(1)).postPrComment(eq(job), markdownCaptor.capture());
+        assertTrue(markdownCaptor.getValue().contains("requires an approved pull request. Once it is approved"));
     }
 
     @Test

@@ -10,9 +10,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.stereotype.Service;
 
 /**
- * Gate for the scheduler reconciliation admin endpoint. Only backend service tokens (EXECUTOR_SERVICE)
- * or users whose groups include the configured instance owner are granted admin access.
- * Runner tokens (WORKSPACE_EXECUTOR) are strictly denied.
+ * Gate for the scheduler reconciliation admin endpoint. Only users whose groups include the configured
+ * instance owner are granted admin access. Every internal token is denied: an executor service token is
+ * the identity of one job (ExecutorServiceScope), and this endpoint acts on the jobs of every organization.
  */
 @Service
 public class SchedulerReconciliationAccessService {
@@ -30,10 +30,8 @@ public class SchedulerReconciliationAccessService {
         if (!(authentication instanceof JwtAuthenticationToken token)) {
             return false;
         }
-        InternalTokenType tokenType = InternalTokenClassifier.classify(token.getTokenAttributes());
-        if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-            return true;
-        } else if (tokenType != InternalTokenType.NOT_INTERNAL) {
+        // An internal token is the identity of one job or one component, never of an administrator
+        if (InternalTokenClassifier.classify(token.getTokenAttributes()) != InternalTokenType.NOT_INTERNAL) {
             return false;
         }
         // Effective groups: a federated token acts as its Federated credentials, not as its groups claim

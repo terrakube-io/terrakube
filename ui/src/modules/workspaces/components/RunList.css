@@ -52,9 +52,8 @@
   outline-offset: -2px;
 }
 
-.run-row > .ant-avatar {
-  flex-shrink: 0;
-  margin-top: 2px;
+.run-approval-impact .ant-alert {
+  margin-top: 8px;
 }
 
 .run-row-body {

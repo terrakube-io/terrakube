@@ -1,10 +1,12 @@
 package io.terrakube.api.plugin.vcs;
 
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.common.vcs.VcsGitSourceValidator;
 import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -138,5 +140,25 @@ public final class VcsApiUrlValidator {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
         return "/".equals(normalized) ? "" : normalized;
+    }
+
+    /**
+     * Validates that a git repository URL targets an allowed host, scheme, and port for the given
+     * {@link Vcs} connection so credentials are never sent to untrusted or plaintext endpoints.
+     */
+    public static boolean isAllowedGitSource(Vcs vcs, String repositoryUrl) {
+        if (vcs == null || vcs.getVcsType() == null) {
+            return false;
+        }
+        return VcsGitSourceValidator.isAllowedGitSource(
+                vcs.getVcsType().name(), vcs.getEndpoint(), vcs.getApiUrl(), repositoryUrl);
+    }
+
+    public static List<String> allowedGitHosts(Vcs vcs) {
+        if (vcs == null || vcs.getVcsType() == null) {
+            return List.of();
+        }
+        return VcsGitSourceValidator.allowedGitHosts(
+                vcs.getVcsType().name(), vcs.getEndpoint(), vcs.getApiUrl());
     }
 }

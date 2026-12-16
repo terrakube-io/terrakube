@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.vcs;
 
 import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.vcs.VcsType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -107,5 +108,54 @@ class VcsApiUrlValidatorTest {
         assertFalse(VcsApiUrlValidator.isSameOrigin(expected, URI.create("https://api.github.com:8443/path")));
         assertFalse(VcsApiUrlValidator.isSameOrigin(expected, URI.create("https://api.github.com@evil.com/path")));
         assertFalse(VcsApiUrlValidator.isSameOrigin(null, URI.create("https://api.github.com")));
+    }
+
+    private static Vcs vcs(VcsType type, String endpoint, String apiUrl) {
+        Vcs vcs = new Vcs();
+        vcs.setVcsType(type);
+        vcs.setEndpoint(endpoint);
+        vcs.setApiUrl(apiUrl);
+        return vcs;
+    }
+
+    @Test
+    void gitSourceGithubCloudAllowsOnlyGithubComHttps() {
+        Vcs github = vcs(VcsType.GITHUB, "https://github.com", "https://api.github.com");
+
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(github, "https://github.com/acme/x.git"));
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(github, "https://GitHub.com/acme/x.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, "http://github.com/acme/x.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, "https://evil.example.com/acme/x.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, "https://github.com@evil.example.com/acme/x.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, "https://github.com.evil.example.com/acme/x.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, "git@evil.example.com:acme/x.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, "file:///tmp/repo"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(github, null));
+    }
+
+    @Test
+    void gitSourceEmptyUrlsFallBackToProviderDefaults() {
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(vcs(VcsType.GITHUB, null, null), "https://github.com/o/r.git"));
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(vcs(VcsType.GITLAB, "", null), "https://gitlab.com/o/r.git"));
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(vcs(VcsType.BITBUCKET, null, null), "https://user@bitbucket.org/w/r.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(vcs(VcsType.PUBLIC, null, null), "https://github.com/o/r.git"));
+    }
+
+    @Test
+    void gitSourceSelfHostedProvidersUseTheirConfiguredHost() {
+        Vcs enterprise = vcs(VcsType.GITHUB, "https://ghe.example.com", "https://ghe.example.com/api/v3");
+
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(enterprise, "https://ghe.example.com/o/r.git"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(enterprise, "https://github.com/o/r.git"));
+    }
+
+    @Test
+    void gitSourceAzureDevOpsAllowsDevAzureComAndLegacyOrganizationHosts() {
+        Vcs azure = vcs(VcsType.AZURE_SP_MI, "https://app.vssps.visualstudio.com", "https://dev.azure.com");
+
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(azure, "https://org@dev.azure.com/org/project/_git/repo"));
+        assertTrue(VcsApiUrlValidator.isAllowedGitSource(azure, "https://org.visualstudio.com/project/_git/repo"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(azure, "https://evilvisualstudio.com/project/_git/repo"));
+        assertFalse(VcsApiUrlValidator.isAllowedGitSource(azure, "https://visualstudio.com/project/_git/repo"));
     }
 }

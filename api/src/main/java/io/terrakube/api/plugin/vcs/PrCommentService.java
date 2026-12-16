@@ -16,11 +16,14 @@ import io.terrakube.api.plugin.vcs.provider.gitlab.GitlabCommitStatus;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.PolicyEvaluationRepository;
 import io.terrakube.api.repository.StepRepository;
+import io.terrakube.api.repository.WebhookEventRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.policy.PolicyEvaluation;
 import io.terrakube.api.rs.policy.PolicyEvaluationStatus;
 import io.terrakube.api.rs.vcs.VcsType;
+import io.terrakube.api.rs.webhook.PrApplyRequirement;
+import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.workspace.Workspace;
 
@@ -35,6 +38,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -69,13 +73,16 @@ public class PrCommentService {
     @Value("${io.terrakube.ui.url:}")
     String uiUrl;
 
+    WebhookEventRepository webhookEventRepository;
+
     @Autowired
     public PrCommentService(GitHubWebhookService gitHubWebhookService, GitLabWebhookService gitLabWebhookService,
             BitBucketWebhookService bitBucketWebhookService, JobRepository jobRepository, StepRepository stepRepository,
             StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper,
             PolicyEvaluationRepository policyEvaluationRepository,
-            InfracostContextExtractor infracostContextExtractor) {
+            InfracostContextExtractor infracostContextExtractor, WebhookEventRepository webhookEventRepository) {
         this.gitHubWebhookService = gitHubWebhookService;
+        this.webhookEventRepository = Objects.requireNonNull(webhookEventRepository, "webhookEventRepository");
         this.gitLabWebhookService = gitLabWebhookService;
         this.bitBucketWebhookService = bitBucketWebhookService;
         this.jobRepository = jobRepository;
@@ -92,16 +99,18 @@ public class PrCommentService {
     public PrCommentService(GitHubWebhookService gitHubWebhookService, GitLabWebhookService gitLabWebhookService,
             BitBucketWebhookService bitBucketWebhookService, JobRepository jobRepository, StepRepository stepRepository,
             StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper,
-            PolicyEvaluationRepository policyEvaluationRepository) {
+            PolicyEvaluationRepository policyEvaluationRepository, WebhookEventRepository webhookEventRepository) {
         this(gitHubWebhookService, gitLabWebhookService, bitBucketWebhookService, jobRepository, stepRepository,
-                storageTypeService, stepOutputReader, objectMapper, policyEvaluationRepository, null);
+                storageTypeService, stepOutputReader, objectMapper, policyEvaluationRepository, null,
+                webhookEventRepository);
     }
 
     public PrCommentService(GitHubWebhookService gitHubWebhookService, GitLabWebhookService gitLabWebhookService,
             BitBucketWebhookService bitBucketWebhookService, JobRepository jobRepository, StepRepository stepRepository,
-            StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper) {
+            StorageTypeService storageTypeService, StepOutputReader stepOutputReader, ObjectMapper objectMapper,
+            WebhookEventRepository webhookEventRepository) {
         this(gitHubWebhookService, gitLabWebhookService, bitBucketWebhookService, jobRepository, stepRepository,
-                storageTypeService, stepOutputReader, objectMapper, null, null);
+                storageTypeService, stepOutputReader, objectMapper, null, null, webhookEventRepository);
     }
 
     public void postPlanResult(Job job) {
@@ -612,7 +621,7 @@ public class PrCommentService {
 
                 Object addressRaw = change.get("address");
                 String address = addressRaw == null ? "?" : String.valueOf(addressRaw);
-                table.append("| ").append(actionIcon(action)).append(" | `").append(address).append("` | ")
+                table.append("| ").append(actionIcon(action)).append(" | `").append(escapeTableCell(address)).append("` | ")
                         .append(action).append(" |\n");
                 shown++;
             }
@@ -633,6 +642,14 @@ public class PrCommentService {
             case "import" -> "⬇️";
             default -> "⚪";
         };
+    }
+
+    /**
+     * Escapes "|" so a value cannot split a markdown table cell. GitHub and GitLab split cells on
+     * "|" even inside code spans, so for_each keys such as {@code grants["WH|ROLE"]} broke the row.
+     */
+    static String escapeTableCell(String value) {
+        return value == null ? null : value.replace("|", "\\|");
     }
 
     /** How a run that waited for approval ended, for the comment that was published during the wait. */
@@ -689,6 +706,13 @@ public class PrCommentService {
             sb.append("This run is waiting for approval. Approve or reject it in the Terrakube UI.\n");
         } else if (job.isPrCommentInterim()) {
             sb.append(approvalOutcome(job.getStatus())).append("\n");
+        } else if (job.isPrApplyEnabled() && requiresApprovedPullRequest(job)) {
+            if (canCheckApprovals(job)) {
+                sb.append("This workspace requires an approved pull request. Once it is approved, apply this plan by commenting: `terrakube apply`\n");
+            } else {
+                // PrApplyAuthorizationService refuses every such comment: do not invite one.
+                sb.append("This workspace requires an approved pull request, which Terrakube cannot check on this VCS provider yet. Apply this plan from the Terrakube UI.\n");
+            }
         } else if (job.isPrApplyEnabled()) {
             sb.append("To apply this plan, comment: `terrakube apply`\n");
         } else {
@@ -698,6 +722,41 @@ public class PrCommentService {
         sb.append("To re-plan, comment: `terrakube plan`\n");
 
         return sb.toString();
+    }
+
+    /**
+     * Whether a "terrakube apply" comment on this job's workspace needs an approved pull request, as
+     * PrApplyAuthorizationService decides it: the strictest apply trigger and the organization minimum.
+     * Only shapes the hint in the plan comment: if the triggers cannot be read, the organization minimum
+     * alone decides.
+     */
+    boolean requiresApprovedPullRequest(Job job) {
+        Workspace workspace = job.getWorkspace();
+        if (workspace == null) {
+            return false;
+        }
+        PrApplyRequirement organization = workspace.getOrganization() != null
+                ? workspace.getOrganization().getPrApplyMinRequirement()
+                : null;
+        PrApplyRequirement triggers = PrApplyRequirement.WRITE;
+        if (workspace.getId() != null) {
+            try {
+                triggers = WebhookEventMatcher.strictestPrApplyRequirement(webhookEventRepository
+                        .findByWebhookWorkspaceIdAndEvent(workspace.getId(), WebhookEventType.PULL_REQUEST));
+            } catch (Exception e) {
+                // The organization minimum still counts; only the triggers' part is missing.
+                log.warn("Could not read the pull request triggers of workspace {}: {}", workspace.getName(),
+                        e.getMessage());
+            }
+        }
+        return PrApplyRequirement.strictest(triggers, organization) == PrApplyRequirement.APPROVED;
+    }
+
+    /** Approvals are read from GitHub and GitLab only (PrApplyAuthorizationService). */
+    private static boolean canCheckApprovals(Job job) {
+        Workspace workspace = job.getWorkspace();
+        VcsType type = workspace != null && workspace.getVcs() != null ? workspace.getVcs().getVcsType() : null;
+        return type == VcsType.GITHUB || type == VcsType.GITLAB;
     }
 
     public Optional<String> renderPolicyGuardrailsSummary(Job job) {
@@ -776,7 +835,8 @@ public class PrCommentService {
                                     details.append("<br/>").append(ev.get("message").asText());
                                 }
                                 tableRows.add(String.format("| `%s` | 🛡️ **EXEMPTED** | `%s` | %s |",
-                                        policySetName, address, details.toString()));
+                                        escapeTableCell(policySetName), escapeTableCell(address),
+                                        escapeTableCell(details.toString())));
                             }
                         }
 
@@ -814,7 +874,8 @@ public class PrCommentService {
                                 }
 
                                 tableRows.add(String.format("| `%s` | %s | `%s` | %s |",
-                                        policySetName, sev, address, details.toString()));
+                                        escapeTableCell(policySetName), sev, escapeTableCell(address),
+                                        escapeTableCell(details.toString())));
                             }
                         }
                     }

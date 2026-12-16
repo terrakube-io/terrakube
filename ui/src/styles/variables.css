@@ -35,6 +35,14 @@
   --tk-sidebar-control-bg-hover: #30363d;
   --tk-sidebar-control-border-hover: #484f58;
 
+  /* A bar that floats over the page, as the bulk actions do: dark in light and dark mode, with its own text colours.
+     The blue colour scheme below sets its own, so the bar sits with that scheme's graphite. */
+  --tk-bar-bg: #1f1d2b;
+  --tk-bar-border: #3d3a52;
+  --tk-bar-text: #ffffff;
+  --tk-bar-text-secondary: rgba(255, 255, 255, 0.72);
+  --tk-bar-link: #d3cfff;
+
   /* Accent color follows the chosen color scheme (see themeConfig.ts), not theme mode */
   --tk-accent: #722ed1;
   --tk-accent-tint: rgba(114, 46, 209, 0.18);
@@ -50,6 +58,11 @@
 }
 
 [data-color-scheme="blue"] {
+  --tk-bar-bg: #2d333b;
+  --tk-bar-border: #444c56;
+  --tk-bar-text: #e6edf3;
+  --tk-bar-text-secondary: #adbac7;
+  --tk-bar-link: #a5b4fc;
   --tk-accent: #1890ff;
   --tk-accent-tint: rgba(24, 144, 255, 0.15);
   /* #1890ff is 3.1:1 on white; links use a darker step of the same blue */

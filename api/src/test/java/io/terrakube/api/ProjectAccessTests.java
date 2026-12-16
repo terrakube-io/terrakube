@@ -69,7 +69,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"searchWorkspacesWithProjectLevelAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -209,7 +209,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"manageWorkspaceWithProjectWriteRole\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -639,7 +639,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"workspaceCreatedWithoutProject\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -701,7 +701,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"orphanedWorkspaceTest\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -846,7 +846,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"projectAdminCannotMoveWs\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -981,7 +981,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"viewJobWithProjectLevelAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -1124,7 +1124,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"planJobWithProjectPlanRole\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -1286,7 +1286,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"approveJobWithProjectWriteRole\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -1485,7 +1485,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "        \"lid\": \"" + UUID.randomUUID() + "\",\n" +
                         "        \"attributes\": {\n" +
                         "          \"name\": \"wsCreatedByProjectWrite\",\n" +
-                        "          \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "          \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "          \"branch\": \"main\",\n" +
                         "          \"terraformVersion\": \"1.0.11\"\n" +
                         "        },\n" +
@@ -1600,7 +1600,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "        \"lid\": \"" + UUID.randomUUID() + "\",\n" +
                         "        \"attributes\": {\n" +
                         "          \"name\": \"wsVcsProjectWrite\",\n" +
-                        "          \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "          \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "          \"branch\": \"main\",\n" +
                         "          \"terraformVersion\": \"1.0.11\"\n" +
                         "        },\n" +

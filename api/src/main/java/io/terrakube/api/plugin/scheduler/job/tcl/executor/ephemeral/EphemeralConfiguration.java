@@ -26,6 +26,7 @@ public class EphemeralConfiguration {
 
     private String namespace;
     private String image;
+    private String serviceAccountName;
     private List<String> secret;
     private boolean emptyDirSecret = false;
     private String initSecretImage = "busybox:1.37.0";

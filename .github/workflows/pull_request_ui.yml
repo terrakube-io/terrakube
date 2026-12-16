@@ -8,32 +8,46 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'ui/**'
+      # workspaceService.test.ts compares its request with the API integration test's fixture.
+      - 'api/src/test/resources/workspace-page-request.json'
+      - '.github/workflows/pull_request_ui.yml'
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its running build. Pushes to main each get their own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   buildui:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || !github.event.pull_request.draft }}
     defaults:
       run:
         working-directory: ./ui
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Use Node.js from ui/.node-version
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
 
       # Node 25+ no longer bundles Corepack, and setup-node's yarn cache needs yarn on PATH.
-      - name: Enable Corepack
-        run: npm install -g corepack@0.36.0 && corepack enable
+      # Corepack comes from its own lock file, so npm verifies its integrity; its yarn shim
+      # then runs the Yarn version pinned in ui/package.json's packageManager field.
+      - name: Install Corepack
+        working-directory: .github/tools/corepack
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Cache yarn downloads
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
           cache: "yarn"
@@ -53,6 +67,9 @@ jobs:
 
       - name: "Run unit tests"
         run: yarn test --ci
+
+      - name: "Check generated API types"
+        run: yarn api-types:test
 
       - name: "Build application"
         run: yarn build

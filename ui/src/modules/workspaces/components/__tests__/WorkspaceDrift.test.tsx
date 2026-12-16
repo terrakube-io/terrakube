@@ -92,6 +92,21 @@ describe("WorkspaceDrift", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
+  it("renders a failed drift check as Failed instead of Clean", async () => {
+    list.mockResolvedValue({
+      isError: false,
+      data: [
+        { id: "10", createdDate: "2026-11-15T02:00:00Z", result: "failed", add: null, change: null, destroy: null },
+        checks[2],
+      ],
+    });
+    renderDrift(workspace({ driftStatus: "drifted", driftFirstSeen: "2026-11-11T02:00:00Z", driftJobId: 9 }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Show checks" }));
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByTitle(/2026.*: failed/)).toBeInTheDocument();
+  });
+
   it("still says what it knows when the checks cannot be read", async () => {
     list.mockResolvedValue({ isError: true });
     renderDrift(workspace({ driftStatus: "drifted", driftFirstSeen: "2026-11-11T02:00:00Z", driftJobId: 9 }));

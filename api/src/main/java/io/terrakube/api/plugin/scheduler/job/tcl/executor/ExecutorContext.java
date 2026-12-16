@@ -34,6 +34,8 @@ public class ExecutorContext {
     // URLs; forwarded so the executor validates against the same trusted host even when
     // io.terrakube.api.url points to an internal service URL.
     private String remoteContentHostname;
+    // Single-domain API base including /api. The public ingress can differ from the executor client URL.
+    private String remoteContentApiBaseUrl;
     private String branch;
     private String folder;
     private String vcsType;
@@ -44,6 +46,7 @@ public class ExecutorContext {
     private boolean ignoreError;
     private boolean requireSavedPlan;
     private String accessToken;
+    private boolean exposeVcsTokenToScripts;
     private String moduleSshKey;
     private String commitId;
     // The branch the checked-out commit must be on before this apply or destroy step runs, set when the workspace

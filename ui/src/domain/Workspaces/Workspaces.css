@@ -108,12 +108,22 @@
   margin-bottom: 40px;
 }
 
-.workspace-status-strip > * {
+.workspace-status-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 24px;
+  row-gap: 8px;
   white-space: nowrap;
 }
 
-.workspace-status-strip > .workspace-status-lock {
-  white-space: normal;
+/* The description of the workspace is quieter than what needs a decision. */
+.workspace-status-meta {
+  color: var(--tk-text-secondary);
+}
+
+.workspace-status-lock {
+  align-self: stretch;
 }
 
 .workspace-status-iac {

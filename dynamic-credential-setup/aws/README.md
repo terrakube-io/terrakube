@@ -2,9 +2,84 @@
 
 ## Requirements
 
-Make sure to mount your public and private key to the API container as explained [here](https://docs.terrakube.io/user-guide/workspaces/dynamic-provider-credentials#generate-public-and-private-key)
+### Signing keys
 
-> Mare sure the private key is in ***"pkcs8"*** format
+By default the API uses [mounted PEM keys](https://docs.terrakube.io/user-guide/workspaces/dynamic-provider-credentials#generate-public-and-private-key). The private key must be PKCS#8.
+
+To keep the private key in AWS KMS instead, create an [asymmetric RSA signing key](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html) with key usage `SIGN_VERIFY`, then set these environment variables on the **API** container:
+
+```sh
+DynamicCredentialSigningProvider=aws-kms
+DynamicCredentialKmsKeyArn=arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012
+DynamicCredentialId=workload-2026-12
+```
+
+Use the key ARN, not an alias. The API uses the AWS SDK default credential chain and the region in the ARN. Give only the API's AWS identity `kms:Sign` and `kms:GetPublicKey` on this key, with corresponding access in the key policy. Executors do not need these permissions; no PEM files are needed in KMS mode. The API still issues RS512 workload identity tokens for all configured providers, and publishes the matching KMS public key in JWKS.
+
+All API replicas must use the same key and `DynamicCredentialId` (the JWT key ID). Only one key is published at a time. For a cutover from PEM or a KMS key replacement, use a new key ID and coordinate the rollout with in-flight token expiry and verifier JWKS caches.
+
+### KMS availability and failure handling
+
+- After `ApplicationReadyEvent`, a best-effort background task loads and validates
+  the KMS public key. It does not delay readiness or fail startup, and logs lookup
+  failures. JWKS or signing can also initiate a lookup if the key is not loaded.
+  Successful results are cached for the lifetime of the signer. Failed lookups
+  are cached for 10 seconds, including access-denied and throttling responses.
+- Only one key lookup runs at a time. Signing and JWKS wait up to 3 seconds for
+  an in-flight lookup and reuse its result. Interrupted or timed-out signing
+  waits remain retryable. Transient failures return HTTP 503 with `Retry-After: 10`.
+  Permanent failures, such as access denied or invalid keys, return HTTP 500
+  without a retry header. Both responses use `Cache-Control: no-store`; no failed
+  response or empty KMS key set is cached by the controller. Lookup failures
+  are logged without raw SDK messages or key material, once per actual KMS
+  lookup rather than per cached retry. Timed-out or interrupted waiters do not
+  emit additional log messages.
+- Warm-up validates `kms:GetPublicKey` access and RS512 compatibility; it does
+  not exercise `kms:Sign`, whose permission is checked when issuing a token.
+- Missing `kms:GetPublicKey` permission, unsupported keys, or an unavailable KMS
+  service affect JWKS and dynamic-credential jobs, while the rest of the API
+  remains available. Key loading retries after the failure cache expires, so
+  recovery does not require an API restart.
+- KMS calls have a 10-second total timeout, including SDK retries, and a 3-second
+  timeout per attempt.
+- Key lookup and signing failures caused by throttling, service 5xx responses, network I/O, or
+  SDK call timeouts use the existing bounded dispatch retry policy. The executor
+  is not submitted until credentials have been generated successfully. Access
+  denial, invalid keys, and missing AWS credentials fail dispatch immediately.
+- Retry errors include the KMS error code and HTTP status without service messages
+  or request/response bodies.
+- An unset or blank `DynamicCredentialSigningProvider` selects PEM. Unknown
+  values stop startup with an error listing `pem` and `aws-kms` as supported values.
+
+### Upgrading existing installations
+
+When dynamic credentials are enabled, a missing or invalid private PEM signing key now
+fails job dispatch. Previously, Azure, AWS, and GCP jobs could proceed with an empty
+token when no key was configured. This change intentionally prevents execution
+without the requested workload identity.
+
+Before upgrading, either configure valid public and PKCS#8 private PEM keys, select
+and configure AWS KMS signing, or disable dynamic credentials for workspaces that
+do not use them. Valid PEM configurations retain the same RS512 token format.
+
+The `ENABLE_DYNAMIC_CREDENTIALS_AZURE`, `ENABLE_DYNAMIC_CREDENTIALS_AWS`,
+`ENABLE_DYNAMIC_CREDENTIALS_GCP`, and `ENABLE_DYNAMIC_CREDENTIALS_VAULT` environment
+variables retain presence-based opt-in, except that an explicit `false` now
+turns credentials off (case-insensitive, with surrounding whitespace ignored).
+Legacy values such as `1`, empty strings, and other non-`false` values remain
+enabled; these jobs must still obtain credentials before dispatch. Use `true`
+for new configurations. Upgrade the API and executor together so both honor
+explicitly disabled AWS/GCP flags and preserve existing credential file paths.
+
+PEM JWKS discovery retains HTTP 200 with an empty key set when the public-key
+file is missing or unreadable. Malformed key data remains an error; missing or
+invalid private keys still prevent credential issuance.
+
+PEM public-key read and parse failures are cached for 10 seconds. Concurrent
+requests share the failure and its single log entry; after the cache expires,
+the next lookup can read a repaired key. Parser errors never log key material.
+
+### Workload identity setup
 
 Validate the following endpoints are working:
 
@@ -24,7 +99,7 @@ aws_region = "us-east-1"
 
 > To generate the API token check [here](https://docs.terrakube.io/user-guide/organizations/api-tokens)
 
-Run Terraform apply to create all the federated credential setup in GCP and a sample workspace in terrakube for testing
+Run Terraform apply to create the federated credential setup in AWS and a sample workspace in terrakube for testing
 
 To test the following terraform code can be used:
 
@@ -61,7 +136,7 @@ resource "aws_s3_object" "example" {
 
 The AWS web identity token issued by Terrakube can also carry AWS session tags. This lets you scope IAM roles with `aws:PrincipalTag` (attribute-based access control) instead of creating one role per workspace.
 
-Session tags are opt-in. They are only added when the workspace sets the `ENABLE_AWS_SESSION_TAGS` environment variable to `true`. This is required because emitting session tags needs `sts:TagSession` in the role trust policy; without it `AssumeRoleWithWebIdentity` fails. Leaving the variable unset keeps the token unchanged, so existing workspaces are not affected.
+Session tags are opt-in. They are only added when the workspace sets the `ENABLE_AWS_SESSION_TAGS` environment variable to `true`. This is required because emitting session tags needs `sts:TagSession` in the role trust policy; without it `AssumeRoleWithWebIdentity` fails. Leaving the variable unset keeps the token unchanged, so existing workspaces are not affected. Each tag value must be the name itself, so Terrakube never rewrites a name to fit: rewriting would let `prod#eu` and `prod,eu` share the tag `prod_eu`. An organization, workspace or project name gets a tagged token only if it is 1 to 256 characters of letters, digits, spaces and `_ . / = + @ -`, and not only spaces; otherwise Terrakube issues no token. AWS also allows `:` in tag values, but a name containing `:` never gets dynamic credentials, because `:` separates the parts of the token subject.
 
 The following tags are sent as transitive principal tags:
 
@@ -112,6 +187,8 @@ Once the tags are set, you can reference them in permission policies. For exampl
   ]
 }
 ```
+
+The subject joins names with `:`, so Terrakube issues no credentials when an organization or workspace name contains `:`. The same applies to a project name when the project is part of the subject. Otherwise a workspace named `prod:run_phase:apply` would get the subject of the `prod` workspace's apply phase. Such a job fails with an error that names the field to rename.
 
 To share one role across every workspace of an organization, you can relax the subject to `"StringLike": { "...:sub": "organization:my-org:workspace:*" }`. Then any workspace in the organization, including one created later, can assume the role, and only the `terrakube:workspace` tag in the permission policy separates them. Use it only when every policy attached to the role is scoped by that tag.
 

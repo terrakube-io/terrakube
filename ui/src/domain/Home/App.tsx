@@ -14,9 +14,10 @@ import {
 import { hasAuthParams } from "react-oidc-context";
 import { useAuth } from "../../config/authConfig";
 import { getBasePath } from "../../config/basePath";
-import { pageKey, workspacePage } from "./pageKey";
+import { pageKey, providerPage, workspacePage } from "./pageKey";
 import { getThemeConfig } from "../../config/themeConfig";
-import { ThemeProvider, useTheme } from "../../context/ThemeContext";
+import { ThemeProvider } from "../../context/ThemeContext";
+import { useTheme } from "../../context/useTheme";
 import Login from "../Login/Login";
 import "./App.css";
 import "./Home.css";
@@ -31,6 +32,8 @@ import organizationService from "@/modules/organizations/organizationService";
 import { OrganizationSummaryProvider } from "@/modules/organizations/OrganizationSummaryContext";
 import { useOrganizationSummaries } from "@/modules/organizations/useOrganizationSummaries";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
+import { AnnouncementProvider } from "@/modules/announcements/AnnouncementContext";
+import { AnnouncementBanner } from "@/modules/announcements/components/AnnouncementBanner";
 const { Footer } = Layout;
 
 type AppRouteContext = {
@@ -78,6 +81,7 @@ const ProviderDetails = lazy(() =>
 const PublicProviderDetails = lazy(() =>
   import("../Providers/PublicProviderDetails").then((module) => ({ default: module.PublicProviderDetails }))
 );
+const ProviderDocs = lazy(() => import("../Providers/docs/ProviderDocs"));
 const ModuleDetails = lazy(() => import("../Modules/Details").then((module) => ({ default: module.ModuleDetails })));
 
 // Settings
@@ -86,6 +90,11 @@ const OrganizationSettings = lazy(() =>
 );
 const UserSettingsPage = lazy(() =>
   import("@/modules/user/UserSettingsPage").then((module) => ({ default: module.UserSettingsPage }))
+);
+const PlatformAnnouncementsPage = lazy(() =>
+  import("@/modules/announcements/PlatformAnnouncementsPage").then((module) => ({
+    default: module.PlatformAnnouncementsPage,
+  }))
 );
 
 // API Docs
@@ -167,6 +176,11 @@ const PublicProviderDetailsRoute = () => {
 const ProviderDetailsRoute = () => {
   const { organizationName } = useAppRouteContext();
   return <ProviderDetails organizationName={organizationName} />;
+};
+
+const ProviderDocsRoute = () => {
+  const { organizationName } = useAppRouteContext();
+  return <ProviderDocs organizationName={organizationName} />;
 };
 
 const ModuleDetailsRoute = () => {
@@ -263,41 +277,48 @@ const AppLayout = () => {
 
   return (
     <ConfigProvider theme={getThemeConfig(colorScheme, themeMode)}>
-      <Layout className="layout mh-100">
-        <AppSidebar
-          organizationName={currentOrgName}
-          setOrganizationName={setOrganizationName}
-          organizations={orgs}
-          onOrgChange={handleOrgChange}
-          workspaceManageState={workspaceManageState}
-        />
-        <Suspense fallback={null}>
-          <CommandPalette organizations={orgs} />
-        </Suspense>
-        <Layout className="app-content-shell">
-          <div className="app-content-scroll">
-            {backendError ? (
-              <ErrorState
-                status={backendError}
-                message={
-                  backendError === 500
-                    ? "The Terrakube API returned an unexpected error. Try again, and check the API logs if it keeps happening."
-                    : "The Terrakube API is not responding. Check that the backend is running, then try again."
-                }
-                onRetry={() => window.location.reload()}
-                showHomeLink={false}
-              />
-            ) : (
-              <ErrorBoundary key={currentPageKey} resetKey={location.pathname}>
-                <Outlet context={{ organizationName: currentOrgName, setOrganizationName, setWorkspaceManageState }} />
-              </ErrorBoundary>
-            )}
-            <Footer className="app-footer">
-              Terrakube {window._env_.REACT_APP_TERRAKUBE_VERSION} ©{new Date().getFullYear()}
-            </Footer>
-          </div>
-        </Layout>
-      </Layout>
+      <AnnouncementProvider orgId={urlOrgId}>
+        <div className="app-shell">
+          <AnnouncementBanner />
+          <Layout className="layout mh-100">
+            <AppSidebar
+              organizationName={currentOrgName}
+              setOrganizationName={setOrganizationName}
+              organizations={orgs}
+              onOrgChange={handleOrgChange}
+              workspaceManageState={workspaceManageState}
+            />
+            <Suspense fallback={null}>
+              <CommandPalette organizations={orgs} />
+            </Suspense>
+            <Layout className="app-content-shell">
+              <div className="app-content-scroll">
+                {backendError ? (
+                  <ErrorState
+                    status={backendError}
+                    message={
+                      backendError === 500
+                        ? "The Terrakube API returned an unexpected error. Try again, and check the API logs if it keeps happening."
+                        : "The Terrakube API is not responding. Check that the backend is running, then try again."
+                    }
+                    onRetry={() => window.location.reload()}
+                    showHomeLink={false}
+                  />
+                ) : (
+                  <ErrorBoundary key={currentPageKey} resetKey={location.pathname}>
+                    <Outlet
+                      context={{ organizationName: currentOrgName, setOrganizationName, setWorkspaceManageState }}
+                    />
+                  </ErrorBoundary>
+                )}
+                <Footer className="app-footer">
+                  Terrakube {window._env_.REACT_APP_TERRAKUBE_VERSION} ©{new Date().getFullYear()}
+                </Footer>
+              </div>
+            </Layout>
+          </Layout>
+        </div>
+      </AnnouncementProvider>
     </ConfigProvider>
   );
 };
@@ -553,6 +574,13 @@ const routes: RouteObject[] = [
       {
         path: "/organizations/:orgid/registry/providers/:providerid",
         element: <ProviderDetailsRoute />,
+        handle: providerPage,
+      },
+      {
+        // Switching version or page keeps the reader mounted (see pageKey.ts).
+        path: "/organizations/:orgid/registry/providers/:providerid/docs/:version?/:kind?/:slug?",
+        element: <ProviderDocsRoute />,
+        handle: providerPage,
       },
       {
         path: "/organizations/:orgid/registry/:id",
@@ -607,8 +635,16 @@ const routes: RouteObject[] = [
         element: <UserSettingsPage />,
       },
       {
+        path: "/settings/announcements",
+        element: <PlatformAnnouncementsPage />,
+      },
+      {
         path: "/organizations/:orgid/settings/ssh",
         element: <OrganizationSettings selectedTab="6" />,
+      },
+      {
+        path: "/organizations/:orgid/settings/provider-signing-keys",
+        element: <OrganizationSettings selectedTab="15" />,
       },
       {
         path: "/organizations/:orgid/settings/tags",
@@ -641,6 +677,10 @@ const routes: RouteObject[] = [
       {
         path: "/organizations/:orgid/settings/policies",
         element: <OrganizationSettings selectedTab="13" />,
+      },
+      {
+        path: "/organizations/:orgid/settings/announcements",
+        element: <OrganizationSettings selectedTab="14" />,
       },
       {
         path: "/organizations/:orgid/settings/templates",

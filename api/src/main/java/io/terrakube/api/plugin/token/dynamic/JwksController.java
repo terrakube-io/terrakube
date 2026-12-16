@@ -1,93 +1,75 @@
 package io.terrakube.api.plugin.token.dynamic;
 
+import com.nimbusds.jose.jwk.RSAKey;
 import lombok.Getter;
 import lombok.Setter;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.math.BigInteger;
-import java.security.KeyFactory;
-import java.security.NoSuchAlgorithmException;
 import java.security.interfaces.RSAPublicKey;
-import java.security.spec.InvalidKeySpecException;
-import java.security.spec.X509EncodedKeySpec;
-import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
-import java.util.Optional;
 
-@Slf4j
 @RestController
 @RequestMapping("/.well-known/jwks")
 public class JwksController {
 
     @Autowired
-    DynamicCredentialsService dynamicCredentialsService;
+    DynamicCredentialSigner signingProvider;
 
     @Value("${io.terrakube.dynamic.credentials.kid}")
     String kid;
 
-    private JwkData jwkData;
+    private volatile JwkData jwkData;
 
     @GetMapping(produces = "application/json")
-    public ResponseEntity<JwkData> jwksEndpoint() throws NoSuchAlgorithmException, InvalidKeySpecException {
-        if (jwkData == null) {
-            jwkData = getJwkData();
+    public ResponseEntity<JwkData> jwksEndpoint() {
+        JwkData data = jwkData;
+        if (data == null) {
+            try {
+                data = getJwkData();
+            } catch (DynamicCredentialsException e) {
+                if (!e.isRetryable()) {
+                    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                            .cacheControl(CacheControl.noStore())
+                            .build();
+                }
+                // A verifier may have received a token from a different, already-warm replica.
+                // Do not publish an empty key set or allow an intermediary to cache this failure.
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .header(HttpHeaders.RETRY_AFTER, "10")
+                        .cacheControl(CacheControl.noStore())
+                        .build();
+            }
+            jwkData = data;
         }
-        return ResponseEntity.of(Optional.of(jwkData));
-
+        return ResponseEntity.ok(data);
     }
 
-    private String toUnsignedBase64(BigInteger value) {
-        byte[] array = value.toByteArray();
-
-        if (array.length > 1 && array[0] == 0) {
-            byte[] unsignedArray = new byte[array.length - 1];
-            System.arraycopy(array, 1, unsignedArray, 0, unsignedArray.length);
-            array = unsignedArray;
-        }
-
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(array);
-    }
-
-    private JwkData getJwkData() throws NoSuchAlgorithmException, InvalidKeySpecException {
-        String publicKey = dynamicCredentialsService.getPublicKey();
-
-        if(publicKey != null && !publicKey.isEmpty()) {
-
-            byte[] encoded = Base64.getDecoder().decode(publicKey);
-
-            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
-            X509EncodedKeySpec keySpec = new X509EncodedKeySpec(encoded);
-
-            RSAPublicKey rsa = (RSAPublicKey) keyFactory.generatePublic(keySpec);
-            String exponent = toUnsignedBase64(rsa.getPublicExponent());
-            String modulus = toUnsignedBase64(rsa.getModulus());
-            log.info("RSA Exponent: {}", exponent);
-            log.info("RSA Modulus: {}", modulus);
-
-            JwkData jwkData = new JwkData();
-            jwkData.setKeys(new ArrayList());
-
-            JwkElement jwkElement = new JwkElement();
-            jwkElement.setKty("RSA");
-            jwkElement.setN(modulus);
-            jwkElement.setE(exponent);
-            jwkElement.setKid(kid);
-            jwkElement.setUse("sig");
-            jwkElement.setAlg("RS512");
-
-            jwkData.getKeys().add(jwkElement);
-
-            return jwkData;
-        } else {
+    private JwkData getJwkData() {
+        RSAPublicKey publicKey = signingProvider.publicKey();
+        if (publicKey == null) {
             return new JwkData();
         }
+
+        RSAKey rsa = new RSAKey.Builder(publicKey).build();
+        JwkElement jwkElement = new JwkElement();
+        jwkElement.setKty("RSA");
+        jwkElement.setN(rsa.getModulus().toString());
+        jwkElement.setE(rsa.getPublicExponent().toString());
+        jwkElement.setKid(kid);
+        jwkElement.setUse("sig");
+        jwkElement.setAlg(DynamicCredentialSigner.ALGORITHM.getName());
+
+        JwkData jwkData = new JwkData();
+        jwkData.setKeys(List.of(jwkElement));
+        return jwkData;
     }
 }
 

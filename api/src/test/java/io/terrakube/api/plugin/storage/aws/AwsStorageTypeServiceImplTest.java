@@ -6,6 +6,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 import software.amazon.awssdk.core.ResponseBytes;
@@ -19,6 +20,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -202,14 +204,65 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
-    void testCreateContentFile() throws IOException {
-        InputStream is = new ByteArrayInputStream("content".getBytes());
-        awsStorageTypeService.createContentFile("content1", is);
+    void createContentFileUploadsFromATempFileAndDeletesIt() throws IOException {
+        byte[] data = "content".getBytes(StandardCharsets.UTF_8);
+        RequestBody[] uploaded = new RequestBody[1];
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenAnswer(invocation -> {
+            uploaded[0] = invocation.getArgument(1);
+            try (InputStream in = uploaded[0].contentStreamProvider().newStream()) {
+                assertArrayEquals(data, in.readAllBytes());
+            }
+            return PutObjectResponse.builder().build();
+        });
+
+        awsStorageTypeService.createContentFile("content1", new ByteArrayInputStream(data));
 
         verify(s3Client).putObject(argThat((PutObjectRequest request) ->
+                request.bucket().equals(bucketName) &&
                 request.key().equals("content/content1/terraformContent.tar.gz") &&
                 request.contentType().equals("application/gzip")
         ), any(RequestBody.class));
+        // The body was backed by the temp file, which is gone now.
+        assertThrows(Exception.class, () -> uploaded[0].contentStreamProvider().newStream().close());
+    }
+
+    @Test
+    void createContentFileRetriesATransientFailureFromTheSpooledFile() {
+        byte[] data = "content".getBytes(StandardCharsets.UTF_8);
+        List<byte[]> attempts = new ArrayList<>();
+        RequestBody[] uploaded = new RequestBody[1];
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenAnswer(invocation -> {
+            uploaded[0] = invocation.getArgument(1);
+            try (InputStream in = uploaded[0].contentStreamProvider().newStream()) {
+                attempts.add(in.readAllBytes());
+            }
+            if (attempts.size() == 1) {
+                throw new RuntimeException("connection reset");
+            }
+            return PutObjectResponse.builder().build();
+        });
+
+        awsStorageTypeService.createContentFile("content1", new ByteArrayInputStream(data));
+
+        assertEquals(2, attempts.size());
+        assertArrayEquals(data, attempts.get(1));
+        assertThrows(Exception.class, () -> uploaded[0].contentStreamProvider().newStream().close());
+    }
+
+    @Test
+    void createContentFileFailsWithoutUploadingWhenTheRequestBodyCannotBeRead() {
+        InputStream failing = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+        };
+
+        StorageUnavailableException e = assertThrows(StorageUnavailableException.class,
+                () -> awsStorageTypeService.createContentFile("content1", failing));
+
+        assertEquals("Unable to read uploaded content for content1", e.getMessage());
+        verifyNoInteractions(s3Client);
     }
 
     @Test

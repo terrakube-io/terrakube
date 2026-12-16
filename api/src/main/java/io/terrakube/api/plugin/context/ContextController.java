@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Set;
 import java.io.IOException;
 import java.security.Principal;
 
@@ -147,7 +148,10 @@ public class ContextController {
 
         ContextWriteService.ReplaceResult result;
         try {
-            result = contextWriteService.replace(jobId, incoming);
+            // The runner token of a step is in the hands of the code the step runs. It shares the context
+            // with the executor, but what the executor records there stays the executor's.
+            result = contextWriteService.replace(jobId, incoming,
+                    isRunner(authentication) ? EXECUTOR_OWNED_KEYS : Set.of());
         } catch (ResponseStatusException e) {
             return new ResponseEntity<>("{}", e.getStatusCode());
         } catch (IOException | RuntimeException e) {
@@ -187,6 +191,10 @@ public class ContextController {
             log.warn("Invalid context patch for job {}", jobId);
             return new ResponseEntity<>("{}", HttpStatus.BAD_REQUEST);
         }
+        if (isRunner(authentication) && parsed.set().properties().stream().anyMatch(entry -> isExecutorOwned(entry.getKey()))) {
+            log.warn("Runner token of job {} refused a context patch of an entry the executor owns", jobId);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
 
         ContextWriteService.PatchResult result;
         try {
@@ -210,6 +218,24 @@ public class ContextController {
             }
         }
         return new ResponseEntity<>("{\"applied\":" + result.applied().size() + ",\"skipped\":" + result.skipped() + "}", HttpStatus.OK);
+    }
+
+    // What the executor records about a run: the result of its policy checks, which decides whether the run
+    // can be approved, and the plan, apply and output values that the person who approves it reads. The code
+    // of a step cannot rewrite them with its runner token. "infracost" is not here: templates write it from a
+    // script (Context.saveFile), and it decides nothing.
+    static final Set<String> EXECUTOR_OWNED_KEYS = Set.of("policyEvaluation", "planStructuredOutput",
+            "planRenderedText", "applyStructuredOutput", "structuredOutputStatus", "jobDiagnostics",
+            "terraformOutputs");
+
+    // A patch names an entry as "key" or "key/child".
+    private static boolean isExecutorOwned(String path) {
+        int slash = path.indexOf('/');
+        return EXECUTOR_OWNED_KEYS.contains(slash < 0 ? path : path.substring(0, slash));
+    }
+
+    private boolean isRunner(Authentication authentication) {
+        return jobLogAccessService != null && jobLogAccessService.isRunner(authentication);
     }
 
     public SseEmitter streamContext(String jobId, String lastEventId) {

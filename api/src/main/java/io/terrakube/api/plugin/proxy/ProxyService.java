@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.proxy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.notification.sender.DestinationUrlValidator;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.VariableRepository;
@@ -15,7 +16,7 @@ import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -29,7 +30,7 @@ public class ProxyService {
 
     private static final Pattern VAR_PATTERN = Pattern.compile("\\{\\{var\\.(\\w+)\\}\\}");
 
-    private final RestTemplate restTemplate = RestTemplateFactory.build();
+    private final RestClient restClient = RestClientFactory.builder(RestClientFactory.noRedirects()).build();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final WorkspaceRepository workspaceRepository;
     private final VariableRepository variableRepository;
@@ -100,10 +101,13 @@ public class ProxyService {
             }
         }
 
-        HttpEntity<String> entity = new HttpEntity<>(body, headers);
-
         try {
-            ResponseEntity<String> response = restTemplate.exchange(targetUrl, method, entity, String.class);
+            RestClient.RequestBodySpec request = restClient.method(method)
+                    .uri(targetUrl)
+                    .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
+                    .headers(requestHeaders -> requestHeaders.putAll(headers));
+            RestClientFactory.bodyOrEmpty(request, method, body);
+            ResponseEntity<String> response = request.retrieve().toEntity(String.class);
             return ResponseEntity.status(response.getStatusCode()).body(response.getBody());
         } catch (Exception e) {
             log.error("Error forwarding request to {}: {}", targetUrl, e.getMessage());

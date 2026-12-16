@@ -35,6 +35,7 @@ import io.terrakube.api.plugin.vcs.RepoWebhookService;
 import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.RepoWebhookRepository;
@@ -51,6 +52,9 @@ import io.terrakube.api.rs.workspace.Workspace;
 // No ambient transaction: each worker saves and commits through the real repository proxy.
 // Mock only provider I/O and scheduling, so JPA auditing is exercised before reloading the row.
 class RepoWebhookJobAuditIntegrationTest extends ServerApplicationTests {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private io.terrakube.api.plugin.execution.JobCreationWriter jobCreationWriter;
 
     @AfterEach
     void clearSecurityContext() {
@@ -146,7 +150,8 @@ class RepoWebhookJobAuditIntegrationTest extends ServerApplicationTests {
         try (var worker = Executors.newSingleThreadExecutor()) {
             RepoWebhookService service = new RepoWebhookService(mock(RepoWebhookRepository.class), workspaceLookup,
                     events, gitHub, mock(GitLabWebhookService.class), mock(AzDevOpsWebhookService.class),
-                    jobRepository, scheduling, mock(PrCommentService.class), mock(RepoWebhookDeliveryTransactions.class),
+                    mock(BitBucketWebhookService.class), jobRepository, jobCreationWriter, scheduling,
+                    mock(PrCommentService.class), mock(RepoWebhookDeliveryTransactions.class),
                     new ObjectMapper(), worker, mock(WorkspaceBranchPolicy.class), new WebhookProperties(),
                     mock(ModuleRefreshTransactions.class), new ModuleRefreshProperties(),
                     mock(PrApplyAuthorizationService.class));

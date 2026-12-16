@@ -62,12 +62,22 @@ class WebhookEventManageHookTest {
     }
 
     @Test
+    void execute_v2BitbucketEventChangeSchedulesSync() {
+        WebhookEvent event = eventFor(VcsType.BITBUCKET, true, "https://bitbucket.org/owner/repo.git");
+
+        subject.execute(Operation.CREATE, TransactionPhase.POSTCOMMIT, event, null, Optional.empty());
+
+        verify(repoWebhookSyncScheduler).scheduleSync(
+                "https://bitbucket.org/owner/repo", "11111111-1111-1111-1111-111111111111");
+    }
+
+    @Test
     void execute_nonV2OrNonSharedEventChangeDoesNotScheduleSync() {
         WebhookEvent v1Event = eventFor(VcsType.GITHUB, false, "https://github.com/owner/repo");
-        WebhookEvent bitbucketEvent = eventFor(VcsType.BITBUCKET, true, "https://bitbucket.org/owner/repo");
+        WebhookEvent publicEvent = eventFor(VcsType.PUBLIC, true, "https://github.com/owner/repo");
 
         subject.execute(Operation.UPDATE, TransactionPhase.POSTCOMMIT, v1Event, null, Optional.empty());
-        subject.execute(Operation.UPDATE, TransactionPhase.POSTCOMMIT, bitbucketEvent, null, Optional.empty());
+        subject.execute(Operation.UPDATE, TransactionPhase.POSTCOMMIT, publicEvent, null, Optional.empty());
 
         verifyNoInteractions(repoWebhookSyncScheduler);
     }

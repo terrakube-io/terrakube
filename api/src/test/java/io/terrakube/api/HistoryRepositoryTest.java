@@ -32,7 +32,7 @@ class HistoryRepositoryTest extends ServerApplicationTests {
 
         Workspace workspace = new Workspace();
         workspace.setName("test-history-" + UUID.randomUUID());
-        workspace.setSource("https://github.com/AzBuilder/terrakube-docker-compose.git");
+        workspace.setSource("https://github.com/terrakube-io/terrakube-docker-compose.git");
         workspace.setBranch("main");
         workspace.setTerraformVersion("1.5.0");
         workspace.setOrganization(organization);

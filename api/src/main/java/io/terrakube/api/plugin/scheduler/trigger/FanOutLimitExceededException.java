@@ -1,7 +1,7 @@
 package io.terrakube.api.plugin.scheduler.trigger;
 
 import com.yahoo.elide.core.exceptions.HttpStatusException;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 
 /**
  * Raised when creating a run trigger would push a source workspace's enabled outbound edge
@@ -11,6 +11,6 @@ import org.apache.hc.core5.http.HttpStatus;
 public class FanOutLimitExceededException extends HttpStatusException {
 
     public FanOutLimitExceededException(String message) {
-        super(HttpStatus.SC_BAD_REQUEST, message);
+        super(HttpStatus.BAD_REQUEST.value(), message);
     }
 }

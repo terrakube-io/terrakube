@@ -62,7 +62,9 @@ class StepSecurityChecksTest {
 
         UpdatePermission update = Step.class.getAnnotation(UpdatePermission.class);
         assertNotNull(update, "Step must have @UpdatePermission");
-        assertEquals("user is a super service OR executor manage job step OR user is an executor service", update.expression());
+        // Only the executor daemon changes a step, with a token that names that step; the runner token does not
+        // (GHSA-jh8m-j8wq-fx4j)
+        assertEquals("user is a super service OR executor service manage job step", update.expression());
 
         DeletePermission delete = Step.class.getAnnotation(DeletePermission.class);
         assertNotNull(delete, "Step must have @DeletePermission");

@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.vcs.provider.bitbucket;
 
 import lombok.extern.slf4j.Slf4j;
+import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.vcs.provider.GetAccessToken;
 import io.terrakube.api.plugin.vcs.provider.exception.TokenException;
 import org.springframework.http.HttpHeaders;
@@ -92,6 +93,7 @@ public class BitbucketTokenService implements GetAccessToken<BitBucketToken> {
                 .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE)
                 .defaultHeaders(header -> header.setBasicAuth(clientId, clientSecret))
+                .clientConnector(ReactorNettyWebClientFactory.connector())
                 .build();
     }
 }

@@ -30,9 +30,11 @@ import io.terrakube.api.plugin.scheduler.module.ModuleRefreshProperties;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.security.audit.AuditActorContext;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
+import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.repository.JobRepository;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.RepoWebhookRepository;
 import io.terrakube.api.repository.WebhookEventRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -63,7 +65,9 @@ public class RepoWebhookService {
     GitHubWebhookService gitHubWebhookService;
     GitLabWebhookService gitLabWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
+    BitBucketWebhookService bitBucketWebhookService;
     JobRepository jobRepository;
+    JobCreationWriter jobCreationWriter;
     ScheduleJobService scheduleJobService;
     PrCommentService prCommentService;
     RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions;
@@ -93,6 +97,14 @@ public class RepoWebhookService {
         return workspace.getVcs() != null
                 && (workspace.getVcs().getVcsType() == VcsType.AZURE_SP_MI
                         || workspace.getVcs().getVcsType() == VcsType.AZURE_DEVOPS);
+    }
+
+    private boolean isBitBucket(RepoWebhook repoWebhook) {
+        return repoWebhook.getVcs() != null && repoWebhook.getVcs().getVcsType() == VcsType.BITBUCKET;
+    }
+
+    private boolean isBitBucket(Workspace workspace) {
+        return workspace.getVcs() != null && workspace.getVcs().getVcsType() == VcsType.BITBUCKET;
     }
 
     // Callers reach this exclusively through RepoWebhookSyncJob, which is
@@ -161,6 +173,9 @@ public class RepoWebhookService {
         } else if (isGitLab(repoWebhook)) {
             remoteHookId = gitLabWebhookService.createOrUpdateRepoWebhook(repoWebhook, eventTypes, hasPrWorkflow,
                     tagEvents);
+        } else if (isBitBucket(repoWebhook)) {
+            remoteHookId = bitBucketWebhookService.createOrUpdateRepoWebhook(repoWebhook, eventTypes, hasPrWorkflow,
+                    tagEvents);
         } else {
             remoteHookId = gitHubWebhookService.createOrUpdateRepoWebhook(repoWebhook, eventTypes, hasPrWorkflow,
                     tagEvents);
@@ -179,6 +194,8 @@ public class RepoWebhookService {
                 azDevOpsWebhookService.deleteRepoWebhook(repoWebhook);
             } else if (isGitLab(repoWebhook)) {
                 gitLabWebhookService.deleteRepoWebhook(repoWebhook);
+            } else if (isBitBucket(repoWebhook)) {
+                bitBucketWebhookService.deleteRepoWebhook(repoWebhook);
             } else {
                 gitHubWebhookService.deleteRepoWebhook(repoWebhook);
             }
@@ -213,6 +230,7 @@ public class RepoWebhookService {
 
         boolean gitlab = isGitLab(repoWebhook);
         boolean azureDevOps = isAzureDevOps(repoWebhook);
+        boolean bitbucket = isBitBucket(repoWebhook);
         if (azureDevOps) {
             if (!verifyAzDevOpsToken(headers, repoWebhook.getWebhookSecret())) {
                 log.error("Token verification failed for repo webhook {}", repoWebhookId);
@@ -223,7 +241,12 @@ public class RepoWebhookService {
                 log.error("Token verification failed for repo webhook {}", repoWebhookId);
                 throw new SecurityException("GitLab token verification failed");
             }
-        } else if (!verifyHmacSignature(headers, repoWebhook.getWebhookSecret(), jsonPayload)) {
+        } else if (bitbucket) {
+            if (!verifyHmacSignature(headers, "x-hub-signature", repoWebhook.getWebhookSecret(), jsonPayload)) {
+                log.error("Signature verification failed for repo webhook {}", repoWebhookId);
+                throw new SecurityException("Bitbucket HMAC signature verification failed");
+            }
+        } else if (!verifyHmacSignature(headers, "x-hub-signature-256", repoWebhook.getWebhookSecret(), jsonPayload)) {
             log.error("Signature verification failed for repo webhook {}", repoWebhookId);
             throw new SecurityException("HMAC signature verification failed");
         }
@@ -241,35 +264,65 @@ public class RepoWebhookService {
         headers = WebhookHeaders.caseInsensitive(headers);
         boolean azureDevOps = isAzureDevOps(repoWebhook);
         boolean gitlab = isGitLab(repoWebhook);
+        boolean bitbucket = isBitBucket(repoWebhook);
 
-        WebhookResult webhookResult;
+        List<WebhookResult> webhookResults;
         if (azureDevOps) {
-            webhookResult = azDevOpsWebhookService.parseAzDevOpsPayload(jsonPayload, headers);
+            webhookResults = List.of(azDevOpsWebhookService.parseAzDevOpsPayload(jsonPayload, headers));
         } else if (gitlab) {
-            webhookResult = gitLabWebhookService.parseGitLabPayload(jsonPayload, headers);
+            webhookResults = List.of(gitLabWebhookService.parseGitLabPayload(jsonPayload, headers));
+        } else if (bitbucket) {
+            webhookResults = bitBucketWebhookService.parseBitBucketPayloads(jsonPayload, headers);
         } else {
-            webhookResult = gitHubWebhookService.parseGitHubPayload(jsonPayload, headers);
+            webhookResults = List.of(gitHubWebhookService.parseGitHubPayload(jsonPayload, headers));
         }
 
-        if (webhookResult.getEvent() != null && webhookResult.getEvent().equals("ping")) {
-            log.info("Received ping for repo webhook {}", repoWebhook.getId());
-            return;
-        }
-
-        if (!webhookResult.isValid()) {
-            log.warn("Invalid webhook result for repo webhook {}", repoWebhook.getId());
+        if (webhookResults.isEmpty()) {
+            log.debug("No actionable events in webhook delivery for repo webhook {}", repoWebhook.getId());
             return;
         }
 
         String normalizedUrl = repoWebhook.getRepositoryUrl();
-
-        if (webhookResult.getTag() != null) {
-            moduleRefreshTransactions.markDueBySource(normalizedUrl, webhookResult.getTag());
+        List<WebhookResult> actionableResults = new java.util.ArrayList<>();
+        for (WebhookResult webhookResult : webhookResults) {
+            if (webhookResult.getEvent() != null && webhookResult.getEvent().equals("ping")) {
+                log.info("Received ping for repo webhook {}", repoWebhook.getId());
+                continue;
+            }
+            if (!webhookResult.isValid()) {
+                log.warn("Invalid webhook result for repo webhook {}", repoWebhook.getId());
+                continue;
+            }
+            if (webhookResult.getTag() != null) {
+                moduleRefreshTransactions.markDueBySource(normalizedUrl, webhookResult.getTag());
+            }
+            if (!webhookResult.isModuleOnly()) {
+                actionableResults.add(webhookResult);
+            }
         }
-        if (webhookResult.isModuleOnly()) {
+
+        if (actionableResults.isEmpty()) {
             return;
         }
 
+        for (WebhookResult webhookResult : actionableResults) {
+            prepareRepoLevelWebhookContext(repoWebhook, normalizedUrl, azureDevOps, gitlab, bitbucket, webhookResult);
+        }
+
+        List<Workspace> workspaces = workspaceRepository
+                .findByNormalizedSourceWithMigratedWebhook(normalizedUrl);
+
+        for (WebhookResult webhookResult : actionableResults) {
+            try {
+                fanOutWorkspaces(normalizedUrl, workspaces, webhookResult);
+            } catch (Exception e) {
+                log.error("Error fanning out v2 webhook for repo {}: {}", normalizedUrl, e.getMessage(), e);
+            }
+        }
+    }
+
+    private void prepareRepoLevelWebhookContext(RepoWebhook repoWebhook, String normalizedUrl,
+            boolean azureDevOps, boolean gitlab, boolean bitbucket, WebhookResult webhookResult) {
         // GitHub/GitLab PR file changes are a repo-level fact (which files a PR touched doesn't
         // depend on whose credentials asked), but processWorkspaceWebhook used to fetch them fresh
         // per workspace - on a shared webhook with N workspaces, that's N redundant paginated API
@@ -281,11 +334,17 @@ public class RepoWebhookService {
         // excluded: per-workspace credentials there aren't just a fallback, see the comment in
         // processWorkspaceWebhook.
         if (!azureDevOps && webhookResult.getPrFilesUrl() != null && repoWebhook.getVcs() != null) {
-            List<String> prFiles = gitlab
-                    ? gitLabWebhookService.fetchPrFileChanges(repoWebhook.getVcs(), normalizedUrl,
-                            webhookResult.getPrFilesUrl())
-                    : gitHubWebhookService.fetchPrFileChanges(repoWebhook.getVcs(), normalizedUrl,
-                            webhookResult.getPrFilesUrl());
+            List<String> prFiles;
+            if (gitlab) {
+                prFiles = gitLabWebhookService.fetchPrFileChanges(repoWebhook.getVcs(), normalizedUrl,
+                        webhookResult.getPrFilesUrl());
+            } else if (bitbucket) {
+                prFiles = bitBucketWebhookService.fetchDiffFileChanges(repoWebhook.getVcs(),
+                        webhookResult.getPrFilesUrl());
+            } else {
+                prFiles = gitHubWebhookService.fetchPrFileChanges(repoWebhook.getVcs(), normalizedUrl,
+                        webhookResult.getPrFilesUrl());
+            }
             webhookResult.setFileChanges(prFiles);
         }
 
@@ -306,10 +365,9 @@ public class RepoWebhookService {
                 && (webhookResult.getBaseBranch() == null || webhookResult.getBaseBranch().isBlank())) {
             log.warn("PR webhook delivery for repository {} has no target branch (baseBranch); workspaces will fail closed and skip speculative plans", normalizedUrl);
         }
+    }
 
-        List<Workspace> workspaces = workspaceRepository
-                .findByNormalizedSourceWithMigratedWebhook(normalizedUrl);
-
+    private void fanOutWorkspaces(String normalizedUrl, List<Workspace> workspaces, WebhookResult webhookResult) {
         log.info("Processing v2 webhook for {} workspaces on repo {}", workspaces.size(), normalizedUrl);
 
         // Bounded concurrency (workspaceFanoutExecutor, default 4 - see WorkspaceFanoutExecutorConfig)
@@ -399,11 +457,17 @@ public class RepoWebhookService {
             // the repo-level credential lacking access while this workspace's own credential works,
             // so it's still worth this workspace trying with its own Vcs.
             if (workspace.getVcs() != null) {
-                List<String> prFiles = isGitLab(workspace)
-                        ? gitLabWebhookService.fetchPrFileChanges(
-                                workspace.getVcs(), workspace.getSource(), webhookResult.getPrFilesUrl())
-                        : gitHubWebhookService.fetchPrFileChanges(
-                                workspace.getVcs(), workspace.getSource(), webhookResult.getPrFilesUrl());
+                List<String> prFiles;
+                if (isGitLab(workspace)) {
+                    prFiles = gitLabWebhookService.fetchPrFileChanges(
+                            workspace.getVcs(), workspace.getSource(), webhookResult.getPrFilesUrl());
+                } else if (isBitBucket(workspace)) {
+                    prFiles = bitBucketWebhookService.fetchDiffFileChanges(
+                            workspace.getVcs(), webhookResult.getPrFilesUrl());
+                } else {
+                    prFiles = gitHubWebhookService.fetchPrFileChanges(
+                            workspace.getVcs(), workspace.getSource(), webhookResult.getPrFilesUrl());
+                }
                 webhookResult.setFileChanges(prFiles);
             } else {
                 log.warn("Workspace {} has no VCS, cannot fetch PR file changes", workspace.getName());
@@ -483,7 +547,8 @@ public class RepoWebhookService {
         }
 
         // The job auto-approves, so its approval step does not stop anyone: check the author first.
-        Optional<String> refusal = prApplyAuthorizationService.refusalReason(workspace, webhookResult);
+        Optional<String> refusal = prApplyAuthorizationService.refusalReason(workspace, webhookResult,
+                WebhookEventMatcher.strictestPrApplyRequirement(workspace.getWebhook(), webhookEventRepository));
         if (refusal.isPresent()) {
             prCommentService.postApplyNotAuthorizedNotice(workspace, prNumber != null ? prNumber.intValue() : null,
                     refusal.get());
@@ -500,15 +565,14 @@ public class RepoWebhookService {
         log.info("PR comment apply for workspace {}, using default template {}", workspace.getName(), templateId);
         // Before the lock below, so a refused command does not leave the workspace locked.
         enforceBranchPolicy(workspace, webhookResult, templateId);
-        workspace.setLocked(true);
-        workspace.setLockDescription(WebhookService.buildPrApplyLockDescription(prNumber != null ? prNumber.intValue() : null));
-        workspaceRepository.save(workspace);
-
         Job job = buildJob(workspace, webhookResult, templateId);
         job.setPrNumber(prNumber != null ? prNumber.intValue() : null);
         job.setAutoApply(true);
         job.setCommandCommentId(webhookResult.getCommentId());
-        saveAndScheduleJob(workspace, webhookResult, job);
+        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.createPrApply(job,
+                        WebhookService.buildPrApplyLockDescription(job.getPrNumber())));
+        sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
     }
 
     /** A workspace that restricts apply to its configured branch does not run a mutating template from this event. */
@@ -549,16 +613,25 @@ public class RepoWebhookService {
 
     private void saveAndScheduleJob(Workspace workspace, WebhookResult webhookResult, Job job)
             throws ParseException, SchedulerException {
+        Job savedJob = saveJob(webhookResult, job);
+        sendCommitStatusAndScheduleJob(workspace, webhookResult, savedJob);
+    }
+
+    private Job saveJob(WebhookResult webhookResult, Job job) {
         // Auditing runs on this worker, which has no request authentication. Supplying the
         // verified actor here prevents @CreatedBy from replacing it with Internal.
-        Job savedJob = AuditActorContext.withActor(webhookResult.getCreatedBy(),
-                () -> jobRepository.save(job));
+        return AuditActorContext.withActor(webhookResult.getCreatedBy(),
+                () -> jobCreationWriter.create(job));
+    }
+
+    private void sendCommitStatusAndScheduleJob(Workspace workspace, WebhookResult webhookResult, Job savedJob)
+            throws ParseException, SchedulerException {
         if (!webhookResult.isRelease() && workspace.getVcs() != null) {
             if (isAzureDevOps(workspace)) {
                 azDevOpsWebhookService.sendCommitStatus(savedJob, JobStatus.pending, null);
             } else if (isGitLab(workspace)) {
                 gitLabWebhookService.sendCommitStatus(savedJob, JobStatus.pending, null);
-            } else {
+            } else if (!isBitBucket(workspace)) {
                 gitHubWebhookService.sendCommitStatus(savedJob, JobStatus.pending, null);
             }
         }
@@ -576,11 +649,11 @@ public class RepoWebhookService {
                 secret.getBytes(StandardCharsets.UTF_8));
     }
 
-    private boolean verifyHmacSignature(Map<String, String> headers, String secret, String payload) {
+    private boolean verifyHmacSignature(Map<String, String> headers, String headerName, String secret, String payload) {
         try {
-            String signatureHeader = headers.get("x-hub-signature-256");
+            String signatureHeader = headers.get(headerName);
             if (signatureHeader == null) {
-                log.error("x-hub-signature-256 header is missing!");
+                log.error("{} header is missing!", headerName);
                 return false;
             }
             Mac mac = Mac.getInstance("HmacSHA256");

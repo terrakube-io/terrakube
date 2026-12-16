@@ -155,7 +155,7 @@ export default function ProjectDeleteDialog({
           )}
         </dl>
       )}
-      {blocked && <Alert type="warning" showIcon className="project-bulk-impact" message={blocked} />}
+      {blocked && <Alert type="warning" showIcon className="project-bulk-impact" title={blocked} />}
       {workspaceCount > 0 && (
         <Typography.Paragraph type="secondary" className="project-bulk-impact">
           The workspaces are moved to Unassigned first, not deleted.
@@ -170,8 +170,8 @@ export default function ProjectDeleteDialog({
         onChange={(event) => setTyped(event.target.value)}
         disabled={Boolean(step)}
       />
-      {step && <Alert type="info" showIcon className="project-bulk-impact" message={`${step}...`} />}
-      {error && <Alert type="error" showIcon className="project-bulk-impact" message={error} />}
+      {step && <Alert type="info" showIcon className="project-bulk-impact" title={`${step}...`} />}
+      {error && <Alert type="error" showIcon className="project-bulk-impact" title={error} />}
     </Modal>
   );
 }

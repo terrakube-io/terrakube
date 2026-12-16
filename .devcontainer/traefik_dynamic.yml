@@ -4,3 +4,8 @@ tls:
       defaultCertificate:
         certFile: /letsencrypt/cert.pem
         keyFile: /letsencrypt/key.pem
+
+http:
+  serversTransports:
+    aws-emulator-insecure:
+      insecureSkipVerify: true

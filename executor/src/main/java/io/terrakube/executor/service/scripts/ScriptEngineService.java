@@ -51,7 +51,7 @@ public class ScriptEngineService {
             Consumer<String> output) {
         AtomicBoolean executeSuccess = new AtomicBoolean(true);
         TreeMap<Integer, Command> commandOrder = new TreeMap<>();
-        if (commands != null) {
+        if (commands != null && !commands.isEmpty()) {
             log.debug("Executing scripts: {}", commands);
             commands.forEach(command -> {
                 commandOrder.put(command.getPriority(), command);

@@ -113,6 +113,7 @@ class JobApprovalHookTest {
 
     @Test
     void refusesTheApprovalWithAConflictWhilePolicyBlocksIt() {
+        principal();
         when(policyApprovalGuard.blockingReason(job)).thenReturn(Optional.of("Job 7 cannot be approved: reason"));
 
         PolicyBlocksApprovalException thrown = assertThrows(PolicyBlocksApprovalException.class,
@@ -126,6 +127,7 @@ class JobApprovalHookTest {
     @ParameterizedTest
     @EnumSource(value = JobStatus.class, names = {"pending", "queue", "running", "completed", "failed", "approved"})
     void refusesAnApprovalFromAnyStatusButWaitingForApproval(JobStatus from) {
+        principal();
         PolicyBlocksApprovalException thrown = assertThrows(PolicyBlocksApprovalException.class,
                 () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
                         statusChange(from, JobStatus.approved)));
@@ -193,6 +195,7 @@ class JobApprovalHookTest {
 
     @Test
     void otherTransitionsAreNotChecked() {
+        principal();
         hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
                 statusChange(JobStatus.waitingApproval, JobStatus.rejected));
         hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
@@ -213,5 +216,139 @@ class JobApprovalHookTest {
 
         assertEquals(JobRunRights.approveDestroyRefusal(null), refused.getMessage());
         verifyNoInteractions(jobApprovalService);
+    }
+
+    // --- GHSA-jh8m-j8wq-fx4j: an internal token reports on a run, it never decides on one ---------------
+
+    private void internalPrincipal(java.util.Map<String, Object> claims) {
+        Jwt.Builder jwt = Jwt.withTokenValue("token").header("alg", "none").claim("iss", "TerrakubeInternal");
+        claims.forEach(jwt::claim);
+        when(scope.getUser()).thenReturn(new User(new JwtAuthenticationToken(jwt.build())));
+    }
+
+    // The token in the hands of the code a plan runs: scoped to its own workspace, job and step.
+    private static java.util.Map<String, Object> runnerToken() {
+        return java.util.Map.of("sub", "TerrakubeInternal (EXECUTOR)", "organizationId", "org",
+                "workspaceId", "ws", "jobId", "7", "stepId", "step");
+    }
+
+    private static java.util.Map<String, Object> executorServiceToken() {
+        return java.util.Map.of("sub", "TerrakubeInternal (EXECUTOR)", "organizationId", "org", "jobId", "7");
+    }
+
+    @Test
+    void aRunnerTokenCannotApproveItsOwnJob() {
+        internalPrincipal(runnerToken());
+
+        JobRightForbiddenException refused = assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.waitingApproval, JobStatus.approved)));
+
+        assertEquals(403, refused.getStatus());
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @Test
+    void theExecutorServiceTokenCannotApproveAJobEither() {
+        internalPrincipal(executorServiceToken());
+
+        assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.waitingApproval, JobStatus.approved)));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = JobStatus.class, names = {"approved", "rejected", "cancelled", "queue", "noChanges",
+            "notExecuted", "unknown", "NeverExecuted"})
+    void anInternalTokenCannotMoveAJobToAStatusTheExecutorDoesNotReport(JobStatus decided) {
+        internalPrincipal(runnerToken());
+
+        assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.waitingApproval, decided)));
+        assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.running, decided)));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = JobStatus.class, names = {"running", "pending", "completed", "failed", "waitingApproval"})
+    void theExecutorStillReportsHowItsJobGoes(JobStatus reported) {
+        internalPrincipal(executorServiceToken());
+        hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope, statusChange(JobStatus.queue, reported));
+
+        internalPrincipal(runnerToken());
+        hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope, statusChange(JobStatus.running, reported));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    // A job that is held (it waits for approval or was rejected) or over is not executing, so no executor has
+    // anything to report on it. Reporting a waiting job pending would send its apply to an executor.
+    @ParameterizedTest
+    @EnumSource(value = JobStatus.class, names = {"waitingApproval", "rejected", "completed", "failed", "noChanges",
+            "notExecuted", "unknown", "NeverExecuted"})
+    void anInternalTokenCannotTakeAJobOutOfAStatusInWhichNothingExecutes(JobStatus held) {
+        for (JobStatus reported : JobApprovalHook.REPORTED_BY_THE_EXECUTOR) {
+            if (reported == held) {
+                continue;
+            }
+            internalPrincipal(runnerToken());
+            assertThrows(JobRightForbiddenException.class,
+                    () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope, statusChange(held, reported)));
+            internalPrincipal(executorServiceToken());
+            assertThrows(JobRightForbiddenException.class,
+                    () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope, statusChange(held, reported)));
+        }
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = JobStatus.class, names = {"pending", "approved", "queue", "running"})
+    void theExecutorReportsOnAJobInEveryStatusAStepIsDispatchedIn(JobStatus dispatched) {
+        internalPrincipal(executorServiceToken());
+
+        hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope, statusChange(dispatched, JobStatus.running));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @Test
+    void noOtherInternalTokenDecidesOnARun() {
+        internalPrincipal(java.util.Map.of("sub", "TerrakubeInternal (REGISTRY)"));
+        assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.waitingApproval, JobStatus.approved)));
+
+        internalPrincipal(java.util.Map.of("sub", "TerrakubeInternal (TOKEN)"));
+        assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.waitingApproval, JobStatus.rejected)));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @Test
+    void aStatusChangeWithoutAnIdentityIsRefusedLikeAnInternalToken() {
+        when(scope.getUser()).thenReturn(null);
+
+        assertThrows(JobRightForbiddenException.class,
+                () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                        statusChange(JobStatus.waitingApproval, JobStatus.approved)));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService);
+    }
+
+    @Test
+    void aChangeOfAnotherFieldByAnInternalTokenIsNotAStatusChange() {
+        hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope,
+                Optional.of(new ChangeSpec(null, "comments", "a", "b")));
+
+        verifyNoInteractions(policyApprovalGuard, jobApprovalService, scope);
     }
 }
