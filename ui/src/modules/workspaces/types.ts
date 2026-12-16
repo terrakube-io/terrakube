@@ -27,9 +27,15 @@ export type WorkspaceListItem = {
   projectId?: string;
   projectName?: string;
   locked?: boolean;
-  /** "drifted" when the last drift check found changes. */
-  driftStatus?: string;
   policyComplianceStatus?: string;
+  /** "drifted" when the last drift check found changes. */
+  driftStatus?: "drifted" | "clean" | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
+  driftJobId?: number | null;
+  driftDetectionEnabled?: boolean;
+  driftAutoPaused?: boolean | null;
   currentMonthlyCost?: number | null;
   costCurrency?: string | null;
   costUpdatedAt?: string | null;
@@ -53,6 +59,7 @@ export type WorkspacePageResponse = {
   pageInfo: WorkspacePageInfo;
   statusCounts: Record<string, number>;
   policyCounts: Record<string, number>;
+  driftCounts?: Record<string, number>;
 };
 
 export type WorkspacePageRequest = {
@@ -64,6 +71,7 @@ export type WorkspacePageRequest = {
   policyStatus?: string;
   /** Only the workspaces whose last drift check found changes. */
   drift?: boolean;
+  driftStatus?: string;
   tagFilters?: WorkspaceTagFilter[];
   projectId?: string | null;
   sort:

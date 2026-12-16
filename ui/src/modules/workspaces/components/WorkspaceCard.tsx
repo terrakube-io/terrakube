@@ -1,5 +1,6 @@
 import { ClockCircleOutlined, DollarOutlined, FolderOutlined } from "@ant-design/icons";
 import { Card, Space, Tag, Tooltip, Typography, Flex } from "antd";
+import DriftTag from "./DriftTag";
 import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { IconContext } from "react-icons";
 import { BiTerminal } from "react-icons/bi";
@@ -47,6 +48,13 @@ export default function WorkspaceCard({ item, tags, organizationId, hideProject 
       <div className="workspace-card-statuses">
         <WorkspaceStatusTag status={item.lastStatus} />
         <PolicyStatusTag status={item.policyComplianceStatus} organizationId={orgId} workspaceId={item.id} clickable />
+        <DriftTag
+          driftStatus={item.driftStatus}
+          driftAdd={item.driftAdd}
+          driftChange={item.driftChange}
+          driftDestroy={item.driftDestroy}
+          driftAutoPaused={item.driftAutoPaused}
+        />
       </div>
       <div className="workspace-card-meta">
         <Space>
@@ -66,11 +74,6 @@ export default function WorkspaceCard({ item, tags, organizationId, hideProject 
           </Tooltip>
         )}
       </div>
-      {item.driftStatus === "drifted" && (
-        <Tag color="warning" className="workspace-drift-tag">
-          Drifted
-        </Tag>
-      )}
       <div className="workspace-card-source">
         {item.branch !== "remote-content" && item.normalizedSource ? (
           <>

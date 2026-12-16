@@ -103,7 +103,7 @@ describe("ProjectWorkspaces", () => {
         search: undefined,
         status: "All",
         policyStatus: "All",
-        drift: false,
+        driftStatus: "All",
         tagFilters: [],
       },
       true
