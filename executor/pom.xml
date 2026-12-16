@@ -39,7 +39,7 @@
 		</sonar.coverage.jacoco.xmlReportPaths>
 		<!--BUILDPACK DATA-->
 		<buildpack.builder>paketobuildpacks/ubuntu-noble-builder:0.0.237</buildpack.builder>
-		<buildpack.java>paketobuildpacks/java:22.11.0</buildpack.java>
+		<buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
 		<buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.4</buildpack.telemetry>
 	</properties>
 	<dependencies>
