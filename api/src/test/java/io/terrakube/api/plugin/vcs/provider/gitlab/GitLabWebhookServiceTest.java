@@ -441,6 +441,59 @@ public class GitLabWebhookServiceTest {
             assertFalse(body.path("tag_push_events").asBoolean());
             assertTrue(body.path("push_events").asBoolean());
         }
+
+        @Test
+        void registersSigningTokenWhenSecretUsesWhsecPrefixAndFlagEnabled() throws Exception {
+            String signingToken = "whsec_" + Base64.getEncoder().encodeToString(new byte[32]);
+            repoWebhook.setWebhookSecret(signingToken);
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":222}")));
+
+            sync();
+
+            var body = new ObjectMapper().readTree(
+                    wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst().getBodyAsString());
+            assertEquals(signingToken, body.path("signing_token").asText());
+            assertTrue(body.path("token").isMissingNode());
+        }
+
+        @Test
+        void registersLegacyTokenWhenSecretIsUuid() throws Exception {
+            String uuidSecret = UUID.randomUUID().toString();
+            repoWebhook.setWebhookSecret(uuidSecret);
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":222}")));
+
+            sync();
+
+            var body = new ObjectMapper().readTree(
+                    wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst().getBodyAsString());
+            assertEquals(uuidSecret, body.path("token").asText());
+            assertTrue(body.path("signing_token").isMissingNode());
+        }
+
+        @Test
+        void fallsBackToLegacyTokenWhenSigningTokenDisabled() throws Exception {
+            GitLabWebhookService legacyService = spy(new GitLabWebhookService(
+                    new ObjectMapper(), "https://localhost", "http://localhost", WebClient.builder(), 30, 25, false));
+            legacyService.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
+            doReturn("42").when(legacyService).getGitlabProjectId(anyString(), anyString(), anyString());
+
+            String signingToken = "whsec_" + Base64.getEncoder().encodeToString(new byte[32]);
+            repoWebhook.setWebhookSecret(signingToken);
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":222}")));
+
+            legacyService.createOrUpdateRepoWebhook(repoWebhook, EnumSet.of(WebhookEventType.PUSH), false, false);
+
+            var body = new ObjectMapper().readTree(
+                    wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst().getBodyAsString());
+            assertEquals(signingToken, body.path("token").asText());
+            assertTrue(body.path("signing_token").isMissingNode());
+        }
     }
 
     @org.junit.jupiter.api.Nested

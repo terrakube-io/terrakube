@@ -20,21 +20,26 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class WebHookControllerTest {
 
     private WebhookService webhookService;
+    private RepoWebhookService repoWebhookService;
+    private RepoWebhookDispatchService repoWebhookDispatchService;
     private WebhookProperties webhookProperties;
     private WebHookController controller;
 
     @BeforeEach
     void setUp() {
         webhookService = mock(WebhookService.class);
+        repoWebhookService = mock(RepoWebhookService.class);
+        repoWebhookDispatchService = mock(RepoWebhookDispatchService.class);
         webhookProperties = new WebhookProperties();
         controller = new WebHookController();
         controller.webhookService = webhookService;
-        controller.repoWebhookService = mock(RepoWebhookService.class);
-        controller.repoWebhookDispatchService = mock(RepoWebhookDispatchService.class);
+        controller.repoWebhookService = repoWebhookService;
+        controller.repoWebhookDispatchService = repoWebhookDispatchService;
         controller.objectMapper = new ObjectMapper();
         controller.webhookProperties = webhookProperties;
     }
@@ -65,5 +70,35 @@ class WebHookControllerTest {
         assertEquals(HttpStatus.UNAUTHORIZED, invalidResponse.getStatusCode());
         assertEquals(HttpStatus.OK, validResponse.getStatusCode());
         verify(webhookService).processWebhook(eq(webhookId), any(), eq(Map.of("X-Test", "1")));
+    }
+
+    @Test
+    void processV2WebhookPassesRawPayloadWithoutReserialization() {
+        String repoWebhookId = UUID.randomUUID().toString();
+        UUID deliveryId = UUID.randomUUID();
+        String rawPayload = "{\n  \"z\": 1,  \"a\":  \"hello\" \n}";
+        Map<String, String> headers = Map.of("webhook-signature", "v1,sig");
+        when(repoWebhookService.acceptV2Webhook(repoWebhookId, rawPayload, headers)).thenReturn(deliveryId);
+
+        ResponseEntity<String> response = controller.processV2Webhook(repoWebhookId, rawPayload, headers);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        verify(repoWebhookService).acceptV2Webhook(repoWebhookId, rawPayload, headers);
+        verify(repoWebhookDispatchService).dispatchAsync(deliveryId);
+    }
+
+    @Test
+    void processV2WebhookReturns401OnInvalidUuidOrRejectedSignature() {
+        ResponseEntity<String> invalidIdResponse = controller.processV2Webhook("not-a-uuid", "{}", Map.of());
+        assertEquals(HttpStatus.UNAUTHORIZED, invalidIdResponse.getStatusCode());
+        verifyNoInteractions(repoWebhookService);
+
+        String repoWebhookId = UUID.randomUUID().toString();
+        when(repoWebhookService.acceptV2Webhook(eq(repoWebhookId), eq("{}"), any()))
+                .thenThrow(new SecurityException("Invalid signature"));
+
+        ResponseEntity<String> rejectedResponse = controller.processV2Webhook(repoWebhookId, "{}", Map.of());
+        assertEquals(HttpStatus.UNAUTHORIZED, rejectedResponse.getStatusCode());
+        verifyNoInteractions(repoWebhookDispatchService);
     }
 }

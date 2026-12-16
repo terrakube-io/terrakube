@@ -17,7 +17,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -187,6 +189,16 @@ class RepoWebhookServiceTest {
         return "sha256=" + hex;
     }
 
+    private String computeStandardWebhookSignature(String secret, String webhookId, String timestamp, String payload)
+            throws Exception {
+        byte[] keyBytes = Base64.getDecoder().decode(secret.substring("whsec_".length()));
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
+        String signedContent = webhookId + "." + timestamp + "." + payload;
+        byte[] digest = mac.doFinal(signedContent.getBytes(StandardCharsets.UTF_8));
+        return "v1," + Base64.getEncoder().encodeToString(digest);
+    }
+
     @Nested
     class GetOrCreateRepoWebhook {
 
@@ -266,6 +278,40 @@ class RepoWebhookServiceTest {
             RepoWebhook result = subject.getOrCreateRepoWebhook(ws);
 
             assertThat(result.getRepositoryUrl()).isEqualTo("https://github.com/owner/repo");
+        }
+
+        @Test
+        void generatesWhsecSigningTokenForNewGitLabWebhook() {
+            Workspace ws = gitlabWorkspaceWithSource("https://gitlab.com/owner/repo");
+            when(repoWebhookRepository.findByRepositoryUrl("https://gitlab.com/owner/repo"))
+                    .thenReturn(Optional.empty());
+            when(repoWebhookRepository.saveAndFlush(any(RepoWebhook.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            RepoWebhook result = subject.getOrCreateRepoWebhook(ws);
+
+            assertThat(result.getWebhookSecret()).startsWith("whsec_");
+            byte[] decoded = Base64.getDecoder().decode(result.getWebhookSecret().substring("whsec_".length()));
+            assertThat(decoded).hasSize(32);
+        }
+
+        @Test
+        void generatesUuidSecretForNewGitLabWebhookWhenSigningTokenDisabled() {
+            RepoWebhookService legacySubject = new RepoWebhookService(
+                    repoWebhookRepository, workspaceRepository, webhookEventRepository,
+                    gitHubWebhookService, gitLabWebhookService, azDevOpsWebhookService,
+                    bitBucketWebhookService, jobRepository, jobCreationWriter, scheduleJobService,
+                    prCommentService, repoWebhookDeliveryTransactions, objectMapper,
+                    Runnable::run, workspaceBranchPolicy, webhookProperties,
+                    moduleRefreshTransactions, moduleRefreshProperties, prApplyAuthorizationService, false);
+
+            Workspace ws = gitlabWorkspaceWithSource("https://gitlab.com/owner/repo");
+            when(repoWebhookRepository.findByRepositoryUrl("https://gitlab.com/owner/repo"))
+                    .thenReturn(Optional.empty());
+            when(repoWebhookRepository.saveAndFlush(any(RepoWebhook.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            RepoWebhook result = legacySubject.getOrCreateRepoWebhook(ws);
+
+            assertThat(result.getWebhookSecret()).doesNotStartWith("whsec_").hasSize(36);
         }
     }
 
@@ -1821,6 +1867,154 @@ class RepoWebhookServiceTest {
                     .isInstanceOf(SecurityException.class);
 
             verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+        }
+
+        @Test
+        void processV2WebhookGitLabAcceptsLegacyUuidToken() {
+            String legacySecret = UUID.randomUUID().toString();
+            String payload = "{\"object_kind\":\"push\"}";
+            RepoWebhook rw = gitlabRepoWebhookWith("https://gitlab.com/owner/repo", legacySecret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+            UUID deliveryId = UUID.randomUUID();
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any())).thenReturn(deliveryId);
+
+            UUID result = subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of("X-Gitlab-Token", legacySecret));
+
+            assertThat(result).isEqualTo(deliveryId);
+        }
+
+        @Test
+        void processV2WebhookGitLabAcceptsValidStandardWebhookSignature() throws Exception {
+            byte[] rawKey = new byte[32];
+            for (int i = 0; i < rawKey.length; i++) {
+                rawKey[i] = (byte) (i + 1);
+            }
+            String secret = "whsec_" + Base64.getEncoder().encodeToString(rawKey);
+            String payload = "{ \"object_kind\" : \"push\" }";
+            String webhookId = "msg_2KWPBgLlABu";
+            String timestamp = String.valueOf(Instant.now().getEpochSecond());
+            String signature = computeStandardWebhookSignature(secret, webhookId, timestamp, payload);
+
+            RepoWebhook rw = gitlabRepoWebhookWith("https://gitlab.com/owner/repo", secret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+            UUID deliveryId = UUID.randomUUID();
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any())).thenReturn(deliveryId);
+
+            Map<String, String> headers = Map.of(
+                    "Webhook-Id", webhookId,
+                    "Webhook-Timestamp", timestamp,
+                    "Webhook-Signature", signature);
+
+            UUID result = subject.acceptV2Webhook(rw.getId().toString(), payload, headers);
+
+            assertThat(result).isEqualTo(deliveryId);
+        }
+
+        @Test
+        void processV2WebhookGitLabAcceptsRotatedMultiSignatureHeader() throws Exception {
+            String secret = "whsec_" + Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+            String payload = "{\"object_kind\":\"push\"}";
+            String webhookId = "msg_rotation_1";
+            String timestamp = String.valueOf(Instant.now().getEpochSecond());
+            String validSig = computeStandardWebhookSignature(secret, webhookId, timestamp, payload);
+            String rotatedHeader = "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= " + validSig;
+
+            RepoWebhook rw = gitlabRepoWebhookWith("https://gitlab.com/owner/repo", secret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+            UUID deliveryId = UUID.randomUUID();
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any())).thenReturn(deliveryId);
+
+            UUID result = subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-timestamp", timestamp,
+                    "webhook-signature", rotatedHeader));
+
+            assertThat(result).isEqualTo(deliveryId);
+        }
+
+        @Test
+        void processV2WebhookGitLabRejectsTamperedBodyUnderStandardWebhooks() throws Exception {
+            String secret = "whsec_" + Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+            String webhookId = "msg_tampered";
+            String timestamp = String.valueOf(Instant.now().getEpochSecond());
+            String sigForOriginal = computeStandardWebhookSignature(secret, webhookId, timestamp, "{\"object_kind\":\"push\"}");
+
+            RepoWebhook rw = gitlabRepoWebhookWith("https://gitlab.com/owner/repo", secret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), "{\"object_kind\":\"merge_request\"}", Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-timestamp", timestamp,
+                    "webhook-signature", sigForOriginal)))
+                    .isInstanceOf(SecurityException.class);
+            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+        }
+
+        @Test
+        void processV2WebhookGitLabRejectsExpiredAndFutureTimestamps() throws Exception {
+            String secret = "whsec_" + Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+            String payload = "{\"object_kind\":\"push\"}";
+            String webhookId = "msg_replay";
+            long now = Instant.now().getEpochSecond();
+
+            RepoWebhook rw = gitlabRepoWebhookWith("https://gitlab.com/owner/repo", secret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+
+            String expiredTs = String.valueOf(now - 301);
+            String expiredSig = computeStandardWebhookSignature(secret, webhookId, expiredTs, payload);
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-timestamp", expiredTs,
+                    "webhook-signature", expiredSig)))
+                    .isInstanceOf(SecurityException.class);
+
+            String futureTs = String.valueOf(now + 301);
+            String futureSig = computeStandardWebhookSignature(secret, webhookId, futureTs, payload);
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-timestamp", futureTs,
+                    "webhook-signature", futureSig)))
+                    .isInstanceOf(SecurityException.class);
+
+            webhookProperties.setTimestampToleranceSeconds(60);
+            String outsideCustomWindowTs = String.valueOf(now - 61);
+            String outsideCustomWindowSig = computeStandardWebhookSignature(secret, webhookId, outsideCustomWindowTs, payload);
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-timestamp", outsideCustomWindowTs,
+                    "webhook-signature", outsideCustomWindowSig)))
+                    .isInstanceOf(SecurityException.class);
+        }
+
+        @Test
+        void processV2WebhookGitLabRejectsMissingStandardWebhookHeadersAndLegacyFallbackWhenWhsecConfigured() throws Exception {
+            String secret = "whsec_" + Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+            String payload = "{\"object_kind\":\"push\"}";
+            String webhookId = "msg_missing";
+            String timestamp = String.valueOf(Instant.now().getEpochSecond());
+            String sig = computeStandardWebhookSignature(secret, webhookId, timestamp, payload);
+
+            RepoWebhook rw = gitlabRepoWebhookWith("https://gitlab.com/owner/repo", secret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-timestamp", timestamp,
+                    "webhook-signature", sig)))
+                    .isInstanceOf(SecurityException.class);
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-signature", sig)))
+                    .isInstanceOf(SecurityException.class);
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "webhook-id", webhookId,
+                    "webhook-timestamp", timestamp)))
+                    .isInstanceOf(SecurityException.class);
+
+            assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), payload, Map.of(
+                    "x-gitlab-token", secret)))
+                    .isInstanceOf(SecurityException.class);
         }
 
         @Test

@@ -34,7 +34,7 @@ public class RepoWebhook extends GenericAuditFields {
     @Column(name = "remote_hook_id")
     private String remoteHookId;
 
-    @Column(name = "webhook_secret")
+    @Column(name = "webhook_secret", length = 255)
     private String webhookSecret;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = true)

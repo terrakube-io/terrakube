@@ -22,6 +22,7 @@ import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.http.RestClientFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -64,6 +65,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
     private int pagesize = 25;
     private int timeout = 30;
     private final RestClient restClient;
+    private final boolean webhookSigningTokenEnabled;
 
     // RestTemplate's HttpURLConnection failed a same-protocol redirect of a POST/PUT ("cannot retry
     // due to redirection") with a ResourceAccessException. A redirect stays an error, so a moved
@@ -74,12 +76,18 @@ public class GitLabWebhookService extends WebhookServiceBase {
     };
 
     public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.webhookBaseUrl()}") String webhookBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize) {
+        this(objectMapper, webhookBaseUrl, uiUrl, webClientBuilder, timeout, pageSize, true);
+    }
+
+    @Autowired
+    public GitLabWebhookService(ObjectMapper objectMapper, @Value("#{@publicUrls.webhookBaseUrl()}") String webhookBaseUrl, @Value("${io.terrakube.ui.url}") String uiUrl, WebClient.Builder webClientBuilder, @Value("${io.terrakube.vcs.gitlab.timeout}") int timeout, @Value("${io.terrakube.vcs.gitlab.pageSize}") int pageSize, @Value("${io.terrakube.vcs.gitlab.webhook-signing-token:true}") boolean webhookSigningTokenEnabled) {
         this.objectMapper = objectMapper;
         this.webhookBaseUrl = webhookBaseUrl;
         this.webClientBuilder = webClientBuilder;
         this.uiUrl = uiUrl;
         this.pagesize = pageSize;
         this.timeout = timeout;
+        this.webhookSigningTokenEnabled = webhookSigningTokenEnabled;
         // Hook create/update only (POST/PUT). noRedirects never follows a redirect, whatever the
         // method; a 3xx comes back as a response and REDIRECT_IS_AN_ERROR fails the call. A timeout
         // of 0 or less would mean "wait forever" to HttpURLConnection, so it gets the standard read
@@ -1311,13 +1319,26 @@ public class GitLabWebhookService extends WebhookServiceBase {
         // never contains it - hasPrWorkflow is the real signal for note events.
         boolean noteEvents = hasPrWorkflow;
 
-        String body = "{\"url\":\"" + webhookUrl
-                + "\",\"push_events\":" + pushEvents
-                + ",\"merge_requests_events\":" + mergeRequestsEvents
-                + ",\"releases_events\":" + releasesEvents
-                + ",\"note_events\":" + noteEvents
-                + ",\"tag_push_events\":" + tagEvents
-                + ",\"enable_ssl_verification\":false,\"token\":\"" + repoWebhook.getWebhookSecret() + "\"}";
+        Map<String, Object> hookPayload = new LinkedHashMap<>();
+        hookPayload.put("url", webhookUrl);
+        hookPayload.put("push_events", pushEvents);
+        hookPayload.put("merge_requests_events", mergeRequestsEvents);
+        hookPayload.put("releases_events", releasesEvents);
+        hookPayload.put("note_events", noteEvents);
+        hookPayload.put("tag_push_events", tagEvents);
+        hookPayload.put("enable_ssl_verification", false);
+        String secret = repoWebhook.getWebhookSecret();
+        if (webhookSigningTokenEnabled && secret != null && secret.startsWith("whsec_")) {
+            hookPayload.put("signing_token", secret);
+        } else {
+            hookPayload.put("token", secret);
+        }
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(hookPayload);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to serialize GitLab webhook payload", e);
+        }
 
         String projectId;
         try {

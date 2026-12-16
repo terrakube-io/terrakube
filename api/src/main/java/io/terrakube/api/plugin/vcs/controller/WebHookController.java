@@ -64,15 +64,14 @@ public class WebHookController {
     }
 
     @PostMapping("/webhook/v2/{repoWebhookId}")
-    public ResponseEntity<String> processV2Webhook(@PathVariable String repoWebhookId, @RequestBody Map<String, Object> payload, @RequestHeader Map<String, String> headers) {
+    public ResponseEntity<String> processV2Webhook(@PathVariable String repoWebhookId, @RequestBody String rawPayload, @RequestHeader Map<String, String> headers) {
         if (!UUID_PATTERN.matcher(repoWebhookId).matches()) {
             return ResponseEntity.status(401).build();
         }
         log.info("Processing v2 webhook");
         UUID deliveryId;
         try {
-            String jsonPayload = objectMapper.writeValueAsString(payload);
-            deliveryId = repoWebhookService.acceptV2Webhook(repoWebhookId, jsonPayload, headers);
+            deliveryId = repoWebhookService.acceptV2Webhook(repoWebhookId, rawPayload, headers);
         } catch (IllegalArgumentException | SecurityException e) {
             log.warn("V2 webhook request rejected");
             return ResponseEntity.status(401).build();

@@ -4,7 +4,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.text.ParseException;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -19,6 +22,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.quartz.SchedulerException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,13 +56,16 @@ import io.terrakube.api.rs.workspace.Workspace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-@AllArgsConstructor
 @Slf4j
 @Service
 public class RepoWebhookService {
+
+    private static final String STANDARD_WEBHOOK_SECRET_PREFIX = "whsec_";
+    private static final String STANDARD_WEBHOOK_SIGNATURE_VERSION = "v1,";
+    private static final int STANDARD_WEBHOOK_SECRET_BYTES = 32;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     RepoWebhookRepository repoWebhookRepository;
     WorkspaceRepository workspaceRepository;
@@ -78,6 +86,78 @@ public class RepoWebhookService {
     ModuleRefreshTransactions moduleRefreshTransactions;
     ModuleRefreshProperties moduleRefreshProperties;
     PrApplyAuthorizationService prApplyAuthorizationService;
+    private final boolean gitlabWebhookSigningToken;
+
+    public RepoWebhookService(
+            RepoWebhookRepository repoWebhookRepository,
+            WorkspaceRepository workspaceRepository,
+            WebhookEventRepository webhookEventRepository,
+            GitHubWebhookService gitHubWebhookService,
+            GitLabWebhookService gitLabWebhookService,
+            AzDevOpsWebhookService azDevOpsWebhookService,
+            BitBucketWebhookService bitBucketWebhookService,
+            JobRepository jobRepository,
+            JobCreationWriter jobCreationWriter,
+            ScheduleJobService scheduleJobService,
+            PrCommentService prCommentService,
+            RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
+            ObjectMapper objectMapper,
+            Executor workspaceFanoutExecutor,
+            WorkspaceBranchPolicy workspaceBranchPolicy,
+            WebhookProperties webhookProperties,
+            ModuleRefreshTransactions moduleRefreshTransactions,
+            ModuleRefreshProperties moduleRefreshProperties,
+            PrApplyAuthorizationService prApplyAuthorizationService) {
+        this(repoWebhookRepository, workspaceRepository, webhookEventRepository, gitHubWebhookService,
+                gitLabWebhookService, azDevOpsWebhookService, bitBucketWebhookService, jobRepository,
+                jobCreationWriter, scheduleJobService, prCommentService, repoWebhookDeliveryTransactions,
+                objectMapper, workspaceFanoutExecutor, workspaceBranchPolicy, webhookProperties,
+                moduleRefreshTransactions, moduleRefreshProperties, prApplyAuthorizationService, true);
+    }
+
+    @Autowired
+    public RepoWebhookService(
+            RepoWebhookRepository repoWebhookRepository,
+            WorkspaceRepository workspaceRepository,
+            WebhookEventRepository webhookEventRepository,
+            GitHubWebhookService gitHubWebhookService,
+            GitLabWebhookService gitLabWebhookService,
+            AzDevOpsWebhookService azDevOpsWebhookService,
+            BitBucketWebhookService bitBucketWebhookService,
+            JobRepository jobRepository,
+            JobCreationWriter jobCreationWriter,
+            ScheduleJobService scheduleJobService,
+            PrCommentService prCommentService,
+            RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
+            ObjectMapper objectMapper,
+            Executor workspaceFanoutExecutor,
+            WorkspaceBranchPolicy workspaceBranchPolicy,
+            WebhookProperties webhookProperties,
+            ModuleRefreshTransactions moduleRefreshTransactions,
+            ModuleRefreshProperties moduleRefreshProperties,
+            PrApplyAuthorizationService prApplyAuthorizationService,
+            @Value("${io.terrakube.vcs.gitlab.webhook-signing-token:true}") boolean gitlabWebhookSigningToken) {
+        this.repoWebhookRepository = repoWebhookRepository;
+        this.workspaceRepository = workspaceRepository;
+        this.webhookEventRepository = webhookEventRepository;
+        this.gitHubWebhookService = gitHubWebhookService;
+        this.gitLabWebhookService = gitLabWebhookService;
+        this.azDevOpsWebhookService = azDevOpsWebhookService;
+        this.bitBucketWebhookService = bitBucketWebhookService;
+        this.jobRepository = jobRepository;
+        this.jobCreationWriter = jobCreationWriter;
+        this.scheduleJobService = scheduleJobService;
+        this.prCommentService = prCommentService;
+        this.repoWebhookDeliveryTransactions = repoWebhookDeliveryTransactions;
+        this.objectMapper = objectMapper;
+        this.workspaceFanoutExecutor = workspaceFanoutExecutor;
+        this.workspaceBranchPolicy = workspaceBranchPolicy;
+        this.webhookProperties = webhookProperties;
+        this.moduleRefreshTransactions = moduleRefreshTransactions;
+        this.moduleRefreshProperties = moduleRefreshProperties;
+        this.prApplyAuthorizationService = prApplyAuthorizationService;
+        this.gitlabWebhookSigningToken = gitlabWebhookSigningToken;
+    }
 
     private boolean isGitLab(RepoWebhook repoWebhook) {
         return repoWebhook.getVcs() != null && repoWebhook.getVcs().getVcsType() == VcsType.GITLAB;
@@ -129,7 +209,7 @@ public class RepoWebhookService {
                     try {
                         RepoWebhook repoWebhook = new RepoWebhook();
                         repoWebhook.setRepositoryUrl(normalizedUrl);
-                        repoWebhook.setWebhookSecret(UUID.randomUUID().toString());
+                        repoWebhook.setWebhookSecret(generateWebhookSecret(vcs));
                         repoWebhook.setVcs(vcs);
                         // saveAndFlush forces the INSERT to happen here,
                         // inside this try block, instead of being silently
@@ -237,7 +317,15 @@ public class RepoWebhookService {
                 throw new SecurityException("Azure DevOps token verification failed");
             }
         } else if (gitlab) {
-            if (!verifyGitlabToken(headers, repoWebhook.getWebhookSecret())) {
+            String secret = repoWebhook.getWebhookSecret();
+            boolean useStandardWebhooks = (secret != null && secret.startsWith(STANDARD_WEBHOOK_SECRET_PREFIX))
+                    || headers.containsKey("webhook-signature");
+            if (useStandardWebhooks) {
+                if (!verifyStandardWebhookSignature(headers, secret, jsonPayload)) {
+                    log.error("Standard webhook signature verification failed for repo webhook {}", repoWebhookId);
+                    throw new SecurityException("GitLab standard webhook signature verification failed");
+                }
+            } else if (!verifyGitlabToken(headers, secret)) {
                 log.error("Token verification failed for repo webhook {}", repoWebhookId);
                 throw new SecurityException("GitLab token verification failed");
             }
@@ -638,7 +726,20 @@ public class RepoWebhookService {
         scheduleJobService.createJobContext(savedJob);
     }
 
+    private String generateWebhookSecret(Vcs vcs) {
+        if (gitlabWebhookSigningToken && vcs != null && vcs.getVcsType() == VcsType.GITLAB) {
+            byte[] keyBytes = new byte[STANDARD_WEBHOOK_SECRET_BYTES];
+            SECURE_RANDOM.nextBytes(keyBytes);
+            return STANDARD_WEBHOOK_SECRET_PREFIX + Base64.getEncoder().encodeToString(keyBytes);
+        }
+        return UUID.randomUUID().toString();
+    }
+
     private boolean verifyGitlabToken(Map<String, String> headers, String secret) {
+        if (secret == null) {
+            log.error("Webhook secret is missing!");
+            return false;
+        }
         String tokenHeader = headers.get("x-gitlab-token");
         if (tokenHeader == null) {
             log.error("x-gitlab-token header is missing!");
@@ -647,6 +748,89 @@ public class RepoWebhookService {
         return MessageDigest.isEqual(
                 tokenHeader.getBytes(StandardCharsets.UTF_8),
                 secret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private boolean verifyStandardWebhookSignature(Map<String, String> headers, String secret, String payload) {
+        return verifyStandardWebhookSignature(headers, secret, payload, Instant.now().getEpochSecond());
+    }
+
+    boolean verifyStandardWebhookSignature(
+            Map<String, String> headers, String secret, String payload, long nowEpochSeconds) {
+        if (payload == null || secret == null || secret.isBlank()) {
+            log.error("Standard webhook payload or secret is missing!");
+            return false;
+        }
+        String webhookId = headers.get("webhook-id");
+        String webhookTimestamp = headers.get("webhook-timestamp");
+        String signatureHeader = headers.get("webhook-signature");
+        if (webhookId == null || webhookId.isBlank()
+                || webhookTimestamp == null || webhookTimestamp.isBlank()
+                || signatureHeader == null || signatureHeader.isBlank()) {
+            log.error("Required Standard Webhooks headers are missing!");
+            return false;
+        }
+
+        long timestampSeconds;
+        try {
+            timestampSeconds = Long.parseLong(webhookTimestamp.trim());
+        } catch (NumberFormatException e) {
+            log.error("Invalid webhook-timestamp header");
+            return false;
+        }
+        long toleranceSeconds = webhookProperties != null ? webhookProperties.getTimestampToleranceSeconds() : 300L;
+        if (timestampSeconds < 0 || toleranceSeconds < 0) {
+            log.error("Invalid webhook timestamp or tolerance");
+            return false;
+        }
+        long ageSeconds = nowEpochSeconds >= timestampSeconds
+                ? nowEpochSeconds - timestampSeconds
+                : timestampSeconds - nowEpochSeconds;
+        if (ageSeconds > toleranceSeconds) {
+            log.error("Webhook timestamp {} is outside the {}s tolerance window", timestampSeconds, toleranceSeconds);
+            return false;
+        }
+
+        String encodedSecret = secret.startsWith(STANDARD_WEBHOOK_SECRET_PREFIX)
+                ? secret.substring(STANDARD_WEBHOOK_SECRET_PREFIX.length())
+                : secret;
+        byte[] keyBytes;
+        try {
+            keyBytes = Base64.getDecoder().decode(encodedSecret);
+        } catch (IllegalArgumentException e) {
+            log.error("Invalid Base64 webhook signing secret");
+            return false;
+        }
+        if (keyBytes.length == 0) {
+            log.error("Webhook signing secret decoded to empty key");
+            return false;
+        }
+
+        try {
+            String signedContent = webhookId + "." + webhookTimestamp + "." + payload;
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
+            byte[] digest = mac.doFinal(signedContent.getBytes(StandardCharsets.UTF_8));
+            String expectedSignature = STANDARD_WEBHOOK_SIGNATURE_VERSION + Base64.getEncoder().encodeToString(digest);
+            byte[] expectedBytes = expectedSignature.getBytes(StandardCharsets.UTF_8);
+
+            boolean matched = false;
+            for (String candidate : signatureHeader.trim().split("\\s+")) {
+                if (MessageDigest.isEqual(candidate.getBytes(StandardCharsets.UTF_8), expectedBytes)) {
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                log.error("Standard webhook signature verification failed!");
+                return false;
+            }
+            return true;
+        } catch (NoSuchAlgorithmException e) {
+            log.error("Error processing the webhook", e);
+            return false;
+        } catch (InvalidKeyException e) {
+            log.error("Error parsing the secret", e);
+            return false;
+        }
     }
 
     private boolean verifyHmacSignature(Map<String, String> headers, String headerName, String secret, String payload) {

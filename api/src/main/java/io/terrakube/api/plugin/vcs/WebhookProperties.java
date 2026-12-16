@@ -22,6 +22,12 @@ public class WebhookProperties {
      */
     private boolean prBaseBranchFilter = false;
 
+    /**
+     * Maximum allowed age or clock skew (in seconds) for Standard Webhooks {@code webhook-timestamp}
+     * headers during signature verification. Defaults to 300 seconds (5 minutes).
+     */
+    private long timestampToleranceSeconds = 300;
+
     private V1 v1 = new V1();
 
     @Getter

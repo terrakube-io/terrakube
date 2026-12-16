@@ -1,6 +1,8 @@
 package io.terrakube.api;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 
@@ -74,6 +76,43 @@ class RepoWebhookAcceptV2WebhookIntegrationTest extends ServerApplicationTests {
         // that lazy proxy has no session left to load through and throws
         // org.hibernate.LazyInitializationException.
         UUID deliveryId = repoWebhookService.acceptV2Webhook(repoWebhook.getId().toString(), payload, headers);
+
+        assertThat(deliveryId).isNotNull();
+    }
+
+    @Test
+    void persistsAndVerifiesGitLabWhsecSigningTokenEndToEnd() throws Exception {
+        Organization organization = organizationRepository
+                .findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow();
+
+        Vcs vcs = new Vcs();
+        vcs.setName("gitlab-signing-token-test");
+        vcs.setDescription("GitLab Standard Webhooks test");
+        vcs.setVcsType(VcsType.GITLAB);
+        vcs.setOrganization(organization);
+        vcs = vcsRepository.saveAndFlush(vcs);
+
+        RepoWebhook repoWebhook = repoWebhookService.getOrCreateRepoWebhook(
+                "https://gitlab.com/owner/std-webhooks-" + UUID.randomUUID(), vcs);
+        assertThat(repoWebhook.getWebhookSecret()).startsWith("whsec_");
+
+        String rawPayload = "{\n  \"object_kind\": \"push\",\n  \"ref\": \"refs/heads/main\"\n}";
+        String webhookId = "msg_it_" + UUID.randomUUID();
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+
+        byte[] keyBytes = Base64.getDecoder().decode(repoWebhook.getWebhookSecret().substring("whsec_".length()));
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
+        byte[] digest = mac.doFinal((webhookId + "." + timestamp + "." + rawPayload).getBytes(StandardCharsets.UTF_8));
+        String signature = "v1," + Base64.getEncoder().encodeToString(digest);
+
+        UUID deliveryId = repoWebhookService.acceptV2Webhook(
+                repoWebhook.getId().toString(),
+                rawPayload,
+                Map.of(
+                        "Webhook-Id", webhookId,
+                        "Webhook-Timestamp", timestamp,
+                        "Webhook-Signature", signature));
 
         assertThat(deliveryId).isNotNull();
     }
