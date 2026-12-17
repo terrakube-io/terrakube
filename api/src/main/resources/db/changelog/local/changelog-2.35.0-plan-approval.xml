@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-plan-approval" author="terrakube">
+        <addColumn tableName="workspace">
+            <column name="require_approve_to_plan" type="boolean" defaultValueBoolean="false"/>
+        </addColumn>
+        <update tableName="workspace">
+            <column name="require_approve_to_plan" valueBoolean="false"/>
+            <where>require_approve_to_plan IS NULL</where>
+        </update>
+        <addNotNullConstraint tableName="workspace" columnName="require_approve_to_plan" columnDataType="boolean"/>
+        <addColumn tableName="job">
+            <column name="plan_approval_pending" type="boolean" defaultValueBoolean="false"/>
+            <column name="plan_approved_commit" type="varchar(255)"/>
+            <column name="plan_approved_at" type="timestamp"/>
+            <column name="plan_approved_by" type="varchar(255)"/>
+        </addColumn>
+        <update tableName="job">
+            <column name="plan_approval_pending" valueBoolean="false"/>
+            <where>plan_approval_pending IS NULL</where>
+        </update>
+        <addNotNullConstraint tableName="job" columnName="plan_approval_pending" columnDataType="boolean"/>
+    </changeSet>
+    <changeSet id="2-35-0-plan-request-order" author="terrakube">
+        <addColumn tableName="workspace">
+            <column name="latest_plan_request_id" type="int"/>
+        </addColumn>
+        <addColumn tableName="job">
+            <column name="policy_evaluation_only" type="boolean" defaultValueBoolean="false"/>
+        </addColumn>
+        <update tableName="job">
+            <column name="policy_evaluation_only" valueBoolean="false"/>
+            <where>policy_evaluation_only IS NULL</where>
+        </update>
+        <addNotNullConstraint tableName="job" columnName="policy_evaluation_only" columnDataType="boolean"/>
+    </changeSet>
+    <changeSet id="2-35-0-plan-only-request-order" author="terrakube">
+        <addColumn tableName="workspace">
+            <column name="latest_plan_only_request_id" type="int"/>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

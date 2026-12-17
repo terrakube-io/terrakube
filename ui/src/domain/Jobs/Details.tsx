@@ -463,7 +463,14 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
       .patch(
         `organization/${organizationId}/job/${jobId}`,
         { data: { type: "job", id: jobId, attributes: { status } } },
-        { headers: { "Content-Type": "application/vnd.api+json" } }
+        {
+          headers: {
+            "Content-Type": "application/vnd.api+json",
+            ...(awaitingPlan && status !== "cancelled"
+              ? { "X-Terrakube-Plan-Decision": `${jobId}:${reviewedCommit}` }
+              : {}),
+          },
+        }
       )
       .then(async () => {
         message.success(successText);
@@ -852,13 +859,20 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   const planSummary = planTotals ? formatPlanSummary(planTotals) : null;
 
   // Approve, discard and cancel all ask first, and say what will happen to the infrastructure.
+  const awaitingPlan = job?.data?.attributes.planApprovalPending;
+  const reviewedCommit = job?.data?.attributes.commitId;
   const [confirmAction, setConfirmAction] = useState<"approve" | "discard" | "cancel" | null>(null);
   const confirmCopy = {
     approve: {
-      title: "Approve and apply this run?",
-      okText: "Approve and apply",
+      title: awaitingPlan ? "Approve this run before planning?" : "Approve and apply this run?",
+      okText: awaitingPlan ? "Approve run" : "Approve and apply",
       danger: false,
-      body: planSummary ? (
+      body: awaitingPlan ? (
+        <>
+          Allow commit <code>{reviewedCommit}</code> to use workspace credentials. The run follows its template and may
+          apply changes automatically.
+        </>
+      ) : planSummary ? (
         <>
           The plan is applied to the workspace: {planSummary}.
           {planTotals && planTotals.delete > 0 && (
@@ -908,7 +922,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
 
   useEffect(() => {
     setConfirmAction(null);
-  }, [jobId]);
+  }, [jobId, awaitingPlan, reviewedCommit]);
 
   const policyVerdict = !policyEvaluation
     ? null
@@ -927,7 +941,11 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
         <div className="job-action-bar" role="region" aria-label="Run approval">
           <div className="job-action-bar-text">
             <strong>Waiting for approval.</strong>{" "}
-            {planSummary ? (
+            {awaitingPlan ? (
+              <span>
+                Review commit <code>{reviewedCommit}</code> before planning.
+              </span>
+            ) : planSummary ? (
               <span className="job-action-bar-summary">{planSummary}.</span>
             ) : (
               "The plan is ready to review."

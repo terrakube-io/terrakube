@@ -38,6 +38,12 @@ class PolicyDriftDispatchTransactionsTest {
         transactions = new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService);
     }
 
+    private Job source(String url) {
+        Job job = new Job();
+        job.setTerraformPlan(url);
+        return job;
+    }
+
     @Test
     void testDispatchDriftEvaluationJobFromWorkspace() throws Exception {
         Workspace ws = new Workspace();
@@ -70,6 +76,7 @@ class PolicyDriftDispatchTransactionsTest {
         assertEquals("http://minio/plan.json", captured.getTerraformPlan());
         assertEquals(JobStatus.pending, captured.getStatus());
         assertTrue(captured.isPlanChanges());
+        assertTrue(captured.isPolicyEvaluationOnly());
 
         String decodedTcl = new String(Base64.getDecoder().decode(captured.getTcl()), StandardCharsets.UTF_8);
         assertTrue(decodedTcl.contains("type: policyEvaluation"));
@@ -87,7 +94,7 @@ class PolicyDriftDispatchTransactionsTest {
         saved.setId(202);
         when(jobRepository.save(any(Job.class))).thenReturn(saved);
 
-        Job result = transactions.dispatchPolicyEvaluationJob(ws, "http://minio/plan2.json", "alice", JobVia.UI.getValue());
+        Job result = transactions.dispatchPolicyEvaluationJob(ws, source("http://minio/plan2.json"), "alice", JobVia.UI.getValue());
 
         assertNotNull(result);
         assertEquals(202, result.getId());
@@ -114,9 +121,24 @@ class PolicyDriftDispatchTransactionsTest {
         doThrow(new RuntimeException("Quartz connection lost")).when(scheduleJobService).createJobContextAfterCommit(saved);
 
         RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                transactions.dispatchPolicyEvaluationJob(ws, "http://minio/plan.json", "alice", JobVia.UI.getValue())
+                transactions.dispatchPolicyEvaluationJob(ws, source("http://minio/plan.json"), "alice", JobVia.UI.getValue())
         );
 
         assertTrue(ex.getMessage().contains("Failed to dispatch policy evaluation job"));
+    }
+
+    @Test
+    void gatedEvaluationUsesTheSavedPlansRevisionAndRequiresItsPresence() {
+        Workspace ws = new Workspace();
+        ws.setRequireApproveToPlan(true);
+        Job producer = source("http://minio/plan.json");
+        when(jobRepository.findFirstByWorkspaceAndStatusAndPolicyEvaluationOnlyFalseOrderByIdDesc(
+                ws, JobStatus.completed)).thenReturn(Optional.of(producer));
+        assertTrue(PolicyDriftDispatchTransactions.planSource(jobRepository, ws).isEmpty());
+        producer.setCommitId("b".repeat(40));
+        when(jobRepository.save(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
+        Job evaluation = transactions.dispatchDriftEvaluationJob(ws);
+        assertEquals(producer.getTerraformPlan(), evaluation.getTerraformPlan());
+        assertEquals(producer.getCommitId(), evaluation.getCommitId());
     }
 }

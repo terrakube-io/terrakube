@@ -125,4 +125,15 @@ class InactiveJobsPropertiesTest {
         assertThat(job.getOutput()).startsWith("Closed by Terrakube: rrr");
         assertThat(job.getStatus()).isEqualTo(JobStatus.failed);
     }
+
+    @Test
+    void executionTimeoutStartsAtTheMostRecentApproval() {
+        Job job = job(JobStatus.running, 24);
+        job.setPlanApprovedAt(DateUtils.addHours(now, -1));
+        assertThat(properties.expiryOf(job, now)).isEmpty();
+        job.setPlanApprovedAt(DateUtils.addHours(now, -7));
+        assertThat(properties.expiryOf(job, now)).isPresent();
+        job.setApprovedAt(DateUtils.addHours(now, -1));
+        assertThat(properties.expiryOf(job, now)).isEmpty();
+    }
 }

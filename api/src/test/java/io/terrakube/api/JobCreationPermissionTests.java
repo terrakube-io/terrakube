@@ -29,6 +29,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -238,6 +240,53 @@ class JobCreationPermissionTests extends ServerApplicationTests {
         assertEquals(JobStatus.waitingApproval, jobRepository.findById(Integer.parseInt(jobId)).orElseThrow().getStatus());
 
         assertEquals(HttpStatus.NO_CONTENT.value(), setStatus(named, jobId, JobStatus.approved));
+    }
+
+    @Test
+    void planApprovalIsBoundToTheRunAndCommitThroughElide() throws Exception {
+        String planner = orgTeam("custom", true, false).getName();
+        String reviewer = orgTeam("custom", false, true).getName();
+        Template template = approvalTemplate(reviewer);
+        workspace.setRequireApproveToPlan(true);
+        workspace = workspaceRepository.save(workspace);
+        String sha = "a".repeat(40);
+        String jobId = given()
+                .headers("Authorization", "Bearer " + generatePAT(planner), "Content-Type", "application/vnd.api+json")
+                .body("""
+                        {"data":{"type":"job","attributes":{"templateReference":"%s","commitId":"%s"},
+                        "relationships":{"workspace":{"data":{"type":"workspace","id":"%s"}}}}}
+                        """.formatted(template.getId(), sha, workspace.getId()))
+                .post("/api/v1/organization/" + ORG_ID + "/job")
+                .then().statusCode(HttpStatus.CREATED.value()).extract().path("data.id");
+        awaitStatus(jobId, JobStatus.waitingApproval);
+        int id = Integer.parseInt(jobId);
+        assertTrue(jobRepository.findById(id).orElseThrow().isPlanApprovalPending());
+        assertEquals(id, workspaceRepository.findById(workspace.getId()).orElseThrow().getLatestPlanRequestId());
+        assertEquals(HttpStatus.CONFLICT.value(), setStatus(reviewer, jobId, JobStatus.approved));
+        assertEquals(HttpStatus.FORBIDDEN.value(), decidePlan(planner, jobId, sha));
+        assertEquals(HttpStatus.CONFLICT.value(), decidePlan(reviewer, jobId, "b".repeat(40)));
+        assertEquals(HttpStatus.NO_CONTENT.value(), decidePlan(reviewer, jobId, sha));
+
+        Job approved = jobRepository.findById(id).orElseThrow();
+        assertEquals(sha, approved.getPlanApprovedCommit());
+        assertNull(approved.getApprovedAt());
+        awaitStatus(jobId, JobStatus.waitingApproval);
+        Job templateReview = jobRepository.findById(id).orElseThrow();
+        assertFalse(templateReview.isPlanApprovalPending());
+        assertEquals(reviewer, templateReview.getApprovalTeam());
+        assertEquals(HttpStatus.CONFLICT.value(), decidePlan(reviewer, jobId, sha));
+        assertEquals(HttpStatus.NO_CONTENT.value(), setStatus(reviewer, jobId, JobStatus.rejected));
+    }
+
+    private int decidePlan(String identity, String jobId, String sha) {
+        return given()
+                .headers("Authorization", "Bearer " + generatePAT(identity), "Content-Type", "application/vnd.api+json")
+                .header("X-Terrakube-Plan-Decision", jobId + ":" + sha)
+                .body("""
+                        {"data":{"type":"job","id":"%s","attributes":{"status":"approved"}}}
+                        """.formatted(jobId))
+                .patch("/api/v1/organization/" + ORG_ID + "/job/" + jobId)
+                .then().extract().statusCode();
     }
 
     // Helpers

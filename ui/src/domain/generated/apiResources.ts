@@ -391,6 +391,9 @@ export interface ApiAttributes {
     overrideBranch: string | null;
     overrideSource: string | null;
     planAdd: number | null;
+    planApprovalPending: boolean;
+    planApprovedAt: string | null;
+    planApprovedBy: string | null;
     planChange: number | null;
     planChanges: boolean;
     planDestroy: number | null;
@@ -830,6 +833,7 @@ export interface ApiAttributes {
     policySoftViolations: number | null;
     projectRemoteState: boolean;
     requireApproveToApply: boolean;
+    requireApproveToPlan: boolean;
     restrictApplyToConfiguredBranch: boolean;
     sharedIds: string | null;
     source: string;
@@ -1028,6 +1032,9 @@ export const API_SCHEMA = {
       "overrideBranch",
       "overrideSource",
       "planAdd",
+      "planApprovalPending",
+      "planApprovedAt",
+      "planApprovedBy",
       "planChange",
       "planChanges",
       "planDestroy",
@@ -1628,6 +1635,7 @@ export const API_SCHEMA = {
       "policySoftViolations",
       "projectRemoteState",
       "requireApproveToApply",
+      "requireApproveToPlan",
       "restrictApplyToConfiguredBranch",
       "sharedIds",
       "source",

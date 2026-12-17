@@ -144,6 +144,7 @@ export async function findWaitingRuns(orgId: string, workspaceIds: string[]): Pr
         job(filter: $filter) {
           edges { node {
             id
+            planApprovalPending
             planAdd
             planChange
             planDestroy
@@ -162,6 +163,7 @@ export async function findWaitingRuns(orgId: string, workspaceIds: string[]): Pr
   if (result.isError) throw new Error(result.error?.message ?? "Runs waiting for approval could not be listed");
   const edges = result.data?.organization?.edges?.[0]?.node?.job?.edges ?? [];
   return edges
+    .filter((edge: any) => !edge.node.planApprovalPending)
     .map((edge: any): WaitingRun => {
       const evaluations = (edge.node.policyEvaluation?.edges ?? []).map((each: any) => each.node);
       const sum = (key: string) => evaluations.reduce((total: number, each: any) => total + (each?.[key] ?? 0), 0);

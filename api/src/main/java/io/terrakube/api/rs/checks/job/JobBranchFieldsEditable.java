@@ -22,6 +22,8 @@ public class JobBranchFieldsEditable extends OperationCheck<Job> {
     @Override
     public boolean ok(Job job, RequestScope requestScope, Optional<ChangeSpec> optional) {
         // Fails closed: a job whose workspace cannot be read is not editable.
-        return job.getWorkspace() != null && !job.getWorkspace().isRestrictApplyToConfiguredBranch();
+        return job.getWorkspace() != null && !job.getWorkspace().isRestrictApplyToConfiguredBranch()
+                && !job.getWorkspace().isRequireApproveToPlan() && !job.isPlanApprovalPending()
+                && job.getPlanApprovedCommit() == null;
     }
 }

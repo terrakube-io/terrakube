@@ -123,6 +123,9 @@ public class InactiveJobsProperties {
         }
 
         Date start = job.getApprovedAt() != null ? job.getApprovedAt() : job.getCreatedDate();
+        if (job.getPlanApprovedAt() != null && (start == null || job.getPlanApprovedAt().after(start))) {
+            start = job.getPlanApprovedAt();
+        }
         if (start != null && notBefore != null && notBefore.after(start)) {
             start = notBefore;
         }

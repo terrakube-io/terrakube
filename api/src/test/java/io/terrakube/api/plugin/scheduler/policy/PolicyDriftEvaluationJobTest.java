@@ -382,7 +382,7 @@ class PolicyDriftEvaluationJobTest {
                 .thenReturn(new PageImpl<>(List.of(wsWithActiveJob)));
 
         // Workspace has active job ID 42
-        when(jobRepository.findActiveJobIdsByWorkspace(wsWithActiveJob.getId().toString()))
+        when(jobRepository.findPolicyDriftBlockers(wsWithActiveJob.getId()))
                 .thenReturn(List.of(42));
 
         driftJob.execute(context);

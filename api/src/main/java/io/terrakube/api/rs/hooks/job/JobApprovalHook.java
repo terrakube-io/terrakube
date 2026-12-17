@@ -8,6 +8,7 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding.TransactionPhase;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
+import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.execution.JobRightForbiddenException;
 import io.terrakube.api.plugin.execution.JobRunRights;
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
@@ -22,14 +23,19 @@ import io.terrakube.api.rs.job.JobStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Component
 @RequiredArgsConstructor
 public class JobApprovalHook implements LifeCycleHook<Job> {
+    public static final String PLAN_DECISION_HEADER = "X-Terrakube-Plan-Decision";
+
     private final JobApprovalService jobApprovalService;
     private final PolicyApprovalGuard policyApprovalGuard;
     private final TclService tclService;
     private final JobRunRights rights;
+    private final JobCreationWriter writer;
 
     // What the executor reports about the job it runs (UpdateJobStatusImpl): it started, it finished one way
     // or the other, it goes back to wait for its next step, or its plan has to be approved first.
@@ -92,6 +98,11 @@ public class JobApprovalHook implements LifeCycleHook<Job> {
                         job.getId(), from, to));
             }
         }
+        if (statusChange.isPresent() && JobStatus.waitingApproval.equals(statusChange.get().getOriginal())
+                && (JobStatus.approved.equals(statusChange.get().getModified())
+                    || JobStatus.rejected.equals(statusChange.get().getModified()))) {
+            checkPlanDecision(job, scope);
+        }
         Optional<ChangeSpec> approval = changes
                 .filter(change -> "status".equals(change.getFieldName()))
                 .filter(change -> JobStatus.approved.equals(change.getModified()));
@@ -111,12 +122,33 @@ public class JobApprovalHook implements LifeCycleHook<Job> {
                 && !rights.canDestroy(scope.getUser(), job.getWorkspace())) {
             throw new JobRightForbiddenException(JobRunRights.approveDestroyRefusal(job.getWorkspace()));
         }
+        if (job.isPlanApprovalPending()) {
+            // Keep this distinct from apply approval, including the CLI's approvedAt check.
+            writer.admitPlan(job);
+            jobApprovalService.recordPlanApproval(job, (JwtAuthenticationToken) scope.getUser().getPrincipal());
+            return;
+        }
         // Before anything is recorded: a job whose policy evaluations still block it stays waiting.
         Optional<String> blockingReason = policyApprovalGuard.blockingReason(job);
         if (blockingReason.isPresent()) {
             throw new PolicyBlocksApprovalException(blockingReason.get());
         }
         jobApprovalService.recordApproval(job, (JwtAuthenticationToken) scope.getUser().getPrincipal());
+    }
+
+    // A single job can wait twice. Never interpret a delayed plan decision as an apply decision
+    // (or an ordinary apply request as permission to start a plan).
+    private void checkPlanDecision(Job job, RequestScope scope) {
+        String decision = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes request
+                ? request.getRequest().getHeader(PLAN_DECISION_HEADER) : null;
+        if (!job.isPlanApprovalPending() && decision == null) return;
+        if (!job.isPlanApprovalPending() || job.getCommitId() == null
+                || !(job.getId() + ":" + job.getCommitId()).equals(decision)) {
+            throw new PolicyBlocksApprovalException("The plan approval request has changed. Reload the run and review the commit.");
+        }
+        if (!rights.canApprove(scope.getUser(), job.getWorkspace())) {
+            throw new JobRightForbiddenException("Deciding on a plan requires the workspace approve permission.");
+        }
     }
 
     // Fails closed: a request whose identity cannot be read is treated like an internal token.

@@ -31,6 +31,7 @@ const workspace = (source: string, relationships: Record<string, unknown> = {}) 
       terraformVersion: "1.9.0",
       restrictApplyToConfiguredBranch: false,
       requireApproveToApply: false,
+      requireApproveToPlan: false,
     },
     relationships: {
       organization: { data: { id: "org-1" } },
@@ -656,15 +657,18 @@ describe("WorkspaceGeneral branch restriction", () => {
 describe("WorkspaceGeneral approve rule", () => {
   const savedAttributes = () =>
     (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0].data.attributes;
+  const plan = /Require approval before planning/;
   const name = /Require the approve permission to start an apply with no approval step/;
 
   it("saves the setting with the workspace for an organization manager", async () => {
     renderGeneral(workspace(REPO));
 
     fireEvent.click(await screen.findByRole("checkbox", { name }));
+    fireEvent.click(screen.getByRole("checkbox", { name: plan }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
     await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
+    expect(savedAttributes().requireApproveToPlan).toBe(true);
     expect(savedAttributes().requireApproveToApply).toBe(true);
   });
 
@@ -677,11 +681,13 @@ describe("WorkspaceGeneral approve rule", () => {
 
     await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
     expect(savedAttributes()).not.toHaveProperty("requireApproveToApply");
+    expect(savedAttributes()).not.toHaveProperty("requireApproveToPlan");
   });
 
   it("is hidden and not sent to a Terrakube that does not report it", async () => {
     const older = workspace(REPO);
     delete older.attributes.requireApproveToApply;
+    delete older.attributes.requireApproveToPlan;
     renderGeneral(older);
 
     await screen.findByRole("button", { name: "Save settings" });
@@ -690,5 +696,6 @@ describe("WorkspaceGeneral approve rule", () => {
 
     await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
     expect(savedAttributes()).not.toHaveProperty("requireApproveToApply");
+    expect(savedAttributes()).not.toHaveProperty("requireApproveToPlan");
   });
 });
