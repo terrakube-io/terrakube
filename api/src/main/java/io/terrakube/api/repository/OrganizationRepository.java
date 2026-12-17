@@ -45,6 +45,10 @@ public interface OrganizationRepository extends JpaRepository<Organization, UUID
     @Query("SELECT o FROM organization o WHERE o.id = :id")
     Optional<Organization> lockForUpdate(@Param("id") UUID id);
 
+    @QueryHints(@QueryHint(name = "org.hibernate.flushMode", value = "COMMIT"))
+    @Query("select o.default_project_id from organization o where o.id = :id")
+    Optional<String> findDefaultProjectId(@Param("id") UUID id);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
     @Query("select o.id from organization o where o.id = :id")

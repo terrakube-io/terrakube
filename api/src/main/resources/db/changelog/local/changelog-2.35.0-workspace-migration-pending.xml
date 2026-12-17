@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-workspace-migration-pending" author="terrakube">
+        <createTable tableName="workspace_project_migration">
+            <column name="workspace_id" type="varchar(36)">
+                <constraints primaryKey="true" foreignKeyName="fk_ws_migration_workspace" references="workspace(id)" deleteCascade="true"/>
+            </column>
+            <column name="organization_id" type="varchar(36)">
+                <constraints nullable="false" foreignKeyName="fk_ws_migration_organization" references="organization(id)" deleteCascade="true"/>
+            </column>
+            <column name="project_id" type="varchar(36)">
+                <constraints nullable="false" foreignKeyName="fk_ws_migration_project" references="project(id)" deleteCascade="true"/>
+            </column>
+        </createTable>
+        <createIndex tableName="workspace_project_migration" indexName="idx_ws_migration_organization">
+            <column name="organization_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

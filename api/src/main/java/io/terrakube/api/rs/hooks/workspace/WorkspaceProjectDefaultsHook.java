@@ -6,21 +6,29 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
+import com.yahoo.elide.jsonapi.JsonApiRequestScope;
 
+import io.terrakube.api.plugin.elide.AtomicWorkspaceProjectMapper.WorkspaceWithProjectRelationship;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.workspace.Workspace;
+import lombok.RequiredArgsConstructor;
 
 /**
- * Fills in what a new workspace's request left out from the defaults of its project. It runs before the flush,
- * because the Terraform version is a required column and the row is inserted at the flush. A value the request
- * sent always wins, and a project with no defaults changes nothing.
+ * Assigns the organization's default project when the request omitted one, then fills in missing values from that
+ * project's defaults. It runs before the flush because the Terraform version is required at insert time.
  */
+@RequiredArgsConstructor
 public class WorkspaceProjectDefaultsHook implements LifeCycleHook<Workspace> {
+    private final WorkspaceProjectAssignmentWriter projectAssignmentWriter;
 
     @Override
     public void execute(LifeCycleHookBinding.Operation operation,
             LifeCycleHookBinding.TransactionPhase transactionPhase, Workspace workspace, RequestScope requestScope,
             Optional<ChangeSpec> changeSpec) {
+        if (workspace.getProject() == null && !hasProjectRelationship(requestScope)) {
+            projectAssignmentWriter.applyOrganizationDefaultProject(workspace);
+        }
         if (workspace.getProject() == null) {
             return;
         }
@@ -36,5 +44,19 @@ public class WorkspaceProjectDefaultsHook implements LifeCycleHook<Workspace> {
         if ((workspace.getTerraformVersion() == null || workspace.getTerraformVersion().isBlank()) && version != null) {
             workspace.setTerraformVersion(version);
         }
+    }
+
+    private boolean hasProjectRelationship(RequestScope requestScope) {
+        if (!(requestScope instanceof JsonApiRequestScope jsonApiRequestScope)) {
+            return false;
+        }
+        var document = jsonApiRequestScope.getJsonApiDocument();
+        if (document == null || document.getData() == null) {
+            return false;
+        }
+        var resource = document.getData().getSingleValue();
+        return resource instanceof WorkspaceWithProjectRelationship
+                || resource != null && resource.getRelationships() != null
+                && resource.getRelationships().containsKey("project");
     }
 }
