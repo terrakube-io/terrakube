@@ -177,7 +177,11 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         gcpEnv.put("WORKLOAD_IDENTITY_AUDIENCE_GCP", "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/p");
         gcpEnv.put("WORKLOAD_IDENTITY_SERVICE_ACCOUNT_EMAIL", "sa@project.iam.gserviceaccount.com");
         assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsGcp(job, gcpEnv, null), "workspace");
-        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsVault(job, new HashMap<>(), null), "workspace");
+        // Complete, since the Vault settings are checked before any JWT is signed; refused before any login.
+        HashMap<String, String> vaultEnv = new HashMap<>();
+        vaultEnv.put("VAULT_ADDR", "http://vault.example.com");
+        vaultEnv.put("WORKLOAD_IDENTITY_VAULT_ROLE", "terrakube-role");
+        assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsVault(job, vaultEnv, null), "workspace");
     }
 
     @Test

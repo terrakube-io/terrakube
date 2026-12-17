@@ -5,7 +5,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Cron } from "react-js-cron";
 import "react-js-cron/dist/styles.css";
 import "./Workspaces.css";
-import { ORGANIZATION_ARCHIVE, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import * as C2Q from "cron-to-quartz";
 import { FlatSchedule, Template } from "../types";
@@ -23,14 +22,14 @@ const validateMessages = {
 };
 
 type Props = {
+  organizationId: string;
+  workspaceId: string;
   schedules: FlatSchedule[];
   manageWorkspace: boolean;
   reload: () => void;
 };
 
-export const Schedules = ({ schedules, manageWorkspace, reload }: Props) => {
-  const workspaceId = sessionStorage.getItem(WORKSPACE_ARCHIVE);
-  const organizationId = sessionStorage.getItem(ORGANIZATION_ARCHIVE);
+export const Schedules = ({ organizationId, workspaceId, schedules, manageWorkspace, reload }: Props) => {
   const [form] = Form.useForm();
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);

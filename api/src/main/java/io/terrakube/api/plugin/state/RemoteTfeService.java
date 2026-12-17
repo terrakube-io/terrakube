@@ -103,7 +103,11 @@ import io.terrakube.api.plugin.security.token.InternalTokenType;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.concurrent.TimeUnit;
 
+import java.io.ByteArrayInputStream;
+import java.io.EOFException;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import com.yahoo.elide.core.security.User;
 import io.terrakube.api.plugin.execution.CliRunVariables;
@@ -128,6 +132,15 @@ public class RemoteTfeService {
 
     @Autowired
     private JobCreationWriter jobCreationWriter;
+
+    // Whether runs queue per executor target (see getRunsQueue); legacy single queue when absent.
+    private io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties reconciliationProperties;
+
+    @Autowired(required = false)
+    public void setReconciliationProperties(
+            io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties reconciliationProperties) {
+        this.reconciliationProperties = reconciliationProperties;
+    }
 
     @Autowired
     private io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter workspaceProjectAssignmentWriter;
@@ -2397,23 +2410,51 @@ public class RemoteTfeService {
                         JobStatus.queue,
                         JobStatus.waitingApproval));
 
-        int runQueue = 0;
+        Map<Integer, String> targets = runsQueueTargets(organizationName, jobList);
+        Map<String, Integer> runsAhead = new HashMap<>();
         for (Job job : jobList) {
             if (!validateUserViewWorkspace(job.getWorkspace(), currentUser)) {
                 continue;
             }
-            log.info("Run Queue {} job {}", runQueue, job.getId());
             Optional<RunsData> runsData = Optional.ofNullable(getRun(job.getId(), null, currentUser));
             if (runsData.isPresent()) {
+                String queue = targets.getOrDefault(job.getId(), "");
+                int ahead = runsAhead.merge(queue, 1, Integer::sum) - 1;
+                log.info("Run Queue {} job {} ({} ahead)", queue, job.getId(), ahead);
                 RunsModel runsModel = runsData.get().getData();
-                runsModel.getAttributes().put("position-in-queue", runQueue);
+                runsModel.getAttributes().put("position-in-queue", cliQueuePosition(ahead));
                 runsDataList.getData().add(runsModel);
-                runQueue = runQueue + 1;
             }
         }
         runsDataList.setCurrentPage(1);
         runsDataList.setTotalPages(1);
         return runsDataList;
+    }
+
+    // With per-target FIFO each executor has its own queue, so a run only waits for the runs ahead
+    // of it that go to the same executor: the queue of each job, by id. Empty (one queue for every
+    // run) with the flag off, or when the targets cannot be read, since the positions only feed the
+    // CLI's progress output and must not fail the run.
+    private Map<Integer, String> runsQueueTargets(String organizationName, List<Job> jobList) {
+        if (reconciliationProperties == null || !reconciliationProperties.isPerTargetFifoEnabled()) {
+            return Map.of();
+        }
+        try {
+            return jobRepository.findExecutorTargets(jobList.stream().map(Job::getId).toList());
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn("Could not read the executor targets of the runs queue of {}, counting one queue: {}",
+                    organizationName, e.getMessage());
+            return Map.of();
+        }
+    }
+
+    // The Terraform CLI (internal/cloud waitForRun) prints "Waiting for <position-in-queue minus the
+    // organization capacity's running count> queued run(s)", as Terraform Cloud counts the running
+    // runs in the queue position. getOrgCapacity reports the executor replicas as running, so the
+    // position adds them back: the CLI then prints the number of runs ahead of this one in its
+    // queue, and never a negative count. 0 means nothing is ahead ("Waiting for the plan to start").
+    private int cliQueuePosition(int runsAhead) {
+        return runsAhead == 0 ? 0 : runsAhead + executorCount;
     }
 
     RunsDataList getWorkspaceRuns(String workspaceId, JwtAuthenticationToken currentUser) {
@@ -2628,9 +2669,7 @@ public class RemoteTfeService {
         // the scheduler has reached the approval gate that runApply requires.
         if ("finished".equals(planStatus) && job.getStatus() != JobStatus.waitingApproval
                 && job.getStatus() != JobStatus.completed && job.getStatus() != JobStatus.noChanges
-                && job.isPlanChanges()
-                && job.getStep().stream().anyMatch(step -> step.getStepNumber() == CLI_APPROVAL_STEP
-                        && step.getStatus() != JobStatus.completed)) {
+                && hasOutstandingCliApproval(job)) {
             planStatus = List.of(JobStatus.failed, JobStatus.cancelled, JobStatus.rejected).contains(job.getStatus())
                     ? "errored" : "running";
         }
@@ -2646,6 +2685,11 @@ public class RemoteTfeService {
                 String.format("%s/remote/tfe/v2/plans/logs/%s", apiBaseUrl, encryptedPlanId));
         plansData.setData(planRunModel);
         return plansData;
+    }
+
+    private boolean hasOutstandingCliApproval(Job job) {
+        return job.isPlanChanges() && job.getStep().stream().anyMatch(step -> step.getStepNumber() == CLI_APPROVAL_STEP
+                && step.getStatus() != JobStatus.completed);
     }
 
     private String buildLogCapabilityToken(int jobId) {
@@ -2761,6 +2805,10 @@ public class RemoteTfeService {
         for (Step step : job.get().getStep()) {
             if (step.getStepNumber() == stepNumber) {
                 log.debug("Checking logs for step: {}", step.getId());
+                if (step.getStatus() == JobStatus.failed && step.getDispatchError() != null) {
+                    return dispatchLogPage(stepNumber, step.getDispatchError(), offset, limit);
+                }
+                byte[] suffix = preApprovalDispatchDiagnostic(job.get(), step);
                 try {
                     TextStringBuilder logsOutput = new TextStringBuilder();
                     @SuppressWarnings("unchecked")
@@ -2778,56 +2826,95 @@ public class RemoteTfeService {
 
                     if (logsOutput.length() > 0) {
                         byte[] liveBytes = logsOutput.toString().getBytes(StandardCharsets.UTF_8);
-                        return sliceBytes(liveBytes, offset, limit);
+                        return logPageWithSuffix(liveBytes, suffix, offset, limit);
                     }
-
-                    // Empty live stream from Redis. Only fall back to storage if step is terminal.
-                    JobStatus stepStatus = step.getStatus();
-                    boolean isTerminal = stepStatus != null && stepStatus.isTerminal();
-                    if (!isTerminal || job.get().getOrganization() == null) {
-                        return new byte[0];
-                    }
-
-                    return readPersistedStepLogs(
-                            job.get().getOrganization().getId().toString(),
-                            String.valueOf(job.get().getId()),
-                            step.getId().toString(),
-                            offset,
-                            limit);
                 } catch (Exception ex) {
-                    log.error("Could not read logs for job {} step {}: {}", job.get().getId(), step.getId(), ex.getMessage());
+                    log.warn("Could not read live logs for job {} step {}: {}", parsedJobId, step.getId(), ex.getMessage());
                 }
+                if (step.getStatus() == null || !step.getStatus().isTerminal()) {
+                    return new byte[0];
+                }
+
+                byte[] fallback = suffix.length == 0 ? earlierDispatchDiagnostic(job.get(), step, offset, limit)
+                        : sliceBytes(suffix, offset, limit);
+                if (job.get().getOrganization() == null) {
+                    return fallback;
+                }
+                return readPersistedStepLogs(job.get().getOrganization().getId().toString(),
+                        String.valueOf(parsedJobId), step.getId().toString(), offset, limit, fallback, suffix);
             }
         }
         return new byte[0];
     }
 
-    private byte[] readPersistedStepLogs(String organizationId, String jobId, String stepId, int offset, int limit) {
-        if (offset < 0 || limit <= 0) {
+    // Terraform reads only the plan log if dispatch fails before approval.
+    private byte[] preApprovalDispatchDiagnostic(Job job, Step step) {
+        if (step.getStepNumber() != 100 || step.getStatus() != JobStatus.completed
+                || job.getStatus() != JobStatus.failed || !hasOutstandingCliApproval(job)) {
             return new byte[0];
         }
+        return job.getStep().stream()
+                .filter(s -> s.getStepNumber() > step.getStepNumber() && s.getStepNumber() < CLI_APPROVAL_STEP
+                        && s.getDispatchError() != null)
+                .min(Comparator.comparingInt(Step::getStepNumber))
+                .map(s -> ("\nStep " + s.getStepNumber() + ": " + s.getDispatchError() + "\n").getBytes(StandardCharsets.UTF_8))
+                .orElseGet(() -> new byte[0]);
+    }
 
+    // The CLI requests plan/apply logs even when an earlier template step prevented that phase from starting.
+    private byte[] earlierDispatchDiagnostic(Job job, Step requestedStep, int offset, int limit) {
+        if (requestedStep.getStatus() != JobStatus.failed) {
+            return new byte[0];
+        }
+        return job.getStep().stream()
+                .filter(step -> step.getStatus() == JobStatus.failed && step.getDispatchError() != null
+                        && step.getStepNumber() < requestedStep.getStepNumber())
+                .max(Comparator.comparingInt(Step::getStepNumber))
+                .map(step -> "Step " + step.getStepNumber() + ": " + step.getDispatchError())
+                .map(message -> dispatchLogPage(requestedStep.getStepNumber(), message, offset, limit))
+                .orElseGet(() -> new byte[0]);
+    }
+
+    private byte[] dispatchLogPage(int stepNumber, String message, int offset, int limit) {
+        // Terraform skips three header lines when rendering apply logs, even if dispatch failed before startup.
+        String header = stepNumber == 200 ? "\n\n\n" : "";
+        return sliceBytes((header + message + "\n").getBytes(StandardCharsets.UTF_8), offset, limit);
+    }
+
+    private byte[] readPersistedStepLogs(String organizationId, String jobId, String stepId, int offset, int limit, byte[] fallback, byte[] suffix) {
         if (stepLogService != null) {
+            StepLogService.StepLog stepLog;
             try {
-                StepLogService.StepLog stepLog = stepLogService.resolve(organizationId, jobId, stepId);
-                if (!stepLog.isExists()) {
-                    return new byte[0];
+                stepLog = stepLogService.resolve(organizationId, jobId, stepId);
+            } catch (Exception e) {
+                log.warn("Could not locate archived logs for job {} step {}: {}", jobId, stepId, e.getMessage());
+                return fallback;
+            }
+            try {
+                if (!stepLog.isExists() || stepLog.getContentLength() == 0) {
+                    return fallback;
                 }
                 if (stepLog.getBody() != null) {
-                    return sliceBytes(stepLog.getBody(), offset, limit);
+                    return logPageWithSuffix(stepLog.getBody(), suffix, offset, limit);
                 }
                 long contentLength = stepLog.getContentLength();
                 if (contentLength >= 0 && offset >= contentLength) {
-                    return new byte[0];
+                    return sliceBytes(suffix, (int) (offset - contentLength), limit);
+                }
+                if (contentLength < 0 && suffix.length > 0) {
+                    try (StepOutputStream out = stepLogService.openStream(organizationId, jobId, stepId, null, stepLog.isIncomplete())) {
+                        return streamPageWithSuffix(out.getContent(), suffix, offset, limit);
+                    }
                 }
                 long rangeEnd = (long) offset + limit - 1;
                 if (contentLength >= 0) {
                     rangeEnd = Math.min(rangeEnd, contentLength - 1);
                 }
                 ByteRange range = ByteRange.parse("bytes=" + offset + "-" + rangeEnd).orElse(null);
-                try (StepOutputStream out = stepLogService.openStream(organizationId, jobId, stepId, range)) {
+                try (StepOutputStream out = stepLogService.openStream(organizationId, jobId, stepId, range, stepLog.isIncomplete())) {
                     if (out != null && out.isExists() && out.getContent() != null) {
-                        return StreamUtils.copyToByteArray(out.getContent());
+                        byte[] page = StreamUtils.copyToByteArray(out.getContent());
+                        return appendSuffix(page, contentLength, suffix, offset, limit);
                     }
                 }
                 return new byte[0];
@@ -2840,29 +2927,55 @@ public class RemoteTfeService {
         if (storageTypeService != null) {
             try {
                 long rangeEnd = (long) offset + limit - 1;
-                ByteRange range = ByteRange.parse("bytes=" + offset + "-" + rangeEnd).orElse(null);
+                ByteRange range = suffix.length == 0 ? ByteRange.parse("bytes=" + offset + "-" + rangeEnd).orElse(null) : null;
                 try (StepOutputStream out = storageTypeService.getStepOutputStream(organizationId, jobId, stepId, range)) {
                     if (out != null && out.isExists() && out.getContent() != null) {
-                        return StreamUtils.copyToByteArray(out.getContent());
+                        return suffix.length == 0 ? StreamUtils.copyToByteArray(out.getContent())
+                                : streamPageWithSuffix(out.getContent(), suffix, offset, limit);
                     }
                 }
                 byte[] fullOutput = storageTypeService.getStepOutput(organizationId, jobId, stepId);
                 if (fullOutput != null && fullOutput.length > 0) {
-                    return sliceBytes(fullOutput, offset, limit);
+                    return logPageWithSuffix(fullOutput, suffix, offset, limit);
                 }
             } catch (Exception e) {
                 log.warn("Could not read persisted logs via storageTypeService for job {} step {}: {}", jobId, stepId, e.getMessage());
             }
         }
 
-        return new byte[0];
+        return fallback;
+    }
+
+    private byte[] logPageWithSuffix(byte[] body, byte[] suffix, int offset, int limit) {
+        return appendSuffix(sliceBytes(body, offset, limit), body.length, suffix, offset, limit);
+    }
+
+    private byte[] appendSuffix(byte[] page, long bodyLength, byte[] suffix, int offset, int limit) {
+        if (suffix.length == 0 || page.length >= limit || (long) offset + page.length < bodyLength) {
+            return page;
+        }
+        int start = (int) Math.max(0L, offset - bodyLength);
+        byte[] tail = sliceBytes(suffix, start, limit - page.length);
+        byte[] result = Arrays.copyOf(page, page.length + tail.length);
+        System.arraycopy(tail, 0, result, page.length, tail.length);
+        return result;
+    }
+
+    // With no object length, read a page of the combined streams without buffering the whole archive.
+    private byte[] streamPageWithSuffix(InputStream body, byte[] suffix, int offset, int limit) throws IOException {
+        try (InputStream combined = new SequenceInputStream(body, new ByteArrayInputStream(suffix))) {
+            combined.skipNBytes(offset);
+            return combined.readNBytes(limit);
+        } catch (EOFException e) {
+            return new byte[0];
+        }
     }
 
     private byte[] sliceBytes(byte[] bytes, int offset, int limit) {
         if (bytes == null || offset < 0 || limit <= 0 || offset >= bytes.length) {
             return new byte[0];
         }
-        int endIndex = Math.min(bytes.length, offset + limit);
+        int endIndex = offset + Math.min(bytes.length - offset, limit);
         return Arrays.copyOfRange(bytes, offset, endIndex);
     }
 

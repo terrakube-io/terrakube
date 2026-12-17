@@ -248,6 +248,7 @@ public class Job extends GenericAuditFields {
     @Column(name = "template_reference")
     private String templateReference;
 
+    @UpdatePermission(expression = "NONE")
     @Column(name = "via")
     private String via = JobVia.UI.getValue();
 
@@ -276,7 +277,7 @@ public class Job extends GenericAuditFields {
     @Column(name = "plan_destroy", insertable = false, updatable = false)
     private Integer planDestroy;
 
-    // "drift" or "clean" for a drift check run, null for every other run. Written by DriftCheckService.
+    // "drift", "clean", or "failed" for a drift check run, null for every other run. Written by DriftCheckService.
     @CreatePermission(expression = "NONE")
     @UpdatePermission(expression = "NONE")
     @Column(name = "drift_result", insertable = false, updatable = false)

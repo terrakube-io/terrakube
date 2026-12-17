@@ -2,7 +2,6 @@ import { DeleteOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { Alert, Button, Collapse, Form, Input, Select, Tooltip, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ORGANIZATION_ARCHIVE, WORKSPACE_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance from "../../config/axiosConfig";
 import { Resource, Template } from "../types";
 import { buildResourceOptions } from "../Workspaces/workspaceDataUtils";
@@ -27,6 +26,8 @@ const templateLabel = (template: Template) =>
   );
 
 type Props = {
+  organizationId: string;
+  workspaceId: string;
   changeJob: (id: string) => void;
   planJob?: boolean;
   // When set, "Run now" is disabled and this message explains why (e.g. a CLI/API
@@ -44,10 +45,15 @@ type CreateJobForm = {
   replaceAddrs?: string[];
 };
 
-export const CreateJob = ({ changeJob, planJob = true, disabledReason, resources }: Props) => {
+export const CreateJob = ({
+  organizationId,
+  workspaceId,
+  changeJob,
+  planJob = true,
+  disabledReason,
+  resources,
+}: Props) => {
   const navigate = useNavigate();
-  const workspaceId = sessionStorage.getItem(WORKSPACE_ARCHIVE);
-  const organizationId = sessionStorage.getItem(ORGANIZATION_ARCHIVE);
   const [visible, setVisible] = useState(false);
   const [form] = Form.useForm<CreateJobForm>();
   const [defaultTemplate, setDefaultTemplate] = useState();

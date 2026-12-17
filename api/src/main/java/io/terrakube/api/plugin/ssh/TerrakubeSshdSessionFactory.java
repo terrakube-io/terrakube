@@ -4,20 +4,15 @@ package io.terrakube.api.plugin.ssh;
 import lombok.Builder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
-import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
-import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder;
-import org.eclipse.jgit.util.FS;
+import io.terrakube.common.ssh.JGitSshDefaults;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.nio.charset.Charset;
-import java.security.PublicKey;
-import java.util.Collections;
-import java.util.List;
+import java.util.Objects;
 
 @Builder
 @Slf4j
@@ -28,30 +23,14 @@ public class TerrakubeSshdSessionFactory {
     private String sshId;
     private String sshFileName;
     private String privateKey;
+    // Verifies the git server's host key (GHSA-rm8m-crfj-q73q); required, there is no accept-all default.
+    private ServerKeyDatabase serverKeyDatabase;
 
     public SshdSessionFactory getSshdSessionFactory() {
+        Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
         File sshDir = generateSshFolder();
-        SshdSessionFactory sshdSessionFactory = new SshdSessionFactoryBuilder()
+        SshdSessionFactory sshdSessionFactory = JGitSshDefaults.builder(serverKeyDatabase)
                 .setPreferredAuthentications("publickey")
-                .setHomeDirectory(FS.DETECTED.userHome())
-                .setServerKeyDatabase((h, s) -> new ServerKeyDatabase() {
-
-                    @Override
-                    public List<PublicKey> lookup(String connectAddress,
-                                                  InetSocketAddress remoteAddress,
-                                                  Configuration config) {
-                        return Collections.emptyList();
-                    }
-
-                    @Override
-                    public boolean accept(String connectAddress,
-                                          InetSocketAddress remoteAddress,
-                                          PublicKey serverKey, Configuration config,
-                                          CredentialsProvider provider) {
-                        return true;
-                    }
-
-                })
                 .setSshDirectory(sshDir)
                 .build(new JGitKeyCache());
 

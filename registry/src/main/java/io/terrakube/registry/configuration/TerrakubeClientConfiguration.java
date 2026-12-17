@@ -12,6 +12,7 @@ import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
 import io.terrakube.registry.service.module.RegistryVcsClient;
 import io.terrakube.registry.service.provider.RegistryProviderClient;
+import io.terrakube.registry.service.ssh.SshHostKeyPinClient;
 import io.terrakube.registry.service.token.RegistryTokenService;
 import io.terrakube.registry.service.token.TokenStatusClient;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +42,15 @@ public class TerrakubeClientConfiguration {
         return buildFeignBuilder(restClientProperties, registryTokenService)
                 .options(new Request.Options(5, TimeUnit.SECONDS, 5, TimeUnit.SECONDS, true))
                 .target(TokenStatusClient.class, restClientProperties.getUrl());
+    }
+
+    @Bean
+    public SshHostKeyPinClient sshHostKeyPinClient(
+            RestClientProperties restClientProperties,
+            RegistryTokenService registryTokenService) {
+        return buildFeignBuilder(restClientProperties, registryTokenService)
+                .options(new Request.Options(5, TimeUnit.SECONDS, 5, TimeUnit.SECONDS, true))
+                .target(SshHostKeyPinClient.class, restClientProperties.getUrl());
     }
 
     @Bean

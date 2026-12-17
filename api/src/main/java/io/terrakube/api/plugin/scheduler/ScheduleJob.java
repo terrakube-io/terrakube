@@ -161,6 +161,11 @@ public class ScheduleJob implements org.quartz.Job {
     @Override
     public void execute(JobExecutionContext jobExecutionContext) throws JobExecutionException {
         int jobId = jobExecutionContext.getJobDetail().getJobDataMap().getInt(JOB_ID);
+        if (jobExecutionContext.getJobDetail().getJobDataMap().containsKey(ScheduleJobService.QUEUE_HEAD_WAKE)) {
+            // Before the lock: this run reads the queue as it is now, so a signal from here on must
+            // be able to wake the job again, even if this run loses the lock to another worker.
+            scheduleJobService.onQueueHeadWakeStarted(jobId);
+        }
         withExecutionLock(jobId, () -> {
             // findById() (not getReferenceById()) issues a real SELECT immediately, so job -
             // along with workspace/organization/vcs, all plain @ManyToOne with no fetch override
@@ -641,6 +646,7 @@ public class ScheduleJob implements org.quartz.Job {
             }
             log.warn("No executor available for Job {} Step {} (mayHaveBeenAccepted={}), will retry: {}",
                     job.getId(), stepId, e.mayHaveBeenAccepted(), e.getMessage());
+            scheduleJobService.onExecutorUnavailable(job.getId(), e.targetUnreachable());
             return false;
         } catch (DispatchRetryableException e) {
             return onDispatchFailedRetryable(job, stepId, e);
@@ -733,7 +739,7 @@ public class ScheduleJob implements org.quartz.Job {
         job.setUpdatedDate(now);
         jobNotificationTrigger.notifyStatusChanged(job);
         if (wakeQueueHead) {
-            scheduleJobService.wakeQueueHead();
+            scheduleJobService.onDispatched(job.getId());
         }
         return true;
     }
@@ -784,19 +790,19 @@ public class ScheduleJob implements org.quartz.Job {
         try {
             boolean admissionGuard = reconciliationProperties.isAdmissionGuardEnabled();
             boolean deferralGuard = dispatchRetryProperties.isAdmissionDeferralActive(admissionGuard);
-            boolean oldest = deferralGuard
-                    ? jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId())
+            boolean perTarget = reconciliationProperties.isPerTargetFifoEnabled();
+            return deferralGuard
+                    ? jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(job.getId(), perTarget)
                     : admissionGuard
-                        ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId())
-                        : jobRepository.isJobNextInDispatchOrder(job.getId());
-            return oldest;
+                        ? jobRepository.isJobNextInDispatchOrderExecutable(job.getId(), perTarget)
+                        : jobRepository.isJobNextInDispatchOrder(job.getId(), perTarget);
         } catch (DataAccessException e) {
             log.warn("Could not determine dispatch order for Job {} Step {}, will retry: {}", job.getId(), stepId, e.getMessage());
             return false;
         }
     }
 
-    private boolean errorJobAtStep(Job job, String stepId, Throwable e) {
+    private boolean errorJobAtStep(Job job, String stepId, ExecutionException e) {
         UUID stepUuid = UUID.fromString(stepId);
         if (jobRepository.failDispatched(job.getId(), stepUuid, new Date()) == 0) {
             return reconcileProgressedDispatch(job, stepId, true).orElse(true);
@@ -812,11 +818,14 @@ public class ScheduleJob implements org.quartz.Job {
         jobNotificationTrigger.notifyStatusChanged(job);
         Step step = findStep(stepId);
         if (step != null && step.getStatus() == JobStatus.pending) {
-            String rawMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            String formatted = String.format("Error sending to executor: %s", rawMessage);
-            String message = formatted.substring(0, Math.min(formatted.length(), 127));
-            step.setName(message);
-            stepRepository.save(step);
+            String diagnostic = e.getDiagnostic().message();
+            step.setDispatchError(diagnostic);
+            step.setName(diagnostic);
+            try {
+                stepRepository.save(step);
+            } catch (RuntimeException ex) {
+                log.warn("Could not save dispatch diagnostic for job {} step {}", job.getId(), stepId, ex);
+            }
         }
         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
         updateJobStatusOnVcs(job, JobStatus.unknown);

@@ -115,6 +115,7 @@ type PreparedChangeRow = {
   resourceLabel: string;
   providerName: string;
   isDataSource: boolean;
+  isEphemeral: boolean;
   diff: DiffResult;
   visibleChanges: number;
   hiddenCount: number;
@@ -1154,6 +1155,13 @@ const isDataSourceChange = (change: PlanChange, action: ActionName) => {
   return false;
 };
 
+// Ephemeral resources (Terraform 1.10+) are never persisted in state and never create/update/destroy,
+// so they are treated as noise in the plan view, like data sources.
+const isEphemeralChange = (change: PlanChange) => {
+  const resourceLabel = getResourceAddress(change);
+  return resourceLabel.startsWith("ephemeral.") || resourceLabel.includes(".ephemeral.");
+};
+
 const buildResourceDiff = (change: PlanChange, action: ActionName, includeUnchanged = false) => {
   if (action === "create") {
     return buildDiffRows(
@@ -1455,6 +1463,7 @@ export const StructuredPlanOutput = ({
           resourceLabel,
           providerName,
           isDataSource: isDataSourceChange(change, normalizedAction),
+          isEphemeral: isEphemeralChange(change),
           diff,
           visibleChanges: countVisibleLeaves(diff.rows),
           hiddenCount: diff.hiddenCount,
@@ -1527,6 +1536,16 @@ export const StructuredPlanOutput = ({
     return preparedRows.some((row) => !row.isDataSource);
   }, [preparedRows]);
 
+  const hasEphemeralChanges = useMemo(() => {
+    return preparedRows.some((row) => row.isEphemeral);
+  }, [preparedRows]);
+
+  // Hidden by default, unless ephemeral resources are the only rows (nothing else to show).
+  const showEphemeralByDefault = useMemo(() => {
+    return !preparedRows.some((row) => !row.isEphemeral);
+  }, [preparedRows]);
+  const [showEphemeral, setShowEphemeral] = useState(() => showEphemeralByDefault);
+
   const showDataSourcesByDefault = useMemo(() => {
     if (!hasDataSourceChanges) {
       return true;
@@ -1549,6 +1568,10 @@ export const StructuredPlanOutput = ({
   }, [showDataSourcesByDefault]);
 
   useEffect(() => {
+    setShowEphemeral(showEphemeralByDefault);
+  }, [showEphemeralByDefault]);
+
+  useEffect(() => {
     setExpandedRowKeys((currentKeys) => {
       const validKeys = new Set([...preparedRows.map((row) => row.key), ...outputChangeRows.map((row) => row.key)]);
       return currentKeys.filter((key) => validKeys.has(key));
@@ -1558,6 +1581,10 @@ export const StructuredPlanOutput = ({
   const filteredRows = useMemo(() => {
     return preparedRows.filter((row) => {
       if (!showDataSources && row.isDataSource) {
+        return false;
+      }
+
+      if (!showEphemeral && row.isEphemeral) {
         return false;
       }
 
@@ -1571,7 +1598,7 @@ export const StructuredPlanOutput = ({
 
       return true;
     });
-  }, [addressFilter, operationFilters, preparedRows, showDataSources]);
+  }, [addressFilter, operationFilters, preparedRows, showDataSources, showEphemeral]);
 
   // A no-op row only exists in preparedRows/filteredRows to keep its diagnostic reachable - it
   // isn't a change, so it shouldn't inflate the "Showing X of Y changes" count below (#3674 PR
@@ -1640,6 +1667,8 @@ export const StructuredPlanOutput = ({
     emptyDescription = "No changes were computed — see diagnostics above.";
   } else if (!showDataSources && hasDataSourceChanges) {
     emptyDescription = "No resources match the current filters. Enable Show data sources to include read operations.";
+  } else if (!showEphemeral && hasEphemeralChanges) {
+    emptyDescription = "No resources match the current filters. Enable Show ephemeral resources to include them.";
   } else if (!applyMode && !preparedRows.length && !isFilteredView && outputChangeRows.length > 0) {
     // Not a filter problem - there are genuinely zero resource changes, just one or more output
     // changes below (the panel is hidden in apply mode, so only say so outside it), which the default "no resources match the current filters" text doesn't
@@ -1704,6 +1733,10 @@ export const StructuredPlanOutput = ({
 
   const handleShowDataSourcesChange = (event: ChangeEvent<HTMLInputElement>) => {
     setShowDataSources(event.target.checked);
+  };
+
+  const handleShowEphemeralChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setShowEphemeral(event.target.checked);
   };
 
   const handleCopyValue = async (value: string) => {
@@ -1842,6 +1875,13 @@ export const StructuredPlanOutput = ({
               <input checked={showDataSources} onChange={handleShowDataSourcesChange} type="checkbox" />
               <span>Show data sources</span>
             </label>
+
+            {hasEphemeralChanges ? (
+              <label className="structured-plan-checkbox">
+                <input checked={showEphemeral} onChange={handleShowEphemeralChange} type="checkbox" />
+                <span>Show ephemeral resources</span>
+              </label>
+            ) : null}
           </div>
 
           <div className="structured-plan-toolbarMeta">
@@ -2045,6 +2085,7 @@ export const StructuredPlanOutput = ({
                               <span className="structured-plan-metaPill">{row.change.moduleAddress}</span>
                             ) : null}
                             {row.isDataSource ? <span className="structured-plan-metaPill">data source</span> : null}
+                            {row.isEphemeral ? <span className="structured-plan-metaPill">ephemeral</span> : null}
                             {row.change.importing?.id ? (
                               <span className="structured-plan-metaPill structured-plan-metaPill--import">
                                 imported: {row.change.importing.id}

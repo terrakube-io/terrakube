@@ -35,7 +35,7 @@ class ModuleRefreshWorkerTest {
     private final Ref dummyRef = mock(Ref.class);
     private final ModuleRefreshTransactions transactions = mock(ModuleRefreshTransactions.class);
     private final ModuleRefreshMetrics metrics = mock(ModuleRefreshMetrics.class);
-    private final ModuleRefreshWorker worker = new ModuleRefreshWorker(transactions, metrics, null, null);
+    private final ModuleRefreshWorker worker = new ModuleRefreshWorker(transactions, metrics, null, null, null);
 
     @Test
     void publishesEachNonCollidingTagUnderItsCanonicalVersion() {
@@ -160,7 +160,7 @@ class ModuleRefreshWorkerTest {
             return call.call();
         });
         ModuleRefreshWorker workerWithTokenService =
-                new ModuleRefreshWorker(transactions, metrics, tokenService, null);
+                new ModuleRefreshWorker(transactions, metrics, tokenService, null, null);
 
         Vcs vcs = new Vcs();
         vcs.setVcsType(VcsType.GITHUB);

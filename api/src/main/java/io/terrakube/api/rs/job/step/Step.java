@@ -40,6 +40,10 @@ public class Step {
     @Column(name = "step_number")
     private int stepNumber;
 
+    @Exclude
+    @Column(name = "dispatch_error", columnDefinition = "text")
+    private String dispatchError;
+
     @Column(name = "name")
     private String name;
 

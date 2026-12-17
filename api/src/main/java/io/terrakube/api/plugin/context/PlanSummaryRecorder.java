@@ -1,11 +1,12 @@
 package io.terrakube.api.plugin.context;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+import io.terrakube.api.plugin.scheduler.drift.DriftCheckService;
 import io.terrakube.api.repository.JobRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -19,7 +20,6 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class PlanSummaryRecorder {
 
     public static final String PLAN_KEY = "planStructuredOutput/";
@@ -29,6 +29,13 @@ public class PlanSummaryRecorder {
     }
 
     private final JobRepository jobRepository;
+
+    @Autowired(required = false)
+    private DriftCheckService driftCheckService;
+
+    public PlanSummaryRecorder(JobRepository jobRepository) {
+        this.jobRepository = jobRepository;
+    }
 
     /**
      * @param patch the body of a context patch: {@code {"revision": n, "set": {path: value}}}
@@ -42,6 +49,14 @@ public class PlanSummaryRecorder {
         // Only the counts. Whether they are a drift check is decided when the run has finished well, not while it can
         // still fail, so a plan that was cut short never counts.
         jobRepository.updatePlanSummary(jobId, counts.add(), counts.change(), counts.destroy());
+        if (driftCheckService != null) {
+            try {
+                // Reconciles completed drift checks whose summary arrived late via spool recovery.
+                driftCheckService.record(jobId);
+            } catch (RuntimeException e) {
+                log.warn("Could not reconcile drift check for job {} after plan summary: {}", jobId, e.getMessage());
+            }
+        }
         return true;
     }
 

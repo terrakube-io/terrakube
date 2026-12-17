@@ -55,8 +55,8 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private final WebClient.Builder webClientBuilder;
     private final ReactorClientHttpConnector webClientConnector;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
-    private String apiBaseUrl;
+    @Value("#{@publicUrls.webhookBaseUrl()}")
+    private String webhookBaseUrl;
 
     private WorkspaceRepository workspaceRepository;
 
@@ -571,7 +571,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             String secret = Base64.getEncoder()
                     .encodeToString(workspace.getId().toString().getBytes(StandardCharsets.UTF_8));
             String[] ownerAndRepo = extractOwnerAndRepo(workspace.getSource());
-            String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId().toString());
+            String webhookUrl = String.format("%s/webhook/v1/%s", webhookBaseUrl, webhook.getId().toString());
 
             // Check if any event has PR workflow enabled
             boolean hasPrWorkflow = webhook.getEvents() != null && webhook.getEvents().stream()
@@ -647,7 +647,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         String remoteHookId = repoWebhook.getRemoteHookId();
         Vcs vcs = repoWebhook.getVcs();
         String[] ownerAndRepo = extractOwnerAndRepo(repoWebhook.getRepositoryUrl());
-        String webhookUrl = String.format("%s/webhook/v2/%s", apiBaseUrl, repoWebhook.getId().toString());
+        String webhookUrl = String.format("%s/webhook/v2/%s", webhookBaseUrl, repoWebhook.getId().toString());
 
         Set<String> eventNames = new LinkedHashSet<>();
         if (eventTypes.contains(WebhookEventType.PUSH) || eventTypes.contains(WebhookEventType.RELEASE) || tagEvents) {

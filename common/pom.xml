@@ -12,10 +12,12 @@
     <artifactId>terrakube-common</artifactId>
     <version>${revision}</version>
     <name>Terrakube Common</name>
-    <description>Code shared by the Terrakube API and executor</description>
+    <description>Code shared by the Terrakube API, executor and registry</description>
     <properties>
         <java.version>25</java.version>
-        <aws-sdk.version>2.59.16</aws-sdk.version>
+        <aws-sdk.version>2.60.1</aws-sdk.version>
+        <jgit.version>7.8.1.202611041320-r</jgit.version>
+        <bouncy.castle>1.87</bouncy.castle>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
         </sonar.coverage.jacoco.xmlReportPaths>
     </properties>
@@ -49,6 +51,19 @@
             <groupId>redis.clients</groupId>
             <artifactId>jedis</artifactId>
             <version>${jedis.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.jgit</groupId>
+            <artifactId>org.eclipse.jgit.ssh.apache</artifactId>
+            <version>${jgit.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- Apache MINA sshd reads ed25519 host keys through Bouncy Castle, as the services do. -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+            <version>${bouncy.castle}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

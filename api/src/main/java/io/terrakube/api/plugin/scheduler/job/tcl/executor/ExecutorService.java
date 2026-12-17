@@ -13,13 +13,14 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.common.credentials.DynamicCredentialFlags;
+import io.terrakube.common.routing.RemoteContentSource;
+import io.terrakube.api.plugin.routing.PublicUrls;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
@@ -67,16 +68,14 @@ public class ExecutorService {
 
     private static final String EPHEMERAL_EXECUTOR_FLAG = "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR";
     static final String PLAN_ARTIFACTS_VARIABLE = "TERRAKUBE_PLAN_ARTIFACTS";
-    private static final Pattern REMOTE_CONTENT_PATH_PATTERN = Pattern.compile(
-            "^/remote/tfe/v2/configuration-versions/[a-fA-F0-9-]+/terraformContent\\.tar\\.gz$");
     private static final Set<String> DYNAMIC_CREDENTIALS_FLAGS = Set.of(
             "ENABLE_DYNAMIC_CREDENTIALS_AZURE",
             "ENABLE_DYNAMIC_CREDENTIALS_VAULT",
             "ENABLE_DYNAMIC_CREDENTIALS_AWS",
             "ENABLE_DYNAMIC_CREDENTIALS_GCP");
 
-    @Value("${io.terrakube.hostname}")
-    String hostname;
+    @Autowired
+    PublicUrls publicUrls;
 
     @Value("${io.terrakube.tools.repository}")
     String toolsRepository;
@@ -179,7 +178,7 @@ public class ExecutorService {
                 // all. A checked token-acquisition failure must also stop dispatch.
                 throw new ExecutionException(String.format(
                         "Failed to prepare VCS access token for job %d on workspace %s: %s", job.getId(),
-                        job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                        job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
             }
             log.info("Private Repository {}", executorContext.getVcsType());
         } else if (job.getWorkspace().getSsh() != null) {
@@ -215,7 +214,7 @@ public class ExecutorService {
                 }
             } catch (IllegalStateException e) {
                 throw new ExecutionException(String.format("Failed to read the variables of job %d: %s",
-                        job.getId(), e.getMessage()), e);
+                        job.getId(), e.getMessage()), e, DispatchDiagnostic.VARIABLES);
             }
         }
 
@@ -236,7 +235,6 @@ public class ExecutorService {
             executorContext.setSource(job.getOverrideSource());
         }
         executorContext.setBranch(branchFor(job));
-        executorContext.setRemoteContentHostname(hostname);
         if (WorkspaceBranches.REMOTE_CONTENT.equals(job.getOverrideBranch())) {
             executorContext.setShowHeader(false);
         }
@@ -257,10 +255,17 @@ public class ExecutorService {
                                 + "' has branch 'remote-content' but no configuration has been uploaded. "
                                 + "Upload configuration via the terraform CLI or attach a VCS connection before running.");
             }
-            if (!isValidRemoteContentSource(executorContext.getSource(), hostname)) {
+            String apiBaseUrl = publicUrls.apiBaseUrl();
+            if (!RemoteContentSource.matchesApiBase(executorContext.getSource(), apiBaseUrl)) {
                 throw new ExecutionException(
                         "Cannot run job " + job.getId()
                                 + ": remote-content source URL is invalid or does not point to this Terrakube API's configuration-version endpoint.");
+            }
+            URI base = URI.create(apiBaseUrl);
+            if ("/api".equals(base.getRawPath())) {
+                executorContext.setRemoteContentApiBaseUrl(apiBaseUrl);
+            } else {
+                executorContext.setRemoteContentHostname(base.getRawAuthority());
             }
         }
 
@@ -436,7 +441,7 @@ public class ExecutorService {
                 throw new ExecutionException(String.format(
                         "Cannot run job %s: workspace '%s' has variable '%s' with no category (expected TERRAFORM, ENV or POLICY). "
                                 + "Update the variable's category before retrying.",
-                        job.getId(), job.getWorkspace().getName(), variable.getKey()));
+                        job.getId(), job.getWorkspace().getName(), variable.getKey()), null, DispatchDiagnostic.VARIABLES);
             }
             if (Category.TERRAFORM.equals(variable.getCategory())) {
                 log.info("Adding terraform variable, Key: {}", variable.getKey());
@@ -527,57 +532,6 @@ public class ExecutorService {
                 : null;
     }
 
-    static boolean isValidRemoteContentSource(String source, String hostname) {
-        if (source == null || source.isBlank() || hostname == null || hostname.isBlank()) {
-            return false;
-        }
-        try {
-            URI sourceUri = new URI(source.trim());
-            if (sourceUri.getUserInfo() != null || sourceUri.getRawUserInfo() != null) {
-                return false;
-            }
-            String scheme = sourceUri.getScheme();
-            if (!"https".equalsIgnoreCase(scheme)) {
-                return false;
-            }
-            if (!matchesExpectedHostname(sourceUri, hostname)) {
-                return false;
-            }
-            if (sourceUri.getRawQuery() != null || sourceUri.getRawFragment() != null) {
-                return false;
-            }
-            String rawPath = sourceUri.getRawPath();
-            String normalizedPath = sourceUri.normalize().getPath();
-            return rawPath != null
-                    && normalizedPath != null
-                    && REMOTE_CONTENT_PATH_PATTERN.matcher(rawPath).matches()
-                    && REMOTE_CONTENT_PATH_PATTERN.matcher(normalizedPath).matches();
-        } catch (URISyntaxException | IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    private static boolean matchesExpectedHostname(URI sourceUri, String hostname) throws URISyntaxException {
-        URI expectedUri = new URI("https://" + hostname.trim());
-        String sourceHost = sourceUri.getHost();
-        String expectedHost = expectedUri.getHost();
-        if (sourceHost == null || expectedHost == null || !sourceHost.equalsIgnoreCase(expectedHost)) {
-            return false;
-        }
-        if (expectedUri.getPort() != -1) {
-            return effectivePort(sourceUri) == expectedUri.getPort();
-        }
-        return sourceUri.getPort() == -1 || effectivePort(sourceUri) == defaultPort(sourceUri.getScheme());
-    }
-
-    private static int effectivePort(URI uri) {
-        return uri.getPort() != -1 ? uri.getPort() : defaultPort(uri.getScheme());
-    }
-
-    private static int defaultPort(String scheme) {
-        return "https".equalsIgnoreCase(scheme) ? 443 : 80;
-    }
-
     /**
      * Persists the resolved source directly onto the job for CLI/API driven (remote-content) jobs
      * whose overrideSource was not already set at creation time. A UI "Run now" job is the case
@@ -614,7 +568,7 @@ public class ExecutorService {
         if (resolvedSource == null || resolvedSource.isBlank() || "empty".equals(resolvedSource)) {
             return;
         }
-        if (!isValidRemoteContentSource(resolvedSource, hostname)) {
+        if (!RemoteContentSource.matchesApiBase(resolvedSource, publicUrls.apiBaseUrl())) {
             log.warn("Refusing to persist untrusted overrideSource onto job {}: {}", job.getId(), resolvedSource);
             return;
         }
@@ -648,7 +602,7 @@ public class ExecutorService {
         if (resolvedSource == null || resolvedSource.isBlank()) {
             return;
         }
-        if (!isValidRemoteContentSource(resolvedSource, hostname)) {
+        if (!RemoteContentSource.matchesApiBase(resolvedSource, publicUrls.apiBaseUrl())) {
             log.warn("Refusing to persist untrusted applied configuration source onto workspace {}: {}",
                     workspace.getName(), resolvedSource);
             return;
@@ -691,7 +645,8 @@ public class ExecutorService {
         }
         var credentialEnvironment = workspaceEnvVariables;
         boolean dynamicCredentials = !awsTags.isEmpty() || DYNAMIC_CREDENTIALS_FLAGS.stream()
-                .anyMatch(flag -> DynamicCredentialFlags.isEnabled(credentialEnvironment, flag));
+                .anyMatch(flag -> DynamicCredentialFlags.isEnabled(credentialEnvironment, flag))
+                || DynamicCredentialsService.isVaultEnabled(credentialEnvironment);
         // Null when run-phase credentials are disabled globally or no dynamic credential provider is enabled.
         String runPhase = dynamicCredentials ? dynamicCredentialsService.runPhase(job, flow) : null;
         if (runPhase != null) {
@@ -709,7 +664,8 @@ public class ExecutorService {
                         workspaceEnvVariables, runPhase);
             }
 
-            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
+            // The default Vault configuration and the tagged ones (ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>).
+            if (DynamicCredentialsService.isVaultEnabled(workspaceEnvVariables)) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsVault(job,
                         workspaceEnvVariables, runPhase);
             }
@@ -771,7 +727,7 @@ public class ExecutorService {
                             throw new ExecutionException(String.format(
                                     "Failed to fetch access token for private extension repository for job %d on workspace %s: %s",
                                     job.getId(), job.getWorkspace().getName(),
-                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
                         }
                     }
                 }

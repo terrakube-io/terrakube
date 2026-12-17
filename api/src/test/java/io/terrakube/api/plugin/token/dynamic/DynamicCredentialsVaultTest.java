@@ -3,9 +3,13 @@ package io.terrakube.api.plugin.token.dynamic;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSSigner;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -22,9 +26,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
@@ -78,6 +86,7 @@ class DynamicCredentialsVaultTest {
         ReflectionTestUtils.setField(service, "vaultConnectTimeoutSeconds", 3);
         ReflectionTestUtils.setField(service, "vaultReadTimeoutSeconds", 10);
         ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 20);
+        ReflectionTestUtils.setField(service, "vaultTotalDeadlineSeconds", 40);
 
         logs = new ListAppender<>();
         logs.start();
@@ -348,6 +357,479 @@ class DynamicCredentialsVaultTest {
             assertThat(event.getFormattedMessage()).doesNotContain(CLIENT_TOKEN);
             assertThat(event.getFormattedMessage()).doesNotContain("eyJ");
         });
+    }
+
+    @Test
+    void theDefaultAndEachTagLogInWithTheirOwnAddressNamespacePathRoleAndAudience() throws Exception {
+        WireMockServer otherVault = new WireMockServer(options().dynamicPort());
+        otherVault.start();
+        try {
+            vault.stubFor(post(urlEqualTo(LOGIN)).withHeader("X-Vault-Namespace", absent())
+                    .withRequestBody(matchingJsonPath("$.role", equalTo("terrakube-role")))
+                    .willReturn(okJson(loginResponse("default-token"))));
+            vault.stubFor(post(urlEqualTo("/v1/auth/jwt-ops/login")).withHeader("X-Vault-Namespace", equalTo("ops"))
+                    .withRequestBody(matchingJsonPath("$.role", equalTo("ops-role")))
+                    .willReturn(okJson(loginResponse("ops-token"))));
+            otherVault.stubFor(post(urlEqualTo("/v1/auth/jwt-shared/login"))
+                    .withHeader("X-Vault-Namespace", equalTo("team-a"))
+                    .withRequestBody(matchingJsonPath("$.role", equalTo("shared-role")))
+                    .willReturn(okJson(loginResponse("shared-token"))));
+            HashMap<String, String> env = env();
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true");
+            putTag(env, "SHARED", otherVault.baseUrl(), "shared-role");
+            env.put("VAULT_NAMESPACE_SHARED", "team-a");
+            env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_SHARED", "jwt-shared");
+            env.put("WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED", "shared.example.com");
+            putTag(env, "OPS", vault.baseUrl(), "ops-role");
+            env.put("VAULT_NAMESPACE_OPS", "ops");
+            env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_OPS", "jwt-ops");
+            env.put("WORKLOAD_IDENTITY_VAULT_AUDIENCE_OPS", "ops.example.com");
+
+            HashMap<String, String> result = service.generateDynamicCredentialsVault(job(), env, null);
+
+            assertThat(result)
+                    .containsEntry("VAULT_TOKEN", "default-token")
+                    .containsEntry("VAULT_TOKEN_SHARED", "shared-token")
+                    .containsEntry("TF_VAR_terrakube_vault_token_shared", "shared-token")
+                    .containsEntry("VAULT_TOKEN_OPS", "ops-token")
+                    .containsEntry("TF_VAR_terrakube_vault_token_ops", "ops-token");
+            assertThat(audienceOfTheOnlyLogin(vault, LOGIN)).isEqualTo("vault.example.com");
+            assertThat(audienceOfTheOnlyLogin(vault, "/v1/auth/jwt-ops/login")).isEqualTo("ops.example.com");
+            assertThat(audienceOfTheOnlyLogin(otherVault, "/v1/auth/jwt-shared/login")).isEqualTo("shared.example.com");
+            assertThat(vault.getAllServeEvents()).hasSize(2);
+            assertThat(otherVault.getAllServeEvents()).hasSize(1);
+        } finally {
+            otherVault.stop();
+        }
+    }
+
+    @Test
+    void aTagUsesItsOwnPlanRoleOnPlanAndNeverTheDefaultOnes() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = new HashMap<>();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_ROLE_SHARED_PLAN", "shared-plan-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_ROLE_PLAN", "default-plan-role");
+
+        service.generateDynamicCredentialsVault(job(), new HashMap<>(env), "plan");
+        service.generateDynamicCredentialsVault(job(), new HashMap<>(env), "apply");
+
+        vault.verify(1, postRequestedFor(urlEqualTo(LOGIN)).withRequestBody(matchingJsonPath("$.role", equalTo("shared-plan-role"))));
+        vault.verify(1, postRequestedFor(urlEqualTo(LOGIN)).withRequestBody(matchingJsonPath("$.role", equalTo("shared-role"))));
+        vault.verify(2, postRequestedFor(urlEqualTo(LOGIN)));
+    }
+
+    @Test
+    void aTaggedConfigurationWorksWithoutTheDefaultOne() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = new HashMap<>();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+
+        HashMap<String, String> result = service.generateDynamicCredentialsVault(job(), env, null);
+
+        assertThat(result)
+                .containsEntry("VAULT_TOKEN_SHARED", CLIENT_TOKEN)
+                .containsEntry("TF_VAR_terrakube_vault_token_shared", CLIENT_TOKEN)
+                .doesNotContainKey("VAULT_TOKEN");
+        vault.verify(1, postRequestedFor(urlEqualTo(LOGIN)).withRequestBody(matchingJsonPath("$.role", equalTo("shared-role"))));
+    }
+
+    @Test
+    void aTagWithoutItsOwnAddressOrRoleFailsNamingTheTagAndDoesNotBorrowTheDefaultOnes() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        // The default configuration is enabled and complete, and it sorts first: the empty request log below proves
+        // that the incomplete tag is found before any login.
+        HashMap<String, String> noAddress = env();
+        noAddress.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+        noAddress.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        noAddress.put("WORKLOAD_IDENTITY_VAULT_ROLE_SHARED", "shared-role");
+        HashMap<String, String> noRole = env();
+        noRole.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+        noRole.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        noRole.put("VAULT_ADDR_SHARED", vault.baseUrl());
+
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, noAddress, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessage("Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set");
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, noRole, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessage("Vault dynamic credentials [SHARED]: WORKLOAD_IDENTITY_VAULT_ROLE_SHARED is not set");
+
+        assertThat(noAddress).doesNotContainKeys("VAULT_TOKEN", "VAULT_TOKEN_SHARED");
+        assertThat(noRole).doesNotContainKeys("VAULT_TOKEN", "VAULT_TOKEN_SHARED");
+        // Every configuration is checked before the first login, so the default one did not log in either.
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void aTagNeedsItsOwnAudienceWhileTheDefaultConfigurationDoesNot() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> tagged = new HashMap<>();
+        tagged.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(tagged, "SHARED", vault.baseUrl(), "shared-role");
+        tagged.remove("WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED");
+        tagged.put("WORKLOAD_IDENTITY_VAULT_AUDIENCE", "vault.example.com");
+
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, tagged, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessage("Vault dynamic credentials [SHARED]: WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED is not set");
+        assertThat(vault.getAllServeEvents()).isEmpty();
+
+        HashMap<String, String> defaultWithoutAudience = env();
+        defaultWithoutAudience.remove("WORKLOAD_IDENTITY_VAULT_AUDIENCE");
+        assertThat(service.generateDynamicCredentialsVault(job(), defaultWithoutAudience, null))
+                .containsEntry("VAULT_TOKEN", CLIENT_TOKEN);
+    }
+
+    @Test
+    void aBareTagDoesNotBorrowTheDefaultNamespaceAuthPathOrAudience() throws Exception {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("VAULT_NAMESPACE", "default-namespace");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH", "default-jwt");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null))
+                .containsEntry("VAULT_TOKEN_SHARED", CLIENT_TOKEN)
+                .doesNotContainKey("VAULT_TOKEN");
+
+        vault.verify(1, postRequestedFor(urlEqualTo(LOGIN)).withoutHeader("X-Vault-Namespace"));
+        assertThat(vault.getAllServeEvents()).hasSize(1);
+        assertThat(audienceOfTheOnlyLogin(vault, LOGIN)).isEqualTo("shared.example.com");
+    }
+
+    @Test
+    void aFlagSetToFalseDisablesItsConfiguration() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", " FALSE ");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "1");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+        // Disabled, so neither its missing settings nor the limit on tags matter.
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OFF", "false");
+
+        HashMap<String, String> result = service.generateDynamicCredentialsVault(job(), env, null);
+
+        assertThat(result).containsEntry("VAULT_TOKEN_SHARED", CLIENT_TOKEN)
+                .doesNotContainKey("VAULT_TOKEN")
+                .doesNotContainKey("VAULT_TOKEN_OFF");
+        vault.verify(1, postRequestedFor(urlEqualTo(LOGIN)));
+    }
+
+    @Test
+    void vaultIsEnabledOnlyByAFlagThatIsNotFalse() {
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of())).isFalse();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "false"))).isFalse();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "False"))).isFalse();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT", ""))).isTrue();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true"))).isTrue();
+    }
+
+    @Test
+    void aTagWhoseJwtCannotBeGeneratedFailsNamingTheTag() {
+        service.signingProvider = new PemDynamicCredentialSigner("", "");
+        HashMap<String, String> env = new HashMap<>();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessageStartingWith("Vault dynamic credentials [SHARED]: ");
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void oneTotalDeadlineBoundsAllTheLogins() {
+        // Each login answers within its own deadline, but the second one starts with less than that left in total.
+        ReflectionTestUtils.setField(service, "vaultReadTimeoutSeconds", 10);
+        ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 2);
+        ReflectionTestUtils.setField(service, "vaultTotalDeadlineSeconds", 3);
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN)).withFixedDelay(1_500)));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+        for (String tag : new String[] {"A", "B", "C"}) {
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_" + tag, "true");
+            putTag(env, tag, vault.baseUrl(), "role-" + tag);
+        }
+
+        Job job = job();
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                // Names the configuration that was logging in when the total deadline expired: the default one ends
+                // at 1.5 s, so A starts with less than its own deadline left and runs out of the total one.
+                .hasMessage("Vault dynamic credentials [A]: the Vault logins did not finish within 3 seconds");
+
+        assertThat(secondsSince(start)).isLessThan(5);
+        assertThat(env).doesNotContainKeys("VAULT_TOKEN", "VAULT_TOKEN_A", "VAULT_TOKEN_B", "VAULT_TOKEN_C");
+    }
+
+    @Test
+    void theTotalDeadlineIsNeverShorterThanOneLogin() {
+        ReflectionTestUtils.setField(service, "vaultReadTimeoutSeconds", 10);
+        ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 4);
+        ReflectionTestUtils.setField(service, "vaultTotalDeadlineSeconds", 1);
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN)).withFixedDelay(2_000)));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+
+        service.generateDynamicCredentialsVault(job(), env, null);
+
+        assertThat(env).containsEntry("VAULT_TOKEN", CLIENT_TOKEN);
+    }
+
+    @Test
+    void anInvalidTagIsShownTruncatedAndWithoutUnexpectedCharacters() {
+        String tag = "X".repeat(50) + "\n$(id)";
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_" + tag, "true");
+        HashMap<String, String> controlCharacters = env();
+        controlCharacters.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_a\nb$c", "true");
+
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessageContaining("the tag '" + "X".repeat(40) + "...'")
+                .hasMessageNotContaining("X".repeat(41))
+                .hasMessageNotContaining("$(id)");
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, controlCharacters, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessageContaining("the tag 'a?b?c'")
+                .hasMessageNotContaining("\n");
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void invalidTagsAreRefusedBeforeAnyRequest() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        for (String tag : new String[] {"shared", "Shared", "PLAN", "SHARED_PLAN", "_SHARED", "", "A-B", "A".repeat(33)}) {
+            HashMap<String, String> env = env();
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_" + tag, "true");
+            putTag(env, tag, vault.baseUrl(), "shared-role");
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as("tag '%s'", tag)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageContaining("the tag '" + tag.replace('-', '?') + "'");
+            assertThat(env).as("tag '%s'", tag).doesNotContainKey("VAULT_TOKEN");
+        }
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void tenTagsLogInAndElevenAreRefusedBeforeAnyRequest() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = new HashMap<>();
+        for (int i = 1; i <= 10; i++) {
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_T" + i, "true");
+            putTag(env, "T" + i, vault.baseUrl(), "role-" + i);
+        }
+
+        HashMap<String, String> result = service.generateDynamicCredentialsVault(job(), new HashMap<>(env), null);
+        assertThat(result).containsEntry("VAULT_TOKEN_T10", CLIENT_TOKEN).containsEntry("TF_VAR_terrakube_vault_token_t1", CLIENT_TOKEN);
+        vault.verify(10, postRequestedFor(urlEqualTo(LOGIN)));
+
+        vault.resetRequests();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_T11", "true");
+        putTag(env, "T11", vault.baseUrl(), "role-11");
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessageContaining("11 tagged configurations")
+                .hasMessageContaining("at most 10");
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void aFailedTaggedLoginFailsTheWholeCallNamingTheTagWithoutAnyToken() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        vault.stubFor(post(urlEqualTo("/v1/auth/jwt-ops/login")).willReturn(aResponse().withStatus(403)
+                .withBody("{\"errors\": [\"permission denied\"], \"client_token\": \"" + CLIENT_TOKEN + "\"}")));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+        putTag(env, "OPS", vault.baseUrl(), "ops-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_OPS", "jwt-ops");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true");
+
+        Job job = job();
+        assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                .isInstanceOf(DynamicCredentialsException.class)
+                .hasMessageStartingWith("Vault dynamic credentials [OPS]: ")
+                .hasMessageContaining("HTTP 403")
+                .hasMessageNotContaining(CLIENT_TOKEN)
+                .hasMessageNotContaining("permission denied")
+                .hasMessageNotContaining("eyJ");
+
+        assertThat(env).doesNotContainKeys("VAULT_TOKEN", "VAULT_TOKEN_SHARED", "TF_VAR_terrakube_vault_token_shared",
+                "VAULT_TOKEN_OPS", "TF_VAR_terrakube_vault_token_ops");
+        assertThat(logs.list).allSatisfy(event -> assertThat(event.getFormattedMessage())
+                .doesNotContain(CLIENT_TOKEN).doesNotContain("eyJ"));
+    }
+
+    @Test
+    void aTaggedFlagAloneEnablesVault() {
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true"))).isTrue();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true"))).isTrue();
+        assertThat(DynamicCredentialsService.isVaultEnabled(Map.of("VAULT_ADDR_SHARED", "http://vault",
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true"))).isFalse();
+    }
+
+    @Test
+    void anIncompleteConfigurationFailsBeforeAnyJwtIsSigned() {
+        AtomicInteger signerCalls = countSignerCalls();
+        // The default configuration is complete and sorts first, the tagged one misses each required setting in turn.
+        for (String missing : new String[] {"VAULT_ADDR_SHARED", "WORKLOAD_IDENTITY_VAULT_ROLE_SHARED",
+                "WORKLOAD_IDENTITY_VAULT_AUDIENCE_SHARED"}) {
+            HashMap<String, String> env = env();
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+            putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+            env.remove(missing);
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as(missing)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessage("Vault dynamic credentials [SHARED]: " + missing + " is not set")
+                    .satisfies(e -> assertThat(((DynamicCredentialsException) e).isRetryable()).isFalse());
+        }
+        assertThat(signerCalls).hasValue(0);
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void aBlankAuthPathUsesJwtAndABlankNamespaceSendsNoHeader() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH", " ");
+        env.put("VAULT_NAMESPACE", "");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+        putTag(env, "SHARED", vault.baseUrl(), "shared-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_SHARED", "");
+        env.put("VAULT_NAMESPACE_SHARED", "  ");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null))
+                .containsEntry("VAULT_TOKEN", CLIENT_TOKEN)
+                .containsEntry("VAULT_TOKEN_SHARED", CLIENT_TOKEN);
+
+        vault.verify(2, postRequestedFor(urlEqualTo(LOGIN)).withoutHeader("X-Vault-Namespace"));
+        assertThat(vault.getAllServeEvents()).hasSize(2);
+    }
+
+    @Test
+    void slashesAroundTheAddressAndAuthPathAreIgnored() {
+        vault.stubFor(post(urlEqualTo("/v1/auth/jwt-ops/login")).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = new HashMap<>();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_OPS", "true");
+        putTag(env, "OPS", vault.baseUrl() + "//", "ops-role");
+        env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH_OPS", "/jwt-ops/");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null)).containsEntry("VAULT_TOKEN_OPS", CLIENT_TOKEN);
+        assertThat(vault.getAllServeEvents()).hasSize(1);
+    }
+
+    @Test
+    void anAddressWithABasePathKeepsIt() {
+        vault.stubFor(post(urlEqualTo("/vault" + LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("VAULT_ADDR", vault.baseUrl() + "/vault/");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null)).containsEntry("VAULT_TOKEN", CLIENT_TOKEN);
+        assertThat(vault.getAllServeEvents()).hasSize(1);
+    }
+
+    @Test
+    void anInvalidAddressOrAuthPathFailsBeforeAnyJwtOrLoginWithoutShowingIt() {
+        AtomicInteger signerCalls = countSignerCalls();
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        Map<String, String> invalidAddresses = Map.of(
+                "vault.example.com:8200", "VAULT_ADDR_SHARED must be an http or https URL",
+                "ftp://user:secret@vault.example.com", "VAULT_ADDR_SHARED must be an http or https URL",
+                "https://vault.example.com?secret=1", "VAULT_ADDR_SHARED must be an http or https URL",
+                "https://user:secret@{vault}.example.com", "do not form a valid URL");
+        invalidAddresses.forEach((address, message) -> {
+            HashMap<String, String> env = env();
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "true");
+            env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED", "true");
+            putTag(env, "SHARED", address, "shared-role");
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as(address)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageStartingWith("Vault dynamic credentials [SHARED]: ")
+                    .hasMessageContaining(message)
+                    .hasMessageNotContaining("secret");
+        });
+        for (String authPath : new String[] {"jwt?x=1", "jwt#x", "jwt path"}) {
+            HashMap<String, String> env = env();
+            env.put("WORKLOAD_IDENTITY_VAULT_AUTH_PATH", authPath);
+
+            Job job = job();
+            assertThatThrownBy(() -> service.generateDynamicCredentialsVault(job, env, null))
+                    .as(authPath)
+                    .isInstanceOf(DynamicCredentialsException.class)
+                    .hasMessageStartingWith("Vault dynamic credentials: ")
+                    .hasMessageContaining("WORKLOAD_IDENTITY_VAULT_AUTH_PATH");
+        }
+        assertThat(signerCalls).hasValue(0);
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void theDefaultFlagSetToFalseWithoutTagsLogsInToNothing() {
+        vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN))));
+        HashMap<String, String> env = env();
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_VAULT", "false");
+
+        assertThat(service.generateDynamicCredentialsVault(job(), env, null)).doesNotContainKey("VAULT_TOKEN");
+        assertThat(vault.getAllServeEvents()).isEmpty();
+    }
+
+    // Counts the JWTs signed from here on (each one is a kms:Sign call when KMS signs).
+    private AtomicInteger countSignerCalls() {
+        DynamicCredentialSigner pem = service.signingProvider;
+        AtomicInteger calls = new AtomicInteger();
+        service.signingProvider = new DynamicCredentialSigner() {
+            @Override
+            public JWSSigner signer() throws JOSEException {
+                calls.incrementAndGet();
+                return pem.signer();
+            }
+
+            @Override
+            public RSAPublicKey publicKey() {
+                return pem.publicKey();
+            }
+        };
+        return calls;
+    }
+
+    private static void putTag(HashMap<String, String> env, String tag, String address, String role) {
+        env.put("VAULT_ADDR_" + tag, address);
+        env.put("WORKLOAD_IDENTITY_VAULT_ROLE_" + tag, role);
+        env.put("WORKLOAD_IDENTITY_VAULT_AUDIENCE_" + tag, tag.toLowerCase() + ".example.com");
+    }
+
+    private static String audienceOfTheOnlyLogin(WireMockServer server, String path) throws Exception {
+        List<LoggedRequest> requests = server.findAll(postRequestedFor(urlEqualTo(path)));
+        assertThat(requests).hasSize(1);
+        ObjectMapper mapper = new ObjectMapper();
+        String jwt = mapper.readTree(requests.get(0).getBodyAsString()).path("jwt").asText();
+        JsonNode audience = mapper.readTree(Base64.getUrlDecoder().decode(jwt.split("\\.")[1])).path("aud");
+        return audience.isArray() ? audience.get(0).asText() : audience.asText();
     }
 
     private HashMap<String, String> env() {

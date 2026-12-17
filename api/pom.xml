@@ -30,21 +30,22 @@
         <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
-        <aws-sdk.version>2.59.16</aws-sdk.version>
+        <aws-sdk.version>2.60.1</aws-sdk.version>
         <gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
         <commons-text.version>1.15.0</commons-text.version>
+        <commons-collections4.version>4.6.0</commons-collections4.version>
         <commons-lang3.version>3.22.0</commons-lang3.version>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
         </sonar.coverage.jacoco.xmlReportPaths>
-        <maven-artifact.version>3.10.2</maven-artifact.version>
+        <maven-artifact.version>3.10.3</maven-artifact.version>
         <commons-io.version>2.22.0</commons-io.version>
         <kubernetes-client.version>8.0.0</kubernetes-client.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <!--BUILDPACK DATA-->
-        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.227</buildpack.builder>
-        <buildpack.java>paketobuildpacks/java:22.11.0</buildpack.java>
-        <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.4</buildpack.telemetry>
+        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.241</buildpack.builder>
+        <buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
+        <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.5</buildpack.telemetry>
     </properties>
     <build>
         <plugins>
@@ -171,6 +172,13 @@
             <groupId>com.yahoo.elide</groupId>
             <artifactId>elide-spring-boot-starter</artifactId>
             <version>${elide.version}</version>
+            <exclusions>
+                <!-- Elide uses BeanUtils for type conversion, which does not require Collections 3.x. -->
+                <exclusion>
+                    <groupId>commons-collections</groupId>
+                    <artifactId>commons-collections</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -416,6 +424,11 @@
     </dependencies>
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-collections4</artifactId>
+                <version>${commons-collections4.version}</version>
+            </dependency>
             <dependency>
                 <groupId>com.azure.spring</groupId>
                 <artifactId>spring-cloud-azure-dependencies</artifactId>
