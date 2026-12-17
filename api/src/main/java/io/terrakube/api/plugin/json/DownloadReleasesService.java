@@ -45,9 +45,9 @@ public class DownloadReleasesService {
     private static final Pattern LINK_VALUE = Pattern.compile("<([^>]*)>([^<]*)");
     private static final Pattern LINK_REL = Pattern.compile("(?:^|;)\\s*rel\\s*=\\s*(?:\"([^\"]*)\"|([^\\s;,]+))",
             Pattern.CASE_INSENSITIVE);
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final WebClient.Builder webClientBuilder;
+    private final ObjectMapper objectMapper;
     private final Duration responseTimeout;
     private final Duration overallTimeout;
 
@@ -60,12 +60,14 @@ public class DownloadReleasesService {
     }
 
     @Autowired
-    public DownloadReleasesService(WebClient.Builder webClientBuilder) {
-        this(webClientBuilder, RESPONSE_TIMEOUT, OVERALL_TIMEOUT);
+    public DownloadReleasesService(WebClient.Builder webClientBuilder, ObjectMapper objectMapper) {
+        this(webClientBuilder, objectMapper, RESPONSE_TIMEOUT, OVERALL_TIMEOUT);
     }
 
-    DownloadReleasesService(WebClient.Builder webClientBuilder, Duration responseTimeout, Duration overallTimeout) {
+    DownloadReleasesService(WebClient.Builder webClientBuilder, ObjectMapper objectMapper,
+                            Duration responseTimeout, Duration overallTimeout) {
         this.webClientBuilder = webClientBuilder;
+        this.objectMapper = objectMapper;
         this.responseTimeout = responseTimeout;
         this.overallTimeout = overallTimeout;
     }
@@ -112,7 +114,7 @@ public class DownloadReleasesService {
         URI pageUrl = firstPage;
         Set<URI> visitedPages = new HashSet<>();
         visitedPages.add(pageUrl);
-        ArrayNode releases = OBJECT_MAPPER.createArrayNode();
+        ArrayNode releases = objectMapper.createArrayNode();
         for (int page = 1; ; page++) {
             URI nextPageUrl;
             try {
@@ -180,7 +182,7 @@ public class DownloadReleasesService {
                 })
                 .timeout(remaining)
                 .block();
-        JsonNode body = OBJECT_MAPPER.readTree(Objects.requireNonNull(rawPage).body());
+        JsonNode body = objectMapper.readTree(Objects.requireNonNull(rawPage).body());
         if (body == null || !body.isArray()) {
             throw new IOException("Releases page " + pageUrl + " is not a JSON array");
         }

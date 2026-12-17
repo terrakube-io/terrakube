@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.security.authentication.dex;
 import io.terrakube.api.plugin.announcement.ServerTimeResponseFilter;
 import io.terrakube.api.plugin.logs.StepLogResponses;
 import io.terrakube.api.plugin.token.login.TerraformLoginProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.token.TokenProperties;
 import io.terrakube.api.repository.FederatedRepository;
 import io.terrakube.api.repository.StepRepository;
@@ -77,6 +78,7 @@ public class DexWebSecurityAdapter {
         @Order(2)
         public SecurityFilterChain filterChain(HttpSecurity http,
                                                TokenProperties tokenProperties,
+                                               ObjectMapper objectMapper,
                                                PatRepository patRepository,
                                                TeamTokenRepository teamTokenRepository, FederatedRepository federatedRepository,
                                                @Autowired(required = false) StepRepository stepRepository) throws Exception {
@@ -135,6 +137,7 @@ public class DexWebSecurityAdapter {
                                                         .teamTokenRepository(teamTokenRepository)
                                                         .federatedRepository(federatedRepository)
                                                         .stepRepository(stepRepository)
+                                                        .objectMapper(objectMapper)
                                                         .build();
                                         oauth2.authenticationManagerResolver(authenticationManagerResolver);
                                 });

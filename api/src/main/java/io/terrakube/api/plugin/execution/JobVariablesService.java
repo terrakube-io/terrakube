@@ -18,8 +18,8 @@ public class JobVariablesService {
     static final int MAX_JSON_BYTES = 64 * 1024;
     private static final String ENV_PREFIX = "TF_VAR_";
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]*");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     private final EncryptionService encryptionService;
+    private final ObjectMapper objectMapper;
 
     public void validate(Map<String, String> variables) {
         if (variables == null || variables.isEmpty()) return;
@@ -44,7 +44,7 @@ public class JobVariablesService {
 
     private String json(Map<String, String> variables) {
         try {
-            return MAPPER.writeValueAsString(variables);
+            return objectMapper.writeValueAsString(variables);
         } catch (JsonProcessingException _) {
             throw new IllegalArgumentException("Could not encode job variables");
         }
@@ -60,7 +60,7 @@ public class JobVariablesService {
     public Map<String, String> decrypt(String encrypted) {
         if (encrypted == null) return Map.of();
         try {
-            return MAPPER.readValue(encryptionService.decrypt(encrypted), new TypeReference<>() {});
+            return objectMapper.readValue(encryptionService.decrypt(encrypted), new TypeReference<>() {});
         } catch (Exception _) {
             // Parser errors can contain fragments of the secret JSON document.
             throw new IllegalStateException("Could not read encrypted job variables");

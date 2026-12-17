@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.proxy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.notification.sender.DestinationUrlValidator;
 import io.terrakube.api.plugin.security.federated.FederatedLookupService;
 import io.terrakube.api.plugin.security.groups.dex.DexGroupServiceImpl;
@@ -55,7 +56,7 @@ class ProxySecurityTest {
         rbacService = mock(RbacService.class);
         federatedLookupService = mock(FederatedLookupService.class);
 
-        proxyService = new ProxyService(workspaceRepository, variableRepository, globalVarRepository, destinationUrlValidator);
+        proxyService = new ProxyService(workspaceRepository, variableRepository, globalVarRepository, destinationUrlValidator, new ObjectMapper());
         proxyAccessService = new ProxyAccessService(workspaceRepository, teamRepository, rbacService,
                 new DexGroupServiceImpl(null, null, null, federatedLookupService), INSTANCE_OWNER);
     }

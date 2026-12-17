@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.proxy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -32,7 +33,7 @@ class PublicRegistryProxyServiceTest {
                     .body(body)
                     .build());
         });
-        return new PublicRegistryProxyService(builder);
+        return new PublicRegistryProxyService(builder, new ObjectMapper());
     }
 
     @Test
@@ -113,7 +114,7 @@ class PublicRegistryProxyServiceTest {
             requests.add(request);
             return Mono.error(new IOException("connection reset \"by\" peer"));
         });
-        PublicRegistryProxyService service = new PublicRegistryProxyService(builder);
+        PublicRegistryProxyService service = new PublicRegistryProxyService(builder, new ObjectMapper());
 
         ResponseEntity<String> response = service.getProvider("hashicorp", "random", "3.6.0");
 

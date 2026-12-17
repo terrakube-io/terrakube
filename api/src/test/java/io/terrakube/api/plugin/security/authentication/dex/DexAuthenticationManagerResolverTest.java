@@ -74,7 +74,7 @@ class DexAuthenticationManagerResolverTest {
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
                 .stepRepository(stepRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
     }
 
     @Test
@@ -221,7 +221,7 @@ class DexAuthenticationManagerResolverTest {
                 .patRepository(patRepository)
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedToken("Terrakube", secret);
         when(patRepository.findById(any(UUID.class))).thenReturn(java.util.Optional.of(new Pat()));
@@ -245,7 +245,7 @@ class DexAuthenticationManagerResolverTest {
                 .patRepository(patRepository)
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedToken("Terrakube", secret);
         when(patRepository.findById(any(UUID.class))).thenReturn(java.util.Optional.of(new Pat()));
@@ -269,7 +269,7 @@ class DexAuthenticationManagerResolverTest {
                 .patRepository(patRepository)
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedToken("Terrakube", secret);
         when(patRepository.findById(any(UUID.class))).thenReturn(java.util.Optional.of(new Pat()));
@@ -293,7 +293,7 @@ class DexAuthenticationManagerResolverTest {
                 .patRepository(patRepository)
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedToken("TerrakubeInternal", secret);
         AuthenticationManager manager = resolver.resolve(mockTokenRequest(token));
@@ -345,7 +345,7 @@ class DexAuthenticationManagerResolverTest {
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
                 .stepRepository(stepRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedRunnerToken(secret, UUID.randomUUID().toString(), stepUuid.toString(), "job-step-jti");
         AuthenticationManager manager = resolver.resolve(mockTokenRequest(token));
@@ -375,7 +375,7 @@ class DexAuthenticationManagerResolverTest {
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
                 .stepRepository(stepRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedRunnerToken(secret, UUID.randomUUID().toString(), stepUuid.toString(), "job-step-jti");
         AuthenticationManager manager = resolver.resolve(mockTokenRequest(token));
@@ -404,7 +404,7 @@ class DexAuthenticationManagerResolverTest {
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
                 .stepRepository(stepRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createSignedRunnerToken(secret, UUID.randomUUID().toString(), stepUuid.toString(), "job-step-jti");
         AuthenticationManager manager = resolver.resolve(mockTokenRequest(token));
@@ -422,7 +422,7 @@ class DexAuthenticationManagerResolverTest {
                 .patRepository(patRepository)
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
     }
 
     private String randomSecret() {
@@ -520,7 +520,7 @@ class DexAuthenticationManagerResolverTest {
                 .patRepository(patRepository)
                 .teamTokenRepository(teamTokenRepository)
                 .federatedRepository(federatedRepository)
-                .build()
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build()
                 .resolve(dexTokenRequest());
     }
 

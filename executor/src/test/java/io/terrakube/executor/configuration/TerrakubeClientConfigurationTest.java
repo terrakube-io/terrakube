@@ -145,7 +145,7 @@ class TerrakubeClientConfigurationTest {
         RestClientProperties properties = new RestClientProperties();
         properties.setUrl("http://localhost:" + port);
         properties.setEnableSecurity(true);
-        return new TerrakubeClientConfiguration().terrakubeClient(properties, mockWorkspaceSecurity);
+        return new TerrakubeClientConfiguration().terrakubeClient(properties, mockWorkspaceSecurity, new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     private static TerraformJob job(String organizationId, String workspaceId, String jobId, String stepId) {
@@ -164,7 +164,7 @@ class TerrakubeClientConfigurationTest {
         properties.setEnableSecurity(false);
 
         TerrakubeClientConfiguration config = new TerrakubeClientConfiguration();
-        TerrakubeClient client = config.terrakubeClient(properties, mockWorkspaceSecurity);
+        TerrakubeClient client = config.terrakubeClient(properties, mockWorkspaceSecurity, new com.fasterxml.jackson.databind.ObjectMapper());
 
         try {
             client.getAllOrganizations();

@@ -35,6 +35,9 @@ public class BatchModeServiceImpl implements ApplicationListener<ContextRefreshe
     @Autowired
     ShutdownServiceImpl shutdownService;
 
+    @Autowired
+    ObjectMapper objectMapper;
+
     @Override
     public void onApplicationEvent(ContextRefreshedEvent contextRefreshedEvent) {
         log.info("Ephemeral mode is enable: {}", executorFlagsProperties.isEphemeral());
@@ -43,7 +46,7 @@ public class BatchModeServiceImpl implements ApplicationListener<ContextRefreshe
                 log.info("Running in ephemeral mode....");
                 String encryptedBatchJob = new String(Base64.getDecoder().decode(executorFlagsProperties.getEphemeralJobData()), StandardCharsets.UTF_8);
                 String batchJob = encryptionService.decrypt(encryptedBatchJob);
-                TerraformJob terraformJob = new ObjectMapper().readValue(batchJob, TerraformJob.class);
+                TerraformJob terraformJob = objectMapper.readValue(batchJob, TerraformJob.class);
                 log.info("Creating ephemeral job....");
                 executorJob.createJob(terraformJob);
             } catch (Exception exception) {

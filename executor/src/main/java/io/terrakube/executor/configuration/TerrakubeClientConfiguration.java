@@ -24,8 +24,9 @@ public class TerrakubeClientConfiguration {
     @Bean
     public TerrakubeClient terrakubeClient(
             RestClientProperties restClientProperties,
-            WorkspaceSecurity workspaceSecurity) {
-        ObjectMapper objectMapper = new ObjectMapper();
+            WorkspaceSecurity workspaceSecurity,
+            ObjectMapper sharedObjectMapper) {
+        ObjectMapper objectMapper = sharedObjectMapper.copy();
         objectMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
         objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 

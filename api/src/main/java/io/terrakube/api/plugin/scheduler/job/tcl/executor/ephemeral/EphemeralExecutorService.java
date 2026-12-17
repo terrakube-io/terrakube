@@ -49,6 +49,7 @@ public class EphemeralExecutorService {
     KubernetesClient kubernetesClient;
     EphemeralConfiguration ephemeralConfiguration;
     EncryptionService encryptionService;
+    ObjectMapper objectMapper;
 
     public void send(Job job, ExecutorContext executorContext) throws ExecutionException {
         final String jobName = String.format("job-%s-%s", job.getId(), System.currentTimeMillis());
@@ -101,8 +102,7 @@ public class EphemeralExecutorService {
         EnvVar executorFlagBatchJsonContent = new EnvVar();
         try {
             executorFlagBatchJsonContent.setName("EphemeralJobData");
-            ObjectMapper mapper = new ObjectMapper();
-            String jobJson = mapper.writeValueAsString(executorContext);
+            String jobJson = objectMapper.writeValueAsString(executorContext);
             String encryptedJobJson = encryptionService.encrypt(jobJson);
             executorFlagBatchJsonContent.setValue(Base64.getEncoder().encodeToString(encryptedJobJson.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {

@@ -51,7 +51,7 @@ class RemoteTfeConfigurationVersionSecurityTest {
                 storageTypeService, null, null, 1,
                 null, null, null, null,
                 null, null, null, null,
-                null, null, null, null, null
+                null, null, null, null, null, new com.fasterxml.jackson.databind.ObjectMapper()
         );
         remoteTfeService.setUploadTicketService(ticketService);
     }

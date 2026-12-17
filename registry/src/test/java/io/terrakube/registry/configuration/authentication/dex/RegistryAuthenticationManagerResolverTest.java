@@ -68,7 +68,7 @@ class RegistryAuthenticationManagerResolverTest {
                     }
                     return jwtDecoder;
                 })
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
     }
 
     @Test
@@ -319,7 +319,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .federatedCacheMaximumSize(500)
                 .providerManagerCacheExpireAfterWrite(30)
                 .providerManagerCacheMaximumSize(200)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         assertEquals(15, customResolver.getFederatedCacheExpireAfterWrite());
         assertEquals(500, customResolver.getFederatedCacheMaximumSize());
@@ -400,7 +400,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .patSecret(secret)
                 .internalSecret(secret)
                 .issuerUri(issuerUri)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createRealSignedToken("TerrakubeInternal", secret);
         when(request.getHeader("authorization")).thenReturn("Bearer " + token);
@@ -421,7 +421,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .patSecret(secret)
                 .internalSecret(secret)
                 .issuerUri(issuerUri)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createRealSignedToken("TerrakubeInternal", secret);
         when(request.getHeader("authorization")).thenReturn("Bearer " + token);
@@ -442,7 +442,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .patSecret(secret)
                 .internalSecret(secret)
                 .issuerUri(issuerUri)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String token = createRealSignedToken("TerrakubeInternal", secret);
         when(request.getHeader("authorization")).thenReturn("Bearer " + token);
@@ -464,7 +464,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .internalSecret(secret)
                 .issuerUri(issuerUri)
                 .tokenStatusClient(tokenStatusClient)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
 
         String jti = UUID.randomUUID().toString();
         String token = createSignedPatJwt(jti, secret);
@@ -495,7 +495,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .dexAudiences(accepted)
                 .terrakubeClient(terrakubeClient)
                 .jwtDecoderFactory(url -> jwtDecoder)
-                .build()
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build()
                 .resolve(request);
     }
 
@@ -560,7 +560,7 @@ class RegistryAuthenticationManagerResolverTest {
     void defaultCacheProperties_alignProviderManagerTtlWithFederatedTtl() {
         RegistryAuthenticationManagerResolver defaultResolver = RegistryAuthenticationManagerResolver.builder()
                 .issuerUri(issuerUri)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
         assertEquals(10, defaultResolver.getFederatedCacheExpireAfterWrite());
         assertEquals(10, defaultResolver.getProviderManagerCacheExpireAfterWrite());
     }
@@ -703,7 +703,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .patSecret(patSecret)
                 .internalSecret(Base64.getEncoder().encodeToString(RandomStringUtils.secure().nextAlphanumeric(32).getBytes()))
                 .issuerUri(issuerUri)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
         when(request.getHeader("authorization")).thenReturn("Bearer " + jwt);
 
         AuthenticationManager manager = noClientResolver.resolve(request);
@@ -720,7 +720,7 @@ class RegistryAuthenticationManagerResolverTest {
                 .issuerUri(issuerUri)
                 .tokenStatusClient(tokenStatusClient)
                 .patRevocationCacheTtlSeconds(0)
-                .build();
+                .objectMapper(new com.fasterxml.jackson.databind.ObjectMapper()).build();
         when(request.getHeader("authorization")).thenReturn("Bearer " + jwt);
         when(tokenStatusClient.getTokenStatus(jti))
                 .thenReturn(new TokenStatusClient.TokenStatusResponse(true))

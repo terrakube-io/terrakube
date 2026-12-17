@@ -17,6 +17,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.service.token.TokenStatusClient;
@@ -52,7 +53,8 @@ public class DexWebSecurityAdapter {
                                            @Value("${io.terrakube.registry.authentication.type:DEX}") String authType,
                                            TerrakubeClient terrakubeClient,
                                            TokenStatusClient tokenStatusClient,
-                                           OpenRegistryProperties openRegistryProperties) throws Exception {
+                                           OpenRegistryProperties openRegistryProperties,
+                                           ObjectMapper objectMapper) throws Exception {
         tokenProperties.requireSecrets();
         String issuerUri = tokenProperties.getIssuerUri();
         if (issuerUri == null || issuerUri.isBlank()) {
@@ -87,6 +89,7 @@ public class DexWebSecurityAdapter {
                             .providerManagerCacheMaximumSize(openRegistryProperties.getProviderManagerCacheMaximumSize())
                             .patRevocationCacheTtlSeconds(openRegistryProperties.getPatRevocationCacheTtlSeconds())
                             .patRevocationCacheMaximumSize(openRegistryProperties.getPatRevocationCacheMaximumSize())
+                            .objectMapper(objectMapper)
                             .build();
                     oauth2.authenticationManagerResolver(authenticationManagerResolver);
                 });

@@ -63,6 +63,7 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
     private TeamTokenRepository teamTokenRepository;
     private FederatedRepository federatedRepository;
     private StepRepository stepRepository;
+    private ObjectMapper objectMapper;
 
     // Avoids re-fetching issuer metadata from Dex on every request.
     @Builder.Default
@@ -218,7 +219,7 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
         }
         try {
             String payload = new String(Base64.getUrlDecoder().decode(chunksToken[1]), StandardCharsets.UTF_8);
-            return new ObjectMapper().readValue(payload, HashMap.class);
+            return objectMapper.readValue(payload, HashMap.class);
         } catch (JsonProcessingException | IllegalArgumentException ex) {
             log.debug("Unable to parse JWT claims: {}", ex.getMessage());
             return Collections.emptyMap();
