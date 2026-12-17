@@ -438,6 +438,25 @@ public class SetupWorkspaceTest {
     }
 
     @Test
+    public void checksOutRepositoryContainingUnicodeFilenames() throws Exception {
+        File sourceRepository = Files.createTempDirectory(testHome, "terrakube-unicode-source").toFile();
+        try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
+            commitFile(sourceGit, "modules/example/main.tf", "resource \"null_resource\" \"this\" {}");
+            commitFile(sourceGit, "data/Łódź.txt", "Łódź\n");
+            sourceGit.tag().setName("example/v0.1.0").call();
+
+            TerraformJob job = localGitJob(sourceRepository, "example/v0.1.0");
+            job.setFolder("modules/example");
+            File workspaceDir = standardSetupWorkspaceImpl(job).prepareWorkspace(job);
+
+            Assertions.assertTrue(FileUtils.getFile(workspaceDir, "modules", "example", "main.tf").exists());
+            File unicodeFile = FileUtils.getFile(workspaceDir, "data", "Łódź.txt");
+            Assertions.assertTrue(unicodeFile.exists());
+            Assertions.assertEquals("Łódź\n", FileUtils.readFileToString(unicodeFile, StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
     public void checksOutARecordedCommitThatLivesOnAnotherBranch() throws Exception {
         File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
         try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {

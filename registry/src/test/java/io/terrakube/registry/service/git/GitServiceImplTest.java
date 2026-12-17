@@ -13,8 +13,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipFile;
@@ -174,6 +179,55 @@ class GitServiceImplTest {
         });
 
         assertThat(names).containsExactly("network.tf");
+    }
+
+    @Test
+    void repositoryWithUnicodeFilenamesIsPackaged() throws Exception {
+        Path repository = tempDir.resolve("repo-unicode");
+        Files.createDirectories(repository.resolve("modules/example"));
+        Files.createDirectories(repository.resolve("data"));
+        try (Git git = Git.init().setDirectory(repository.toFile()).call()) {
+            Files.writeString(repository.resolve("modules/example/main.tf"),
+                    "resource \"null_resource\" \"this\" {}");
+            Files.writeString(repository.resolve("data/Łódź.txt"), "Łódź\n");
+            git.add().addFilepattern(".").call();
+            git.commit().setMessage("unicode filename").setSign(false).call();
+            git.tag().setName("example/v0.1.0").setSigned(false).call();
+        }
+
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
+
+        List<String> rootEntries = new ArrayList<>();
+        String[] unicodeContent = new String[1];
+        gitService.withModuleZip(new ModuleVersionDownload(repository.toUri().toString(), "0.1.0", "example/v0.1.0",
+                "PUBLIC", null, null, null, null), moduleZip -> {
+            try (ZipFile zip = new ZipFile(moduleZip)) {
+                zip.stream().forEach(entry -> {
+                    String normalizedName = Normalizer.normalize(entry.getName(), Normalizer.Form.NFC);
+                    rootEntries.add(normalizedName);
+                    if ("data/Łódź.txt".equals(normalizedName)) {
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            unicodeContent[0] = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    }
+                });
+            }
+        });
+        assertThat(rootEntries).contains("modules/example/main.tf", "data/Łódź.txt")
+                .noneMatch(name -> name.startsWith(".git/"));
+        assertThat(unicodeContent[0]).isEqualTo("Łódź\n");
+
+        List<String> moduleEntries = new ArrayList<>();
+        gitService.withModuleZip(new ModuleVersionDownload(repository.toUri().toString(), "0.1.0", "example/v0.1.0",
+                "PUBLIC", null, null, null, "/modules/example"), moduleZip -> {
+            try (ZipFile zip = new ZipFile(moduleZip)) {
+                zip.stream().forEach(entry -> moduleEntries.add(entry.getName()));
+            }
+        });
+        assertThat(moduleEntries).containsExactly("main.tf");
+        assertThat(cloneDirectory().listFiles()).isEmpty();
     }
 
     @Test
