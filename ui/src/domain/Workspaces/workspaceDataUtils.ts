@@ -68,7 +68,7 @@ const WORKSPACE_FIELDS =
   "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
   "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
   "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
-  "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
+  "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply,requireApproveToPlan," +
   "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion," +
   "updatedBy,updatedDate,access,agent,history,job,notificationConfiguration,organization,project,reference," +
   "runTriggers,schedule,sourceRunTriggers,ssh,variable,vcs,webhook,workspaceTag";
@@ -76,7 +76,7 @@ const WORKSPACE_FIELDS =
 // Without planDurationMs/applyDurationMs, which would load every job's steps.
 const JOB_FIELDS =
   "fields[job]=status,via,comments,createdBy,createdDate,updatedDate,commitId,templateReference,approvedBy,approvedAt," +
-  "approvalTeam,prCommentError,prNumber,planAdd,planChange,planDestroy,driftResult";
+  "approvalTeam,planApprovalPending,prCommentError,prNumber,planAdd,planChange,planDestroy,driftResult";
 
 // The header, status strip and rail read these on every tab; the newest history entry also feeds the state preview.
 const BASE_INCLUDE = "history,vcs,organization,project";

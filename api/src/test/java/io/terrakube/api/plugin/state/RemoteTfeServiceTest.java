@@ -1017,6 +1017,21 @@ class RemoteTfeServiceTest {
     }
 
     @Test
+    void cliApplyCannotConsumeThePlanApprovalWait() {
+        RemoteTfeService service = spy(remoteTfeService());
+        Job job = jobWaitingAtTheApprovalStep(JobStatus.waitingApproval);
+        job.setPlanApprovalPending(true);
+        JwtAuthenticationToken user = approverOf(job);
+
+        ResponseStatusException thrown = assertThrows(ResponseStatusException.class, () -> service.runApply(3554, user));
+
+        assertEquals(HttpStatus.CONFLICT, thrown.getStatusCode());
+        assertNull(job.getApprovedAt());
+        verify(stepRepository, never()).save(any(Step.class));
+        verify(jobRepository, never()).save(any(Job.class));
+    }
+
+    @Test
     void cliApprovalFailsClosedWhenThereIsNoPolicyGuard() {
         RemoteTfeService service = spy(remoteTfeServiceWithoutPolicyGuard());
         Job job = jobWaitingAtTheApprovalStep(JobStatus.waitingApproval);

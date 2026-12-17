@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler.inactive;
 
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.scheduler.ExecutionLease;
+import io.terrakube.api.plugin.scheduler.PrJobCompletion;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -48,6 +49,7 @@ public class InactiveJobs implements org.quartz.Job {
     private final StepRepository stepRepository;
     private final InactiveJobsProperties properties;
     private final JobStatusChangeService jobStatusChangeService;
+    private final PrJobCompletion prJobCompletion;
 
     @Transactional
     @Override
@@ -88,10 +90,14 @@ public class InactiveJobs implements org.quartz.Job {
     private void closeExpiredJob(Job job, InactiveJobsProperties.Expiry expiry, JobExecutionContext jobExecutionContext) throws Exception {
         expiry.applyTo(job);
         jobRepository.save(job);
-        redisTemplate.delete(String.valueOf(job.getId()));
-        // Steps first: the failure summary in the notification is read from the step that failed.
-        failPendingSteps(job, expiry.finalStatus());
-        jobStatusChangeService.afterStatusChanged(job);
+        try {
+            redisTemplate.delete(String.valueOf(job.getId()));
+            // Steps first: the failure summary in the notification is read from the step that failed.
+            failPendingSteps(job, expiry.finalStatus());
+            jobStatusChangeService.afterStatusChanged(job);
+        } finally {
+            prJobCompletion.complete(job, expiry.reason());
+        }
 
         if (job.getWorkspace() == null) {
             log.warn("Job {} belongs to a deleted or filtered workspace, skipping VCS status update", job.getId());

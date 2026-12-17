@@ -4,7 +4,7 @@ import io.terrakube.api.plugin.scheduler.policy.PolicyDriftEvaluationJob;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
-import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.plugin.scheduler.policy.PolicyDriftDispatchTransactions;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.extern.slf4j.Slf4j;
@@ -20,7 +20,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.MediaType;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -77,18 +76,18 @@ public class PolicyEvaluationController {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(createErrorResponse("Workspace is currently locked"));
         }
 
-        Optional<Job> lastCompletedJob = jobRepository.findFirstByWorkspaceAndStatusInOrderByIdDesc(
-                workspace, List.of(JobStatus.completed)
-        );
+        Optional<Job> lastCompletedJob = PolicyDriftDispatchTransactions.planSource(jobRepository, workspace);
 
-        if (lastCompletedJob.isEmpty() || lastCompletedJob.get().getTerraformPlan() == null || lastCompletedJob.get().getTerraformPlan().isBlank()) {
-            return ResponseEntity.badRequest().body(createErrorResponse("Workspace has no completed runs with a valid Terraform plan to evaluate"));
+        if (lastCompletedJob.isEmpty()) {
+            return ResponseEntity.badRequest().body(createErrorResponse(workspace.isRequireApproveToPlan()
+                    ? "The latest completed run must have a saved Terraform plan and a full commit SHA for review"
+                    : "Workspace has no completed runs with a valid Terraform plan to evaluate"));
         }
 
         String username = authentication != null ? authentication.getName() : "UI";
         Job dispatchedJob = policyDriftEvaluationJob.dispatchPolicyEvaluationJob(
                 workspace,
-                lastCompletedJob.get().getTerraformPlan(),
+                lastCompletedJob.get(),
                 username,
                 JobVia.UI.getValue()
         );

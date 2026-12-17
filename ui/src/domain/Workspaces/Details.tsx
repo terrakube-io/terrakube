@@ -775,15 +775,19 @@ export const WorkspaceDetails = ({
                       )}
                       {currentRun?.active && (
                         <div className="latest-run-approval">
-                          <CurrentRunApproval
-                            organizationId={organizationId}
-                            jobId={latestJob.id}
-                            status={latestJob.status}
-                            canApprove={approveJob}
-                            permissionsLoaded={permissionsLoaded}
-                            approvalTeam={latestJob.approvalTeam}
-                            onChanged={() => loadWorkspace(false)}
-                          />
+                          {latestJob.planApprovalPending ? (
+                            <Link to={runLink(latestJob.id)}>Review commit before planning</Link>
+                          ) : (
+                            <CurrentRunApproval
+                              organizationId={organizationId}
+                              jobId={latestJob.id}
+                              status={latestJob.status}
+                              canApprove={approveJob}
+                              permissionsLoaded={permissionsLoaded}
+                              approvalTeam={latestJob.approvalTeam}
+                              onChanged={() => loadWorkspace(false)}
+                            />
+                          )}
                         </div>
                       )}
                       <div className="latest-run-actions">

@@ -723,6 +723,26 @@ public class GitLabWebhookService extends WebhookServiceBase {
         }
     }
 
+    /** Read the merge request state and commit without changing its approval status. */
+    public Optional<PullRequestApproval> getMergeRequestHead(Workspace workspace, int iid) {
+        if (iid <= 0) return Optional.empty();
+        try {
+            var vcs = workspace.getVcs();
+            String token = vcs.getAccessToken();
+            String projectId = getGitlabProjectId(extractOwnerAndRepoGitlab(workspace.getSource()), token, vcs.getApiUrl());
+            String url = vcs.getApiUrl() + "/projects/" + projectId + "/merge_requests/" + iid;
+            if (!VcsApiUrlValidator.isAllowedForVcs(vcs, url)) return Optional.empty();
+            ResponseEntity<String> response = callGitlabApi(token, null, url, HttpMethod.GET);
+            if (response == null || !response.getStatusCode().is2xxSuccessful()) return Optional.empty();
+            JsonNode mr = objectMapper.readTree(response.getBody());
+            return Optional.of(new PullRequestApproval(false, "not checked",
+                    mr.path("sha").asText(null), mr.path("state").asText(null)));
+        } catch (Exception e) {
+            log.warn("Could not read GitLab merge request !{} for plan review", iid);
+            return Optional.empty();
+        }
+    }
+
     /**
      * Whether a merge request is approved under the project's approval rules (merge request approvals
      * API: {@code approved} with no {@code approvals_left}), with the head commit read after the

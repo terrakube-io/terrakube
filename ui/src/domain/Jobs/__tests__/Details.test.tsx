@@ -819,6 +819,33 @@ describe("run actions", () => {
     );
   });
 
+  it("asks to review the full commit before planning", async () => {
+    useStructuredOutputStreamMock.mockReturnValue(null);
+    sessionStorage.setItem("ORGANIZATION_ARCHIVE", "org-1");
+    const commitId = "a".repeat(40);
+    const attributes = { status: "waitingApproval", commitId, planApprovalPending: true };
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.includes("/context/v1/") ? {} : { data: { id: "7", attributes }, included: [] },
+      })
+    );
+    render(<DetailsJob jobId="7" canApprove />);
+    const bar = await screen.findByRole("region", { name: "Run approval" });
+    expect(within(bar).getByText(commitId)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("approve-run"));
+    expect(await screen.findByText("Approve this run before planning?")).toBeInTheDocument();
+    expect(screen.queryByText("Approve and apply")).not.toBeInTheDocument();
+    patchMock.mockResolvedValue({});
+    fireEvent.click(screen.getByTestId("confirm-run-action"));
+    await waitFor(() =>
+      expect(patchMock).toHaveBeenCalledWith(
+        "organization/org-1/job/7",
+        { data: { type: "job", id: "7", attributes: { status: "approved" } } },
+        expect.objectContaining({ headers: expect.objectContaining({ "X-Terrakube-Plan-Decision": `7:${commitId}` }) })
+      )
+    );
+  });
+
   it("shows the policy result in the approval bar, next to the plan, so approving is informed", async () => {
     useStructuredOutputStreamMock.mockReturnValue(null);
     sessionStorage.setItem("ORGANIZATION_ARCHIVE", "org-1");

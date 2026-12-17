@@ -85,7 +85,7 @@ class PolicyEvaluationControllerTest {
         dispatchedJob.setStatus(JobStatus.pending);
         when(policyDriftEvaluationJob.dispatchPolicyEvaluationJob(
                 eq(workspace),
-                eq("http://storage/plan.json"),
+                eq(completedJob),
                 eq("user@example.com"),
                 eq(JobVia.UI.getValue())
         )).thenReturn(dispatchedJob);
@@ -100,7 +100,7 @@ class PolicyEvaluationControllerTest {
         assertEquals("pending", body.get("status"));
 
         verify(policyDriftEvaluationJob).dispatchPolicyEvaluationJob(
-                workspace, "http://storage/plan.json", "user@example.com", JobVia.UI.getValue()
+                workspace, completedJob, "user@example.com", JobVia.UI.getValue()
         );
     }
 
@@ -164,5 +164,18 @@ class PolicyEvaluationControllerTest {
         @SuppressWarnings("unchecked")
         Map<String, String> body = (Map<String, String>) response.getBody();
         assertEquals("Workspace has no completed runs with a valid Terraform plan to evaluate", body.get("message"));
+    }
+
+    @Test
+    void gatedEvaluationRejectsSavedPlanWithoutProducerRevision() {
+        workspace.setRequireApproveToPlan(true);
+        Job producer = new Job();
+        producer.setTerraformPlan("http://storage/plan.json");
+        when(workspaceRepository.findById(wsId)).thenReturn(Optional.of(workspace));
+        when(jobRepository.findFirstByWorkspaceAndStatusAndPolicyEvaluationOnlyFalseOrderByIdDesc(
+                workspace, JobStatus.completed)).thenReturn(Optional.of(producer));
+        ResponseEntity<?> response = controller.triggerPolicyEvaluation(orgId.toString(), wsId.toString(), authentication);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        org.mockito.Mockito.verifyNoInteractions(policyDriftEvaluationJob);
     }
 }

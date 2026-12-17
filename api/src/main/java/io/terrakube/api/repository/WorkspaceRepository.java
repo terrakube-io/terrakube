@@ -31,6 +31,39 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @Query("select w.id from workspace w where w.id = :id")
     Optional<UUID> lockWorkspaceId(@Param("id") UUID id);
 
+    boolean existsByIdAndLockedTrue(UUID id);
+
+    // Gated applies take the lock at approval, possibly out of creation order. A new
+    // pending job has not even requested review yet. Ungated applies lock at creation.
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.locked = false, w.lockDescription = null, "
+            + "w.updatedDate = CURRENT_TIMESTAMP, w.updatedBy = coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy) "
+            + "where w.id = :id and w.locked = true and w.lockDescription = :description "
+            + "and not exists (select j.id from job j where j.workspace = w and j.id <> :jobId "
+            + "and j.autoApply = true and j.prNumber = :prNumber and j.status in :active "
+            + "and (j.planApprovedCommit is not null or "
+            + "(w.requireApproveToPlan = false and j.planApprovalPending = false and j.id > :jobId)))")
+    int releasePrApplyLock(@Param("id") UUID id, @Param("description") String description,
+            @Param("jobId") int jobId, @Param("prNumber") int prNumber,
+            @Param("active") java.util.Collection<JobStatus> active);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.latestPlanRequestId = :jobId where w.id = :id "
+            + "and (w.latestPlanRequestId is null or w.latestPlanRequestId < :jobId)")
+    int advancePlanRequest(@Param("id") UUID id, @Param("jobId") int jobId);
+
+    boolean existsByIdAndLatestPlanRequestIdGreaterThan(UUID id, int jobId);
+
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.latestPlanOnlyRequestId = :jobId where w.id = :id "
+            + "and (w.latestPlanOnlyRequestId is null or w.latestPlanOnlyRequestId < :jobId)")
+    int advancePlanOnlyRequest(@Param("id") UUID id, @Param("jobId") int jobId);
+
+    boolean existsByIdAndLatestPlanOnlyRequestIdGreaterThan(UUID id, int jobId);
+
     @Query("select w.organization.id from workspace w where w.id = :id")
     Optional<UUID> findOrganizationId(@Param("id") UUID id);
 

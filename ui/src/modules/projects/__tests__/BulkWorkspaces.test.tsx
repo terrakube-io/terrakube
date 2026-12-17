@@ -458,6 +458,25 @@ describe("BulkWorkspaceBar", () => {
     expect(patch).toHaveBeenCalledWith("organization/org/job/7", expect.anything(), expect.anything());
   });
 
+  it("leaves plan requests for individual commit review", async () => {
+    const workspace = { edges: [{ node: { id: "w1" } }] };
+    const job = {
+      edges: [
+        { node: { id: 7, workspace, planApprovalPending: false } },
+        { node: { id: 8, workspace, planApprovalPending: true } },
+      ],
+    };
+    graphql.mockResolvedValue({ isError: false, data: { organization: { edges: [{ node: { job } }] } } });
+    patch.mockResolvedValue({});
+    const onDone = jest.fn();
+    renderBar([item("w1", { lastStatus: "waitingApproval" as never })], onDone);
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve 1 run" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch).toHaveBeenCalledWith("organization/org/job/7", expect.anything(), expect.anything());
+  });
+
   it("holds back runs whose policy check found violations and approves only the others", async () => {
     const run = (id: number, workspace: string, hard: number, soft: number) => ({
       node: {

@@ -382,6 +382,22 @@ public class TclService {
         }
     }
 
+    public static boolean isPlanOnlyRequest(Job job) {
+        if (job.isAutoApply() || job.getTcl() == null || job.getTcl().isBlank()) return false;
+        try {
+            return onlyPlans(parseFlowConfig(job.getTcl()));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean onlyPlans(FlowConfig config) {
+        return config != null && config.getFlow() != null && !config.getFlow().isEmpty()
+                && config.getFlow().stream().allMatch(flow -> flow != null
+                        && (FlowType.terraformPlan.toString().equals(flow.getType())
+                        || FlowType.terraformPlanDestroy.toString().equals(flow.getType())));
+    }
+
     public boolean isTemplatePlanOnly(String templateId) {
         if (templateId == null || templateId.isEmpty()) {
             return false;
@@ -390,21 +406,7 @@ public class TclService {
             String tcl = getTemplateTcl(templateId);
             FlowConfig flowConfig = getFlowConfig(tcl);
 
-            if (flowConfig == null || flowConfig.getFlow() == null || flowConfig.getFlow().isEmpty()) {
-                return false;
-            }
-
-            for (Flow flow : flowConfig.getFlow()) {
-                String flowType = flow.getType();
-                if (flowType == null) {
-                    return false;
-                }
-                if (!flowType.equals(FlowType.terraformPlan.toString())
-                        && !flowType.equals(FlowType.terraformPlanDestroy.toString())) {
-                    return false;
-                }
-            }
-            return true;
+            return onlyPlans(flowConfig);
         } catch (Exception e) {
             log.warn("Error checking if template {} is plan-only: {}", templateId, e.getMessage());
             return false;

@@ -621,6 +621,29 @@ public class GitHubWebhookService extends WebhookServiceBase {
         }
     }
 
+    /** Pin a manually selected branch before showing it to a plan reviewer. */
+    public Optional<String> branchHead(Vcs vcs, String source, String branch) {
+        if (branch == null || branch.isBlank()) return Optional.empty();
+        try {
+            String[] repo = extractOwnerAndRepo(source);
+            ObjectNode variables = objectMapper.createObjectNode()
+                    .put("owner", repo[0]).put("name", repo[1]).put("ref", "refs/heads/" + branch);
+            ObjectNode query = objectMapper.createObjectNode().put("query",
+                    "query($owner: String!, $name: String!, $ref: String!) {"
+                    + " repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid } } } }");
+            query.set("variables", variables);
+            ResponseEntity<String> response = callGitHubGraphql(vcs, repo, objectMapper.writeValueAsString(query));
+            if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                JsonNode root = objectMapper.readTree(response.getBody());
+                if (root.hasNonNull("errors")) return Optional.empty();
+                return Optional.ofNullable(root.at("/data/repository/ref/target/oid").asText(null));
+            }
+        } catch (Exception e) {
+            log.warn("Could not resolve branch for plan approval");
+        }
+        return Optional.empty();
+    }
+
     static final String REVIEW_DECISION_QUERY = "query($owner: String!, $name: String!, $number: Int!) {"
             + " repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewDecision headRefOid state } } }";
 

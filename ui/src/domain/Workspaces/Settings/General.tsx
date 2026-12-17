@@ -43,6 +43,7 @@ type UpdateWorkspaceForm = {
   defaultTemplate?: string;
   restrictApplyToConfiguredBranch?: boolean;
   requireApproveToApply?: boolean;
+  requireApproveToPlan?: boolean;
   executorAgent?: string;
   project?: string;
   vcs?: string;
@@ -64,6 +65,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
   const { permissions: orgPermissions } = useOrgPermissions();
   // Terrakube before 2.34.0 does not know the setting and does not report it.
   const supportsBranchRestriction = workspaceData.attributes?.restrictApplyToConfiguredBranch !== undefined;
+  const supportsPlanApproval = workspaceData.attributes?.requireApproveToPlan !== undefined;
   const supportsApproveRule = workspaceData.attributes?.requireApproveToApply !== undefined;
   const [terraformVersions, setTerraformVersions] = useState<string[]>([]);
   const [agentList, setAgentList] = useState<Agent[]>([]);
@@ -195,6 +197,9 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
               ...(supportsBranchRestriction && orgPermissions.manageWorkspace
                 ? { restrictApplyToConfiguredBranch: Boolean(values.restrictApplyToConfiguredBranch) }
                 : {}),
+              ...(supportsPlanApproval && orgPermissions.manageWorkspace
+                ? { requireApproveToPlan: Boolean(values.requireApproveToPlan) }
+                : {}),
               ...(supportsApproveRule && orgPermissions.manageWorkspace
                 ? { requireApproveToApply: Boolean(values.requireApproveToApply) }
                 : {}),
@@ -282,6 +287,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             branch: workspaceData.attributes?.branch,
             defaultTemplate: workspaceData.attributes?.defaultTemplate,
             restrictApplyToConfiguredBranch: workspaceData.attributes?.restrictApplyToConfiguredBranch ?? false,
+            requireApproveToPlan: workspaceData.attributes?.requireApproveToPlan ?? false,
             requireApproveToApply: workspaceData.attributes?.requireApproveToApply ?? false,
             executorAgent: workspaceData.attributes?.inheritAgent
               ? "inherit"
@@ -461,6 +467,17 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
               >
                 <Checkbox disabled={!manageWorkspace || !orgPermissions.manageWorkspace || !vcsDriven}>
                   Only run apply and destroy from the default branch
+                </Checkbox>
+              </Form.Item>
+            )}
+            {supportsPlanApproval && (
+              <Form.Item
+                name="requireApproveToPlan"
+                valuePropName="checked"
+                extra="Every run waits for a workspace approver before using credentials. Requires a verifiable Git commit. Remote uploads are blocked."
+              >
+                <Checkbox disabled={!manageWorkspace || !orgPermissions.manageWorkspace}>
+                  Require approval before planning
                 </Checkbox>
               </Form.Item>
             )}

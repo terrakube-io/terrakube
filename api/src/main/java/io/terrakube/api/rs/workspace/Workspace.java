@@ -136,6 +136,20 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "restrict_apply_to_configured_branch", nullable = false)
     private boolean restrictApplyToConfiguredBranch = false;
 
+    @UpdatePermission(expression = "user is a superuser OR team manage workspace")
+    @Column(name = "require_approve_to_plan", nullable = false)
+    private boolean requireApproveToPlan = false;
+
+    // Advanced atomically by WorkspaceRepository. Retaining the id prevents history pruning
+    // from making an older request eligible again.
+    @Exclude
+    @Column(name = "latest_plan_request_id", insertable = false, updatable = false)
+    private Integer latestPlanRequestId;
+
+    @Exclude
+    @Column(name = "latest_plan_only_request_id", insertable = false, updatable = false)
+    private Integer latestPlanOnlyRequestId;
+
     // Opt-in: starting an apply that has no approval step in front of it needs the right to approve.
     @UpdatePermission(expression = "user is a superuser OR team manage workspace")
     @Column(name = "require_approve_to_apply", nullable = false)

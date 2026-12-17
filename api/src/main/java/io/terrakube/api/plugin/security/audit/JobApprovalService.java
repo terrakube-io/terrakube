@@ -17,6 +17,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class JobApprovalService {
     private final AuditorAware<String> auditorProvider;
 
+    public void recordPlanApproval(Job job, JwtAuthenticationToken user) {
+        job.setPlanApprovedCommit(job.getCommitId());
+        job.setPlanApprovedBy(auditorProvider.getCurrentAuditor().orElse(user.getName()));
+        job.setPlanApprovedAt(new Date());
+    }
+
     public void recordApproval(Job job, JwtAuthenticationToken user) {
         String approver = auditorProvider.getCurrentAuditor().orElse(user.getName());
         Date approvedAt = new Date();
