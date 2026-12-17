@@ -14,11 +14,11 @@ import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -44,14 +44,15 @@ class JobNotificationTriggerTest {
     @Mock
     JobFailureSummaryService jobFailureSummaryService;
 
+    @Spy
+    NotificationProperties notificationProperties = new NotificationProperties();
+
     @InjectMocks
     JobNotificationTrigger subject;
 
     @BeforeEach
     void setGraceWindow() {
-        NotificationProperties props = new NotificationProperties();
-        props.setRecoverableStatusGraceSeconds(90L);
-        ReflectionTestUtils.setField(subject, "notificationProperties", props);
+        notificationProperties.setRecoverableStatusGraceSeconds(90L);
     }
 
     @AfterEach

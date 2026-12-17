@@ -33,13 +33,7 @@ public class OpaBinaryService {
             TerraformState terraformState,
             @Autowired(required = false) RedisTemplate<String, Object> redisTemplate,
             OpaProperties opaProperties) {
-        this(terraformState, redisTemplate, opaProperties.getDefaultVersion());
-    }
-
-    public OpaBinaryService(
-            TerraformState terraformState,
-            RedisTemplate<String, Object> redisTemplate,
-            String defaultOpaVersion) {
+        String defaultOpaVersion = opaProperties.getDefaultVersion();
         this.terraformState = terraformState;
         this.redisTemplate = redisTemplate;
         this.defaultOpaVersion = (defaultOpaVersion != null && !defaultOpaVersion.isBlank())
@@ -48,7 +42,7 @@ public class OpaBinaryService {
     }
 
     public OpaBinaryService(TerraformState terraformState, RedisTemplate<String, Object> redisTemplate) {
-        this(terraformState, redisTemplate, DEFAULT_OPA_VERSION);
+        this(terraformState, redisTemplate, new OpaProperties());
     }
 
     public String normalizeAndValidateVersion(String version) {

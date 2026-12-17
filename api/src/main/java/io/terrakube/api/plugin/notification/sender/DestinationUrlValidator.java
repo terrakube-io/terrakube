@@ -35,11 +35,7 @@ public class DestinationUrlValidator {
 
     @Autowired
     public DestinationUrlValidator(NotificationProperties notificationProperties) {
-        this(notificationProperties.getSsrf().isBlockPrivateNetworks());
-    }
-
-    public DestinationUrlValidator(boolean blockPrivateDestinations) {
-        this.blockPrivateDestinations = blockPrivateDestinations;
+        this.blockPrivateDestinations = notificationProperties.getSsrf().isBlockPrivateNetworks();
     }
 
     public void validate(String channelLabel, String rawUrl) {

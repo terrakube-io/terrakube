@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.proxy;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -46,7 +47,7 @@ class ProxyServiceWireTest {
         when(variableRepository.findByWorkspace(any())).thenReturn(Optional.empty());
         // block-private-destinations off: the target runs on the loopback address.
         proxyService = new ProxyService(workspaceRepository, variableRepository, globalVarRepository,
-                new DestinationUrlValidator(false));
+                validator(false));
     }
 
     @AfterEach
@@ -95,5 +96,11 @@ class ProxyServiceWireTest {
         String request = target.takeRequest();
         assertThat(request).startsWith("PUT /resource HTTP/1.1\r\n").endsWith("\r\n\r\n{\"a\":1}");
         assertThat(request.toLowerCase(Locale.ROOT)).contains("\r\ncontent-length: 7\r\n").doesNotContain("transfer-encoding");
+    }
+
+    private static DestinationUrlValidator validator(boolean blockPrivateNetworks) {
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getSsrf().setBlockPrivateNetworks(blockPrivateNetworks);
+        return new DestinationUrlValidator(notificationProperties);
     }
 }

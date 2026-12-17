@@ -44,8 +44,7 @@ public class DynamicCredentialsService {
     @Value("#{@publicUrls.issuerHost()}")
     String hostname;
 
-    @Autowired
-    DynamicCredentialsProperties properties = new DynamicCredentialsProperties();
+    final DynamicCredentialsProperties properties;
 
     @Autowired
     DynamicCredentialSigner signingProvider;
@@ -77,6 +76,10 @@ public class DynamicCredentialsService {
 
     @Autowired
     WebClient.Builder webClientBuilder;
+
+    public DynamicCredentialsService(DynamicCredentialsProperties properties) {
+        this.properties = properties;
+    }
 
     static final String RUN_PHASE_PLAN = "plan";
     static final String RUN_PHASE_APPLY = "apply";

@@ -22,10 +22,13 @@ public class JwksController {
     @Autowired
     DynamicCredentialSigner signingProvider;
 
-    @Autowired
-    DynamicCredentialsProperties properties = new DynamicCredentialsProperties();
+    final DynamicCredentialsProperties properties;
 
     private volatile JwkData jwkData;
+
+    public JwksController(DynamicCredentialsProperties properties) {
+        this.properties = properties;
+    }
 
     @GetMapping(produces = "application/json")
     public ResponseEntity<JwkData> jwksEndpoint() {

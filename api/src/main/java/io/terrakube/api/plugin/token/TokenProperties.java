@@ -1,27 +1,43 @@
 package io.terrakube.api.plugin.token;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 /**
  * Configuration properties for authentication and token issuance under {@code io.terrakube.token.*}.
  */
 @Getter
 @Setter
+@Validated
 @ConfigurationProperties(prefix = "io.terrakube.token")
 public class TokenProperties {
 
-    /** Base64-encoded HMAC secret for Personal Access Tokens and Team Tokens. */
+    // Binding keeps a placeholder it cannot resolve, such as ${PatSecret} with no PatSecret set, as literal text.
+    static final String RESOLVED = "(?s)(?!.*\\$\\{).*";
+    static final String UNRESOLVED_MESSAGE = "must be set, the value is an unresolved placeholder";
+
+    /** Base64-encoded HMAC secret for Personal Access Tokens and Team Tokens. Required. */
+    @NotBlank
+    @Pattern(regexp = RESOLVED, message = UNRESOLVED_MESSAGE)
     private String pat = "";
 
-    /** Base64-encoded HMAC secret for internal service and executor tokens. */
+    /** Base64-encoded HMAC secret for internal service and executor tokens. Required. */
+    @NotBlank
+    @Pattern(regexp = RESOLVED, message = UNRESOLVED_MESSAGE)
     private String internal = "";
 
-    /** OIDC issuer URI (Dex). */
+    /** OIDC issuer URI (Dex). Required. */
+    @NotBlank
+    @Pattern(regexp = RESOLVED, message = UNRESOLVED_MESSAGE)
     private String issuerUri = "";
 
-    /** OIDC client ID accepted for Dex tokens. */
+    /** OIDC client ID accepted for Dex tokens. Required. */
+    @NotBlank
+    @Pattern(regexp = RESOLVED, message = UNRESOLVED_MESSAGE)
     private String clientId = "";
 
     /** Whether Dex tokens are validated against {@link #clientId} and {@link #extraAudiences}. */

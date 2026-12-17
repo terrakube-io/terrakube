@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.logs;
 
+import io.terrakube.api.plugin.logs.LogsProperties;
 import io.terrakube.api.repository.JobRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +29,10 @@ class DeleteJobLogStreamJobTest {
     RedisTemplate<String, Object> redisTemplate;
 
     private DeleteJobLogStreamJob job() {
-        return new DeleteJobLogStreamJob(jobRepository, redisTemplate, 30, 24);
+        LogsProperties logsProperties = new LogsProperties();
+        logsProperties.getStreamCleanup().setGracePeriodMinutes(30);
+        logsProperties.getStreamCleanup().setLookbackHours(24);
+        return new DeleteJobLogStreamJob(jobRepository, redisTemplate, logsProperties);
     }
 
     @Test

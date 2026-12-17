@@ -75,7 +75,7 @@ class DynamicCredentialsVaultTest {
         vault = new WireMockServer(options().dynamicPort());
         vault.start();
 
-        service = new DynamicCredentialsService();
+        service = new DynamicCredentialsService(new DynamicCredentialsProperties());
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
         ReflectionTestUtils.setField(service, "webClientBuilder", WebClient.builder());
         ReflectionTestUtils.setField(service, "hostname", "terrakube.example.com");

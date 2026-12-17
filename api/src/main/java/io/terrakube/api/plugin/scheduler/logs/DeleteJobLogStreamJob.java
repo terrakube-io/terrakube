@@ -33,20 +33,10 @@ public class DeleteJobLogStreamJob implements Job {
             JobRepository jobRepository,
             RedisTemplate redisTemplate,
             LogsProperties logsProperties) {
-        this(jobRepository, redisTemplate,
-                logsProperties.getStreamCleanup().getGracePeriodMinutes(),
-                logsProperties.getStreamCleanup().getLookbackHours());
-    }
-
-    public DeleteJobLogStreamJob(
-            JobRepository jobRepository,
-            RedisTemplate redisTemplate,
-            long gracePeriodMinutes,
-            long lookbackHours) {
         this.jobRepository = jobRepository;
         this.redisTemplate = redisTemplate;
-        this.gracePeriodMillis = gracePeriodMinutes * 60_000L;
-        this.lookbackMillis = lookbackHours * 3_600_000L;
+        this.gracePeriodMillis = logsProperties.getStreamCleanup().getGracePeriodMinutes() * 60_000L;
+        this.lookbackMillis = logsProperties.getStreamCleanup().getLookbackHours() * 3_600_000L;
     }
 
     @Override

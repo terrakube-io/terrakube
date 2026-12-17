@@ -53,17 +53,18 @@ public class GitHubWebhookService extends WebhookServiceBase {
 
     private final ObjectMapper objectMapper;
     private final TokenService tokenService;
+    private final WebhookProperties webhookProperties;
 
     @Value("#{@publicUrls.webhookBaseUrl()}")
     private String webhookBaseUrl;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;
-    @org.springframework.beans.factory.annotation.Autowired
-    private WebhookProperties webhookProperties = new WebhookProperties();
 
-    public GitHubWebhookService(ObjectMapper objectMapper, TokenService tokenService) {
+    public GitHubWebhookService(ObjectMapper objectMapper, TokenService tokenService,
+            WebhookProperties webhookProperties) {
         this.objectMapper = objectMapper;
         this.tokenService = tokenService;
+        this.webhookProperties = webhookProperties;
     }
 
     public WebhookResult processWebhook(String jsonPayload, Map<String, String> headers, String token, Vcs vcs,

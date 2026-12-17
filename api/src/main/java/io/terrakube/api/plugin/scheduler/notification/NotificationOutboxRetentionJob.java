@@ -30,13 +30,8 @@ public class NotificationOutboxRetentionJob implements Job {
     @Autowired
     public NotificationOutboxRetentionJob(NotificationOutboxTransactions notificationOutboxTransactions,
             NotificationProperties notificationProperties) {
-        this(notificationOutboxTransactions, notificationProperties.getOutbox().getRetentionDays());
-    }
-
-    public NotificationOutboxRetentionJob(NotificationOutboxTransactions notificationOutboxTransactions,
-            long retentionDays) {
         this.notificationOutboxTransactions = notificationOutboxTransactions;
-        this.retentionMillis = retentionDays * 24 * 60 * 60 * 1000L;
+        this.retentionMillis = notificationProperties.getOutbox().getRetentionDays() * 24 * 60 * 60 * 1000L;
     }
 
     @Override

@@ -12,6 +12,7 @@ import io.terrakube.api.plugin.token.dynamic.OpenIdConfigurationController;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.project.Project;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -83,6 +84,23 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         Files.writeString(privateKeyFile, privateKeyPem);
     }
 
+    private String boundHostname;
+    private String boundKid;
+    private int boundTtl;
+    private boolean boundRunPhase;
+    private boolean boundProjectInSubject;
+    private boolean boundProjectOnlySubject;
+
+    @AfterEach
+    void restoreProperties() {
+        dynamicCredentialsProperties.setHostname(boundHostname);
+        dynamicCredentialsProperties.setKid(boundKid);
+        dynamicCredentialsProperties.setTtl(boundTtl);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(boundRunPhase);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(boundProjectInSubject);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(boundProjectOnlySubject);
+    }
+
     @BeforeEach
     public void setup() {
         MockitoAnnotations.openMocks(this);
@@ -92,6 +110,13 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "jwkData", null);
+        // The properties bean is shared by every test class in the cached context: restored in restoreProperties().
+        boundHostname = dynamicCredentialsProperties.getHostname();
+        boundKid = dynamicCredentialsProperties.getKid();
+        boundTtl = dynamicCredentialsProperties.getTtl();
+        boundRunPhase = dynamicCredentialsProperties.getRunPhase().isEnabled();
+        boundProjectInSubject = dynamicCredentialsProperties.getProjectInSubject().isEnabled();
+        boundProjectOnlySubject = dynamicCredentialsProperties.getProjectOnlySubject().isEnabled();
         dynamicCredentialsProperties.setHostname("");
         dynamicCredentialsProperties.setKid("03446895-220d-47e1-9564-4eeaa3691b42");
         dynamicCredentialsProperties.setTtl(60);

@@ -55,7 +55,8 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             PolicyResolutionService policyResolutionService,
             JobCreationWriter jobCreationWriter) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService), 50, 100, 5, 2, 12);
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
+                new PolicyProperties());
     }
 
     public PolicyDriftEvaluationJob(
@@ -65,7 +66,7 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             PolicyResolutionService policyResolutionService,
             PolicyDriftDispatchTransactions policyDriftDispatchTransactions) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                policyDriftDispatchTransactions, 50, 100, 5, 2, 12);
+                policyDriftDispatchTransactions, new PolicyProperties());
     }
 
     public PolicyDriftEvaluationJob(
@@ -77,7 +78,8 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             int batchSize,
             int maxJobsPerRun) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService), batchSize, maxJobsPerRun, 5, 2, 12);
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
+                driftProperties(batchSize, maxJobsPerRun, 5, 2, 12));
     }
 
     public PolicyDriftEvaluationJob(
@@ -93,7 +95,18 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             int cooldownHours) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
                 new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
-                batchSize, maxJobsPerRun, maxActiveJobs, followUpDelayMinutes, cooldownHours);
+                driftProperties(batchSize, maxJobsPerRun, maxActiveJobs, followUpDelayMinutes, cooldownHours));
+    }
+
+    private static PolicyProperties driftProperties(int batchSize, int maxJobsPerRun, int maxActiveJobs,
+            int followUpDelayMinutes, int cooldownHours) {
+        PolicyProperties policyProperties = new PolicyProperties();
+        policyProperties.getDrift().setBatchSize(batchSize);
+        policyProperties.getDrift().setMaxJobsPerRun(maxJobsPerRun);
+        policyProperties.getDrift().setMaxActiveJobs(maxActiveJobs);
+        policyProperties.getDrift().setFollowUpDelayMinutes(followUpDelayMinutes);
+        policyProperties.getDrift().setCooldownHours(cooldownHours);
+        return policyProperties;
     }
 
     @Autowired
@@ -104,36 +117,16 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             PolicyResolutionService policyResolutionService,
             PolicyDriftDispatchTransactions policyDriftDispatchTransactions,
             PolicyProperties policyProperties) {
-        this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                policyDriftDispatchTransactions,
-                policyProperties.getDrift().getBatchSize(),
-                policyProperties.getDrift().getMaxJobsPerRun(),
-                policyProperties.getDrift().getMaxActiveJobs(),
-                policyProperties.getDrift().getFollowUpDelayMinutes(),
-                policyProperties.getDrift().getCooldownHours());
-    }
-
-    public PolicyDriftEvaluationJob(
-            WorkspaceRepository workspaceRepository,
-            JobRepository jobRepository,
-            ScheduleJobService scheduleJobService,
-            PolicyResolutionService policyResolutionService,
-            PolicyDriftDispatchTransactions policyDriftDispatchTransactions,
-            int batchSize,
-            int maxJobsPerRun,
-            int maxActiveJobs,
-            int followUpDelayMinutes,
-            int cooldownHours) {
         this.workspaceRepository = workspaceRepository;
         this.jobRepository = jobRepository;
         this.scheduleJobService = scheduleJobService;
         this.policyResolutionService = policyResolutionService;
         this.policyDriftDispatchTransactions = policyDriftDispatchTransactions;
-        this.batchSize = batchSize;
-        this.maxJobsPerRun = maxJobsPerRun;
-        this.maxActiveJobs = maxActiveJobs;
-        this.followUpDelayMinutes = followUpDelayMinutes;
-        this.cooldownHours = cooldownHours;
+        this.batchSize = policyProperties.getDrift().getBatchSize();
+        this.maxJobsPerRun = policyProperties.getDrift().getMaxJobsPerRun();
+        this.maxActiveJobs = policyProperties.getDrift().getMaxActiveJobs();
+        this.followUpDelayMinutes = policyProperties.getDrift().getFollowUpDelayMinutes();
+        this.cooldownHours = policyProperties.getDrift().getCooldownHours();
     }
 
     @Override

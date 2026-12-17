@@ -44,21 +44,11 @@ public class RepoWebhookDeliveryPollerJob implements Job {
             RepoWebhookDispatchService repoWebhookDispatchService,
             RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
             WebhookProperties webhookProperties) {
-        this(repoWebhookDeliveryRepository, repoWebhookDispatchService, repoWebhookDeliveryTransactions,
-                webhookProperties.getPoller().getBatchSize(),
-                webhookProperties.getPoller().getStuckProcessingThresholdMinutes());
-    }
-
-    public RepoWebhookDeliveryPollerJob(RepoWebhookDeliveryRepository repoWebhookDeliveryRepository,
-            RepoWebhookDispatchService repoWebhookDispatchService,
-            RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
-            int batchSize,
-            long stuckProcessingThresholdMinutes) {
         this.repoWebhookDeliveryRepository = repoWebhookDeliveryRepository;
         this.repoWebhookDispatchService = repoWebhookDispatchService;
         this.repoWebhookDeliveryTransactions = repoWebhookDeliveryTransactions;
-        this.batchSize = batchSize;
-        this.stuckProcessingThresholdMillis = stuckProcessingThresholdMinutes * 60_000L;
+        this.batchSize = webhookProperties.getPoller().getBatchSize();
+        this.stuckProcessingThresholdMillis = webhookProperties.getPoller().getStuckProcessingThresholdMinutes() * 60_000L;
     }
 
     @Override

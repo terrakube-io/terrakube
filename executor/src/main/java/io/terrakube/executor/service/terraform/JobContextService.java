@@ -56,23 +56,14 @@ public class JobContextService {
             @Value("${io.terrakube.api.url}") String terrakubeApiUrl,
             TerrakubeClient terrakubeClient,
             ExecutorContextProperties contextProperties) {
-        this(workspaceSecurity, objectMapper, terrakubeApiUrl, terrakubeClient,
-                contextProperties.getConnectTimeoutMs(), contextProperties.getReadTimeoutMs());
-    }
-
-    public JobContextService(
-            WorkspaceSecurity workspaceSecurity,
-            ObjectMapper objectMapper,
-            String terrakubeApiUrl,
-            TerrakubeClient terrakubeClient,
-            int connectTimeoutMs,
-            int readTimeoutMs) {
         this.workspaceSecurity = workspaceSecurity;
         this.objectMapper = objectMapper;
         this.terrakubeApiUrl = terrakubeApiUrl;
         this.terrakubeClient = terrakubeClient;
-        this.connectTimeoutMs = connectTimeoutMs > 0 ? connectTimeoutMs : DEFAULT_CONNECT_TIMEOUT_MS;
-        this.readTimeoutMs = readTimeoutMs > 0 ? readTimeoutMs : DEFAULT_READ_TIMEOUT_MS;
+        this.connectTimeoutMs = contextProperties.getConnectTimeoutMs() > 0
+                ? contextProperties.getConnectTimeoutMs() : DEFAULT_CONNECT_TIMEOUT_MS;
+        this.readTimeoutMs = contextProperties.getReadTimeoutMs() > 0
+                ? contextProperties.getReadTimeoutMs() : DEFAULT_READ_TIMEOUT_MS;
     }
 
     // Kept for tests and callers that do not tune the timeouts.
@@ -81,8 +72,7 @@ public class JobContextService {
             ObjectMapper objectMapper,
             String terrakubeApiUrl,
             TerrakubeClient terrakubeClient) {
-        this(workspaceSecurity, objectMapper, terrakubeApiUrl, terrakubeClient,
-                DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS);
+        this(workspaceSecurity, objectMapper, terrakubeApiUrl, terrakubeClient, new ExecutorContextProperties());
     }
 
     /**

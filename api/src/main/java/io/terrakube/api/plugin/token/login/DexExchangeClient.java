@@ -38,24 +38,15 @@ public class DexExchangeClient {
 
     @Autowired
     public DexExchangeClient(TerraformLoginProperties loginProperties, TokenProperties tokenProperties) {
-        this(loginProperties,
-                tokenProperties.getIssuerUri(),
-                loginProperties.getDexTokenUrl(),
-                loginProperties.getDexJwkSetUrl(),
-                tokenProperties.getClientId());
-    }
-
-    public DexExchangeClient(TerraformLoginProperties loginProperties,
-                             String issuerUri,
-                             String dexTokenUrl,
-                             String dexJwkSetUrl,
-                             String dexClientId) {
+        String issuerUri = tokenProperties.getIssuerUri();
+        String dexTokenUrl = loginProperties.getDexTokenUrl();
+        String dexJwkSetUrl = loginProperties.getDexJwkSetUrl();
         this.loginProperties = loginProperties;
         this.issuerUri = issuerUri.endsWith("/") ? issuerUri.substring(0, issuerUri.length() - 1) : issuerUri;
         this.tokenUrl = dexTokenUrl == null || dexTokenUrl.isBlank()
             ? this.issuerUri + "/token"
             : dexTokenUrl;
-        this.dexClientId = dexClientId;
+        this.dexClientId = tokenProperties.getClientId();
         String jwkSetUrl = dexJwkSetUrl == null || dexJwkSetUrl.isBlank()
             ? this.issuerUri + "/keys"
             : dexJwkSetUrl;

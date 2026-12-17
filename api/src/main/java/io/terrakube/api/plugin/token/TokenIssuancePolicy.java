@@ -34,22 +34,10 @@ public class TokenIssuancePolicy {
     public TokenIssuancePolicy(TokenProperties tokenProperties,
                                FederatedLookupService federatedLookupService,
                                PatRepository patRepository) {
-        this(tokenProperties.getIssuerUri(),
-                tokenProperties.getMaxDays(),
-                federatedLookupService,
-                tokenProperties.isAllowPatIssuance(),
-                patRepository);
-    }
-
-    public TokenIssuancePolicy(String dexIssuerUri,
-                               int maxDays,
-                               FederatedLookupService federatedLookupService,
-                               boolean allowPatIssuance,
-                               PatRepository patRepository) {
-        this.dexIssuerUri = dexIssuerUri;
-        this.maxDays = maxDays;
+        this.dexIssuerUri = tokenProperties.getIssuerUri();
+        this.maxDays = tokenProperties.getMaxDays();
         this.federatedLookupService = federatedLookupService;
-        this.allowPatIssuance = allowPatIssuance;
+        this.allowPatIssuance = tokenProperties.isAllowPatIssuance();
         this.patRepository = patRepository;
     }
 

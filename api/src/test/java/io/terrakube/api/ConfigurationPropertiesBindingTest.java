@@ -8,19 +8,32 @@ import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsProperties;
 import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.common.ssh.SshHostKeyProperties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ConfigurationPropertiesBindingTest {
 
+    // Required by TokenProperties: without them no context starts.
+    private static final String[] REQUIRED_TOKEN_SETTINGS = {
+            "io.terrakube.token.pat=cGF0LXNlY3JldA==",
+            "io.terrakube.token.internal=aW50ZXJuYWwtc2VjcmV0",
+            "io.terrakube.token.issuer-uri=https://dex.example.com",
+            "io.terrakube.token.client-id=terrakube"
+    };
+
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withUserConfiguration(TestConfig.class);
+            .withUserConfiguration(TestConfig.class)
+            .withPropertyValues(REQUIRED_TOKEN_SETTINGS);
 
     @Test
-    void bindsGroupedPropertiesWithNoProfile() {
+    void bindsDynamicCredentialsProperties() {
         runner.withPropertyValues(
                         "io.terrakube.dynamic.credentials.hostname=oidc.example.com",
                         "io.terrakube.dynamic.credentials.kid=kid-123",
@@ -30,9 +43,31 @@ class ConfigurationPropertiesBindingTest {
                         "io.terrakube.dynamic.credentials.vault.connect-timeout-seconds=7",
                         "io.terrakube.dynamic.credentials.vault.read-timeout-seconds=12",
                         "io.terrakube.dynamic.credentials.vault.deadline-seconds=25",
+                        "io.terrakube.dynamic.credentials.vault.total-deadline-seconds=50",
                         "io.terrakube.dynamic.credentials.run-phase.enabled=false",
                         "io.terrakube.dynamic.credentials.project-in-subject.enabled=true",
-                        "io.terrakube.dynamic.credentials.project-only-subject.enabled=true",
+                        "io.terrakube.dynamic.credentials.project-only-subject.enabled=true")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    DynamicCredentialsProperties dc = ctx.getBean(DynamicCredentialsProperties.class);
+                    assertThat(dc.getHostname()).isEqualTo("oidc.example.com");
+                    assertThat(dc.getKid()).isEqualTo("kid-123");
+                    assertThat(dc.getTtl()).isEqualTo(45);
+                    assertThat(dc.getSigningProvider()).isEqualTo("aws-kms");
+                    assertThat(dc.getKmsKeyArn()).isEqualTo("arn:aws:kms:us-east-1:123:key/abc");
+                    assertThat(dc.getVault().getConnectTimeoutSeconds()).isEqualTo(7);
+                    assertThat(dc.getVault().getReadTimeoutSeconds()).isEqualTo(12);
+                    assertThat(dc.getVault().getDeadlineSeconds()).isEqualTo(25);
+                    assertThat(dc.getVault().getTotalDeadlineSeconds()).isEqualTo(50);
+                    assertThat(dc.getRunPhase().isEnabled()).isFalse();
+                    assertThat(dc.getProjectInSubject().isEnabled()).isTrue();
+                    assertThat(dc.getProjectOnlySubject().isEnabled()).isTrue();
+                });
+    }
+
+    @Test
+    void bindsWebhookProperties() {
+        runner.withPropertyValues(
                         "io.terrakube.webhook.dispatch.executor.corePoolSize=12",
                         "io.terrakube.webhook.dispatch.executor.maxPoolSize=24",
                         "io.terrakube.webhook.dispatch.executor.queueCapacity=300",
@@ -45,51 +80,9 @@ class ConfigurationPropertiesBindingTest {
                         "io.terrakube.webhook.poller.stuckProcessingThresholdMinutes=10",
                         "io.terrakube.webhook.delivery.retentionDays=14",
                         "io.terrakube.webhook.orphan-sweep.cron=0 15 * * * ?",
-                        "io.terrakube.webhook.insecure-ssl=0",
-                        "io.terrakube.notification.recoverableStatusGraceSeconds=60",
-                        "io.terrakube.notification.dispatch.executor.corePoolSize=8",
-                        "io.terrakube.notification.dispatch.executor.maxPoolSize=16",
-                        "io.terrakube.notification.dispatch.executor.queueCapacity=120",
-                        "io.terrakube.notification.poller.batchSize=100",
-                        "io.terrakube.notification.poller.stuckSendingThresholdMinutes=7",
-                        "io.terrakube.notification.outbox.retentionDays=45",
-                        "io.terrakube.notification.ssrf.blockPrivateNetworks=false",
-                        "io.terrakube.policy.drift.cron=0 0 3 * * ?",
-                        "io.terrakube.policy.drift.batchSize=25",
-                        "io.terrakube.policy.drift.maxJobsPerRun=50",
-                        "io.terrakube.policy.drift.maxActiveJobs=3",
-                        "io.terrakube.policy.drift.followUpDelayMinutes=5",
-                        "io.terrakube.policy.drift.cooldownHours=24",
-                        "io.terrakube.policy.evaluation.retentionCron=0 0 5 * * ?",
-                        "io.terrakube.policy.evaluation.retentionDays=30",
-                        "io.terrakube.logs.live-tail-records=2500",
-                        "io.terrakube.logs.stream-cleanup.cron=0 */5 * * * ?",
-                        "io.terrakube.logs.stream-cleanup.grace-period-minutes=15",
-                        "io.terrakube.logs.stream-cleanup.lookback-hours=12",
-                        "io.terrakube.token.issuer-uri=https://dex.example.com",
-                        "io.terrakube.token.client-id=terrakube",
-                        "io.terrakube.token.audience-validation=true",
-                        "io.terrakube.token.extra-audiences=a,b",
-                        "io.terrakube.token.max-days=90",
-                        "io.terrakube.token.allow-pat-issuance=true",
-                        "io.terrakube.ssh.host-key-verification=false",
-                        "io.terrakube.ssh.known-hosts-file=/etc/terrakube/known_hosts")
+                        "io.terrakube.webhook.insecure-ssl=0")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
-
-                    DynamicCredentialsProperties dc = ctx.getBean(DynamicCredentialsProperties.class);
-                    assertThat(dc.getHostname()).isEqualTo("oidc.example.com");
-                    assertThat(dc.getKid()).isEqualTo("kid-123");
-                    assertThat(dc.getTtl()).isEqualTo(45);
-                    assertThat(dc.getSigningProvider()).isEqualTo("aws-kms");
-                    assertThat(dc.getKmsKeyArn()).isEqualTo("arn:aws:kms:us-east-1:123:key/abc");
-                    assertThat(dc.getVault().getConnectTimeoutSeconds()).isEqualTo(7);
-                    assertThat(dc.getVault().getReadTimeoutSeconds()).isEqualTo(12);
-                    assertThat(dc.getVault().getDeadlineSeconds()).isEqualTo(25);
-                    assertThat(dc.getRunPhase().isEnabled()).isFalse();
-                    assertThat(dc.getProjectInSubject().isEnabled()).isTrue();
-                    assertThat(dc.getProjectOnlySubject().isEnabled()).isTrue();
-
                     WebhookProperties wh = ctx.getBean(WebhookProperties.class);
                     assertThat(wh.getDispatch().getExecutor().getCorePoolSize()).isEqualTo(12);
                     assertThat(wh.getDispatch().getExecutor().getMaxPoolSize()).isEqualTo(24);
@@ -104,7 +97,22 @@ class ConfigurationPropertiesBindingTest {
                     assertThat(wh.getDelivery().getRetentionDays()).isEqualTo(14);
                     assertThat(wh.getOrphanSweep().getCron()).isEqualTo("0 15 * * * ?");
                     assertThat(wh.getInsecureSsl()).isEqualTo("0");
+                });
+    }
 
+    @Test
+    void bindsNotificationProperties() {
+        runner.withPropertyValues(
+                        "io.terrakube.notification.recoverableStatusGraceSeconds=60",
+                        "io.terrakube.notification.dispatch.executor.corePoolSize=8",
+                        "io.terrakube.notification.dispatch.executor.maxPoolSize=16",
+                        "io.terrakube.notification.dispatch.executor.queueCapacity=120",
+                        "io.terrakube.notification.poller.batchSize=100",
+                        "io.terrakube.notification.poller.stuckSendingThresholdMinutes=7",
+                        "io.terrakube.notification.outbox.retentionDays=45",
+                        "io.terrakube.notification.ssrf.blockPrivateNetworks=false")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
                     NotificationProperties notif = ctx.getBean(NotificationProperties.class);
                     assertThat(notif.getRecoverableStatusGraceSeconds()).isEqualTo(60);
                     assertThat(notif.getDispatch().getExecutor().getCorePoolSize()).isEqualTo(8);
@@ -114,7 +122,26 @@ class ConfigurationPropertiesBindingTest {
                     assertThat(notif.getPoller().getStuckSendingThresholdMinutes()).isEqualTo(7);
                     assertThat(notif.getOutbox().getRetentionDays()).isEqualTo(45);
                     assertThat(notif.getSsrf().isBlockPrivateNetworks()).isFalse();
+                });
+    }
 
+    @Test
+    void bindsPolicyAndLogsProperties() {
+        runner.withPropertyValues(
+                        "io.terrakube.policy.drift.cron=0 0 3 * * ?",
+                        "io.terrakube.policy.drift.batchSize=25",
+                        "io.terrakube.policy.drift.maxJobsPerRun=50",
+                        "io.terrakube.policy.drift.maxActiveJobs=3",
+                        "io.terrakube.policy.drift.followUpDelayMinutes=5",
+                        "io.terrakube.policy.drift.cooldownHours=24",
+                        "io.terrakube.policy.evaluation.retentionCron=0 0 5 * * ?",
+                        "io.terrakube.policy.evaluation.retentionDays=30",
+                        "io.terrakube.logs.live-tail-records=2500",
+                        "io.terrakube.logs.stream-cleanup.cron=0 */5 * * * ?",
+                        "io.terrakube.logs.stream-cleanup.grace-period-minutes=15",
+                        "io.terrakube.logs.stream-cleanup.lookback-hours=12")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
                     PolicyProperties policy = ctx.getBean(PolicyProperties.class);
                     assertThat(policy.getDrift().getCron()).isEqualTo("0 0 3 * * ?");
                     assertThat(policy.getDrift().getBatchSize()).isEqualTo(25);
@@ -130,8 +157,23 @@ class ConfigurationPropertiesBindingTest {
                     assertThat(logs.getStreamCleanup().getCron()).isEqualTo("0 */5 * * * ?");
                     assertThat(logs.getStreamCleanup().getGracePeriodMinutes()).isEqualTo(15);
                     assertThat(logs.getStreamCleanup().getLookbackHours()).isEqualTo(12);
+                });
+    }
 
+    @Test
+    void bindsTokenAndSshProperties() {
+        runner.withPropertyValues(
+                        "io.terrakube.token.audience-validation=true",
+                        "io.terrakube.token.extra-audiences=a,b",
+                        "io.terrakube.token.max-days=90",
+                        "io.terrakube.token.allow-pat-issuance=true",
+                        "io.terrakube.ssh.host-key-verification=false",
+                        "io.terrakube.ssh.known-hosts-file=/etc/terrakube/known_hosts")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
                     TokenProperties token = ctx.getBean(TokenProperties.class);
+                    assertThat(token.getPat()).isEqualTo("cGF0LXNlY3JldA==");
+                    assertThat(token.getInternal()).isEqualTo("aW50ZXJuYWwtc2VjcmV0");
                     assertThat(token.getIssuerUri()).isEqualTo("https://dex.example.com");
                     assertThat(token.getClientId()).isEqualTo("terrakube");
                     assertThat(token.isAudienceValidation()).isTrue();
@@ -151,12 +193,31 @@ class ConfigurationPropertiesBindingTest {
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx.getBean(DynamicCredentialsProperties.class).getVault().getDeadlineSeconds()).isEqualTo(20);
+                    assertThat(ctx.getBean(DynamicCredentialsProperties.class).getVault().getTotalDeadlineSeconds()).isEqualTo(40);
                     assertThat(ctx.getBean(WebhookProperties.class).getWorkspaceFanout().getConcurrency()).isEqualTo(4);
                     assertThat(ctx.getBean(NotificationProperties.class).getSsrf().isBlockPrivateNetworks()).isTrue();
                     assertThat(ctx.getBean(PolicyProperties.class).getDrift().getBatchSize()).isEqualTo(50);
                     assertThat(ctx.getBean(LogsProperties.class).getLiveTailRecords()).isEqualTo(5000);
                     assertThat(ctx.getBean(SshHostKeyProperties.class).isHostKeyVerification()).isTrue();
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"pat", "internal", "issuer-uri", "client-id"})
+    void startupFailsWhenARequiredTokenSettingIsMissing(String key) {
+        new ApplicationContextRunner()
+                .withUserConfiguration(TestConfig.class)
+                .withPropertyValues(Arrays.stream(REQUIRED_TOKEN_SETTINGS)
+                        .filter(setting -> !setting.startsWith("io.terrakube.token." + key + "="))
+                        .toArray(String[]::new))
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"pat", "internal", "issuer-uri", "client-id"})
+    void startupFailsWhenARequiredTokenSettingIsAnUnresolvedPlaceholder(String key) {
+        runner.withPropertyValues("io.terrakube.token." + key + "=${TerrakubeTestSettingThatIsNotSet}")
+                .run(ctx -> assertThat(ctx).hasFailed());
     }
 
     @Configuration

@@ -42,16 +42,11 @@ public class StreamingService {
     @Autowired
     public StreamingService(StepRepository stepRepository, RedisStreamReader redisStreamReader,
                             JobRepository jobRepository, LogsProperties logsProperties) {
-        this(stepRepository, redisStreamReader, jobRepository, logsProperties.getLiveTailRecords());
-        this.maxStreamDuration = logsProperties.getSseMaxStreamDuration();
-    }
-
-    public StreamingService(StepRepository stepRepository, RedisStreamReader redisStreamReader,
-                            JobRepository jobRepository, int liveTailRecords) {
         this.stepRepository = stepRepository;
         this.redisStreamReader = redisStreamReader;
         this.jobRepository = jobRepository;
-        this.liveTailRecords = liveTailRecords;
+        this.liveTailRecords = logsProperties.getLiveTailRecords();
+        this.maxStreamDuration = logsProperties.getSseMaxStreamDuration();
     }
 
     public String getCurrentLogs(String stepId, String streamKeySuffix) {

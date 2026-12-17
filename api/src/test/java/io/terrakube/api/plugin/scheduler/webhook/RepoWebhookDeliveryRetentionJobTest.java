@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.webhook;
 
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import java.util.Date;
 
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,9 @@ class RepoWebhookDeliveryRetentionJobTest {
 
     @Test
     void pruneCutoffIsRetentionDaysBeforeNow() throws Exception {
-        RepoWebhookDeliveryRetentionJob subject = new RepoWebhookDeliveryRetentionJob(repoWebhookDeliveryTransactions, 30);
+        WebhookProperties webhookProperties = new WebhookProperties();
+        webhookProperties.getDelivery().setRetentionDays(30);
+        RepoWebhookDeliveryRetentionJob subject = new RepoWebhookDeliveryRetentionJob(repoWebhookDeliveryTransactions, webhookProperties);
 
         long before = System.currentTimeMillis();
         subject.execute(Mockito.mock(JobExecutionContext.class));

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.notification.sender;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneOffset;
@@ -26,7 +27,7 @@ class WebhookSenderTest {
 
     private WireMockServer wireMockServer;
     // block-private-destinations off: WireMock runs on localhost, which is a loopback address.
-    private final WebhookSender sender = new WebhookSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), new DestinationUrlValidator(false));
+    private final WebhookSender sender = new WebhookSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), validator(false));
 
     @BeforeEach
     void setUp() {
@@ -141,7 +142,7 @@ class WebhookSenderTest {
     void aReadTimeoutIsClassifiedAsRetryable() {
         WebhookSender shortTimeoutSender = new WebhookSender(RestClientFactory.builder(
                 RestClientFactory.noRedirects(Duration.ofMillis(500), Duration.ofMillis(500))).build(),
-                new DestinationUrlValidator(false));
+                validator(false));
         wireMockServer.stubFor(post(urlPathEqualTo("/hook")).willReturn(aResponse().withStatus(200).withFixedDelay(5_000)));
 
         // HttpURLConnection reads the status of a POST lazily; the timeout must still be reported
@@ -188,5 +189,11 @@ class WebhookSenderTest {
             return e;
         }
         throw new AssertionError("expected NotificationDeliveryException to be thrown");
+    }
+
+    private static DestinationUrlValidator validator(boolean blockPrivateNetworks) {
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getSsrf().setBlockPrivateNetworks(blockPrivateNetworks);
+        return new DestinationUrlValidator(notificationProperties);
     }
 }

@@ -30,13 +30,8 @@ public class RepoWebhookDeliveryRetentionJob implements Job {
     @Autowired
     public RepoWebhookDeliveryRetentionJob(RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
             WebhookProperties webhookProperties) {
-        this(repoWebhookDeliveryTransactions, webhookProperties.getDelivery().getRetentionDays());
-    }
-
-    public RepoWebhookDeliveryRetentionJob(RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
-            long retentionDays) {
         this.repoWebhookDeliveryTransactions = repoWebhookDeliveryTransactions;
-        this.retentionMillis = retentionDays * 24 * 60 * 60 * 1000L;
+        this.retentionMillis = webhookProperties.getDelivery().getRetentionDays() * 24 * 60 * 60 * 1000L;
     }
 
     @Override

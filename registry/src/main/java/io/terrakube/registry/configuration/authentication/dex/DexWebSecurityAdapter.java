@@ -53,6 +53,7 @@ public class DexWebSecurityAdapter {
                                            TerrakubeClient terrakubeClient,
                                            TokenStatusClient tokenStatusClient,
                                            OpenRegistryProperties openRegistryProperties) throws Exception {
+        tokenProperties.requireSecrets();
         String issuerUri = tokenProperties.getIssuerUri();
         if (issuerUri == null || issuerUri.isBlank()) {
             throw new IllegalStateException("io.terrakube.token.issuer-uri (DexIssuerUri) must be configured when io.terrakube.registry.authentication.type=" + authType);

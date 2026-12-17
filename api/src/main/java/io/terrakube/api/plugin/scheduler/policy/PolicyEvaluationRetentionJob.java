@@ -31,19 +31,10 @@ public class PolicyEvaluationRetentionJob implements Job {
             PolicyOverrideRepository policyOverrideRepository,
             StorageTypeService storageTypeService,
             PolicyProperties policyProperties) {
-        this(policyEvaluationRepository, policyOverrideRepository, storageTypeService,
-                policyProperties.getEvaluation().getRetentionDays());
-    }
-
-    public PolicyEvaluationRetentionJob(
-            PolicyEvaluationRepository policyEvaluationRepository,
-            PolicyOverrideRepository policyOverrideRepository,
-            StorageTypeService storageTypeService,
-            long retentionDays) {
         this.policyEvaluationRepository = policyEvaluationRepository;
         this.policyOverrideRepository = policyOverrideRepository;
         this.storageTypeService = storageTypeService;
-        this.retentionMillis = retentionDays * 24 * 60 * 60 * 1000L;
+        this.retentionMillis = policyProperties.getEvaluation().getRetentionDays() * 24 * 60 * 60 * 1000L;
     }
 
     @Override

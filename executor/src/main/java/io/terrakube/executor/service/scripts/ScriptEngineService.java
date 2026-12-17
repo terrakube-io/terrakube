@@ -40,18 +40,10 @@ public class ScriptEngineService {
     @Autowired
     public ScriptEngineService(GroovyEngine groovyEngine, BashEngine bashEngine,
             ToolsRepositoryProperties toolsRepositoryProperties) {
-        this(groovyEngine, bashEngine,
-                toolsRepositoryProperties.getRepository(),
-                toolsRepositoryProperties.getBranch());
-    }
-
-    public ScriptEngineService(GroovyEngine groovyEngine, BashEngine bashEngine,
-            String toolsRepository,
-            String toolsBranch) {
         this.groovyEngine = groovyEngine;
         this.bashEngine = bashEngine;
-        this.toolsRepository = toolsRepository;
-        this.toolsBranch = toolsBranch;
+        this.toolsRepository = toolsRepositoryProperties.getRepository();
+        this.toolsBranch = toolsRepositoryProperties.getBranch();
     }
 
     public boolean execute(TerraformJob terraformJob, List<Command> commands, File terraformWorkingDir,

@@ -58,23 +58,23 @@ public class JobNotificationTrigger {
     private final NotificationOutboxRepository notificationOutboxRepository;
     private final NotificationDispatchService notificationDispatchService;
     private final JobFailureSummaryService jobFailureSummaryService;
+    private final NotificationProperties notificationProperties;
 
     @Value("${io.terrakube.ui.url:}")
     private String uiUrl;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    private NotificationProperties notificationProperties = new NotificationProperties();
 
     public JobNotificationTrigger(NotificationConfigResolver notificationConfigResolver,
             NotificationPayloadRenderer notificationPayloadRenderer,
             NotificationOutboxRepository notificationOutboxRepository,
             NotificationDispatchService notificationDispatchService,
-            JobFailureSummaryService jobFailureSummaryService) {
+            JobFailureSummaryService jobFailureSummaryService,
+            NotificationProperties notificationProperties) {
         this.notificationConfigResolver = notificationConfigResolver;
         this.notificationPayloadRenderer = notificationPayloadRenderer;
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.jobFailureSummaryService = jobFailureSummaryService;
+        this.notificationProperties = notificationProperties;
     }
 
     // Returns the ids of rows that are due for immediate dispatch. A row rendered for a

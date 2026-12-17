@@ -39,21 +39,11 @@ public class NotificationOutboxPollerJob implements Job {
             NotificationDispatchService notificationDispatchService,
             NotificationOutboxTransactions notificationOutboxTransactions,
             NotificationProperties notificationProperties) {
-        this(notificationOutboxRepository, notificationDispatchService, notificationOutboxTransactions,
-                notificationProperties.getPoller().getBatchSize(),
-                notificationProperties.getPoller().getStuckSendingThresholdMinutes());
-    }
-
-    public NotificationOutboxPollerJob(NotificationOutboxRepository notificationOutboxRepository,
-            NotificationDispatchService notificationDispatchService,
-            NotificationOutboxTransactions notificationOutboxTransactions,
-            int batchSize,
-            long stuckSendingThresholdMinutes) {
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.notificationOutboxTransactions = notificationOutboxTransactions;
-        this.batchSize = batchSize;
-        this.stuckSendingThresholdMillis = stuckSendingThresholdMinutes * 60_000L;
+        this.batchSize = notificationProperties.getPoller().getBatchSize();
+        this.stuckSendingThresholdMillis = notificationProperties.getPoller().getStuckSendingThresholdMinutes() * 60_000L;
     }
 
     @Override
