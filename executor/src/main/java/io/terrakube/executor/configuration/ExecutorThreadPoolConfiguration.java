@@ -43,6 +43,8 @@ public class ExecutorThreadPoolConfiguration {
      * {@code InfracostExecutorServiceImpl} via {@code ProcessLauncher}. Each launched process
      * concurrently occupies 3 tasks (stdout reader, stderr reader, and exit/drain waiter), so
      * {@code corePoolSize} must stay at least 3 per concurrent process to prevent self-deadlock.
+     * A {@code ThreadPoolExecutor} only grows past its core size once the queue is full, so the core
+     * size equals the maximum (4 concurrent processes) and idle threads time out instead.
      */
     @Bean(name = "processLauncherExecutor")
     public ThreadPoolTaskExecutor processLauncherExecutor() {
@@ -87,8 +89,9 @@ public class ExecutorThreadPoolConfiguration {
 
     public static ThreadPoolTaskExecutor createProcessLauncherExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(6);
+        executor.setCorePoolSize(12);
         executor.setMaxPoolSize(12);
+        executor.setAllowCoreThreadTimeOut(true);
         executor.setQueueCapacity(64);
         executor.setThreadNamePrefix("process-launcher-");
         executor.setDaemon(true);

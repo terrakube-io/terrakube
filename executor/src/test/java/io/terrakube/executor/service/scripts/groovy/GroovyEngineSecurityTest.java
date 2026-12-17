@@ -1,6 +1,5 @@
 package io.terrakube.executor.service.scripts.groovy;
 
-import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,20 +17,25 @@ import static org.mockito.Mockito.when;
 
 class GroovyEngineSecurityTest {
 
-    private TerrakubeClient terrakubeClient;
     private WorkspaceSecurity workspaceSecurity;
     private GroovyEngine groovyEngine;
+    private final org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor processExecutor =
+            io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createProcessLauncherExecutor();
 
     @TempDir
     File tempDir;
 
     @BeforeEach
     void setUp() {
-        terrakubeClient = mock(TerrakubeClient.class);
         workspaceSecurity = mock(WorkspaceSecurity.class);
         when(workspaceSecurity.generateAccessToken(anyInt(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("mock-token");
-        groovyEngine = new GroovyEngine(terrakubeClient, workspaceSecurity, "http://localhost:8080");
+        groovyEngine = new GroovyEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        processExecutor.shutdown();
     }
 
     private TerraformJob createTestJob() {

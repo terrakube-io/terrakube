@@ -35,7 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -61,7 +61,7 @@ public class InfracostExecutorServiceImpl implements InfracostExecutorService {
     private final InfracostExecutorProperties properties;
     private final JobContextService jobContextService;
     private final ObjectMapper objectMapper;
-    private final Function<String, String> systemEnvLookup;
+    private final UnaryOperator<String> systemEnvLookup;
     private final ExecutorService processExecutor;
     private final ThreadPoolTaskExecutor ownedExecutor;
 
@@ -80,7 +80,7 @@ public class InfracostExecutorServiceImpl implements InfracostExecutorService {
             InfracostExecutorProperties properties,
             JobContextService jobContextService,
             ObjectMapper objectMapper,
-            Function<String, String> systemEnvLookup) {
+            UnaryOperator<String> systemEnvLookup) {
         this(binaryService, properties, jobContextService, objectMapper, systemEnvLookup,
                 ExecutorThreadPoolConfiguration.createProcessLauncherExecutor(), true);
     }
@@ -90,7 +90,7 @@ public class InfracostExecutorServiceImpl implements InfracostExecutorService {
             InfracostExecutorProperties properties,
             JobContextService jobContextService,
             ObjectMapper objectMapper,
-            Function<String, String> systemEnvLookup,
+            UnaryOperator<String> systemEnvLookup,
             ThreadPoolTaskExecutor processLauncherExecutor,
             boolean ownsExecutor) {
         this.binaryService = binaryService;

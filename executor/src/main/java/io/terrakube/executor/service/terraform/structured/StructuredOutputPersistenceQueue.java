@@ -30,6 +30,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -78,11 +79,18 @@ public class StructuredOutputPersistenceQueue {
 
     private volatile boolean running;
     private volatile boolean persisting;
-    private Future<?> workerFuture;
-    private CountDownLatch workerDone;
+    private Worker worker;
     private ScheduledFuture<?> recoveryFuture;
     // Test seam: runs on the worker after a snapshot leaves `pending` and before it is persisted.
     volatile Runnable afterDequeue = () -> { };
+
+    /**
+     * One submission of {@link #runLoop}. Whoever sets {@code claimed} first owns it: the loop, when it starts,
+     * or {@link #stop()}, when it comes first, so the loop never starts and nothing waits for it. {@code done}
+     * belongs to this submission only, so a loop left over from an earlier start cannot count down a later one.
+     */
+    private record Worker(Future<?> future, AtomicBoolean claimed, CountDownLatch done) {
+    }
 
     /** One snapshot held for delayed recovery after its normal retry budget was spent. */
     private static final class RetainedSnapshot {
@@ -164,8 +172,9 @@ public class StructuredOutputPersistenceQueue {
             return;
         }
         running = true;
-        workerDone = new CountDownLatch(1);
-        workerFuture = persistenceExecutor.submit(this::runLoop);
+        AtomicBoolean claimed = new AtomicBoolean();
+        CountDownLatch done = new CountDownLatch(1);
+        worker = new Worker(persistenceExecutor.submit(() -> runLoop(claimed, done)), claimed, done);
         if (recoveryEnabled && recoveryScheduler != null) {
             recoveryFuture = recoveryScheduler.scheduleWithFixedDelay(
                     this::recoverRetained, Instant.now().plusSeconds(5), Duration.ofSeconds(5));
@@ -179,16 +188,9 @@ public class StructuredOutputPersistenceQueue {
         }
         running = false;
         signal.release();
-        if (workerFuture != null) {
-            workerFuture.cancel(true);
-            try {
-                if (workerDone != null) {
-                    workerDone.await(5, TimeUnit.SECONDS);
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            workerFuture = null;
+        if (worker != null) {
+            stopWorker(worker);
+            worker = null;
         }
         if (recoveryFuture != null) {
             recoveryFuture.cancel(true);
@@ -203,6 +205,27 @@ public class StructuredOutputPersistenceQueue {
         // Best-effort single pass over anything still retained - bounded, never blocks pod exit
         // beyond the small window below.
         drainRetainedOnce(Duration.ofSeconds(5));
+    }
+
+    private void stopWorker(Worker worker) {
+        if (worker.claimed().compareAndSet(false, true)) {
+            // The loop never started and now never will.
+            worker.future().cancel(false);
+            int unsaved = pending.size();
+            if (unsaved > 0) {
+                meterRegistry.counter("terrakube.executor.structured.output.dropped", "reason", "shutdown").increment(unsaved);
+                log.warn("Stopped before the structured-output worker started; {} snapshot(s) were not persisted", unsaved);
+            }
+            return;
+        }
+        worker.future().cancel(true);
+        try {
+            if (!worker.done().await(5, TimeUnit.SECONDS)) {
+                log.warn("structured-output worker did not stop within 5 seconds");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -340,7 +363,10 @@ public class StructuredOutputPersistenceQueue {
         return rank;
     }
 
-    private void runLoop() {
+    private void runLoop(AtomicBoolean claimed, CountDownLatch done) {
+        if (!claimed.compareAndSet(false, true)) {
+            return; // stop() came first
+        }
         try {
             while (running) {
                 try {
@@ -354,10 +380,7 @@ public class StructuredOutputPersistenceQueue {
             }
             drainOnce();
         } finally {
-            CountDownLatch done = workerDone;
-            if (done != null) {
-                done.countDown();
-            }
+            done.countDown();
         }
     }
 

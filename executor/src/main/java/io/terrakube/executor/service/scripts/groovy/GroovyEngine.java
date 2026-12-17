@@ -1,8 +1,6 @@
 package io.terrakube.executor.service.scripts.groovy;
 
 import com.diogonunes.jcolor.AnsiFormat;
-import io.terrakube.client.TerrakubeClient;
-import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.CommandExecution;
@@ -60,14 +58,6 @@ public class GroovyEngine implements CommandExecution {
         this.terrakubeApi = terrakubeApi;
         this.workspaceSecurity = workspaceSecurity;
         this.executor = processLauncherExecutor.getThreadPoolExecutor();
-    }
-
-    public GroovyEngine(WorkspaceSecurity workspaceSecurity, String terrakubeApi) {
-        this(workspaceSecurity, terrakubeApi, ExecutorThreadPoolConfiguration.createProcessLauncherExecutor());
-    }
-
-    public GroovyEngine(TerrakubeClient terrakubeClient, WorkspaceSecurity workspaceSecurity, String terrakubeApi) {
-        this(workspaceSecurity, terrakubeApi);
     }
 
     @Override

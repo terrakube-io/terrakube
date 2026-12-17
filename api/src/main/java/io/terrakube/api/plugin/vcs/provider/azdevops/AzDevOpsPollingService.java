@@ -72,7 +72,7 @@ public class AzDevOpsPollingService {
             return;
         }
 
-        // Poll every workspace concurrently (bounded by MAX_POLL_THREADS) so the time to detect a new
+        // Poll every workspace concurrently (bounded by the 8 threads of azDevOpsPollingExecutor) so the time to detect a new
         // commit stays close to the configured interval regardless of how many workspaces are tracked,
         // rather than growing linearly with a serial loop.
         CompletableFuture<?>[] futures = webhooks.stream()

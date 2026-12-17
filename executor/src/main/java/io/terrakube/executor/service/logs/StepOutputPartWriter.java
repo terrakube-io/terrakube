@@ -52,16 +52,18 @@ public class StepOutputPartWriter {
     private final int maxParts;
     private final LongSupplier clock;
     private final String description;
-    private final TaskScheduler externalScheduler;
     private final Object lifecycleLock = new Object();
     private final Object tickMonitor = new Object();
+    private TaskScheduler externalScheduler;
     private ThreadPoolTaskScheduler ownedScheduler;
     private ScheduledFuture<?> scheduledFuture;
-    private boolean tickRunning;
+    // The thread running safeTick(), guarded by tickMonitor; stop() interrupts it when an upload hangs.
+    private Thread tickThread;
     private MeterRegistry meterRegistry;
 
     private long uploaded;
-    private int parts;
+    // Read by stop() without the writer's lock, which a hung upload in tick() may hold.
+    private volatile int parts;
     private long lastWrite;
     private int failures;
     private long retryNotBefore;
@@ -69,18 +71,10 @@ public class StepOutputPartWriter {
     private volatile boolean stopped;
 
     public StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description) {
-        this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis, null);
-    }
-
-    public StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description, TaskScheduler scheduler) {
-        this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis, scheduler);
+        this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis);
     }
 
     StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description, LongSupplier clock) {
-        this(buffer, sink, partBytes, interval, maxParts, description, clock, null);
-    }
-
-    private StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description, LongSupplier clock, TaskScheduler scheduler) {
         this.buffer = buffer;
         this.sink = sink;
         this.partBytes = Math.max(1, partBytes);
@@ -88,8 +82,18 @@ public class StepOutputPartWriter {
         this.maxParts = Math.max(1, maxParts);
         this.clock = clock;
         this.description = description;
-        this.externalScheduler = scheduler;
         this.lastWrite = clock.getAsLong();
+    }
+
+    /**
+     * Runs the writer on a shared scheduler instead of a scheduler of its own. Optional; call before
+     * {@link #start()}.
+     */
+    public StepOutputPartWriter withScheduler(TaskScheduler scheduler) {
+        synchronized (lifecycleLock) {
+            this.externalScheduler = scheduler;
+        }
+        return this;
     }
 
     /** Counts parts written and failed in {@code terrakube.executor.output.parts}. Optional. */
@@ -134,30 +138,34 @@ public class StepOutputPartWriter {
         }
         if (toCancel != null) {
             toCancel.cancel(false);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-            synchronized (tickMonitor) {
-                while (tickRunning) {
-                    long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-                    if (remainingMillis <= 0) {
-                        toCancel.cancel(true);
-                        log.warn("Step output part upload for {} did not finish in time, leftover parts are removed with the job", description);
-                        break;
-                    }
-                    try {
-                        tickMonitor.wait(remainingMillis);
-                    } catch (InterruptedException _) {
-                        toCancel.cancel(true);
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
+            awaitTick();
         }
         if (toShutdown != null) {
             toShutdown.shutdown();
         }
-        synchronized (this) {
-            return parts;
+        return parts;
+    }
+
+    /**
+     * Waits up to 30 seconds for a tick in progress. The scheduler thread may be shared with other writers,
+     * so a hung upload is interrupted rather than left holding it.
+     */
+    private void awaitTick() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        synchronized (tickMonitor) {
+            try {
+                long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                while (tickThread != null && remainingMillis > 0) {
+                    tickMonitor.wait(remainingMillis);
+                    remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                }
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+            if (tickThread != null) {
+                tickThread.interrupt();
+                log.warn("Step output part upload for {} did not finish in time, leftover parts are removed with the job", description);
+            }
         }
     }
 
@@ -166,7 +174,7 @@ public class StepOutputPartWriter {
             if (stopped) {
                 return;
             }
-            tickRunning = true;
+            tickThread = Thread.currentThread();
         }
         try {
             tick();
@@ -174,7 +182,12 @@ public class StepOutputPartWriter {
             log.warn("Unable to archive a part of the output of {}: {}", description, e.toString());
         } finally {
             synchronized (tickMonitor) {
-                tickRunning = false;
+                tickThread = null;
+                if (stopped) {
+                    // An interrupt from awaitTick() that landed after the upload returned must not reach the
+                    // next task on a shared scheduler thread.
+                    Thread.interrupted();
+                }
                 tickMonitor.notifyAll();
             }
         }

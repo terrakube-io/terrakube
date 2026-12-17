@@ -62,8 +62,9 @@ public class StepOutputArchiveService {
                 properties.getArchivePartBytes(),
                 Duration.ofSeconds(properties.getArchiveIntervalSeconds()),
                 properties.getArchiveMaxParts(),
-                "job " + jobId + " step " + stepId,
-                stepOutputPartsScheduler).withMetrics(meterRegistry);
+                "job " + jobId + " step " + stepId)
+                .withScheduler(stepOutputPartsScheduler)
+                .withMetrics(meterRegistry);
         buffer.attachArchiver(writer);
         writer.start();
     }

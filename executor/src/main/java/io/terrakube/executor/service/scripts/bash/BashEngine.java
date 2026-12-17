@@ -1,7 +1,6 @@
 package io.terrakube.executor.service.scripts.bash;
 
 import com.diogonunes.jcolor.AnsiFormat;
-import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.CommandExecution;
@@ -62,10 +61,6 @@ public class BashEngine implements CommandExecution {
         this.terrakubeApi = terrakubeApi;
         this.workspaceSecurity = workspaceSecurity;
         this.executor = processLauncherExecutor.getThreadPoolExecutor();
-    }
-
-    public BashEngine(WorkspaceSecurity workspaceSecurity, String terrakubeApi) {
-        this(workspaceSecurity, terrakubeApi, ExecutorThreadPoolConfiguration.createProcessLauncherExecutor());
     }
 
     @Override
