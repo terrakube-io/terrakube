@@ -233,8 +233,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./traefik_dynamic.yml:/etc/traefik_dynamic.yml
-      - ./key.pem:/letsencrypt/privkey.pem:ro
-      - ./cert.pem:/letsencrypt/fullchain.pem:ro
+      - ./privkey.pem:/letsencrypt/privkey.pem:ro
+      - ./fullchain.pem:/letsencrypt/fullchain.pem:ro
     restart: unless-stopped
   terrakube-api:
     image: azbuilder/api-server:${TK_VERSION}
@@ -298,6 +298,10 @@ services:
     environment: *minio_env
     volumes:
       - 'minio_data:/data'
+    networks:
+      default:
+        aliases:
+          - terrakube-minio
   minio-init:
     image: pgsty/silo:${TK_MINIO_VERSION}
     depends_on:
@@ -317,6 +321,10 @@ services:
       - ""
     volumes:
       - 'redis_data:/data'
+    networks:
+      default:
+        aliases:
+          - ${TK_REDIS_CONTAINER_NAME}
   postgresql-service:
     image: postgres:${TK_POSTGRESQL_VERSION}
     environment:
