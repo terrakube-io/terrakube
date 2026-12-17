@@ -11,7 +11,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,6 +52,26 @@ class WorkspaceJobStatusServiceTest {
         job.setStatus(status);
         job.setWorkspace(workspace);
         return job;
+    }
+
+    private static final String PLAN = Base64.getEncoder().encodeToString(
+            "flow:\n- type: terraformPlan\n  step: 100\n".getBytes(StandardCharsets.UTF_8));
+    private static final String APPLY = Base64.getEncoder().encodeToString(
+            "flow:\n- type: terraformPlan\n  step: 100\n- type: terraformApply\n  step: 200\n".getBytes(StandardCharsets.UTF_8));
+
+    private Job job(int id, JobStatus status, String tcl) {
+        Job job = job(id, status);
+        job.setTcl(tcl);
+        return job;
+    }
+
+    private void nothingUnfinished() {
+        when(jobRepository.findFirstByWorkspaceAndIdNotAndStatusInOrderByIdAsc(any(), anyInt(), any()))
+                .thenReturn(Optional.empty());
+    }
+
+    private void runsBelow(int id, List<Job> runs) {
+        when(jobRepository.findByWorkspaceAndIdLessThanOrderByIdDesc(eq(workspace), eq(id), any())).thenReturn(runs);
     }
 
     private void olderActiveJob(Job other, Job changed) {
@@ -218,6 +242,65 @@ class WorkspaceJobStatusServiceTest {
 
         assertTrue(workspace.getLastJobDate().getTime() > 2_000_000_000L);
         verify(workspaceRepository).updateLastJobStatus(isNull(), eq(JobStatus.waitingApproval), any(Date.class));
+    }
+
+    @Test
+    void aFailedPlanDoesNotHideTheStatusOfTheLastApply() {
+        Date monday = new Date(1_000_000_000L);
+        Job apply = job(1, JobStatus.completed, APPLY);
+        apply.setUpdatedDate(monday);
+        Job plan = job(2, JobStatus.failed, PLAN);
+        nothingUnfinished();
+        // the row in the database can still hold the status from before this change
+        when(jobRepository.findFirstByWorkspaceOrderByIdDesc(workspace)).thenReturn(Optional.of(job(2, JobStatus.running, PLAN)));
+        runsBelow(2, List.of(apply));
+
+        WorkspaceJobStatusService.Shown shown = service.shownFor(plan);
+
+        assertEquals(JobStatus.completed, shown.status());
+        assertEquals(monday, shown.date());
+    }
+
+    @Test
+    void aGoodPlanDoesNotHideAFailedApply() {
+        Job apply = job(1, JobStatus.failed, APPLY);
+        Job plan = job(2, JobStatus.completed, PLAN);
+        nothingUnfinished();
+        runsBelow(2, List.of(apply));
+
+        assertEquals(JobStatus.failed, service.statusFor(plan));
+    }
+
+    @Test
+    void aWorkspaceThatOnlyRanPlansShowsItsLatestPlan() {
+        Job plan = job(2, JobStatus.failed, PLAN);
+        nothingUnfinished();
+        runsBelow(2, List.of(job(1, JobStatus.completed, PLAN)));
+
+        assertEquals(JobStatus.failed, service.statusFor(plan));
+    }
+
+    @Test
+    void theLastApplyIsFoundBehindAFullPageOfPlans() {
+        Job plan = job(30, JobStatus.failed, PLAN);
+        nothingUnfinished();
+        List<Job> plans = new ArrayList<>();
+        for (int id = 29; id >= 10; id--) {
+            plans.add(job(id, JobStatus.completed, PLAN));
+        }
+        runsBelow(30, plans);
+        runsBelow(10, List.of(job(9, JobStatus.completed, APPLY)));
+
+        assertEquals(JobStatus.completed, service.statusFor(plan));
+    }
+
+    @Test
+    void aRunThatNeverStartedStillDecides() {
+        Job cancelled = job(2, JobStatus.cancelled);
+        nothingUnfinished();
+
+        assertEquals(JobStatus.cancelled, service.statusFor(cancelled));
+        verify(jobRepository, never()).findByWorkspaceAndIdLessThanOrderByIdDesc(any(), anyInt(), any());
     }
 
     @Test

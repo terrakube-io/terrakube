@@ -180,6 +180,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     Optional<Job> findFirstByWorkspaceAndStatusInOrderByIdAsc(Workspace workspace, List<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceAndIdNotAndStatusInOrderByIdAsc(Workspace workspace, int jobId, Collection<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceOrderByIdDesc(Workspace workspace);
+    List<Job> findByWorkspaceAndIdLessThanOrderByIdDesc(Workspace workspace, int id, Pageable pageable);
     // The run before this one that changed last: when it changed is when the workspace queue let this one start.
     Optional<Job> findFirstByWorkspaceAndIdLessThanOrderByUpdatedDateDesc(Workspace workspace, int jobId);
 

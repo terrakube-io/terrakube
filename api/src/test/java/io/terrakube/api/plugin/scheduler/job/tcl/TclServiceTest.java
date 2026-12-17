@@ -527,4 +527,20 @@ public class TclServiceTest {
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow(null));
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow(""));
     }
+
+    @Test
+    void onlyAFlowOfPlansIsPlanOnly() {
+        java.util.function.Function<String, String> encoded = yaml -> java.util.Base64.getEncoder()
+                .encodeToString(yaml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        org.junit.jupiter.api.Assertions.assertTrue(TclService.isPlanOnlyFlow(encoded.apply("flow:\n- type: terraformPlan\n  step: 100\n")));
+        org.junit.jupiter.api.Assertions.assertTrue(TclService.isPlanOnlyFlow(encoded.apply("flow:\n- type: terraformPlanDestroy\n  step: 100\n")));
+        org.junit.jupiter.api.Assertions.assertTrue(TclService.isPlanOnlyFlow(encoded.apply("flow:\n- type: terraformPlan\n  step: 100\n- type: terraformPlanDestroy\n  step: 200\n")));
+        org.junit.jupiter.api.Assertions.assertFalse(TclService.isPlanOnlyFlow(encoded.apply("flow:\n- type: terraformPlan\n  step: 100\n- type: terraformApply\n  step: 200\n")));
+        org.junit.jupiter.api.Assertions.assertFalse(TclService.isPlanOnlyFlow(encoded.apply("flow:\n- type: terraformPlan\n  step: 100\n- type: approval\n  step: 200\n")));
+        org.junit.jupiter.api.Assertions.assertFalse(TclService.isPlanOnlyFlow(encoded.apply("flow: []\n")));
+        org.junit.jupiter.api.Assertions.assertFalse(TclService.isPlanOnlyFlow("not base64 %%%"));
+        org.junit.jupiter.api.Assertions.assertFalse(TclService.isPlanOnlyFlow(null));
+        org.junit.jupiter.api.Assertions.assertFalse(TclService.isPlanOnlyFlow(""));
+    }
 }

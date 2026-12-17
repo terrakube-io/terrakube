@@ -382,6 +382,26 @@ public class TclService {
         }
     }
 
+    /**
+     * True when every step of the flow a run executed is a plan (of a change or of a destroy), so the run cannot
+     * have changed the infrastructure. The flow stored on the run is read, not the template, which can change.
+     */
+    public static boolean isPlanOnlyFlow(String tcl) {
+        if (tcl == null || tcl.isBlank()) {
+            return false;
+        }
+        try {
+            FlowConfig flowConfig = parseFlowConfig(tcl);
+            return flowConfig != null && flowConfig.getFlow() != null && !flowConfig.getFlow().isEmpty()
+                    && flowConfig.getFlow().stream()
+                            .allMatch(flow -> FlowType.terraformPlan.toString().equals(flow.getType())
+                                    || FlowType.terraformPlanDestroy.toString().equals(flow.getType()));
+        } catch (Exception e) {
+            log.warn("Could not read the flow of a run to see if it only plans: {}", e.getMessage());
+            return false;
+        }
+    }
+
     public boolean isTemplatePlanOnly(String templateId) {
         if (templateId == null || templateId.isEmpty()) {
             return false;

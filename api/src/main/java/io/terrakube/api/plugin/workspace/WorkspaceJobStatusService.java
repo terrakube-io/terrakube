@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.workspace;
 
+import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
@@ -8,9 +9,11 @@ import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -19,12 +22,15 @@ import java.util.Optional;
  * A workspace runs one job at a time and newer jobs wait behind an unfinished one. The status of whichever job
  * changed last is not what the workspace is doing: a run that waits for approval is still what the workspace
  * waits for when a newer run is created behind it as {@code pending}. So the status shown is the one of the
- * oldest job that is not finished and, when every job is finished, the one of the job that changed.
+ * oldest job that is not finished. When every job is finished, it is the one of the latest run whose flow is not
+ * only plans: a plan changes nothing, so it must not turn the workspace red or hide a failed apply.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class WorkspaceJobStatusService {
+
+    private static final int RUN_PAGE_SIZE = 20;
 
     private final JobRepository jobRepository;
     private final WorkspaceRepository workspaceRepository;
@@ -54,8 +60,10 @@ public class WorkspaceJobStatusService {
      *   queued behind it.</li>
      *   <li>When {@code changed} itself is the oldest unfinished job, or the latest finished one, the date is
      *   now.</li>
-     *   <li>When every job is finished, the latest job decides, even if an older one is the one that was
-     *   updated (a late comment or callback on an old run must not bring its failed status back).</li>
+     *   <li>When every job is finished, the latest run whose flow is not only plans decides, even if an older
+     *   one is the one that was updated (a late comment or callback on an old run must not bring its failed
+     *   status back). Plans from pull requests, the CLI or drift checks change nothing, so they do not decide.
+     *   A workspace that only ran plans shows its latest run.</li>
      * </ul>
      */
     public Shown shownFor(Job changed) {
@@ -74,10 +82,34 @@ public class WorkspaceJobStatusService {
         if (changedHoldsTheQueue) {
             return new Shown(changed.getStatus(), now);
         }
-        // Every job is finished. A newer job than the one that changed is what the workspace last ran.
-        Optional<Job> newer = jobRepository.findFirstByWorkspaceOrderByIdDesc(workspace)
-                .filter(latest -> latest.getId() > changed.getId());
-        return newer.map(latest -> shownBy(latest, now)).orElseGet(() -> new Shown(changed.getStatus(), now));
+        // Every job is finished. The latest run that could change the infrastructure decides: a plan, from a pull
+        // request, the CLI or a drift check, changes nothing, so it must not turn the workspace red or hide a failed apply.
+        Job latest = jobRepository.findFirstByWorkspaceOrderByIdDesc(workspace)
+                .filter(job -> job.getId() > changed.getId())
+                .orElse(changed);
+        Job decides = TclService.isPlanOnlyFlow(latest.getTcl())
+                ? latestRunThatCanChange(workspace, latest.getId(), changed).orElse(latest)
+                : latest;
+        return decides == changed ? new Shown(changed.getStatus(), now) : shownBy(decides, now);
+    }
+
+    /** The newest run below {@code belowId} whose flow is not only plans. {@code changed} is read from memory. */
+    private Optional<Job> latestRunThatCanChange(Workspace workspace, int belowId, Job changed) {
+        int below = belowId;
+        while (true) {
+            List<Job> page = jobRepository.findByWorkspaceAndIdLessThanOrderByIdDesc(
+                    workspace, below, PageRequest.of(0, RUN_PAGE_SIZE));
+            for (Job job : page) {
+                Job run = job.getId() == changed.getId() ? changed : job;
+                if (!TclService.isPlanOnlyFlow(run.getTcl())) {
+                    return Optional.of(run);
+                }
+            }
+            if (page.size() < RUN_PAGE_SIZE) {
+                return Optional.empty();
+            }
+            below = page.get(page.size() - 1).getId();
+        }
     }
 
     private static Shown shownBy(Job job, Date fallbackDate) {
