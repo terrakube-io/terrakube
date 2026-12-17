@@ -1,6 +1,5 @@
 package io.terrakube.executor.service.infracost;
 
-import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.bash.BashEngine;
 import io.terrakube.executor.service.scripts.groovy.GroovyEngine;
@@ -25,6 +24,13 @@ class InfracostScriptEnvIsolationTest {
     File tempDir;
 
     private WorkspaceSecurity workspaceSecurity;
+    private final org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor processExecutor =
+            io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createProcessLauncherExecutor();
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        processExecutor.shutdown();
+    }
 
     @BeforeEach
     void setUp() {
@@ -39,7 +45,7 @@ class InfracostScriptEnvIsolationTest {
                 "INFRACOST_API_KEY=from-temp-env\nSAFE_TEMP_VAR=ok\n");
 
         TerraformJob job = baseJob();
-        BashEngine bashEngine = new BashEngine(workspaceSecurity, "http://localhost:8080");
+        BashEngine bashEngine = new BashEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
 
         StringBuilder out = new StringBuilder();
         String script = """
@@ -68,7 +74,7 @@ class InfracostScriptEnvIsolationTest {
                 "INFRACOST_API_KEY=from-temp-env\n");
 
         TerraformJob job = baseJob();
-        GroovyEngine groovyEngine = new GroovyEngine(mock(TerrakubeClient.class), workspaceSecurity, "http://localhost:8080");
+        GroovyEngine groovyEngine = new GroovyEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
 
         StringBuilder out = new StringBuilder();
         String script = """

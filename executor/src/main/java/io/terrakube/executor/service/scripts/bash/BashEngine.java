@@ -11,7 +11,10 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.filefilter.NotFileFilter;
 import org.apache.commons.io.filefilter.TrueFileFilter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
@@ -28,7 +31,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -46,15 +48,19 @@ public class BashEngine implements CommandExecution {
             "PATH", "HOME", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM"
     );
 
-    private final ExecutorService executor = Executors.newWorkStealingPool();
+    private final ExecutorService executor;
 
-    private String terrakubeApi;
+    private final String terrakubeApi;
 
-    private WorkspaceSecurity workspaceSecurity;
+    private final WorkspaceSecurity workspaceSecurity;
 
-    public BashEngine(WorkspaceSecurity workspaceSecurity, @Value("${io.terrakube.api.url}") String terrakubeApi) {
+    @Autowired
+    public BashEngine(WorkspaceSecurity workspaceSecurity,
+                      @Value("${io.terrakube.api.url}") String terrakubeApi,
+                      @Qualifier("processLauncherExecutor") ThreadPoolTaskExecutor processLauncherExecutor) {
         this.terrakubeApi = terrakubeApi;
         this.workspaceSecurity = workspaceSecurity;
+        this.executor = processLauncherExecutor.getThreadPoolExecutor();
     }
 
     @Override

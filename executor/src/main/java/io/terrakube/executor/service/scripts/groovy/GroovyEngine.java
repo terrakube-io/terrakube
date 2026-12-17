@@ -1,7 +1,6 @@
 package io.terrakube.executor.service.scripts.groovy;
 
 import com.diogonunes.jcolor.AnsiFormat;
-import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.CommandExecution;
@@ -12,7 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
@@ -29,7 +30,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 import static com.diogonunes.jcolor.Ansi.colorize;
@@ -45,20 +45,19 @@ public class GroovyEngine implements CommandExecution {
             "PATH", "HOME", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM"
     );
 
-    private final ExecutorService executor = Executors.newWorkStealingPool();
+    private final ExecutorService executor;
 
-    private String terrakubeApi;
+    private final String terrakubeApi;
 
-    private WorkspaceSecurity workspaceSecurity;
+    private final WorkspaceSecurity workspaceSecurity;
 
     @Autowired
-    public GroovyEngine(WorkspaceSecurity workspaceSecurity, @Value("${io.terrakube.api.url}") String terrakubeApi) {
+    public GroovyEngine(WorkspaceSecurity workspaceSecurity,
+                        @Value("${io.terrakube.api.url}") String terrakubeApi,
+                        @Qualifier("processLauncherExecutor") ThreadPoolTaskExecutor processLauncherExecutor) {
         this.terrakubeApi = terrakubeApi;
         this.workspaceSecurity = workspaceSecurity;
-    }
-
-    public GroovyEngine(TerrakubeClient terrakubeClient, WorkspaceSecurity workspaceSecurity, String terrakubeApi) {
-        this(workspaceSecurity, terrakubeApi);
+        this.executor = processLauncherExecutor.getThreadPoolExecutor();
     }
 
     @Override

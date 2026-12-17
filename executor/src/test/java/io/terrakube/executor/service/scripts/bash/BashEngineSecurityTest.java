@@ -21,6 +21,8 @@ class BashEngineSecurityTest {
 
     private WorkspaceSecurity workspaceSecurity;
     private BashEngine bashEngine;
+    private final org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor processExecutor =
+            io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createProcessLauncherExecutor();
 
     @TempDir
     File tempDir;
@@ -30,7 +32,12 @@ class BashEngineSecurityTest {
         workspaceSecurity = mock(WorkspaceSecurity.class);
         when(workspaceSecurity.generateAccessToken(anyInt(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("mock-token");
-        bashEngine = new BashEngine(workspaceSecurity, "http://localhost:8080");
+        bashEngine = new BashEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        processExecutor.shutdown();
     }
 
     private TerraformJob createTestJob() {
