@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.scheduler.configuration;
 
+import io.terrakube.api.plugin.logs.LogsProperties;
+import io.terrakube.api.plugin.policy.PolicyProperties;
 import io.terrakube.api.plugin.scheduler.logs.DeleteJobLogStreamJob;
 import io.terrakube.api.plugin.scheduler.notification.NotificationOutboxPollerJob;
 import io.terrakube.api.plugin.scheduler.notification.NotificationOutboxRetentionJob;
@@ -10,6 +12,7 @@ import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventRetentionJob;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookDeliveryPollerJob;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookDeliveryRetentionJob;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookOrphanSweepJob;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import org.quartz.CronScheduleBuilder;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
@@ -17,7 +20,6 @@ import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -120,10 +122,10 @@ public class FixedScheduleJobsConfiguration {
 
     // Hourly by default: an unused repo webhook blocks deleting its VCS connection until the sweep finds it.
     @Bean
-    public Trigger repoWebhookOrphanSweepTrigger(
-            @Value("${io.terrakube.webhook.orphan-sweep.cron:0 20 * * * ?}") String cron) {
+    public Trigger repoWebhookOrphanSweepTrigger(WebhookProperties webhookProperties) {
         return trigger(repoWebhookOrphanSweepJobDetail(),
-                CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
+                CronScheduleBuilder.cronSchedule(webhookProperties.getOrphanSweep().getCron())
+                        .withMisfireHandlingInstructionDoNothing());
     }
 
     @Bean
@@ -132,9 +134,9 @@ public class FixedScheduleJobsConfiguration {
     }
 
     @Bean
-    public Trigger deleteJobLogStreamTrigger(
-            @Value("${io.terrakube.logs.stream-cleanup.cron:0 */10 * * * ?}") String cron) {
-        return trigger(deleteJobLogStreamJobDetail(), CronScheduleBuilder.cronSchedule(cron));
+    public Trigger deleteJobLogStreamTrigger(LogsProperties logsProperties) {
+        return trigger(deleteJobLogStreamJobDetail(),
+                CronScheduleBuilder.cronSchedule(logsProperties.getStreamCleanup().getCron()));
     }
 
     @Bean
@@ -144,9 +146,10 @@ public class FixedScheduleJobsConfiguration {
     }
 
     @Bean
-    public Trigger policyDriftEvaluationTrigger(@Value("${io.terrakube.policy.drift.cron:0 0 2 * * ?}") String cron) {
+    public Trigger policyDriftEvaluationTrigger(PolicyProperties policyProperties) {
         return trigger(policyDriftEvaluationJobDetail(),
-                CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
+                CronScheduleBuilder.cronSchedule(policyProperties.getDrift().getCron())
+                        .withMisfireHandlingInstructionDoNothing());
     }
 
     @Bean
@@ -156,10 +159,10 @@ public class FixedScheduleJobsConfiguration {
     }
 
     @Bean
-    public Trigger policyEvaluationRetentionTrigger(
-            @Value("${io.terrakube.policy.evaluation.retentionCron:0 0 4 * * ?}") String cron) {
+    public Trigger policyEvaluationRetentionTrigger(PolicyProperties policyProperties) {
         return trigger(policyEvaluationRetentionJobDetail(),
-                CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
+                CronScheduleBuilder.cronSchedule(policyProperties.getEvaluation().getRetentionCron())
+                        .withMisfireHandlingInstructionDoNothing());
     }
 
     /**

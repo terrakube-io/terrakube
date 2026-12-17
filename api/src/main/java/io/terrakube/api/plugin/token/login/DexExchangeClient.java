@@ -3,7 +3,8 @@ package io.terrakube.api.plugin.token.login;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
-import org.springframework.beans.factory.annotation.Value;
+import io.terrakube.api.plugin.token.TokenProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -35,17 +36,17 @@ public class DexExchangeClient {
         .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(5), Duration.ofSeconds(10)))
         .build();
 
-    public DexExchangeClient(TerraformLoginProperties loginProperties,
-                             @Value("${io.terrakube.token.issuer-uri}") String issuerUri,
-                             @Value("${io.terrakube.token.login.dex-token-url:}") String dexTokenUrl,
-                             @Value("${io.terrakube.token.login.dex-jwk-set-url:}") String dexJwkSetUrl,
-                             @Value("${io.terrakube.token.client-id}") String dexClientId) {
+    @Autowired
+    public DexExchangeClient(TerraformLoginProperties loginProperties, TokenProperties tokenProperties) {
+        String issuerUri = tokenProperties.getIssuerUri();
+        String dexTokenUrl = loginProperties.getDexTokenUrl();
+        String dexJwkSetUrl = loginProperties.getDexJwkSetUrl();
         this.loginProperties = loginProperties;
         this.issuerUri = issuerUri.endsWith("/") ? issuerUri.substring(0, issuerUri.length() - 1) : issuerUri;
         this.tokenUrl = dexTokenUrl == null || dexTokenUrl.isBlank()
             ? this.issuerUri + "/token"
             : dexTokenUrl;
-        this.dexClientId = dexClientId;
+        this.dexClientId = tokenProperties.getClientId();
         String jwkSetUrl = dexJwkSetUrl == null || dexJwkSetUrl.isBlank()
             ? this.issuerUri + "/keys"
             : dexJwkSetUrl;

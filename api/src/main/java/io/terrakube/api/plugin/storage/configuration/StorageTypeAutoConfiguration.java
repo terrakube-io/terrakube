@@ -40,6 +40,7 @@ import java.util.function.Supplier;
 
 @Configuration
 @EnableConfigurationProperties({
+        AwsStorageTypeProperties.class,
         AzureStorageTypeProperties.class,
         StorageTypeProperties.class,
         GcpStorageTypeProperties.class

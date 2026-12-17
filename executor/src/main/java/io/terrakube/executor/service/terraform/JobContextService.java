@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.FeignException;
 import feign.RetryableException;
 import io.terrakube.client.TerrakubeClient;
+import io.terrakube.executor.configuration.ExecutorContextProperties;
 import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import lombok.extern.slf4j.Slf4j;
@@ -54,14 +55,15 @@ public class JobContextService {
             ObjectMapper objectMapper,
             @Value("${io.terrakube.api.url}") String terrakubeApiUrl,
             TerrakubeClient terrakubeClient,
-            @Value("${io.terrakube.executor.context.connect-timeout-ms:5000}") int connectTimeoutMs,
-            @Value("${io.terrakube.executor.context.read-timeout-ms:15000}") int readTimeoutMs) {
+            ExecutorContextProperties contextProperties) {
         this.workspaceSecurity = workspaceSecurity;
         this.objectMapper = objectMapper;
         this.terrakubeApiUrl = terrakubeApiUrl;
         this.terrakubeClient = terrakubeClient;
-        this.connectTimeoutMs = connectTimeoutMs > 0 ? connectTimeoutMs : DEFAULT_CONNECT_TIMEOUT_MS;
-        this.readTimeoutMs = readTimeoutMs > 0 ? readTimeoutMs : DEFAULT_READ_TIMEOUT_MS;
+        this.connectTimeoutMs = contextProperties.getConnectTimeoutMs() > 0
+                ? contextProperties.getConnectTimeoutMs() : DEFAULT_CONNECT_TIMEOUT_MS;
+        this.readTimeoutMs = contextProperties.getReadTimeoutMs() > 0
+                ? contextProperties.getReadTimeoutMs() : DEFAULT_READ_TIMEOUT_MS;
     }
 
     // Kept for tests and callers that do not tune the timeouts.
@@ -70,8 +72,7 @@ public class JobContextService {
             ObjectMapper objectMapper,
             String terrakubeApiUrl,
             TerrakubeClient terrakubeClient) {
-        this(workspaceSecurity, objectMapper, terrakubeApiUrl, terrakubeClient,
-                DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS);
+        this(workspaceSecurity, objectMapper, terrakubeApiUrl, terrakubeClient, new ExecutorContextProperties());
     }
 
     /**

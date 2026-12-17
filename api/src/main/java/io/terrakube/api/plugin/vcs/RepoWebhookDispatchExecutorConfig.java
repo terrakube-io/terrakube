@@ -1,6 +1,5 @@
 package io.terrakube.api.plugin.vcs;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -18,14 +17,12 @@ public class RepoWebhookDispatchExecutorConfig {
     // PENDING and RepoWebhookDeliveryPollerJob picks it up on its next tick, so a rejection is safe,
     // not lossy.
     @Bean("repoWebhookDispatchExecutor")
-    public ThreadPoolTaskExecutor repoWebhookDispatchExecutor(
-            @Value("${io.terrakube.webhook.dispatch.executor.corePoolSize:10}") int corePoolSize,
-            @Value("${io.terrakube.webhook.dispatch.executor.maxPoolSize:20}") int maxPoolSize,
-            @Value("${io.terrakube.webhook.dispatch.executor.queueCapacity:200}") int queueCapacity) {
+    public ThreadPoolTaskExecutor repoWebhookDispatchExecutor(WebhookProperties webhookProperties) {
+        WebhookProperties.Dispatch.Executor props = webhookProperties.getDispatch().getExecutor();
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(corePoolSize);
-        executor.setMaxPoolSize(maxPoolSize);
-        executor.setQueueCapacity(queueCapacity);
+        executor.setCorePoolSize(props.getCorePoolSize());
+        executor.setMaxPoolSize(props.getMaxPoolSize());
+        executor.setQueueCapacity(props.getQueueCapacity());
         executor.setThreadNamePrefix("webhook-dispatch-");
         executor.initialize();
         return executor;

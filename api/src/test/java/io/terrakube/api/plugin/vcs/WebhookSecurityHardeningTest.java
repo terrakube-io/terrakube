@@ -96,7 +96,7 @@ class WebhookSecurityHardeningTest {
     void githubV1PullRequestBlocksAttackerPullRequestUrl() throws Exception {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1/files?per_page=100"))
@@ -140,7 +140,7 @@ class WebhookSecurityHardeningTest {
     void githubV1IssueCommentBlocksAttackerPullRequestUrl() throws Exception {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1"))
@@ -188,7 +188,7 @@ class WebhookSecurityHardeningTest {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("secret-github-token");
 
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1/files?per_page=100"))
@@ -213,7 +213,7 @@ class WebhookSecurityHardeningTest {
     @Test
     void githubV2HelpersBlockAttackerUrls() {
         TokenService tokenService = mock(TokenService.class);
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         Vcs vcs = new Vcs();
@@ -236,7 +236,7 @@ class WebhookSecurityHardeningTest {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
 
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim-org/victim-repo/pulls/7/files?per_page=100"))
@@ -454,7 +454,7 @@ class WebhookSecurityHardeningTest {
     @Test
     void githubV1FailsClosedWhenWorkspaceSourceIsMissing() throws Exception {
         TokenService tokenService = mock(TokenService.class);
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         UUID workspaceId = UUID.randomUUID();
@@ -492,7 +492,7 @@ class WebhookSecurityHardeningTest {
     void githubBlocksSameOriginCrossRepoPullRequestUrlsInV1AndV2() throws Exception {
         TokenService tokenService = mock(TokenService.class);
         when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("scoped-token");
-        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService);
+        GitHubWebhookService gitHubService = new GitHubWebhookService(objectMapper, tokenService, new WebhookProperties());
         gitHubService.setWebhookRestClient(hardenedRestClient);
 
         vcsServer.stubFor(get(urlEqualTo("/repos/victim/repo/pulls/1/files?per_page=100"))

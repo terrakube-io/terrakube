@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.plugin.logs.LogsProperties;
 import io.terrakube.api.plugin.scheduler.logs.DeleteJobLogStreamJob;
 import io.terrakube.api.plugin.scheduler.reconciliation.JobReconciliationSweep;
 import io.terrakube.api.plugin.streaming.StreamingConfiguration;
@@ -128,7 +129,10 @@ class RedisClusterCompatibilityIntegrationTest {
         JobRepository jobRepository = mock(JobRepository.class);
         when(jobRepository.findTerminalJobIdsUpdatedBetween(any(), any())).thenReturn(List.of(78537, 78538, 78539));
 
-        DeleteJobLogStreamJob cleanup = new DeleteJobLogStreamJob(jobRepository, redisTemplate, 30, 24);
+        LogsProperties logsProperties = new LogsProperties();
+        logsProperties.getStreamCleanup().setGracePeriodMinutes(30);
+        logsProperties.getStreamCleanup().setLookbackHours(24);
+        DeleteJobLogStreamJob cleanup = new DeleteJobLogStreamJob(jobRepository, redisTemplate, logsProperties);
         cleanup.execute(null);
 
         assertThat(redisTemplate.hasKey("78537")).isFalse();

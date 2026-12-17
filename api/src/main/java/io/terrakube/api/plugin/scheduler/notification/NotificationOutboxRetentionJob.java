@@ -6,10 +6,11 @@ import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import io.terrakube.api.plugin.notification.NotificationOutboxTransactions;
+import io.terrakube.api.plugin.notification.NotificationProperties;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -26,10 +27,11 @@ public class NotificationOutboxRetentionJob implements Job {
     private final NotificationOutboxTransactions notificationOutboxTransactions;
     private final long retentionMillis;
 
+    @Autowired
     public NotificationOutboxRetentionJob(NotificationOutboxTransactions notificationOutboxTransactions,
-            @Value("${io.terrakube.notification.outbox.retentionDays:90}") long retentionDays) {
+            NotificationProperties notificationProperties) {
         this.notificationOutboxTransactions = notificationOutboxTransactions;
-        this.retentionMillis = retentionDays * 24 * 60 * 60 * 1000L;
+        this.retentionMillis = notificationProperties.getOutbox().getRetentionDays() * 24 * 60 * 60 * 1000L;
     }
 
     @Override
