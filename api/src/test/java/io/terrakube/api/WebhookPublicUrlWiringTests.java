@@ -66,8 +66,8 @@ class WebhookPublicUrlWiringTests extends ServerApplicationTests {
     void oauthCallbacksAndStateKeepTheApiBase() {
         String apiBase = publicUrls.apiBaseUrl();
         assertNotEquals(WEBHOOK_BASE, apiBase);
-        assertEquals(apiBase, ReflectionTestUtils.getField(gitLabTokenService, "apiBaseUrl"));
-        assertEquals(apiBase, ReflectionTestUtils.getField(azDevOpsTokenService, "apiBaseUrl"));
+        assertEquals(apiBase, ReflectionTestUtils.getField(gitLabTokenService, "oauthBaseUrl"));
+        assertEquals(apiBase, ReflectionTestUtils.getField(azDevOpsTokenService, "oauthBaseUrl"));
         assertEquals(apiBase, ReflectionTestUtils.getField(remoteTfeService, "apiBaseUrl"));
     }
 }

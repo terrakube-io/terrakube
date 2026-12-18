@@ -1,5 +1,5 @@
 import { GithubOutlined, GitlabOutlined } from "@ant-design/icons";
-import { Button, Flex, Form, Input, Radio, Typography, message } from "antd";
+import { Alert, Button, Flex, Form, Input, Radio, Typography, message } from "antd";
 import { useState } from "react";
 import { HiOutlineExternalLink } from "react-icons/hi";
 import { SiBitbucket } from "react-icons/si";
@@ -10,6 +10,7 @@ import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { getUiRedirectUri } from "../../config/basePath";
 import { VcsConnectionType, VcsType, VcsTypeExtended } from "../types";
 import SettingsSection from "@/components/settings/SettingsSection/SettingsSection";
+import type { VcsCallbackUrl } from "./useVcsCallbackUrl";
 import "./Settings.css";
 import "./VCS.css";
 import "./components/ResourceCard.css";
@@ -20,7 +21,6 @@ import { RadioChoices } from "@/components/settings/RadioChoices";
 import { IdField } from "@/components/settings/IdField";
 import {
   getApiOrigin,
-  getCallbackUrl,
   getClientIdName,
   startVcsConnect,
   getDocsUrl,
@@ -40,6 +40,7 @@ const validateMessages = {
 type Props = {
   setMode: (mode: string) => void;
   loadVCS: () => void;
+  callbackUrl: VcsCallbackUrl;
 };
 
 type Params = {
@@ -199,9 +200,10 @@ const ExternalLink = ({ href, children }: { href: string; children: React.ReactN
   </Typography.Link>
 );
 
-export const AddVCS = ({ setMode, loadVCS }: Props) => {
+export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Props) => {
   const { orgid, vcsName } = useParams<Params>();
   const [searchParams] = useSearchParams();
+  const { getCallbackUrl, loading: callbackLoading, error: callbackError } = callbackUrlState;
   const [saving, setSaving] = useState(false);
   const [current, setCurrent] = useState(vcsName ? 1 : 0);
   const [vcsType, setVcsType] = useState<VcsTypeExtended>(vcsName ? vcsName : VcsTypeExtended.GITHUB_APP);
@@ -216,11 +218,19 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
   const terrakubeAppName = `Terrakube (${useOrganizationName(orgid) ?? ""})`;
   const isGithubFamily = getVcsType(vcsType) === VcsType.GITHUB;
   const oauth = connectionType === OAUTH;
+  const usesOAuth = usesOAuthFlow(getVcsType(vcsType), connectionType);
+  const canConnect = usesOAuth && !!callbackUrl;
   const showSecret = oauth && vcsType !== VcsTypeExtended.AZURE_DEVOPS;
 
   const choose = (choice: Choice) => {
     setVcsType(choice.vcs);
     setConnectionType(choice.connectionType);
+  };
+
+  const renderCallbackUrl = (label: string) => {
+    if (callbackError) return <Alert type="error" title={callbackError} />;
+    if (callbackLoading) return <Typography.Text type="secondary">Loading callback URL...</Typography.Text>;
+    return <IdField id="vcs-callback-url" label={label} value={callbackUrl} />;
   };
 
   const renderRegistration = () => {
@@ -247,7 +257,7 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
             }
           >
             <IdField id="vcs-app-name" label="Name" value={terrakubeAppName} />
-            <IdField id="vcs-callback-url" label="Redirect URI" value={callbackUrl} />
+            {renderCallbackUrl("Redirect URI")}
             <Form.Item label="Scopes">
               <Typography.Text code>api</Typography.Text>
             </Form.Item>
@@ -262,7 +272,7 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
             description="Signed in as the account Terrakube should act as, add an OAuth consumer under your workspace settings with these values."
           >
             <IdField id="vcs-app-name" label="Name" value={terrakubeAppName} />
-            <IdField id="vcs-callback-url" label="Callback URL" value={callbackUrl} />
+            {renderCallbackUrl("Callback URL")}
             <IdField id="vcs-homepage-url" label="URL" value={getApiOrigin()} />
             <Form.Item label="This is a private consumer">Checked</Form.Item>
             <Form.Item label="Permissions">
@@ -328,7 +338,7 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
           >
             <IdField id="vcs-app-name" label="Application name" value={terrakubeAppName} />
             <IdField id="vcs-homepage-url" label="Homepage URL" value={getApiOrigin()} />
-            <IdField id="vcs-callback-url" label="Authorization callback URL" value={callbackUrl} />
+            {oauth && renderCallbackUrl("Authorization callback URL")}
             <Form.Item label="Webhook">Leave Active unchecked.</Form.Item>
             <Form.Item label="Repository permissions">
               <ul className="vcs-guide-list">
@@ -361,6 +371,7 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
   };
 
   const onFinish = (values: CreateVcsForm) => {
+    if (usesOAuth && callbackLoading) return;
     const body = {
       data: {
         type: "vcs",
@@ -389,7 +400,7 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
       })
       .then(async (response) => {
         if (response.status == 201) {
-          if (usesOAuthFlow(getVcsType(vcsType), connectionType)) {
+          if (canConnect) {
             try {
               window.location.replace(
                 await startVcsConnect(
@@ -468,7 +479,8 @@ export const AddVCS = ({ setMode, loadVCS }: Props) => {
             endpoint: getDefaultHttps(vcsType),
             apiUrl: getAPIUrl(vcsType),
           }}
-          saveLabel={usesOAuthFlow(getVcsType(vcsType), connectionType) ? "Add and connect" : "Add VCS provider"}
+          saveLabel={usesOAuth && !callbackError ? "Add and connect" : "Add VCS provider"}
+          saveDisabled={usesOAuth && callbackLoading}
           saving={saving}
         >
           <Form.Item label="Provider">

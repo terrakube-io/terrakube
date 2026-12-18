@@ -8,6 +8,7 @@ import axiosInstance, { getErrorMessage, isPermissionError } from "../../config/
 import { VcsModel, VcsStatus, VcsType } from "../types";
 import { AddVCS } from "./AddVCS";
 import { EditVCS } from "./EditVCS";
+import { useVcsCallbackUrl } from "./useVcsCallbackUrl";
 import "./Settings.css";
 import "./VCS.css";
 import { AccessDeniedAlert } from "@/components/feedback/AccessDeniedAlert";
@@ -18,7 +19,7 @@ import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import ResourceCard from "./components/ResourceCard";
 import { relativeTime } from "@/modules/utils/dates";
-import { getCallbackUrl, getVcsTypeExtended, startVcsConnect, usesOAuthFlow, vcsLabel } from "./vcsProviders";
+import { getVcsTypeExtended, startVcsConnect, usesOAuthFlow, vcsLabel } from "./vcsProviders";
 
 type Props = {
   vcsMode?: "new" | "edit" | "list";
@@ -38,6 +39,8 @@ const STATUS_TAGS: Record<VcsStatus, { color: string; label: string }> = {
 };
 
 export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) => {
+  const callbackUrl = useVcsCallbackUrl();
+  const { getCallbackUrl, loading: callbackLoading, error: callbackError } = callbackUrl;
   const { orgid } = useParams();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -139,7 +142,11 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
         </Typography.Text>
         <Button
           size="small"
-          disabled={!managePermission || (connectingId !== undefined && connectingId !== item.id)}
+          disabled={
+            !managePermission ||
+            !getCallbackUrl(attrs.callback ?? item.id) ||
+            (connectingId !== undefined && connectingId !== item.id)
+          }
           loading={connectingId === item.id}
           onClick={() => {
             if (connectingId) return;
@@ -225,12 +232,22 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
                 }
               >
                 <dl className="resource-card-fields">
-                  <dt>Callback URL</dt>
-                  <dd>
-                    <Typography.Text className="resource-mono" copyable>
-                      {getCallbackUrl(attrs.callback ?? item.id)}
-                    </Typography.Text>
-                  </dd>
+                  {usesOAuthFlow(attrs.vcsType, attrs.connectionType) && (
+                    <>
+                      <dt>Callback URL</dt>
+                      <dd>
+                        {callbackError ? (
+                          <Typography.Text type="danger">{callbackError}</Typography.Text>
+                        ) : callbackLoading ? (
+                          <Typography.Text type="secondary">Loading callback URL...</Typography.Text>
+                        ) : (
+                          <Typography.Text className="resource-mono" copyable>
+                            {getCallbackUrl(attrs.callback ?? item.id)}
+                          </Typography.Text>
+                        )}
+                      </dd>
+                    </>
+                  )}
                   {attrs.apiUrl && (
                     <>
                       <dt>API URL</dt>
@@ -295,9 +312,9 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
           />
         </div>
       ) : mode === "new" ? (
-        <AddVCS setMode={closeEditor} loadVCS={loadVCS} />
+        <AddVCS setMode={closeEditor} loadVCS={loadVCS} callbackUrl={callbackUrl} />
       ) : (
-        <EditVCS vcsId={vcsId!} setMode={closeEditor} loadVCS={loadVCS} />
+        <EditVCS vcsId={vcsId!} setMode={closeEditor} loadVCS={loadVCS} callbackUrl={callbackUrl} />
       )}
     </div>
   );
