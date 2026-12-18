@@ -12,6 +12,24 @@ describe("isPlanOnlyTemplate", () => {
     ).toBe(true);
   });
 
+  it("reads YAML with quoted keys, as Terraform's yamlencode writes it", () => {
+    expect(
+      isPlanOnlyTemplate(
+        tcl(
+          '"flow":\n- "commands":\n  - "priority": 100\n    "runtime": "BASH"\n  "name": "Plan"\n  "step": 100\n  "type": "terraformPlan"\n'
+        )
+      )
+    ).toBe(true);
+    expect(isPlanOnlyTemplate(tcl("flow:\n  - 'type': 'terraformPlan'\n    step: 100\n"))).toBe(true);
+    expect(
+      isPlanOnlyTemplate(
+        tcl(
+          '"flow":\n- "name": "Plan"\n  "step": 100\n  "type": "terraformPlan"\n- "step": 200\n  "type": "terraformApply"\n'
+        )
+      )
+    ).toBe(false);
+  });
+
   it("is false when a step applies, destroys or runs scripts", () => {
     expect(
       isPlanOnlyTemplate(
