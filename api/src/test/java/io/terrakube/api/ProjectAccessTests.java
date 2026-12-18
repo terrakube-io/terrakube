@@ -69,7 +69,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"searchWorkspacesWithProjectLevelAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -209,7 +209,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"manageWorkspaceWithProjectWriteRole\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -596,7 +596,9 @@ public class ProjectAccessTests extends ServerApplicationTests {
                 .all()
                 .statusCode(HttpStatus.FORBIDDEN.value());
 
-        // PROJECT_WRITE_MEMBER cannot delete a ProjectAccess entry (Elide returns 404 when ReadPermission is denied)
+        // PROJECT_WRITE_MEMBER cannot delete a ProjectAccess entry. It can read the row of its own team, so the
+        // refusal is a 403 and not the 404 Elide gives for a row that cannot be read; the cleanup below proves the row
+        // is still there.
         given()
                 .headers("Authorization", "Bearer " + generatePAT("PROJECT_WRITE_MEMBER"))
                 .when()
@@ -604,7 +606,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                 .then()
                 .log()
                 .all()
-                .statusCode(HttpStatus.NOT_FOUND.value());
+                .statusCode(HttpStatus.FORBIDDEN.value());
 
         // Cleanup
         given()
@@ -637,7 +639,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"workspaceCreatedWithoutProject\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    }\n" +
@@ -699,7 +701,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"orphanedWorkspaceTest\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -844,7 +846,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"projectAdminCannotMoveWs\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -880,7 +882,8 @@ public class ProjectAccessTests extends ServerApplicationTests {
                 .then()
                 .statusCode(HttpStatus.CREATED.value());
 
-        // Project Admin tries to move workspace to Project B — must be forbidden
+        // Project Admin tries to move workspace to Project B. The caller cannot read Project B, so Elide
+        // reports it as not found (404) rather than forbidden (403).
         given()
                 .headers("Authorization", "Bearer " + generatePAT("PROJECT_ADMIN_MEMBER"), "Content-Type", "application/vnd.api+json")
                 .body("{\n" +
@@ -902,7 +905,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                 .then()
                 .log()
                 .all()
-                .statusCode(HttpStatus.FORBIDDEN.value());
+                .statusCode(HttpStatus.NOT_FOUND.value());
 
         // Project Admin tries to set project to null — must also be forbidden
         given()
@@ -978,7 +981,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"viewJobWithProjectLevelAccess\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -1121,7 +1124,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"planJobWithProjectPlanRole\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -1283,7 +1286,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "    \"type\": \"workspace\",\n" +
                         "    \"attributes\": {\n" +
                         "      \"name\": \"approveJobWithProjectWriteRole\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "      \"branch\": \"main\",\n" +
                         "      \"terraformVersion\": \"1.0.11\"\n" +
                         "    },\n" +
@@ -1482,7 +1485,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "        \"lid\": \"" + UUID.randomUUID() + "\",\n" +
                         "        \"attributes\": {\n" +
                         "          \"name\": \"wsCreatedByProjectWrite\",\n" +
-                        "          \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "          \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "          \"branch\": \"main\",\n" +
                         "          \"terraformVersion\": \"1.0.11\"\n" +
                         "        },\n" +
@@ -1597,7 +1600,7 @@ public class ProjectAccessTests extends ServerApplicationTests {
                         "        \"lid\": \"" + UUID.randomUUID() + "\",\n" +
                         "        \"attributes\": {\n" +
                         "          \"name\": \"wsVcsProjectWrite\",\n" +
-                        "          \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-app-registration.git\",\n" +
+                        "          \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-app-registration.git\",\n" +
                         "          \"branch\": \"main\",\n" +
                         "          \"terraformVersion\": \"1.0.11\"\n" +
                         "        },\n" +

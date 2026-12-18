@@ -14,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.context.TestPropertySource;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -32,6 +33,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
+@TestPropertySource(properties = "io.terrakube.webhook.v1.disabled=false")
 class WebhookV1MigratedSecurityIntegrationTest extends ServerApplicationTests {
 
     private static final String ORGANIZATION_ID = "d9b58bd3-f3fc-4056-a026-1163297e80a8";
@@ -111,7 +113,7 @@ class WebhookV1MigratedSecurityIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void bitbucketWorkspaceWithMigratedV2StillProcessesV1AndBlocksAttackerDiff() throws Exception {
+    void bitbucketMigratedV2WorkspaceReturnsUniformOkAndNeverContactsAttackerOrVcs() throws Exception {
         Fixture fixture = createWorkspaceWithWebhook(VcsType.BITBUCKET, "https://bitbucket.org/acme/repo.git", true);
 
         Map<String, Object> payloadMap = new LinkedHashMap<>();
@@ -134,6 +136,7 @@ class WebhookV1MigratedSecurityIntegrationTest extends ServerApplicationTests {
                 .statusCode(HttpStatus.OK.value());
 
         assertThat(attackerServer.getAllServeEvents()).isEmpty();
+        assertThat(wireMockServer.getAllServeEvents()).isEmpty();
     }
 
     @Test

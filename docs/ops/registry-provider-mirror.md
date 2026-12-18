@@ -146,6 +146,7 @@ Terrakube has two separate provider mechanisms. The private provider registry (`
 
 - Without `TerrakubeProviderMirrorOnly`, a provider that is only in the private registry works as before: the mirror answers `404` and the CLI falls back to `direct {}`, which installs it from `/terraform/providers/v1/`.
 - With `TerrakubeProviderMirrorOnly=true` there is no `direct {}` block, so `init` fails for that provider even though the same registry hosts it. Either also upload its files under `mirror/<registry-hostname>/<namespace>/<type>/` (see "Uploading providers"), or leave the "only" setting off.
+- Custom providers whose release files were uploaded to Terrakube ([Publishing custom providers](registry-provider-publishing.md)) are served by the private registry only, never by the mirror. The two points above apply to them too.
 
 ## Manual verification
 

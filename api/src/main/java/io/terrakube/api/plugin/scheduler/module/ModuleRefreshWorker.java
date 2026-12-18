@@ -2,7 +2,9 @@ package io.terrakube.api.plugin.scheduler.module;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.ssh.TerrakubeSshdSessionFactory;
+import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import io.terrakube.api.plugin.vcs.TokenService;
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 import io.terrakube.api.rs.ssh.Ssh;
@@ -38,14 +40,16 @@ public class ModuleRefreshWorker {
     private final ModuleRefreshMetrics moduleRefreshMetrics;
     private final TokenService tokenService;
     private final AzDevOpsTokenService azDevOpsTokenService;
+    private final ServerKeyDatabase serverKeyDatabase;
 
     public ModuleRefreshWorker(ModuleRefreshTransactions moduleRefreshTransactions,
             ModuleRefreshMetrics moduleRefreshMetrics, TokenService tokenService,
-            AzDevOpsTokenService azDevOpsTokenService) {
+            AzDevOpsTokenService azDevOpsTokenService, ServerKeyDatabase serverKeyDatabase) {
         this.moduleRefreshTransactions = moduleRefreshTransactions;
         this.moduleRefreshMetrics = moduleRefreshMetrics;
         this.tokenService = tokenService;
         this.azDevOpsTokenService = azDevOpsTokenService;
+        this.serverKeyDatabase = serverKeyDatabase;
     }
 
     public void refresh(UUID moduleId, Date lease) {
@@ -142,6 +146,11 @@ public class ModuleRefreshWorker {
                 .setRemote(source)
                 .setTimeout(GIT_TIMEOUT_SECONDS);
         if (vcs != null) {
+            if (!VcsApiUrlValidator.isAllowedGitSource(vcs, source)) {
+                throw new IllegalArgumentException(
+                        "The module source must be a repository URL on the VCS connection's host ("
+                                + String.join(", ", VcsApiUrlValidator.allowedGitHosts(vcs)) + ").");
+            }
             log.info("vcs using {}", vcs.getVcsType().toString());
             lsRemote.setCredentialsProvider(getCredentialsProvider(source, vcs));
         }
@@ -156,6 +165,7 @@ public class ModuleRefreshWorker {
                             .sshId(ssh.getId().toString())
                             .sshFileName(ssh.getSshType().getFileName())
                             .privateKey(ssh.getPrivateKey())
+                            .serverKeyDatabase(serverKeyDatabase)
                             .build();
                     sshTransport.setSshSessionFactory(terrakubeSshdSessionFactory.getSshdSessionFactory());
                     sshTransport.setTimeout(GIT_TIMEOUT_SECONDS);

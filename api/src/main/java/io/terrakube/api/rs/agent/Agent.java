@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.hooks.agent.AgentReferenceHook;
 
 import jakarta.persistence.*;
 
@@ -15,6 +16,7 @@ import java.util.UUID;
 @CreatePermission(expression = "user is a superuser")
 @UpdatePermission(expression = "user is a superuser")
 @DeletePermission(expression = "user is a superuser")
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = AgentReferenceHook.class)
 @Include(rootLevel = false)
 @Getter
 @Setter
@@ -35,6 +37,7 @@ public class Agent {
     @Column(name = "description")
     private String description;
 
+    @UpdatePermission(expression = "NONE")
     @ManyToOne
     private Organization organization;
 }

@@ -1,6 +1,5 @@
 package io.terrakube.api.plugin.vcs;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -16,13 +15,12 @@ public class WorkspaceFanoutExecutorConfig {
     // a rejected workspace task is caught and logged like any other per-workspace failure - see
     // the comment there.
     @Bean("workspaceFanoutExecutor")
-    public ThreadPoolTaskExecutor workspaceFanoutExecutor(
-            @Value("${io.terrakube.webhook.workspace-fanout.concurrency:4}") int concurrency,
-            @Value("${io.terrakube.webhook.workspace-fanout.queue-capacity:200}") int queueCapacity) {
+    public ThreadPoolTaskExecutor workspaceFanoutExecutor(WebhookProperties webhookProperties) {
+        WebhookProperties.WorkspaceFanout fanout = webhookProperties.getWorkspaceFanout();
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(concurrency);
-        executor.setMaxPoolSize(concurrency);
-        executor.setQueueCapacity(queueCapacity);
+        executor.setCorePoolSize(fanout.getConcurrency());
+        executor.setMaxPoolSize(fanout.getConcurrency());
+        executor.setQueueCapacity(fanout.getQueueCapacity());
         executor.setThreadNamePrefix("workspace-fanout-");
         executor.initialize();
         return executor;

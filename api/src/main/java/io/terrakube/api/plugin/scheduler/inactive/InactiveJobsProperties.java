@@ -7,8 +7,6 @@ import java.util.Set;
 
 import org.apache.commons.lang3.time.DateUtils;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.context.annotation.PropertySource;
-import org.springframework.stereotype.Component;
 
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.rs.job.Job;
@@ -22,11 +20,8 @@ import lombok.Setter;
  * {@link #maxAgeHours}. A run waiting for a human approval is not stuck, so it is never closed
  * unless {@link #waitingApprovalTimeoutHours} is set.
  */
-@Component
 @Getter
 @Setter
-@PropertySource(value = "classpath:application.properties", ignoreResourceNotFound = true)
-@PropertySource(value = "classpath:application-${spring.profiles.active}.properties", ignoreResourceNotFound = true)
 @ConfigurationProperties(prefix = "io.terrakube.scheduler.inactive-jobs")
 public class InactiveJobsProperties {
 

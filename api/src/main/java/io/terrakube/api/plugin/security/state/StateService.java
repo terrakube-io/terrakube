@@ -21,6 +21,7 @@ import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
 
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
@@ -58,6 +59,9 @@ public class StateService {
 
    @Autowired
    private AuthenticatedUser authenticatedUser;
+
+   @Autowired
+   private ExecutorServiceScope executorServiceScope;
 
    @Value("${io.terrakube.owner:}")
    private String instanceOwner;
@@ -203,7 +207,14 @@ public class StateService {
    private boolean validateInternalTokenStateAccess(JwtAuthenticationToken jwt, String organizationId, String workspaceId, boolean readOnly) {
       InternalTokenType tokenType = InternalTokenClassifier.classify(jwt.getTokenAttributes());
       if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
-         return true;
+         // The executor daemon, for the workspace of the job its token names and no other
+         boolean covered = executorServiceScope != null
+                 && executorServiceScope.coversWorkspaceInOrganization(jwt.getTokenAttributes(), organizationId, workspaceId);
+         if (!covered) {
+            log.warn("Executor service token for job {} cannot access the state of workspace {}",
+                    jwt.getTokenAttributes().get("jobId"), workspaceId);
+         }
+         return covered;
       }
       if (tokenType != InternalTokenType.WORKSPACE_EXECUTOR) {
          log.warn("Internal token cannot access state: {}", jwt.getTokenAttributes().get("sub"));
@@ -258,6 +269,28 @@ public class StateService {
                        && targetWs.getOrganization().getId().toString().equalsIgnoreCase(tokenOrgId.toString())) {
                   log.debug("Remote state read granted via globalRemoteState for workspace {} to consumer {}", workspaceId, tokenWorkspaceId);
                   return true;
+               }
+            }
+
+            // Shared with all workspaces in the same project
+            if (targetWs.isProjectRemoteState() && targetWs.getProject() != null
+                    && targetWs.getProject().getId() != null) {
+               try {
+                  UUID consumerWsId = UUID.fromString(tokenWorkspaceId.toString());
+                  Optional<Workspace> consumerWorkspace = workspaceRepository.findById(consumerWsId);
+                  if (consumerWorkspace.isPresent() && consumerWorkspace.get().getProject() != null
+                          && consumerWorkspace.get().getOrganization() != null
+                          && targetWs.getOrganization() != null
+                          && consumerWorkspace.get().getOrganization().getId() != null
+                          && targetWs.getOrganization().getId() != null
+                          && targetWs.getOrganization().getId().equals(consumerWorkspace.get().getOrganization().getId())
+                          && targetWs.getProject().getId().equals(consumerWorkspace.get().getProject().getId())) {
+                     log.debug("Remote state read granted via projectRemoteState for workspace {} to consumer {}",
+                             workspaceId, tokenWorkspaceId);
+                     return true;
+                  }
+               } catch (IllegalArgumentException e) {
+                  log.debug("Workspace token has invalid workspace ID for project state sharing: {}", tokenWorkspaceId);
                }
             }
 

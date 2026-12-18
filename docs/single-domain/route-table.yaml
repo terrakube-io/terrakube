@@ -53,14 +53,18 @@ routes:
       - /tofu/index.json
       - /registry/v1
       - /module/v1
+      - /provider/v1
       - /proxy/v1
       - /notification/v1
       - /vcs/v1
       - /policy/v1
+      - /cost/v1
       - /importer
       - /admin/v1
       - /migrate/v1
       - /execution/v1
+      - /internal/v1
+      - /public/v1
       - /.well-known
   - prefix: /dex/
     match: prefix

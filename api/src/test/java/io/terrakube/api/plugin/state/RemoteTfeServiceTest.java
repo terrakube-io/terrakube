@@ -5,6 +5,7 @@ import io.terrakube.api.plugin.security.audit.JobApprovalService;
 import io.terrakube.api.plugin.state.model.apply.ApplyRunModel;
 import io.terrakube.api.plugin.state.model.plan.PlanRunModel;
 import io.terrakube.api.plugin.state.model.runs.RunsData;
+import io.terrakube.api.plugin.state.model.runs.RunsModel;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.template.Template;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.concurrent.TimeUnit;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
+import io.terrakube.api.plugin.project.ProjectDefaultTagService;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.subscription.JobStatusEvent;
@@ -38,6 +40,8 @@ import io.terrakube.api.plugin.state.model.workspace.tags.TagDataList;
 import io.terrakube.api.plugin.state.model.workspace.tags.TagModel;
 import io.terrakube.api.plugin.logs.StepLogService;
 import io.terrakube.api.plugin.storage.StorageTypeService;
+import io.terrakube.api.plugin.storage.model.StepOutputStream;
+import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.token.team.TeamTokenService;
 import io.terrakube.api.repository.AccessRepository;
 import io.terrakube.api.repository.AddressRepository;
@@ -56,6 +60,7 @@ import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.repository.WorkspaceTagRepository;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.project.Project;
@@ -82,6 +87,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collections;
@@ -91,6 +97,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -102,7 +109,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -131,6 +141,7 @@ class RemoteTfeServiceTest {
     private final GlobalVarRepository globalVarRepository = Mockito.mock(GlobalVarRepository.class);
     private final RbacService rbacService = Mockito.mock(RbacService.class);
     private final JobNotificationTrigger jobNotificationTrigger = Mockito.mock(JobNotificationTrigger.class);
+    private final ProjectDefaultTagService projectDefaultTagService = Mockito.mock(ProjectDefaultTagService.class);
 
     @ParameterizedTest
     @CsvSource({"pending,running", "running,running", "queue,running", "approved,running", "waitingApproval,finished",
@@ -296,6 +307,139 @@ class RemoteTfeServiceTest {
         assertEquals("1.6.0", result.getData().get(0).getAttributes().get("terraform-version"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"100", "200"})
+    void cliReadsSchedulerDispatchErrorWithoutExecutorLogs(int stepNumber) {
+        RemoteTfeService service = remoteTfeService();
+        String message = "Error sending to executor: Could not prepare dynamic credentials.";
+        Step step = new Step();
+        step.setStepNumber(stepNumber);
+        step.setStatus(JobStatus.failed);
+        step.setDispatchError(message);
+        Job job = new Job();
+        job.setId(123);
+        job.setStatus(JobStatus.failed);
+        job.setStep(List.of(step));
+        when(encryptionService.decrypt("token")).thenReturn("123");
+        when(jobRepository.findById(123)).thenReturn(Optional.of(job));
+
+        BiFunction<Integer, Integer, byte[]> read = stepNumber == 100
+                ? (offset, limit) -> service.getPlanLogs("token", offset, limit)
+                : (offset, limit) -> service.getApplyLogs("token", offset, limit);
+        String expected = (stepNumber == 200 ? "\n\n\n" : "") + message + "\n";
+        assertEquals(expected.substring(0, 2), new String(read.apply(0, 2), StandardCharsets.UTF_8));
+        assertEquals(expected.substring(2), new String(read.apply(2, Integer.MAX_VALUE), StandardCharsets.UTF_8));
+        assertEquals(0, read.apply(expected.length(), 16).length);
+        Mockito.verifyNoInteractions(redisTemplate, storageTypeService);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void applyLogsReportEarlierDispatchFailureOnlyWhenPhaseOutputIsMissing() {
+        RemoteTfeService service = remoteTfeService();
+        Job job = new Job();
+        job.setId(123);
+        job.setOrganization(organization("sample-org"));
+        Step policy = new Step();
+        policy.setStepNumber(150);
+        policy.setStatus(JobStatus.failed);
+        policy.setDispatchError("Error sending to executor: Could not prepare dynamic credentials.");
+        Step apply = new Step();
+        apply.setId(UUID.randomUUID());
+        apply.setStepNumber(200);
+        apply.setStatus(JobStatus.failed);
+        job.setStep(List.of(apply, policy));
+        when(encryptionService.decrypt("token")).thenReturn("123");
+        when(jobRepository.findById(123)).thenReturn(Optional.of(job));
+        StreamOperations<String, String, String> stream = Mockito.mock(StreamOperations.class);
+        when(redisTemplate.opsForStream()).thenReturn(stream);
+        when(stream.read(any(StreamOffset.class))).thenReturn(List.of());
+
+        StepLogService archive = Mockito.mock(StepLogService.class);
+        service.setStepLogService(archive);
+        when(archive.resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString()))
+                .thenReturn(StepLogService.StepLog.missing());
+        String expected = "\n\n\nStep 150: Error sending to executor: Could not prepare dynamic credentials.\n";
+        assertEquals(expected, new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
+        assertEquals(expected.substring(20), new String(service.getApplyLogs("token", 20, 500), StandardCharsets.UTF_8));
+        assertEquals(0, service.getApplyLogs("token", expected.length(), 500).length);
+
+        Mockito.doThrow(new IllegalStateException("archive unavailable")).when(archive)
+                .resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString());
+        assertEquals(expected.substring(5), new String(service.getApplyLogs("token", 5, 500), StandardCharsets.UTF_8));
+
+        apply.setStatus(JobStatus.completed);
+        assertEquals(0, service.getApplyLogs("token", 0, 500).length);
+        apply.setStatus(JobStatus.failed);
+
+        Mockito.doReturn(StepLogService.StepLog.cached("apply log".getBytes(StandardCharsets.UTF_8))).when(archive)
+                .resolve(job.getOrganization().getId().toString(), "123", apply.getId().toString());
+        assertEquals("apply log", new String(service.getApplyLogs("token", 0, 500), StandardCharsets.UTF_8));
+        assertEquals(0, service.getApplyLogs("token", 9, 500).length);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"live", "cached", "ranged", "unknownLength"})
+    @SuppressWarnings("unchecked")
+    void planReaderReceivesPreApprovalFailureAfterConsumingPlan(String source) {
+        RemoteTfeService service = remoteTfeService();
+        Job job = new Job();
+        job.setId(123);
+        job.setStatus(JobStatus.running);
+        job.setPlanChanges(true);
+        job.setOrganization(organization("sample-org"));
+        Step plan = new Step();
+        plan.setId(UUID.randomUUID());
+        plan.setStepNumber(100);
+        plan.setStatus(JobStatus.completed);
+        Step custom = new Step();
+        custom.setStepNumber(125);
+        custom.setStatus(JobStatus.pending);
+        Step approval = new Step();
+        approval.setStepNumber(150);
+        approval.setStatus(JobStatus.pending);
+        job.setStep(List.of(plan, approval, custom));
+        when(encryptionService.decrypt("token")).thenReturn("123");
+        when(jobRepository.findById(123)).thenReturn(Optional.of(job));
+
+        String line = "plan ✓";
+        byte[] body = (line + "\n").getBytes(StandardCharsets.UTF_8);
+        StreamOperations<String, String, String> stream = Mockito.mock(StreamOperations.class);
+        when(redisTemplate.opsForStream()).thenReturn(stream);
+        if ("live".equals(source)) {
+            when(stream.read(any(StreamOffset.class))).thenReturn(List.of(MapRecord.create("123", Map.of("output", line))));
+        } else {
+            StepLogService archive = Mockito.mock(StepLogService.class);
+            service.setStepLogService(archive);
+            when(archive.resolve(anyString(), anyString(), anyString())).thenReturn(switch (source) {
+                case "cached" -> StepLogService.StepLog.cached(body);
+                case "ranged" -> StepLogService.StepLog.streamable(body.length);
+                default -> StepLogService.StepLog.streamable(-1);
+            });
+            when(archive.openStream(anyString(), anyString(), anyString(), any(), eq(false))).thenAnswer(call -> {
+                ByteRange range = call.getArgument(3);
+                int start = range == null ? 0 : (int) range.getStart();
+                int end = range == null ? body.length : (int) Math.min(body.length, range.getEnd() + 1);
+                return StepOutputStream.of(new ByteArrayInputStream(body, start, end - start), end - start, body.length);
+            });
+        }
+
+        assertArrayEquals(body, service.getPlanLogs("token", 0, 500));
+        String message = "Error sending to executor: Could not prepare dynamic credentials.";
+        custom.setDispatchError(message);
+        custom.setStatus(JobStatus.failed);
+        approval.setStatus(JobStatus.failed);
+        job.setStatus(JobStatus.failed);
+        String tail = "\nStep 125: " + message + "\n";
+        assertEquals(tail, new String(service.getPlanLogs("token", body.length, 500), StandardCharsets.UTF_8));
+        assertEquals("\n" + tail.substring(0, 3), new String(service.getPlanLogs("token", body.length - 1, 4), StandardCharsets.UTF_8));
+        assertEquals(tail.substring(3), new String(service.getPlanLogs("token", body.length + 3, Integer.MAX_VALUE), StandardCharsets.UTF_8));
+        assertEquals(0, service.getPlanLogs("token", body.length + tail.length(), 20).length);
+
+        approval.setStatus(JobStatus.completed);
+        assertArrayEquals(body, service.getPlanLogs("token", 0, 500));
+    }
+
     // The CLI renders `tofu plan` output straight from the bytes this returns. The executor now
     // writes a diagnostic's full rendering (header + `on <file> line <n>` + snippet + detail) to
     // the job's step-100 log stream as several lines; getPlanLogs must hand all of them back, not
@@ -311,6 +455,8 @@ class RemoteTfeServiceTest {
         Step planStep = new Step();
         planStep.setId(UUID.randomUUID());
         planStep.setStepNumber(100);
+        planStep.setStatus(JobStatus.failed);
+        planStep.setName("Error sending to executor: a user-defined template step");
         job.setStep(List.of(planStep));
 
         when(encryptionService.decrypt("encrypted-plan-id")).thenReturn("123");
@@ -757,7 +903,10 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @CsvSource({"false, auditor@example.com", "true, auditor@example.com", "false,", "true,"})
     void cliApprovalRecordsActorAndDoesNotOverwriteOnRetry(boolean planOnly, String auditor) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
+        var jobWriter = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        Mockito.lenient().when(jobWriter.activate(any(Job.class))).thenAnswer(call -> call.getArgument(0));
+        ReflectionTestUtils.setField(service, "jobCreationWriter", jobWriter);
         ReflectionTestUtils.setField(service, "jobApprovalService",
                 new JobApprovalService(() -> Optional.ofNullable(auditor)));
         JwtAuthenticationToken user = new JwtAuthenticationToken(Jwt.withTokenValue("token")
@@ -785,10 +934,13 @@ class RemoteTfeServiceTest {
         when(stepRepository.save(any(Step.class))).thenAnswer(call -> call.getArgument(0));
         when(templateRepository.getByOrganizationNameAndName("sample-org", "Terraform-Plan/Apply-Cli"))
                 .thenReturn(new Template());
-        Mockito.doReturn(null).when(service).getRun(3554, null, user);
+        doReturn(null).when(service).getRun(3554, null, user);
         TransactionSynchronizationManager.initSynchronization();
         try {
             service.runApply(3554, user);
+            if (planOnly) {
+                verify(jobWriter).activate(job);
+            }
             assertEquals(auditor == null ? "cli-user-id" : auditor, job.getApprovedBy());
             assertNotNull(job.getApprovedAt());
             var approvedAt = job.getApprovedAt();
@@ -812,7 +964,7 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @CsvSource({"false", "true"})
     void cliApprovalIsRefusedWhilePolicyBlocksTheJob(boolean planOnly) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         PolicyApprovalGuard guard = Mockito.mock(PolicyApprovalGuard.class);
         service.setPolicyApprovalGuard(guard);
         JwtAuthenticationToken user = new JwtAuthenticationToken(Jwt.withTokenValue("token")
@@ -848,7 +1000,7 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @CsvSource({"pending", "queue", "running"})
     void cliApprovalIsRefusedWhileTheRunIsStillPlanning(JobStatus status) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         PolicyApprovalGuard guard = Mockito.mock(PolicyApprovalGuard.class);
         service.setPolicyApprovalGuard(guard);
         Job job = jobWaitingAtTheApprovalStep(status);
@@ -866,7 +1018,7 @@ class RemoteTfeServiceTest {
 
     @Test
     void cliApprovalFailsClosedWhenThereIsNoPolicyGuard() {
-        RemoteTfeService service = Mockito.spy(remoteTfeServiceWithoutPolicyGuard());
+        RemoteTfeService service = spy(remoteTfeServiceWithoutPolicyGuard());
         Job job = jobWaitingAtTheApprovalStep(JobStatus.waitingApproval);
         JwtAuthenticationToken user = approverOf(job);
 
@@ -1221,6 +1373,24 @@ class RemoteTfeServiceTest {
         assertEquals(ExecutionMode.remote, saved.get().getExecutionMode());
         // A single workspace resolves only its own tags, not every tag of the organization
         verify(tagRepository, never()).findByOrganizationName(anyString());
+    }
+
+    @Test
+    void createWorkspaceRejectsNameThatDiffersOnlyByCase() {
+        TagFixture fixture = new TagFixture();
+        when(workspaceRepository.existsByOrganizationIdAndNameIgnoreCase(fixture.organization.getId(), "payments"))
+                .thenReturn(true);
+        WorkspaceModel model = new WorkspaceModel();
+        model.setAttributes(new HashMap<>(Map.of("name", "payments", "terraform-version", "1.9.0")));
+        WorkspaceData request = new WorkspaceData();
+        request.setData(model);
+
+        io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException error = assertThrows(
+                io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException.class,
+                () -> fixture.service.createWorkspace("sample-org", request, fixture.currentUser));
+
+        assertEquals(409, error.getStatus());
+        verify(workspaceRepository, never()).save(any(Workspace.class));
     }
 
     @Test
@@ -1590,7 +1760,7 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.completed, workspace.getLastJobStatus());
         assertTrue(workspace.getLastJobDate().getTime() >= beforeUpload);
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(eq(workspace.getId()), eq(JobStatus.completed), any());
         verify(publisher).publish(new JobStatusEvent(7, workspace.getId().toString(), "completed"),
                 workspace.getOrganization().getId().toString());
         ArgumentCaptor<Job> job = ArgumentCaptor.forClass(Job.class);
@@ -1618,7 +1788,8 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.waitingApproval, workspace.getLastJobStatus());
         assertEquals(waiting.getUpdatedDate(), workspace.getLastJobDate());
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(eq(workspace.getId()), eq(JobStatus.waitingApproval),
+                eq(waiting.getUpdatedDate()));
     }
 
     @Test
@@ -1636,13 +1807,13 @@ class RemoteTfeServiceTest {
                 workspace.getId().toString(), uploadedState(), currentUser()));
 
         assertEquals(JobStatus.NeverExecuted, workspace.getLastJobStatus());
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
         verify(statusChanges, never()).afterStatusChanged(any());
         verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
     }
 
     private RemoteTfeService localStateUploadService(Workspace workspace) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         Team admin = team("admin-team");
         workspace.getOrganization().setTeam(List.of(admin));
         when(teamTokenService.getCurrentGroups(any())).thenReturn(List.of("admin-team"));
@@ -1659,7 +1830,7 @@ class RemoteTfeServiceTest {
             return history;
         });
         when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.empty());
-        Mockito.doReturn(new StateData()).when(service).getWorkspaceState(anyString(), any());
+        doReturn(new StateData()).when(service).getWorkspaceState(anyString(), any());
         return service;
     }
 
@@ -1693,11 +1864,22 @@ class RemoteTfeServiceTest {
     }
 
     private RemoteTfeService newRemoteTfeService() {
-        return new RemoteTfeService(jobRepository, contentRepository, organizationRepository, workspaceRepository,
+        RemoteTfeService service = new RemoteTfeService(jobRepository, contentRepository, organizationRepository, workspaceRepository,
                 historyRepository, templateRepository, scheduleJobService, "https://localhost", storageTypeService,
                 stepRepository, redisTemplate, 1, tagRepository, workspaceTagRepository, teamTokenService,
                 archiveRepository, accessRepository, encryptionService, addressRepository, projectRepository,
-                variableRepository, globalVarRepository, rbacService, jobNotificationTrigger);
+                variableRepository, globalVarRepository, rbacService, jobNotificationTrigger,
+                projectDefaultTagService, new com.fasterxml.jackson.databind.ObjectMapper());
+        var writer = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
+        Mockito.lenient().when(writer.create(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
+        Mockito.lenient().when(writer.activate(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
+        ReflectionTestUtils.setField(service, "jobCreationWriter", writer);
+        var workspaceWriter = Mockito.mock(
+                io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter.class);
+        Mockito.lenient().when(workspaceWriter.create(any(Workspace.class)))
+                .thenAnswer(call -> workspaceRepository.save(call.getArgument(0)));
+        ReflectionTestUtils.setField(service, "workspaceProjectAssignmentWriter", workspaceWriter);
+        return service;
     }
 
     private JwtAuthenticationToken currentUser() {
@@ -1818,6 +2000,106 @@ class RemoteTfeServiceTest {
         when(workspaceRepository.findById(consumerWsId)).thenReturn(Optional.of(consumerWs));
 
         assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumerWsId.toString(), targetWsId.toString()));
+    }
+
+    @Test
+    void validateWorkspaceIdTokenCanAccessState_projectRemoteState_sameProject_returnsTrue() {
+        RemoteTfeService service = remoteTfeService();
+        Organization org = organization("org");
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+
+        UUID targetWsId = UUID.randomUUID();
+        Workspace targetWs = workspace("target", org);
+        targetWs.setId(targetWsId);
+        targetWs.setProject(project);
+        targetWs.setGlobalRemoteState(false);
+        targetWs.setProjectRemoteState(true);
+
+        UUID consumerWsId = UUID.randomUUID();
+        Workspace consumerWs = workspace("consumer", org);
+        consumerWs.setId(consumerWsId);
+        consumerWs.setProject(project);
+
+        when(workspaceRepository.findById(targetWsId)).thenReturn(Optional.of(targetWs));
+        when(workspaceRepository.findById(consumerWsId)).thenReturn(Optional.of(consumerWs));
+
+        assertTrue(service.validateWorkspaceIdTokenCanAccessState(consumerWsId.toString(), targetWsId.toString()));
+    }
+
+    @Test
+    void validateWorkspaceIdTokenCanAccessState_projectRemoteState_differentProject_returnsFalse() {
+        RemoteTfeService service = remoteTfeService();
+        Organization org = organization("org");
+        Project targetProject = new Project();
+        targetProject.setId(UUID.randomUUID());
+        Project consumerProject = new Project();
+        consumerProject.setId(UUID.randomUUID());
+
+        UUID targetWsId = UUID.randomUUID();
+        Workspace targetWs = workspace("target", org);
+        targetWs.setId(targetWsId);
+        targetWs.setProject(targetProject);
+        targetWs.setGlobalRemoteState(false);
+        targetWs.setProjectRemoteState(true);
+
+        UUID consumerWsId = UUID.randomUUID();
+        Workspace consumerWs = workspace("consumer", org);
+        consumerWs.setId(consumerWsId);
+        consumerWs.setProject(consumerProject);
+
+        when(workspaceRepository.findById(targetWsId)).thenReturn(Optional.of(targetWs));
+        when(workspaceRepository.findById(consumerWsId)).thenReturn(Optional.of(consumerWs));
+
+        assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumerWsId.toString(), targetWsId.toString()));
+    }
+
+    @Test
+    void projectSharingRequiresMatchingProjectsAndOrganizationsButKeepsIndividualGrants() {
+        RemoteTfeService service = remoteTfeService();
+        Organization org = organization("org");
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+        Workspace target = workspace("target", org);
+        target.setGlobalRemoteState(false);
+        target.setProjectRemoteState(true);
+        target.setProject(project);
+        Workspace consumer = workspace("consumer", org);
+        consumer.setProject(project);
+        when(workspaceRepository.findById(target.getId())).thenReturn(Optional.of(target));
+        when(workspaceRepository.findById(consumer.getId())).thenReturn(Optional.of(consumer));
+
+        consumer.setOrganization(organization("different-org"));
+        assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
+        consumer.setOrganization(org);
+        consumer.setProject(null);
+        assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
+        consumer.setProject(project);
+        target.setProject(null);
+        assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
+        target.setProject(project);
+        target.setProjectRemoteState(false);
+        assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
+        target.setProjectRemoteState(true);
+        consumer.setProject(null);
+        target.setSharedIds(consumer.getId().toString());
+        assertTrue(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
+        consumer.setProject(project);
+        target.setSharedIds(null);
+        assertTrue(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
+    }
+
+    @Test
+    void globalSharingDoesNotGrantExplicitCrossOrganizationConsumer() {
+        RemoteTfeService service = remoteTfeService();
+        Workspace target = workspace("target", organization("org"));
+        Workspace consumer = workspace("consumer", organization("other-org"));
+        target.setGlobalRemoteState(true);
+        target.setSharedIds(consumer.getId().toString());
+        when(workspaceRepository.findById(target.getId())).thenReturn(Optional.of(target));
+        when(workspaceRepository.findById(consumer.getId())).thenReturn(Optional.of(consumer));
+
+        assertFalse(service.validateWorkspaceIdTokenCanAccessState(consumer.getId().toString(), target.getId().toString()));
     }
 
     @Test
@@ -1953,16 +2235,40 @@ class RemoteTfeServiceTest {
 
         when(historyRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-        Jwt jwt = Jwt.withTokenValue("token")
+        // GHSA-jh8m-j8wq-fx4j: the token names a job, and that job runs in the workspace
+        Job job = new Job();
+        job.setId(4242);
+        job.setOrganization(org);
+        job.setWorkspace(targetWs);
+        when(jobRepository.findById(4242)).thenReturn(Optional.of(job));
+        ReflectionTestUtils.setField(service, "executorServiceScope", new ExecutorServiceScope(jobRepository));
+
+        assertNotNull(service.getWorkspaceState(historyId.toString(), executorServiceToken("4242")));
+
+        // The token of a job that runs somewhere else, and a token that names no job, read nothing
+        Job elsewhere = new Job();
+        elsewhere.setId(4243);
+        elsewhere.setOrganization(org);
+        elsewhere.setWorkspace(workspace("another-ws", org));
+        elsewhere.getWorkspace().setId(UUID.randomUUID());
+        when(jobRepository.findById(4243)).thenReturn(Optional.of(elsewhere));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.getWorkspaceState(historyId.toString(), executorServiceToken("4243")));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.getWorkspaceState(historyId.toString(), executorServiceToken(null)));
+    }
+
+    private static JwtAuthenticationToken executorServiceToken(String jobId) {
+        Jwt.Builder jwt = Jwt.withTokenValue("token")
                 .header("alg", "none")
                 .claim("iss", "TerrakubeInternal")
                 .claim("sub", "TerrakubeInternal (EXECUTOR)")
                 .issuedAt(Instant.now())
-                .expiresAt(Instant.now().plusSeconds(60))
-                .build();
-        JwtAuthenticationToken serviceToken = new JwtAuthenticationToken(jwt);
-
-        assertNotNull(service.getWorkspaceState(historyId.toString(), serviceToken));
+                .expiresAt(Instant.now().plusSeconds(60));
+        if (jobId != null) {
+            jwt.claim("jobId", jobId);
+        }
+        return new JwtAuthenticationToken(jwt.build());
     }
 
     @Test
@@ -2111,6 +2417,139 @@ class RemoteTfeServiceTest {
         assertThrows(AccessDeniedException.class, () -> service.getWorkspaceRuns(targetWsId.toString(), userToken));
     }
 
+    // GHSA-jh8m-j8wq-fx4j: an internal token counts as a member of the organization of its job so that it can
+    // read it, but it creates nothing there.
+    @Test
+    void createOrganizationProject_internalTokens_createNothing() {
+        RemoteTfeService service = remoteTfeService();
+        Organization org = organization("sample-org");
+        Workspace jobWorkspace = workspace("job-ws", org);
+        jobWorkspace.setId(UUID.randomUUID());
+        Job job = new Job();
+        job.setId(4244);
+        job.setOrganization(org);
+        job.setWorkspace(jobWorkspace);
+        when(jobRepository.findById(4244)).thenReturn(Optional.of(job));
+        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(org);
+        ReflectionTestUtils.setField(service, "executorServiceScope", new ExecutorServiceScope(jobRepository));
+
+        Jwt runner = Jwt.withTokenValue("token").header("alg", "none")
+                .claim("iss", "TerrakubeInternal").claim("sub", "TerrakubeInternal (EXECUTOR)")
+                .claim("organizationId", org.getId().toString()).claim("workspaceId", jobWorkspace.getId().toString())
+                .claim("jobId", "4244").claim("stepId", UUID.randomUUID().toString())
+                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
+
+        assertNull(service.createOrganizationProject("sample-org", null, executorServiceToken("4244")));
+        assertNull(service.createOrganizationProject("sample-org", null, new JwtAuthenticationToken(runner)));
+        Mockito.verifyNoInteractions(projectRepository);
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: a state version is uploaded here by a person. A run keeps its state through the
+    // backend of the executor, where a plan step is refused the write; here the runner token of a plan would
+    // upload a state for its workspace past that guard and past the approval.
+    @Test
+    void createWorkspaceState_internalTokens_uploadNothing() {
+        RemoteTfeService service = remoteTfeService();
+        Organization org = organization("sample-org");
+        Workspace jobWorkspace = workspace("job-ws", org);
+        Job job = new Job();
+        job.setId(4245);
+        job.setOrganization(org);
+        job.setWorkspace(jobWorkspace);
+        when(jobRepository.findById(4245)).thenReturn(Optional.of(job));
+        when(workspaceRepository.getReferenceById(jobWorkspace.getId())).thenReturn(jobWorkspace);
+        ReflectionTestUtils.setField(service, "executorServiceScope", new ExecutorServiceScope(jobRepository));
+
+        String workspaceId = jobWorkspace.getId().toString();
+        assertThrows(AccessDeniedException.class,
+                () -> service.createWorkspaceState(workspaceId, null, runnerToken(org, jobWorkspace, "4245")));
+        assertThrows(AccessDeniedException.class,
+                () -> service.createWorkspaceState(workspaceId, null, executorServiceToken("4245")));
+
+        verify(jobRepository, never()).save(any());
+        Mockito.verifyNoInteractions(historyRepository, storageTypeService, stepRepository, archiveRepository);
+    }
+
+    // An internal token is a member of the organization of its job only as far as reading that organization
+    // and its own workspace goes: it does not list what else is in it.
+    @Test
+    void searchOrganizationProjects_internalTokens_listNothing() {
+        RemoteTfeService service = remoteTfeService();
+        Organization org = organization("sample-org");
+        Team team = team("sample-team");
+        org.setTeam(List.of(team));
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+        project.setName("payments");
+        org.setProject(List.of(project));
+        Workspace jobWorkspace = workspace("job-ws", org);
+        Job job = new Job();
+        job.setId(4246);
+        job.setOrganization(org);
+        job.setWorkspace(jobWorkspace);
+        when(jobRepository.findById(4246)).thenReturn(Optional.of(job));
+        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(org);
+        ReflectionTestUtils.setField(service, "executorServiceScope", new ExecutorServiceScope(jobRepository));
+
+        assertNull(service.searchOrganizationProjects("sample-org", executorServiceToken("4246")));
+        assertNull(service.searchOrganizationProjects("sample-org", runnerToken(org, jobWorkspace, "4246")));
+
+        // A member of the organization still does
+        JwtAuthenticationToken member = currentUser();
+        when(teamTokenService.getCurrentGroups(member)).thenReturn(List.of("sample-team"));
+        assertEquals(1, service.searchOrganizationProjects("sample-org", member).getData().size());
+    }
+
+    @Test
+    void listTagBindings_internalTokens_onlyForTheWorkspaceOfTheirJob() {
+        TagFixture fixture = new TagFixture();
+        Workspace jobWorkspace = fixture.workspace("job-ws", "env", "prod");
+        Workspace sibling = fixture.workspace("sibling", "env", "dev");
+        Job job = new Job();
+        job.setId(4247);
+        job.setOrganization(fixture.organization);
+        job.setWorkspace(jobWorkspace);
+        when(jobRepository.findById(4247)).thenReturn(Optional.of(job));
+        ReflectionTestUtils.setField(fixture.service, "executorServiceScope", new ExecutorServiceScope(jobRepository));
+        JwtAuthenticationToken runner = runnerToken(fixture.organization, jobWorkspace, "4247");
+
+        assertEquals(1, fixture.service.listTagBindings(jobWorkspace.getId().toString(), runner).getData().size());
+        assertEquals(1, fixture.service.listTagBindings(jobWorkspace.getId().toString(), executorServiceToken("4247"))
+                .getData().size());
+
+        // Another workspace of the same organization
+        assertThrows(AccessDeniedException.class,
+                () -> fixture.service.listTagBindings(sibling.getId().toString(), runner));
+        assertThrows(AccessDeniedException.class,
+                () -> fixture.service.listTagBindings(sibling.getId().toString(), executorServiceToken("4247")));
+    }
+
+    // Access to one workspace of an organization is not access to the tags of the others
+    @Test
+    void listTagBindings_workspaceAccess_onlyForThatWorkspace() {
+        TagFixture fixture = new TagFixture();
+        Workspace granted = fixture.workspace("granted", "env", "prod");
+        Workspace other = fixture.workspace("other", "env", "dev");
+        Access access = new Access();
+        access.setName("workspace-team");
+        granted.setAccess(List.of(access));
+        when(teamTokenService.getCurrentGroups(fixture.currentUser)).thenReturn(List.of("workspace-team"));
+
+        assertEquals(1, fixture.service.listTagBindings(granted.getId().toString(), fixture.currentUser)
+                .getData().size());
+        assertThrows(AccessDeniedException.class,
+                () -> fixture.service.listTagBindings(other.getId().toString(), fixture.currentUser));
+    }
+
+    private static JwtAuthenticationToken runnerToken(Organization organization, Workspace workspace, String jobId) {
+        return new JwtAuthenticationToken(Jwt.withTokenValue("token").header("alg", "none")
+                .claim("iss", "TerrakubeInternal").claim("sub", "TerrakubeInternal (EXECUTOR)")
+                .claim("organizationId", organization.getId().toString())
+                .claim("workspaceId", workspace.getId().toString())
+                .claim("jobId", jobId).claim("stepId", UUID.randomUUID().toString())
+                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build());
+    }
+
     @Test
     void getRunsQueue_userToken_notMemberOfOrg_throwsAccessDeniedException() {
         RemoteTfeService service = remoteTfeService();
@@ -2188,6 +2627,50 @@ class RemoteTfeServiceTest {
         when(teamTokenService.getCurrentGroups(userToken)).thenReturn(List.of("unrelated-group"));
 
         assertThrows(AccessDeniedException.class, () -> service.getWorkspaceStateConsumers(targetWsId.toString(), userToken));
+    }
+
+    @Test
+    void getWorkspaceStateConsumers_projectRemoteState_includesProjectWorkspaces() {
+        RemoteTfeService service = remoteTfeService();
+        UUID targetWsId = UUID.randomUUID();
+        UUID consumerWsId = UUID.randomUUID();
+        Organization org = organization("sample-org");
+        Team orgTeam = team("sample-team");
+        org.setTeam(List.of(orgTeam));
+        Project project = new Project();
+        project.setId(UUID.randomUUID());
+
+        Workspace targetWs = workspace("target-ws", org);
+        targetWs.setId(targetWsId);
+        targetWs.setProject(project);
+        targetWs.setGlobalRemoteState(false);
+        targetWs.setProjectRemoteState(true);
+
+        Workspace consumerWs = workspace("consumer-ws", org);
+        consumerWs.setId(consumerWsId);
+        consumerWs.setProject(project);
+        Workspace individualWs = workspace("individual-ws", org);
+        targetWs.setSharedIds(consumerWsId + "," + individualWs.getId());
+
+        when(workspaceRepository.findById(targetWsId)).thenReturn(Optional.of(targetWs));
+        when(workspaceRepository.findAllByProject_Id(project.getId())).thenReturn(List.of(targetWs, consumerWs));
+        when(workspaceRepository.getReferenceById(consumerWsId)).thenReturn(consumerWs);
+        when(workspaceRepository.getReferenceById(individualWs.getId())).thenReturn(individualWs);
+        when(workspaceRepository.getByOrganizationNameAndName("sample-org", "consumer-ws")).thenReturn(consumerWs);
+        when(workspaceRepository.getByOrganizationNameAndName("sample-org", "individual-ws")).thenReturn(individualWs);
+        when(jobRepository.findFirstByWorkspaceAndStatusInOrderByIdAsc(any(), anyList())).thenReturn(Optional.empty());
+
+        JwtAuthenticationToken userToken = currentUser();
+        when(teamTokenService.getCurrentGroups(userToken)).thenReturn(List.of("sample-team"));
+        // An organization team sees a workspace in a project only when it may manage workspaces.
+        when(rbacService.canManageWorkspace(orgTeam)).thenReturn(true);
+
+        var result = service.getWorkspaceStateConsumers(targetWsId.toString(), userToken);
+
+        assertEquals(2, result.getData().size());
+        assertEquals(consumerWsId.toString(), result.getData().get(0).getId());
+        assertEquals(individualWs.getId().toString(), result.getData().get(1).getId());
+        verify(workspaceRepository).findAllByProject_Id(project.getId());
     }
 
     @Test
@@ -2697,6 +3180,82 @@ class RemoteTfeServiceTest {
     }
 
     @Test
+    void runsQueue_positionCountsOnlyTheRunsAheadForTheSameExecutor() {
+        RemoteTfeService service = spy(remoteTfeService());
+        ReflectionTestUtils.setField(service, "reconciliationProperties",
+                new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties());
+        List<Integer> positions = queuePositions(service,
+                Map.of(1, "agent:down", 2, "agent:down", 3, "default", 4, "agent:down"));
+
+        // Run 3 goes to another executor than the runs before it, so nothing is ahead of it. The
+        // others count the runs ahead plus the executor replicas the capacity endpoint reports as
+        // running (1 here), since the CLI prints position minus that count.
+        assertEquals(List.of(0, 2, 0, 3), positions);
+    }
+
+    @Test
+    void runsQueue_withOneGlobalQueueEveryEarlierRunIsAhead() {
+        RemoteTfeService service = spy(remoteTfeService());
+        io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties global =
+                new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties();
+        global.setPerTargetFifoEnabled(false);
+        ReflectionTestUtils.setField(service, "reconciliationProperties", global);
+
+        List<Integer> positions = queuePositions(service, Map.of());
+
+        assertEquals(List.of(0, 2, 3, 4), positions);
+        verify(jobRepository, never()).findExecutorTargets(anyList());
+    }
+
+    @Test
+    void runsQueue_fallsBackToOneQueueWhenTheTargetsCannotBeRead() {
+        RemoteTfeService service = spy(remoteTfeService());
+        ReflectionTestUtils.setField(service, "reconciliationProperties",
+                new io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties());
+        when(jobRepository.findExecutorTargets(anyList()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("too many parameters"));
+
+        assertEquals(List.of(0, 2, 3, 4), queuePositions(service, null));
+    }
+
+    private List<Integer> queuePositions(RemoteTfeService service, Map<Integer, String> targets) {
+        Organization org = organization("sample-org");
+        Team team = team("sample-team");
+        org.setTeam(List.of(team));
+        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(org);
+        JwtAuthenticationToken user = currentUser();
+        when(teamTokenService.getCurrentGroups(user)).thenReturn(List.of("sample-team"));
+        when(rbacService.canManageWorkspace(team)).thenReturn(true);
+        Workspace ws = workspace("sample-ws", org);
+        List<Job> jobs = new java.util.ArrayList<>();
+        for (int id = 1; id <= 4; id++) {
+            Job job = new Job();
+            job.setId(id);
+            job.setWorkspace(ws);
+            job.setOrganization(org);
+            jobs.add(job);
+        }
+        when(jobRepository.findAllByOrganizationNameAndStatusInOrderByIdAsc(Mockito.eq("sample-org"), anyList()))
+                .thenReturn(jobs);
+        if (targets != null) {
+            Mockito.lenient().when(jobRepository.findExecutorTargets(List.of(1, 2, 3, 4))).thenReturn(targets);
+        }
+        doReturn(true).when(service).validateUserViewWorkspace(any(), any());
+        Mockito.doAnswer(call -> {
+            RunsModel model = new RunsModel();
+            model.setId(String.valueOf((int) call.getArgument(0)));
+            model.setAttributes(new HashMap<>());
+            RunsData data = new RunsData();
+            data.setData(model);
+            return data;
+        }).when(service).getRun(Mockito.anyInt(), any(), any());
+
+        return service.getRunsQueue("sample-org", user).getData().stream()
+                .map(run -> (Integer) run.getAttributes().get("position-in-queue"))
+                .toList();
+    }
+
+    @Test
     void orgMember_canReadWorkspaceRuns_returnsWorkspaceRuns() {
         RemoteTfeService service = remoteTfeService();
         Organization org = organization("sample-org");
@@ -2904,13 +3463,13 @@ class RemoteTfeServiceTest {
     @ParameterizedTest
     @EnumSource(value = JobStatus.class, names = {"pending", "queue", "running", "waitingApproval", "approved"})
     void activeRunsCanBeDiscardedByAnApprover(JobStatus activeStatus) {
-        RemoteTfeService service = Mockito.spy(remoteTfeService());
+        RemoteTfeService service = spy(remoteTfeService());
         Job job = jobWaitingAtTheApprovalStep(activeStatus);
         job.setId(4414);
         when(jobRepository.getReferenceById(4414)).thenReturn(job);
         when(jobRepository.save(job)).thenReturn(job);
         JwtAuthenticationToken user = approverOf(job);
-        Mockito.doReturn(null).when(service).getRun(4414, null, user);
+        doReturn(null).when(service).getRun(4414, null, user);
 
         service.runDiscard(4414, user);
 

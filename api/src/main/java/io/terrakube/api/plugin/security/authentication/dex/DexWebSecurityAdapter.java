@@ -1,7 +1,10 @@
 package io.terrakube.api.plugin.security.authentication.dex;
 
+import io.terrakube.api.plugin.announcement.ServerTimeResponseFilter;
 import io.terrakube.api.plugin.logs.StepLogResponses;
 import io.terrakube.api.plugin.token.login.TerraformLoginProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.token.TokenProperties;
 import io.terrakube.api.repository.FederatedRepository;
 import io.terrakube.api.repository.StepRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -74,12 +77,9 @@ public class DexWebSecurityAdapter {
         @Bean
         @Order(2)
         public SecurityFilterChain filterChain(HttpSecurity http,
-                                               @Value("${io.terrakube.token.issuer-uri}") String issuerUri,
-                                               @Value("${io.terrakube.token.client-id}") String clientId,
-                                               @Value("${io.terrakube.token.audience-validation:false}") boolean audienceValidation,
-                                               @Value("${io.terrakube.token.extra-audiences:}") String extraAudiences,
-                                               @Value("${io.terrakube.token.pat}") String patJwtSecret,
-                                               @Value("${io.terrakube.token.internal}") String internalJwtSecret, PatRepository patRepository,
+                                               TokenProperties tokenProperties,
+                                               ObjectMapper objectMapper,
+                                               PatRepository patRepository,
                                                TeamTokenRepository teamTokenRepository, FederatedRepository federatedRepository,
                                                @Autowired(required = false) StepRepository stepRepository) throws Exception {
                 http.cors(Customizer.withDefaults())
@@ -121,19 +121,23 @@ public class DexWebSecurityAdapter {
                                                         .requestMatchers("/subscriptions").permitAll()
                                         .requestMatchers("/tofu/index.json").permitAll()
                                         .requestMatchers("/terraform/index.json").permitAll()
+                                        .requestMatchers(HttpMethod.GET, "/public/v1/announcements").permitAll()
                                         .anyRequest().authenticated();
                                 })
                                 .oauth2ResourceServer(oauth2 -> {
                                         AuthenticationManagerResolver<HttpServletRequest> authenticationManagerResolver = DexAuthenticationManagerResolver
                                                         .builder()
-                                                        .dexIssuerUri(issuerUri)
-                                                        .dexAudiences(audienceValidation ? acceptedAudiences(clientId, extraAudiences) : List.of())
-                                                        .patJwtSecret(patJwtSecret)
-                                                        .internalJwtSecret(internalJwtSecret)
+                                                        .dexIssuerUri(tokenProperties.getIssuerUri())
+                                                        .dexAudiences(tokenProperties.isAudienceValidation()
+                                                                ? acceptedAudiences(tokenProperties.getClientId(), tokenProperties.getExtraAudiences())
+                                                                : List.of())
+                                                        .patJwtSecret(tokenProperties.getPat())
+                                                        .internalJwtSecret(tokenProperties.getInternal())
                                                         .patRepository(patRepository)
                                                         .teamTokenRepository(teamTokenRepository)
                                                         .federatedRepository(federatedRepository)
                                                         .stepRepository(stepRepository)
+                                                        .objectMapper(objectMapper)
                                                         .build();
                                         oauth2.authenticationManagerResolver(authenticationManagerResolver);
                                 });
@@ -164,8 +168,11 @@ public class DexWebSecurityAdapter {
                                                 "Origin", "Cache-Control",
                                                 "Content-Type", "Accept", "Authorization", "X-TFC-Token", "X-TFC-Url"));
                 configuration.setAllowedMethods(Arrays.asList("DELETE", "GET", "POST", "PATCH", "PUT", "OPTIONS"));
-                // The UI reads this header to tell that a step log is only the part that was saved.
-                configuration.setExposedHeaders(List.of(StepLogResponses.INCOMPLETE_HEADER));
+                // The UI reads this header to tell that a step log is only the part that was saved,
+                // and X-Server-Time for announcement schedule windows.
+                configuration.setExposedHeaders(List.of(
+                                StepLogResponses.INCOMPLETE_HEADER,
+                                ServerTimeResponseFilter.SERVER_TIME_HEADER));
                 UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
                 source.registerCorsConfiguration("/**", configuration);
                 return source;

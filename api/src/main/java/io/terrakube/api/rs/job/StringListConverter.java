@@ -5,13 +5,19 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Converter;
+import org.springframework.stereotype.Component;
 
 import java.util.List;
 
+@Component
 @Converter
 public class StringListConverter implements AttributeConverter<List<String>, String> {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private final ObjectMapper objectMapper;
+
+    public StringListConverter(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
 
     @Override
     public String convertToDatabaseColumn(List<String> attribute) {
@@ -19,7 +25,7 @@ public class StringListConverter implements AttributeConverter<List<String>, Str
             return null;
         }
         try {
-            return MAPPER.writeValueAsString(attribute);
+            return objectMapper.writeValueAsString(attribute);
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Unable to serialize " + attribute, e);
         }
@@ -31,7 +37,7 @@ public class StringListConverter implements AttributeConverter<List<String>, Str
             return null;
         }
         try {
-            return MAPPER.readValue(dbData, new TypeReference<List<String>>() {
+            return objectMapper.readValue(dbData, new TypeReference<List<String>>() {
             });
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Unable to deserialize " + dbData, e);

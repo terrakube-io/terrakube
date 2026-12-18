@@ -6,9 +6,13 @@ import org.quartz.*;
 import org.springframework.stereotype.Service;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
+import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.plugin.scheduler.workspace.DeleteStorageBackendJob;
+import io.terrakube.api.repository.AnnouncementRepository;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.ScheduleRepository;
+import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.JobStatus;
@@ -37,6 +41,30 @@ public class SoftDeleteService {
     Scheduler scheduler;
 
     JobStatusChangeService jobStatusChangeService;
+
+    AnnouncementRepository announcementRepository;
+
+    WebhookRepository webhookRepository;
+
+    RepoWebhookSyncScheduler repoWebhookSyncScheduler;
+
+    /**
+     * Reconciles the shared (v2) webhook of a deleted workspace's repository once the deletion is
+     * committed. The workspace no longer counts as a user of the {@code repo_webhook} row, and when it was
+     * the last one, the sync deletes the row; nothing else would, so its VCS connection could not be
+     * deleted either.
+     */
+    public void syncSharedWebhookOfDeletedWorkspace(Workspace workspace) {
+        try {
+            String repositoryUrl = RepoUrlNormalizer.normalize(workspace.getSource());
+            if (repositoryUrl == null || webhookRepository.countMigratedV2ByWorkspaceId(workspace.getId()) == 0) {
+                return;
+            }
+            repoWebhookSyncScheduler.scheduleSyncAfterCommit(repositoryUrl, null);
+        } catch (RuntimeException e) {
+            log.error("Could not schedule the shared webhook sync for deleted workspace {}", workspace.getId(), e);
+        }
+    }
 
     public void disableWorkspaceSchedules(Workspace workspace){
         for(Schedule schedule: workspace.getSchedule()){
@@ -112,11 +140,14 @@ public class SoftDeleteService {
     public void disableOrganization(Organization organization){
         log.info("Disable Organization Id: {}", organization.getId().toString());
 
+        announcementRepository.deleteByOrganizationId(organization.getId().toString());
+
         for(Workspace workspace: organization.getWorkspace()){
             log.info("Disable Workspace: {}", workspace.getId().toString());
             disableWorkspaceSchedules(workspace);
             workspace.setDeleted(true);
-            workspaceRepository.save(workspace);
+            workspaceRepository.markDeleted(workspace.getId());
+            syncSharedWebhookOfDeletedWorkspace(workspace);
         }
 
     }

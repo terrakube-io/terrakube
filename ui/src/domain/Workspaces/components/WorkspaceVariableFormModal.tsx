@@ -16,6 +16,8 @@ type Props = {
   form: FormInstance<CreateVariableForm>;
   onCancel: () => void;
   onSubmit: (values: CreateVariableForm) => void;
+  /** Keys of the workspace's other variables, Terraform and environment alike. */
+  existingKeys?: string[];
 };
 
 export default function WorkspaceVariableFormModal({
@@ -27,6 +29,7 @@ export default function WorkspaceVariableFormModal({
   form,
   onCancel,
   onSubmit,
+  existingKeys,
 }: Props) {
   return (
     <CrudFormModal<CreateVariableForm>
@@ -43,6 +46,7 @@ export default function WorkspaceVariableFormModal({
       <VariableFormFields
         category={category ?? undefined}
         onCategoryChange={(value) => onCategoryChange(value as VariableCategory)}
+        existingKeys={existingKeys}
       />
     </CrudFormModal>
   );

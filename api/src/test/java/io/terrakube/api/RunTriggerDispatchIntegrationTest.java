@@ -77,7 +77,10 @@ public class RunTriggerDispatchIntegrationTest extends ServerApplicationTests {
     private Set<UUID> historyBefore;
 
     @BeforeEach
-    public void setup() {
+    public void setup() throws Exception {
+        // The run-trigger event poller fires every 10s in the shared context and would claim the
+        // events these tests write before the test processes them, so Quartz stays in standby.
+        pauseScheduler();
         MockitoAnnotations.openMocks(this);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         jobsBefore = jobRepository.findAll().stream().map(Job::getId).collect(Collectors.toSet());
@@ -100,7 +103,7 @@ public class RunTriggerDispatchIntegrationTest extends ServerApplicationTests {
      * query anyway, which is all this cleanup needs.
      */
     @AfterEach
-    public void cleanup() {
+    public void cleanup() throws Exception {
         // Only this test's edges: run-trigger-scenarios.xml seeds a graph that the suite and
         // the dev environment share, and deleteAll would take it with them.
         triggerRepository.findAll().stream()
@@ -115,6 +118,7 @@ public class RunTriggerDispatchIntegrationTest extends ServerApplicationTests {
                     job.setDeleted(true);
                     jobRepository.save(job);
                 });
+        resumeScheduler();
     }
 
     private Workspace workspace(String id) {

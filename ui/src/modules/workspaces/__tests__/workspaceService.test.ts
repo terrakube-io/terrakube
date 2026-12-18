@@ -1,3 +1,4 @@
+import { axiosAuxiliary } from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import workspaceService from "../workspaceService";
 import { Kind, parse } from "graphql";
@@ -9,7 +10,13 @@ jest.mock("@/modules/api/apiWrapper", () => ({
   apiPost: jest.fn(),
 }));
 
+jest.mock("@/config/axiosConfig", () => ({
+  __esModule: true,
+  axiosAuxiliary: { get: jest.fn(), patch: jest.fn() },
+}));
+
 const mockApiPost = apiPost as jest.Mock;
+const mockAuxGet = axiosAuxiliary.get as jest.Mock;
 
 describe("workspaceService.listWorkspaces", () => {
   beforeEach(() => mockApiPost.mockReset());
@@ -77,10 +84,96 @@ describe("workspaceService.listWorkspaces", () => {
     expect(result.data!.workspaces.find((w) => w.id === "ws-2")?.locked).toBe(false);
     expect(result.data!.workspaces.find((w) => w.id === "ws-2")?.policyComplianceStatus).toBe("NON_COMPLIANT");
   });
+
+  it("maps workspace cost fields and passes cost sort parameters to Elide GraphQL", async () => {
+    mockApiPost.mockResolvedValue({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organization: {
+          edges: [
+            {
+              node: {
+                name: "Acme",
+                workspace: {
+                  edges: [
+                    {
+                      node: {
+                        id: "ws-cost-1",
+                        name: "finops-ws",
+                        source: "",
+                        branch: "main",
+                        terraformVersion: "1.9.2",
+                        iacType: "terraform",
+                        lastJobStatus: "completed",
+                        lastJobDate: "2026-11-21T00:00:00Z",
+                        locked: false,
+                        policyComplianceStatus: "COMPLIANT",
+                        currentMonthlyCost: "145.75",
+                        costCurrency: "USD",
+                        costUpdatedAt: "2026-11-21T00:00:00Z",
+                        workspaceTag: { edges: [] },
+                        project: { edges: [] },
+                      },
+                    },
+                  ],
+                  pageInfo: { endCursor: "1", hasNextPage: false, totalRecords: 1 },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    const descResult = await workspaceService.listWorkspacePage(
+      { organizationId: "org-1", first: 20, after: 0, sort: "cost_desc" },
+      false
+    );
+    expect(mockApiPost.mock.calls[0][1].query).toContain("$filter: String");
+    expect(mockApiPost.mock.calls[0][1].query).toContain("filter: $filter");
+    expect(mockApiPost.mock.calls[0][1].variables.sort).toBe("-currentMonthlyCost,-id");
+    expect(mockApiPost.mock.calls[0][1].variables.filter).toBe("currentMonthlyCost=isnull=false");
+    expect(descResult.data?.workspaces[0]).toEqual(
+      expect.objectContaining({
+        currentMonthlyCost: 145.75,
+        costCurrency: "USD",
+        costUpdatedAt: "2026-11-21T00:00:00Z",
+      })
+    );
+
+    await workspaceService.listWorkspacePage({ organizationId: "org-1", first: 20, after: 0, sort: "cost_asc" }, false);
+    expect(mockApiPost.mock.calls[1][1].variables.sort).toBe("currentMonthlyCost,id");
+    expect(mockApiPost.mock.calls[1][1].variables.filter).toBe("currentMonthlyCost=isnull=false");
+
+    await workspaceService.listWorkspacePage(
+      { organizationId: "org-1", first: 20, after: 0, search: "finops", sort: "cost_desc" },
+      false
+    );
+    expect(mockApiPost.mock.calls[2][1].variables.filter).toBe(
+      '(name=ini="*finops*",description=ini="*finops*");currentMonthlyCost=isnull=false'
+    );
+  });
 });
 
 describe("workspaceService.listWorkspacePage", () => {
   beforeEach(() => mockApiPost.mockReset());
+
+  it("filters by drift and counts the drifted workspaces only when the list asks for it", async () => {
+    mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
+    const request = { organizationId: "org", first: 20, after: 0, sort: "name_asc" as const, projectId: "p1" };
+
+    await workspaceService.listWorkspacePage({ ...request, drift: true });
+    const withDrift = mockApiPost.mock.calls[0][1];
+    expect(withDrift.variables.filter).toContain("driftStatus==drifted");
+    expect(withDrift.query).toContain("drifted: workspace(");
+
+    mockApiPost.mockClear();
+    await workspaceService.listWorkspacePage({ ...request });
+    const without = mockApiPost.mock.calls[0][1];
+    expect(without.query).not.toContain("drifted: workspace(");
+    expect(without.variables.filter).not.toContain("driftStatus");
+  });
 
   it("matches the full request exercised by the API integration test", async () => {
     mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
@@ -437,5 +530,37 @@ describe("workspaceService.listWorkspacePage", () => {
     expect(mockApiPost.mock.calls[0][1].variables.filter).toBe(
       'workspaceTag.tagId=="tag-env";workspaceTag.value=="prod"'
     );
+  });
+});
+
+describe("workspaceService.getCostSummary", () => {
+  beforeEach(() => {
+    mockAuxGet.mockReset();
+    window._env_ = {
+      ...window._env_,
+      REACT_APP_TERRAKUBE_API_URL: "https://api.example.com/api/v1",
+      REACT_APP_TERRAKUBE_PUBLIC_URL: "",
+    };
+  });
+
+  it("calls the cost-summary endpoint with optional projectId", async () => {
+    const summary = {
+      organizationId: "org-1",
+      projectId: "proj-1",
+      totalWorkspaces: 4,
+      pricedWorkspaces: 3,
+      estimated: true,
+      currencyTotals: [{ currency: "USD", totalMonthlyCost: 300, pricedCount: 3 }],
+      projectTotals: [],
+    };
+    mockAuxGet.mockResolvedValueOnce({ status: 200, data: summary });
+
+    const result = await workspaceService.getCostSummary("org-1", "proj-1");
+
+    expect(mockAuxGet).toHaveBeenCalledWith("https://api.example.com/cost/v1/organization/org-1/cost-summary", {
+      params: { projectId: "proj-1" },
+      auxClass: "cost-summary",
+    });
+    expect(result).toEqual({ isError: false, responseCode: 200, data: summary });
   });
 });

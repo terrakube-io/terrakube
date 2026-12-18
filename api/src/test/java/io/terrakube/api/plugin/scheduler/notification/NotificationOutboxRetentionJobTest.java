@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.notification;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import io.terrakube.api.plugin.notification.NotificationOutboxTransactions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +31,9 @@ class NotificationOutboxRetentionJobTest {
         // Constructed directly rather than via @InjectMocks: retentionDays only resolves via
         // @Value in a real Spring context - see NotificationOutboxPollerJobTest for the same
         // reasoning.
-        subject = new NotificationOutboxRetentionJob(notificationOutboxTransactions, 90);
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getOutbox().setRetentionDays(90);
+        subject = new NotificationOutboxRetentionJob(notificationOutboxTransactions, notificationProperties);
     }
 
     @Test

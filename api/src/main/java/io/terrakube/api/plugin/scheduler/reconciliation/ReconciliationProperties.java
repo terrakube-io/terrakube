@@ -3,8 +3,6 @@ package io.terrakube.api.plugin.scheduler.reconciliation;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.context.annotation.PropertySource;
-import org.springframework.stereotype.Component;
 
 /**
  * Rollout flags for zero-pending job reconciliation and queue-liveness (design doc 2026-09-02).
@@ -12,11 +10,8 @@ import org.springframework.stereotype.Component;
  * routine) is always active and not gated here - it replaces existing code. These flags gate
  * the proactive sweep remediation and the admission-query change.
  */
-@Component
 @Getter
 @Setter
-@PropertySource(value = "classpath:application.properties", ignoreResourceNotFound = true)
-@PropertySource(value = "classpath:application-${spring.profiles.active}.properties", ignoreResourceNotFound = true)
 @ConfigurationProperties(prefix = "io.terrakube.api.scheduler.reconciliation")
 public class ReconciliationProperties {
 
@@ -39,6 +34,14 @@ public class ReconciliationProperties {
      * counts as a FIFO-queue blocker.
      */
     private boolean admissionGuardEnabled = true;
+
+    /**
+     * Keep one FIFO queue per executor target (agent, organization default executor, or the
+     * cluster default executor) instead of one global queue: an older job waiting for one
+     * executor no longer holds back jobs bound for another (TK-49). Ordering stays FIFO within a
+     * target and per workspace. Off = one global queue across every executor.
+     */
+    private boolean perTargetFifoEnabled = true;
 
     /**
      * Age (seconds) past which a non-terminal zero-pending job is flagged stale by the admin

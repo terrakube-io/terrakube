@@ -45,13 +45,10 @@ public class ReadMeServiceImpl {
             readmeText = readFromInputStream(new FileInputStream(readmeFile));
 
             readmeText = new String(Base64.getEncoder().encode(readmeText.getBytes(StandardCharsets.UTF_8)));
-
-            FileUtils.cleanDirectory(gitModuleFolder);
-            if (gitModuleFolder.delete())
-                log.info("Temp folder deleted...");
-
         } catch (IOException e) {
             log.error(e.getMessage());
+        } finally {
+            FileUtils.deleteQuietly(gitModuleFolder);
         }
 
         return readmeText;

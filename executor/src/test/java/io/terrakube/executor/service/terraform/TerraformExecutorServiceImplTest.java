@@ -153,6 +153,31 @@ class TerraformExecutorServiceImplTest {
     }
 
     @Test
+    void disabledDynamicCredentialsPreserveExistingCredentialPaths() {
+        var job = createJob();
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", "false");
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", " FALSE ");
+        job.getEnvironmentVariables().put("AWS_WEB_IDENTITY_TOKEN_FILE", "/existing/aws-token");
+        job.getEnvironmentVariables().put("GOOGLE_APPLICATION_CREDENTIALS", "/existing/gcp-credentials");
+        var result = subject().loadTempEnvironmentVariables(tempDir.toFile(), tempDir.toFile(), job);
+        assertEquals("/existing/aws-token", result.get("AWS_WEB_IDENTITY_TOKEN_FILE"));
+        assertEquals("/existing/gcp-credentials", result.get("GOOGLE_APPLICATION_CREDENTIALS"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"true", " TRUE ", "1", "", "yes", "0"})
+    void enabledDynamicCredentialsUseTheWorkspaceCredentialFiles(String value) {
+        var job = createJob();
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_AWS", value);
+        job.getEnvironmentVariables().put("ENABLE_DYNAMIC_CREDENTIALS_GCP", value);
+        var result = subject().loadTempEnvironmentVariables(tempDir.toFile(), tempDir.toFile(), job);
+        assertEquals(tempDir.resolve("terrakube_config_dynamic_credentials_aws.txt").toString(),
+                result.get("AWS_WEB_IDENTITY_TOKEN_FILE"));
+        assertEquals(tempDir.resolve("terrakube_config_dynamic_credentials.json").toString(),
+                result.get("GOOGLE_APPLICATION_CREDENTIALS"));
+    }
+
+    @Test
     void planStopsWhenTerraformInitFails() throws Exception {
         TerraformExecutorServiceImpl subject = subject();
         TerraformJob terraformJob = createJob();
@@ -2452,7 +2477,7 @@ class TerraformExecutorServiceImplTest {
         doReturn(jsonPlanClient).when(subject).buildJsonEnabledPlanClient();
         when(planStructuredOutputService.getPlanAsJson(eq(terraformJob), any(File.class)))
                 .thenReturn("{\"format_version\":\"1.2\"}");
-        when(opaService.evaluateAllPolicies(eq(terraformJob), any(File.class), any(File.class), any()))
+        when(opaService.evaluateAllPolicies(eq(terraformJob), any(File.class), any(File.class), Mockito.isNull(), any()))
                 .thenReturn(List.of());
 
         ExecutorJobResult result = subject.plan(terraformJob, tempDir.toFile(), false);
@@ -2460,6 +2485,70 @@ class TerraformExecutorServiceImplTest {
         assertTrue(result.isSuccessfulExecution());
         verify(planStructuredOutputService, Mockito.times(1)).getPlanAsJson(eq(terraformJob), any(File.class));
         verify(opaService).evaluateAllPolicies(eq(terraformJob), any(File.class),
+                argThat(file -> file.exists() && "plan.json".equals(file.getName())), Mockito.isNull(), any());
+    }
+
+    @Test
+    void planEvaluatesInfracostAndForwardsOpaDataFileToOpaEvaluation() throws Exception {
+        io.terrakube.executor.service.opa.OpaExecutorService opaService = mock(io.terrakube.executor.service.opa.OpaExecutorService.class);
+        io.terrakube.executor.service.infracost.InfracostExecutorService infracostService = mock(io.terrakube.executor.service.infracost.InfracostExecutorService.class);
+        TerraformExecutorServiceImpl subject = spy(subject());
+        subject.opaExecutorService = opaService;
+        subject.setInfracostExecutorService(infracostService);
+        TerraformJob terraformJob = createJob();
+        io.terrakube.executor.service.mode.PolicyContext policy = new io.terrakube.executor.service.mode.PolicyContext();
+        policy.setPolicyId("policy-1");
+        terraformJob.setPolicyList(List.of(policy));
+
+        File infracostOpaDataFile = Files.writeString(tempDir.resolve("infracost-opa-data.json"), "{\"infracost\":{\"totalMonthlyCost\":350.00}}").toFile();
+        when(infracostService.evaluateCost(eq(terraformJob), any(File.class), any(File.class), any()))
+                .thenReturn(io.terrakube.executor.service.infracost.InfracostResult.builder()
+                        .status(io.terrakube.executor.service.infracost.InfracostResult.Status.SUCCESS)
+                        .infracostOpaDataFile(infracostOpaDataFile)
+                        .build());
+
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        TerraformClient jsonPlanClient = mock(TerraformClient.class);
+        when(jsonPlanClient.planDetailExitCode(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(2));
+        doReturn(jsonPlanClient).when(subject).buildJsonEnabledPlanClient();
+        when(planStructuredOutputService.getPlanAsJson(eq(terraformJob), any(File.class)))
+                .thenReturn("{\"format_version\":\"1.2\"}");
+        when(opaService.evaluateAllPolicies(eq(terraformJob), any(File.class), any(File.class), eq(infracostOpaDataFile), any()))
+                .thenReturn(List.of());
+
+        ExecutorJobResult result = subject.plan(terraformJob, tempDir.toFile(), false);
+
+        assertTrue(result.isSuccessfulExecution());
+        verify(infracostService).evaluateCost(eq(terraformJob), any(File.class),
                 argThat(file -> file.exists() && "plan.json".equals(file.getName())), any());
+        verify(opaService).evaluateAllPolicies(eq(terraformJob), any(File.class),
+                argThat(file -> file.exists() && "plan.json".equals(file.getName())),
+                eq(infracostOpaDataFile), any());
+    }
+
+    @Test
+    void planStripsPrivateExtensionRepoTokenFromTerraformEnvironmentWithoutMutatingJob() throws Exception {
+        TerraformExecutorServiceImpl subject = subject();
+        TerraformJob terraformJob = createJob();
+        terraformJob.getEnvironmentVariables().put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "secret-extension-token");
+        terraformJob.getEnvironmentVariables().put("NORMAL_VAR", "visible-value");
+
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(false));
+
+        subject.plan(terraformJob, tempDir.toFile(), false);
+
+        ArgumentCaptor<TerraformProcessData> dataCaptor = ArgumentCaptor.forClass(TerraformProcessData.class);
+        verify(terraformClient).init(dataCaptor.capture(), any(), any());
+        Map<String, String> tfEnv = dataCaptor.getValue().getTerraformEnvironmentVariables();
+        assertTrue(tfEnv.containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
+        assertNull(tfEnv.get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"),
+                "TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN must be mapped to null so ProcessLauncher unsets it");
+        assertEquals("visible-value", tfEnv.get("NORMAL_VAR"));
+        // Job's map stays intact during execution so post-operation (after/onFailure) script hooks can still clone toolsRepository
+        assertEquals("secret-extension-token",
+                terraformJob.getEnvironmentVariables().get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
     }
 }

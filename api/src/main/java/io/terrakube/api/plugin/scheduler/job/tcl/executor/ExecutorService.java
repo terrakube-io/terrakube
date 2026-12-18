@@ -12,12 +12,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
+import java.util.function.BooleanSupplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import io.terrakube.common.credentials.DynamicCredentialFlags;
+import io.terrakube.common.routing.RemoteContentSource;
+import io.terrakube.api.plugin.routing.PublicUrls;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
@@ -36,7 +39,6 @@ import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionExcepti
 import io.terrakube.api.repository.AddressRepository;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.JobRepository;
-import io.terrakube.api.repository.ReferenceRepository;
 import io.terrakube.api.repository.SshRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.VariableRepository;
@@ -52,6 +54,8 @@ import io.terrakube.api.rs.job.address.AddressType;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
+import io.terrakube.api.plugin.execution.ExecutionSettings;
+import io.terrakube.api.rs.vcs.VcsType;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.parameters.Category;
 import io.terrakube.api.rs.workspace.parameters.Variable;
@@ -63,19 +67,23 @@ public class ExecutorService {
 
     private static final String EPHEMERAL_EXECUTOR_FLAG = "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR";
     static final String PLAN_ARTIFACTS_VARIABLE = "TERRAKUBE_PLAN_ARTIFACTS";
-    private static final Pattern REMOTE_CONTENT_PATH_PATTERN = Pattern.compile(
-            "^/remote/tfe/v2/configuration-versions/[a-fA-F0-9-]+/terraformContent\\.tar\\.gz$");
     private static final Set<String> DYNAMIC_CREDENTIALS_FLAGS = Set.of(
             "ENABLE_DYNAMIC_CREDENTIALS_AZURE",
             "ENABLE_DYNAMIC_CREDENTIALS_VAULT",
             "ENABLE_DYNAMIC_CREDENTIALS_AWS",
             "ENABLE_DYNAMIC_CREDENTIALS_GCP");
 
-    @Value("${io.terrakube.hostname}")
-    String hostname;
+    @Autowired
+    PublicUrls publicUrls;
 
     @Value("${io.terrakube.tools.repository}")
     String toolsRepository;
+
+    @Value("${io.terrakube.executor.expose-vcs-token-to-scripts:false}")
+    boolean exposeVcsTokenToScripts;
+
+    @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
+    boolean scopeToSingleRepo = true;
 
     @Autowired
     private JobVariablesService jobVariablesService;
@@ -109,13 +117,25 @@ public class ExecutorService {
     @Autowired
     private VariableRepository variableRepository;
     @Autowired
-    private ReferenceRepository referenceRepository;
+    private CollectionResolutionService collectionResolutionService;
     @Autowired
     private AddressRepository addressRepository;
     @Autowired
     private io.terrakube.api.plugin.policy.PolicyResolutionService policyResolutionService;
 
     public void execute(Job job, String stepId, Flow flow) throws ExecutionException {
+        execute(job, stepId, flow, null);
+    }
+
+    /**
+     * Dispatches one step. {@code persistentPoolAdmission} is only given for a job the scheduler let past
+     * the global FIFO gate because it looked like an ephemeral run (see {@link #isEphemeralCandidate}). The
+     * real executor choice is only known once the job's variables and credentials are resolved, so if the
+     * step turns out to need the shared executor pool the gate is asked again just before submission and
+     * the step stays queued when it is not the oldest one waiting for the pool.
+     */
+    public void execute(Job job, String stepId, Flow flow, BooleanSupplier persistentPoolAdmission)
+            throws ExecutionException {
         log.info("Pending Job: {} WorkspaceId: {}", job.getId(), job.getWorkspace().getId());
 
         ExecutorContext executorContext = ExecutorContext.builder().build();
@@ -139,8 +159,10 @@ public class ExecutorService {
             Vcs vcs = job.getWorkspace().getVcs();
             executorContext.setVcsType(vcs.getVcsType().toString());
             executorContext.setConnectionType(vcs.getConnectionType().toString());
+            executorContext.setExposeVcsTokenToScripts(
+                    exposeVcsTokenToScripts && scopeToSingleRepo && isScopedGitHubAppVcs(vcs));
             try {
-                executorContext.setAccessToken(tokenService.getAccessToken(job.getWorkspace().getSource(), vcs));
+                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), vcs));
             } catch (VcsTokenAcquisitionException e) {
                 // Previously this exception type could not even be thrown here (RestTemplate's
                 // unchecked HttpClientErrorException escaped uncaught); now it's classified and
@@ -155,7 +177,7 @@ public class ExecutorService {
                 // all. A checked token-acquisition failure must also stop dispatch.
                 throw new ExecutionException(String.format(
                         "Failed to prepare VCS access token for job %d on workspace %s: %s", job.getId(),
-                        job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                        job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
             }
             log.info("Private Repository {}", executorContext.getVcsType());
         } else if (job.getWorkspace().getSsh() != null) {
@@ -191,7 +213,7 @@ public class ExecutorService {
                 }
             } catch (IllegalStateException e) {
                 throw new ExecutionException(String.format("Failed to read the variables of job %d: %s",
-                        job.getId(), e.getMessage()), e);
+                        job.getId(), e.getMessage()), e, DispatchDiagnostic.VARIABLES);
             }
         }
 
@@ -212,7 +234,6 @@ public class ExecutorService {
             executorContext.setSource(job.getOverrideSource());
         }
         executorContext.setBranch(branchFor(job));
-        executorContext.setRemoteContentHostname(hostname);
         if (WorkspaceBranches.REMOTE_CONTENT.equals(job.getOverrideBranch())) {
             executorContext.setShowHeader(false);
         }
@@ -233,10 +254,17 @@ public class ExecutorService {
                                 + "' has branch 'remote-content' but no configuration has been uploaded. "
                                 + "Upload configuration via the terraform CLI or attach a VCS connection before running.");
             }
-            if (!isValidRemoteContentSource(executorContext.getSource(), hostname)) {
+            String apiBaseUrl = publicUrls.apiBaseUrl();
+            if (!RemoteContentSource.matchesApiBase(executorContext.getSource(), apiBaseUrl)) {
                 throw new ExecutionException(
                         "Cannot run job " + job.getId()
                                 + ": remote-content source URL is invalid or does not point to this Terrakube API's configuration-version endpoint.");
+            }
+            URI base = URI.create(apiBaseUrl);
+            if ("/api".equals(base.getRawPath())) {
+                executorContext.setRemoteContentApiBaseUrl(apiBaseUrl);
+            } else {
+                executorContext.setRemoteContentHostname(base.getRawAuthority());
             }
         }
 
@@ -273,13 +301,22 @@ public class ExecutorService {
             executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
-        sendClaimed(job, stepId, executorContext);
+        sendClaimed(job, stepId, executorContext, persistentPoolAdmission);
     }
 
     // Credential preparation above can take a while. Before anything leaves for an executor, the
     // scheduler's execution lock must still be this worker's and the step must not have been
     // claimed by an earlier attempt; otherwise another worker may already have submitted it.
-    private void sendClaimed(Job job, String stepId, ExecutorContext executorContext) throws ExecutionException {
+    private void sendClaimed(Job job, String stepId, ExecutorContext executorContext,
+            BooleanSupplier persistentPoolAdmission) throws ExecutionException {
+        boolean ephemeral = ExecutionSettings.agent(job.getWorkspace()) == null
+                && isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables());
+        // Checked before the claim so a step that stays queued leaves nothing to release.
+        if (!ephemeral && persistentPoolAdmission != null && !persistentPoolAdmission.getAsBoolean()) {
+            throw new DispatchNotClaimedException(String.format(
+                    "Job %s step %s was not submitted: it needs the shared executor pool and an older job is waiting for it",
+                    job.getId(), stepId));
+        }
         ExecutionLease lease = ExecutionLeaseContext.current();
         if (lease != null && !lease.claimDispatch(stepId)) {
             throw new DispatchNotClaimedException(String.format(
@@ -287,7 +324,7 @@ public class ExecutorService {
                     job.getId(), stepId));
         }
         try {
-            if (isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
+            if (ephemeral) {
                 ephemeralExecutorService.send(job, executorContext);
             } else {
                 persistentExecutorService.send(job, executorContext);
@@ -319,6 +356,77 @@ public class ExecutorService {
         return value == null || value.isBlank() ? List.of() : List.of(value);
     }
 
+    /**
+     * Cheap, side-effect-free guess whether the job will run as an ephemeral Kubernetes Job, so the
+     * scheduler does not hold it behind older jobs that are waiting for the shared executor pool (an
+     * ephemeral run never takes a pool slot). It looks the flag up the way {@link #execute} would load it,
+     * one key at a time: the workspace variable first, then, for a template that declares {@code inputsEnv}
+     * (or imports them), only the organization global variables those inputs map to, otherwise every
+     * organization global variable and then the collections. It does not resolve credentials or tokens. A
+     * wrong answer is safe: see {@link #execute(Job, String, Flow, BooleanSupplier)}.
+     */
+    public boolean isEphemeralCandidate(Job job, Flow flow) {
+        Workspace workspace = job.getWorkspace();
+        if (ExecutionSettings.agent(workspace) != null) {
+            return false;
+        }
+        Optional<Variable> workspaceFlag = variableRepository.findFirstByWorkspaceAndCategoryAndKey(workspace,
+                Category.ENV, EPHEMERAL_EXECUTOR_FLAG);
+        if (workspaceFlag.isPresent()) {
+            return isEnabled(workspaceFlag.get().getValue());
+        }
+        if (declaresEnvInputs(flow)) {
+            // loadOtherEnvironmentVariables skips the organization defaults and the collections for such a
+            // template and only maps the declared inputs, so the flag is only set if one of them maps it.
+            return isEnabled(declaredEnvInput(job, flow));
+        }
+        Optional<Globalvar> globalFlag = Optional.ofNullable(globalVarRepository
+                .getGlobalvarByOrganizationAndCategoryAndKey(job.getOrganization(), Category.ENV,
+                        EPHEMERAL_EXECUTOR_FLAG));
+        if (globalFlag.isPresent()) {
+            return isEnabled(globalFlag.get().getValue());
+        }
+        for (Collection collection : collectionResolutionService.resolve(workspace, job.getOrganization())) {
+            for (Item item : collection.getItem()) {
+                if (item.getCategory() == Category.ENV && EPHEMERAL_EXECUTOR_FLAG.equals(item.getKey())) {
+                    return isEnabled(item.getValue());
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean declaresEnvInputs(Flow flow) {
+        return flow.getInputsEnv() != null
+                || (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null);
+    }
+
+    // Same order as loadOtherEnvironmentVariables: imported inputs first, then the step's own, first one wins.
+    private String declaredEnvInput(Job job, Flow flow) {
+        List<Map<String, String>> inputs = new ArrayList<>();
+        if (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null) {
+            inputs.add(flow.getImportCommands().getInputsEnv());
+        }
+        if (flow.getInputsEnv() != null) {
+            inputs.add(flow.getInputsEnv());
+        }
+        for (Map<String, String> mapping : inputs) {
+            String source = mapping.get(EPHEMERAL_EXECUTOR_FLAG);
+            if (source != null) {
+                Globalvar globalvar = globalVarRepository.getGlobalvarByOrganizationAndCategoryAndKey(
+                        job.getOrganization(), Category.ENV, source.replace("$", ""));
+                if (globalvar != null) {
+                    return globalvar.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isEnabled(String value) {
+        return value != null && !"0".equals(value);
+    }
+
     static boolean isEphemeralExecutorEnabled(Map<String, String> environmentVariables) {
         return environmentVariables.containsKey(EPHEMERAL_EXECUTOR_FLAG)
                 && !"0".equals(environmentVariables.get(EPHEMERAL_EXECUTOR_FLAG));
@@ -332,7 +440,7 @@ public class ExecutorService {
                 throw new ExecutionException(String.format(
                         "Cannot run job %s: workspace '%s' has variable '%s' with no category (expected TERRAFORM, ENV or POLICY). "
                                 + "Update the variable's category before retrying.",
-                        job.getId(), job.getWorkspace().getName(), variable.getKey()));
+                        job.getId(), job.getWorkspace().getName(), variable.getKey()), null, DispatchDiagnostic.VARIABLES);
             }
             if (Category.TERRAFORM.equals(variable.getCategory())) {
                 log.info("Adding terraform variable, Key: {}", variable.getKey());
@@ -423,57 +531,6 @@ public class ExecutorService {
                 : null;
     }
 
-    static boolean isValidRemoteContentSource(String source, String hostname) {
-        if (source == null || source.isBlank() || hostname == null || hostname.isBlank()) {
-            return false;
-        }
-        try {
-            URI sourceUri = new URI(source.trim());
-            if (sourceUri.getUserInfo() != null || sourceUri.getRawUserInfo() != null) {
-                return false;
-            }
-            String scheme = sourceUri.getScheme();
-            if (!"https".equalsIgnoreCase(scheme)) {
-                return false;
-            }
-            if (!matchesExpectedHostname(sourceUri, hostname)) {
-                return false;
-            }
-            if (sourceUri.getRawQuery() != null || sourceUri.getRawFragment() != null) {
-                return false;
-            }
-            String rawPath = sourceUri.getRawPath();
-            String normalizedPath = sourceUri.normalize().getPath();
-            return rawPath != null
-                    && normalizedPath != null
-                    && REMOTE_CONTENT_PATH_PATTERN.matcher(rawPath).matches()
-                    && REMOTE_CONTENT_PATH_PATTERN.matcher(normalizedPath).matches();
-        } catch (URISyntaxException | IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    private static boolean matchesExpectedHostname(URI sourceUri, String hostname) throws URISyntaxException {
-        URI expectedUri = new URI("https://" + hostname.trim());
-        String sourceHost = sourceUri.getHost();
-        String expectedHost = expectedUri.getHost();
-        if (sourceHost == null || expectedHost == null || !sourceHost.equalsIgnoreCase(expectedHost)) {
-            return false;
-        }
-        if (expectedUri.getPort() != -1) {
-            return effectivePort(sourceUri) == expectedUri.getPort();
-        }
-        return sourceUri.getPort() == -1 || effectivePort(sourceUri) == defaultPort(sourceUri.getScheme());
-    }
-
-    private static int effectivePort(URI uri) {
-        return uri.getPort() != -1 ? uri.getPort() : defaultPort(uri.getScheme());
-    }
-
-    private static int defaultPort(String scheme) {
-        return "https".equalsIgnoreCase(scheme) ? 443 : 80;
-    }
-
     /**
      * Persists the resolved source directly onto the job for CLI/API driven (remote-content) jobs
      * whose overrideSource was not already set at creation time. A UI "Run now" job is the case
@@ -510,7 +567,7 @@ public class ExecutorService {
         if (resolvedSource == null || resolvedSource.isBlank() || "empty".equals(resolvedSource)) {
             return;
         }
-        if (!isValidRemoteContentSource(resolvedSource, hostname)) {
+        if (!RemoteContentSource.matchesApiBase(resolvedSource, publicUrls.apiBaseUrl())) {
             log.warn("Refusing to persist untrusted overrideSource onto job {}: {}", job.getId(), resolvedSource);
             return;
         }
@@ -544,7 +601,7 @@ public class ExecutorService {
         if (resolvedSource == null || resolvedSource.isBlank()) {
             return;
         }
-        if (!isValidRemoteContentSource(resolvedSource, hostname)) {
+        if (!RemoteContentSource.matchesApiBase(resolvedSource, publicUrls.apiBaseUrl())) {
             log.warn("Refusing to persist untrusted applied configuration source onto workspace {}: {}",
                     workspace.getName(), resolvedSource);
             return;
@@ -555,7 +612,7 @@ public class ExecutorService {
         log.info("Updating workspace {} source to last applied configuration for remote-content workspace",
                 workspace.getName());
         workspace.setSource(resolvedSource);
-        workspaceRepository.save(workspace);
+        workspaceRepository.updateSource(workspace.getId(), resolvedSource);
     }
 
     private HashMap<String, String> loadOtherEnvironmentVariables(Job job, Flow flow,
@@ -579,8 +636,10 @@ public class ExecutorService {
             workspaceEnvVariables = loadDefault(job, Category.ENV, workspaceEnvVariables);
         }
 
+        var credentialEnvironment = workspaceEnvVariables;
         boolean dynamicCredentials = DYNAMIC_CREDENTIALS_FLAGS.stream()
-                .anyMatch(workspaceEnvVariables::containsKey);
+                .anyMatch(flag -> DynamicCredentialFlags.isEnabled(credentialEnvironment, flag))
+                || DynamicCredentialsService.isVaultEnabled(credentialEnvironment);
         // Null when run-phase credentials are disabled globally or no dynamic credential provider is enabled.
         String runPhase = dynamicCredentials ? dynamicCredentialsService.runPhase(job, flow) : null;
         if (runPhase != null) {
@@ -589,33 +648,38 @@ public class ExecutorService {
             workspaceEnvVariables.put("TF_VAR_terrakube_run_phase", runPhase);
         }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
-            workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAzure(job,
-                    workspaceEnvVariables, runPhase);
-        }
+        // Stop before anything is submitted when credentials cannot be issued: an executor started without them
+        // only fails later with an unrelated error, and a workspace whose name would make the token subject
+        // ambiguous must get no token at all (GHSA-46v9-49r4-cgrj).
+        try {
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
+                workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAzure(job,
+                        workspaceEnvVariables, runPhase);
+            }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT")) {
-            try {
+            // The default Vault configuration and the tagged ones (ENABLE_DYNAMIC_CREDENTIALS_VAULT_<TAG>).
+            if (DynamicCredentialsService.isVaultEnabled(workspaceEnvVariables)) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsVault(job,
                         workspaceEnvVariables, runPhase);
-            } catch (DynamicCredentialsException e) {
-                // Stop before anything is submitted: an executor started with no VAULT_TOKEN only
-                // fails later with an unrelated error.
-                throw new ExecutionException(e.getMessage(), e);
             }
+
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+                workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAws(job, workspaceEnvVariables,
+                        runPhase);
+            }
+
+            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
+                workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsGcp(job, workspaceEnvVariables,
+                        runPhase);
+            }
+        } catch (DynamicCredentialsException e) {
+            if (e.isRetryable()) {
+                throw new DispatchRetryableException(e.getMessage(), e, null);
+            }
+            throw new ExecutionException(e.getMessage(), e);
         }
 
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
-            workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAws(job, workspaceEnvVariables,
-                    runPhase);
-        }
-
-        if (workspaceEnvVariables.containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
-            workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsGcp(job, workspaceEnvVariables,
-                    runPhase);
-        }
-
-        if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH")) {
+        if (workspaceEnvVariables.containsKey("PRIVATE_EXTENSION_VCS_ID_AUTH") && hasScriptCommands(flow)) {
             log.warn(
                     "Found PRIVATE_EXTENSION_VCS_ID_AUTH, adding authentication information for private extension repository");
 
@@ -635,7 +699,7 @@ public class ExecutorService {
                                 job.getId(), job.getWorkspace().getName());
                     } else {
                         try {
-                            String accessToken = tokenService.getAccessToken(toolsRepository, vcs.get());
+                            String accessToken = tokenService.getReadOnlyRepositoryAccessToken(toolsRepository, vcs.get());
                             workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", accessToken);
                         } catch (VcsTokenAcquisitionException | JsonProcessingException | NoSuchAlgorithmException
                                 | InvalidKeySpecException | URISyntaxException e) {
@@ -647,7 +711,7 @@ public class ExecutorService {
                             throw new ExecutionException(String.format(
                                     "Failed to fetch access token for private extension repository for job %d on workspace %s: %s",
                                     job.getId(), job.getWorkspace().getName(),
-                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
                         }
                     }
                 }
@@ -711,32 +775,32 @@ public class ExecutorService {
         // This runs after ScheduleJob has deliberately released its transaction before making
         // external calls. The repository query fetches Collection.item, preventing a detached
         // collection proxy from trying to acquire a session here.
-        List<Reference> referenceList = referenceRepository.findByWorkspaceWithCollectionItems(job.getWorkspace());
+        List<Collection> sortedList = collectionResolutionService.resolve(job.getWorkspace(), job.getOrganization());
 
-        List<Collection> collectionList = new ArrayList();
-        for (Reference reference : referenceList) {
-            collectionList.add(reference.getCollection());
-        }
-
-        List<Collection> sortedList = collectionList.stream()
-                .sorted(Comparator.comparing(Collection::getPriority).reversed())
-                .toList();
-
-        sortedList.stream().forEach(collection -> {
+        sortedList.forEach(collection -> {
             log.info("Adding data from collection {} using priority {}", collection.getName(), collection.getPriority());
 
-            List<Item> itemList = new ArrayList();
-            itemList = collection.getItem();
-            for (Item item : itemList) {
+            for (Item item : collection.getItem()) {
                 if (item.getCategory().equals(category)) {
                     workspaceData.putIfAbsent(item.getKey(), item.getValue());
                 }
             }
-
         });
-
 
         return workspaceData;
     }
 
+    private static boolean isScopedGitHubAppVcs(Vcs vcs) {
+        return vcs != null
+                && vcs.getVcsType() == VcsType.GITHUB
+                && vcs.getConnectionType() == VcsConnectionType.STANDALONE
+                && (vcs.getAccessToken() == null || vcs.getAccessToken().isEmpty());
+    }
+
+    private static boolean hasScriptCommands(Flow flow) {
+        return flow != null && (
+                (flow.getCommands() != null && !flow.getCommands().isEmpty())
+                || (flow.getOnFailure() != null && !flow.getOnFailure().isEmpty())
+        );
+    }
 }

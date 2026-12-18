@@ -3,6 +3,7 @@ package io.terrakube.executor.service.terraform;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.executor.configuration.ExecutorFlagsProperties;
+import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.terraform.spool.ContextSpoolService;
 import io.terrakube.executor.service.terraform.structured.StructuredOutputPersistenceQueue;
 import io.terrakube.executor.service.terraform.structured.StructuredSnapshot;
@@ -191,33 +192,27 @@ public class PlanStructuredOutputService {
                 "phase", "plan",
                 "finalSnapshot", true));
 
-        boolean retry = true;
-        int attemptsMade = 0;
-        for (int attempt = 1; attempt <= 3 && retry; attempt++) {
-            attemptsMade = attempt;
-            JobContextService.PatchResult patchResult = jobContextService.patchContext(organizationId, jobId, deliveryRevision, patch);
-            if (patchResult == JobContextService.PatchResult.APPLIED) {
-                log.info("Synchronous final plan snapshot persisted and ACKed for job {} step {}", jobId, stepId);
+        long revision = deliveryRevision;
+        FinalSnapshotPatcher.Outcome outcome = FinalSnapshotPatcher.patch(jobContextService, organizationId, jobId, revision, patch);
+        JobContextService.PatchResult patchResult = outcome.result();
+        if (patchResult == JobContextService.PatchResult.APPLIED) {
+            log.info("Synchronous final plan snapshot persisted and ACKed for job {} step {}", jobId, stepId);
+            pushLiveUpdate("plan", jobId, stepId, changes, jobDiagnostics);
+            return "ACKED";
+        }
+        if (patchResult == JobContextService.PatchResult.SKIPPED) {
+            if (outcome.attemptsMade() == 1) {
+                log.warn("Context patch for job {} entries {} was skipped on initial attempt: an equal or newer revision already landed",
+                        jobId, patch.keySet());
+            } else {
+                log.info("Context patch retry for job {} entries {} was skipped: earlier attempt most likely landed, treating as ACKED",
+                        jobId, patch.keySet());
                 pushLiveUpdate("plan", jobId, stepId, changes, jobDiagnostics);
                 return "ACKED";
             }
-            if (patchResult == JobContextService.PatchResult.SKIPPED) {
-                if (attempt == 1) {
-                    log.warn("Context patch for job {} entries {} was skipped on initial attempt: an equal or newer revision already landed",
-                            jobId, patch.keySet());
-                    retry = false;
-                } else {
-                    log.info("Context patch retry for job {} entries {} was skipped: earlier attempt most likely landed, treating as ACKED",
-                            jobId, patch.keySet());
-                    pushLiveUpdate("plan", jobId, stepId, changes, jobDiagnostics);
-                    return "ACKED";
-                }
-            } else if (!sleepBackoff(attempt)) {
-                retry = false;
-            }
         }
         log.warn("Failed to obtain synchronous ACK for final plan snapshot for job {} step {} after {} attempt(s)",
-                jobId, stepId, attemptsMade);
+                jobId, stepId, outcome.attemptsMade());
 
         if (contextSpoolService != null) {
             String spooledPath = contextSpoolService.spoolContextPatch(organizationId, jobId, stepId, "plan", deliveryRevision, patch);
@@ -228,18 +223,6 @@ public class PlanStructuredOutputService {
         }
 
         return "NOT_DURABLE";
-    }
-
-    private boolean sleepBackoff(int attempt) {
-        if (attempt < 3) {
-            try {
-                Thread.sleep(200L * attempt);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return true;
     }
 
     private void pushLiveUpdate(String phase, String jobId, String stepId, List<Map<String, Object>> changes, List<Map<String, Object>> jobDiagnostics) {
@@ -280,7 +263,7 @@ public class PlanStructuredOutputService {
                         StructuredSnapshot.Phase.PLAN, persistenceQueue.nextSequence(jobId), finalSnapshot,
                         liveChanges, jobDiagnostics, objectMapper);
                 persistenceQueue.submit(snapshot);
-            } catch (StructuredSnapshot.SnapshotSerializationException e) {
+            } catch (StructuredSnapshot.SnapshotSerializationException _) {
                 persistenceQueue.dropSerialization();
             } catch (RuntimeException e) {
                 log.warn("Unable to enqueue structured plan snapshot for job {} step {}", jobId, stepId, e);
@@ -336,7 +319,7 @@ public class PlanStructuredOutputService {
                 // TerraformExecutorServiceImpl.loadTempEnvironmentVariables, and fails against
                 // any backend/provider that needs them even though the plan itself just
                 // succeeded in the same working directory.
-                .terraformEnvironmentVariables(terraformJob.getEnvironmentVariables())
+                .terraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(terraformJob.getEnvironmentVariables()))
                 .build();
 
         boolean success = terraformClient.showPlanJson(terraformProcessData, (Consumer<String>) planOutput::append, (Consumer<String>) planErrorOutput::append).get();
@@ -371,7 +354,7 @@ public class PlanStructuredOutputService {
                 .workingDirectory(terraformWorkingDir)
                 .detailExitCode(true)
                 .tofu(terraformJob.isTofu())
-                .terraformEnvironmentVariables(terraformJob.getEnvironmentVariables())
+                .terraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(terraformJob.getEnvironmentVariables()))
                 .build();
 
         // showPlan's Consumer<String> is invoked once per line, same as plan()/apply()'s JSON line consumers.

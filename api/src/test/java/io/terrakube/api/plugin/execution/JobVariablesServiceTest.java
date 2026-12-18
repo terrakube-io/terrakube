@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.execution;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.security.encryption.EncryptionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -11,7 +12,7 @@ class JobVariablesServiceTest {
     private JobVariablesService service() {
         EncryptionService encryption = new EncryptionService();
         ReflectionTestUtils.setField(encryption, "internalToken", "test-key-for-job-variable-encryption");
-        return new JobVariablesService(encryption);
+        return new JobVariablesService(encryption, new ObjectMapper());
     }
 
     @Test

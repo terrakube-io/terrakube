@@ -27,7 +27,12 @@ export type WorkspaceListItem = {
   projectId?: string;
   projectName?: string;
   locked?: boolean;
+  /** "drifted" when the last drift check found changes. */
+  driftStatus?: string;
   policyComplianceStatus?: string;
+  currentMonthlyCost?: number | null;
+  costCurrency?: string | null;
+  costUpdatedAt?: string | null;
 };
 
 export type ListWorkspacesResponse = {
@@ -50,6 +55,29 @@ export type WorkspacePageResponse = {
   policyCounts: Record<string, number>;
 };
 
+export type WorkspaceCostCurrencyTotal = {
+  currency: string;
+  totalMonthlyCost: number;
+  pricedCount: number;
+};
+
+export type WorkspaceCostProjectTotal = {
+  projectId: string | null;
+  projectName: string;
+  pricedCount: number;
+  currencyTotals: WorkspaceCostCurrencyTotal[];
+};
+
+export type WorkspaceCostSummary = {
+  organizationId: string;
+  projectId: string | null;
+  totalWorkspaces: number;
+  pricedWorkspaces: number;
+  estimated: boolean;
+  currencyTotals: WorkspaceCostCurrencyTotal[];
+  projectTotals: WorkspaceCostProjectTotal[];
+};
+
 export type WorkspacePageRequest = {
   organizationId: string;
   first: number;
@@ -57,6 +85,8 @@ export type WorkspacePageRequest = {
   search?: string;
   status?: string;
   policyStatus?: string;
+  /** Only the workspaces whose last drift check found changes. */
+  drift?: boolean;
   tagFilters?: WorkspaceTagFilter[];
   projectId?: string | null;
   sort:
@@ -68,5 +98,7 @@ export type WorkspacePageRequest = {
     | "source_asc"
     | "source_desc"
     | "terraformVersion_asc"
-    | "terraformVersion_desc";
+    | "terraformVersion_desc"
+    | "cost_desc"
+    | "cost_asc";
 };

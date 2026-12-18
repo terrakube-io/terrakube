@@ -28,8 +28,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -422,5 +425,82 @@ class ExecutorJobImplTest {
         verify(scriptEngineService).execute(eq(job), any(), eq(workDir), any());
         verify(updateJobStatus).setCompletedStatus(eq(true), anyBoolean(), anyInt(), eq(job), any(), any(), any(), any(), anyBoolean(), any(), any(), any());
         assertTrue(savedOutput.get().contains("Unable to install Terraform 1.9.0"), savedOutput.get());
+    }
+
+    @Test
+    void ignoresWorkspaceOptInEnvVarAndClearsAccessTokenAfterWorkspacePreparation() throws Exception {
+        TerraformJob job = createJob("terraformPlan");
+        job.setAccessToken("sensitive-vcs-token");
+        job.setVcsType("GITHUB");
+        job.getEnvironmentVariables().put("TERRAKUBE_EXPOSE_VCS_TOKEN_TO_SCRIPTS", "true");
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+
+        AtomicReference<String> tokenSeenDuringExecution = new AtomicReference<>();
+        when(terraformExecutor.plan(eq(job), eq(workDir), eq(false))).thenAnswer(invocation -> {
+            tokenSeenDuringExecution.set(job.getAccessToken());
+            return new ExecutorJobResult();
+        });
+
+        subject(eventPublisher).createJob(job);
+
+        assertNull(tokenSeenDuringExecution.get(), "Workspace env var must not bypass accessToken scrubbing");
+        assertNull(job.getAccessToken(), "AccessToken must remain null after job completion");
+    }
+
+    @Test
+    void retainsAccessTokenDuringExecutionOnlyWhenPlatformOptInIsSet() throws Exception {
+        TerraformJob job = createJob("terraformPlan");
+        job.setAccessToken("sensitive-vcs-token");
+        job.setVcsType("GITHUB");
+        job.setExposeVcsTokenToScripts(true);
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+
+        AtomicReference<String> tokenSeenDuringExecution = new AtomicReference<>();
+        when(terraformExecutor.plan(eq(job), eq(workDir), eq(false))).thenAnswer(invocation -> {
+            tokenSeenDuringExecution.set(job.getAccessToken());
+            return new ExecutorJobResult();
+        });
+
+        subject(eventPublisher).createJob(job);
+
+        assertEquals("sensitive-vcs-token", tokenSeenDuringExecution.get(), "AccessToken should be retained when platform opt-in is set");
+        assertNull(job.getAccessToken(), "AccessToken must be cleared in finally block after job completes");
+    }
+
+    @Test
+    void clearsAccessTokenForSshEvenWhenPlatformOptInIsSet() throws Exception {
+        TerraformJob job = createJob("terraformPlan");
+        job.setAccessToken("-----BEGIN OPENSSH PRIVATE KEY-----...");
+        job.setVcsType("SSH~id_rsa");
+        job.setExposeVcsTokenToScripts(true);
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+
+        AtomicReference<String> tokenSeenDuringExecution = new AtomicReference<>();
+        when(terraformExecutor.plan(eq(job), eq(workDir), eq(false))).thenAnswer(invocation -> {
+            tokenSeenDuringExecution.set(job.getAccessToken());
+            return new ExecutorJobResult();
+        });
+
+        subject(eventPublisher).createJob(job);
+
+        assertNull(tokenSeenDuringExecution.get(), "SSH private key must never be exposed as accessToken");
+        assertNull(job.getAccessToken());
+    }
+
+    @Test
+    void scrubsPrivateExtensionRepoTokenInFinally() throws Exception {
+        TerraformJob job = createJob("terraformPlan");
+        job.getEnvironmentVariables().put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "extension-token");
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+        when(terraformExecutor.plan(eq(job), eq(workDir), eq(false))).thenReturn(new ExecutorJobResult());
+
+        subject(eventPublisher).createJob(job);
+
+        assertFalse(job.getEnvironmentVariables().containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"),
+                "TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN must be scrubbed from job environment variables");
     }
 }

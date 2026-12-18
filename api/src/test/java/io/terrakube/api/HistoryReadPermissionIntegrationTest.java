@@ -193,7 +193,8 @@ class HistoryReadPermissionIntegrationTest extends ServerApplicationTests {
                     "workspaceId", workspace.getId().toString(),
                     "jobId", String.valueOf(job.getId()),
                     "stepId", step.getId().toString())));
-            assertReadable(generateExecutorToken());
+            // The executor daemon, for a job of this workspace
+            assertReadable(generateExecutorToken(job.getId()));
 
             otherWs = new Workspace();
             otherWs.setName("other-" + UUID.randomUUID());

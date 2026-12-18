@@ -15,36 +15,37 @@
     <description>Spring Boot Terrakube API</description>
     <properties>
         <java.version>25</java.version>
+        <terrakube.test.forkCount>3</terrakube.test.forkCount>
         <elide.version>7.2.0</elide.version>
         <handlebars.version>4.3.1</handlebars.version>
-        <azure.version>6.5.0</azure.version>
-        <mssql-jdbc.version>13.6.2.jre11</mssql-jdbc.version>
+        <azure.version>6.6.0</azure.version>
+        <mssql-jdbc.version>13.6.3.jre11</mssql-jdbc.version>
         <msal4j.version>1.26.1</msal4j.version>
         <lombok.version>1.18.48</lombok.version>
-        <semver4j.version>6.0.0</semver4j.version>
+        <semver4j.version>6.1.0</semver4j.version>
         <wiremock.version>4.4.3</wiremock.version>
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
         <rest-assured.version>6.3.0</rest-assured.version>
-        <postgresql.version>42.7.14</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
-        <aws-sdk.version>2.59.1</aws-sdk.version>
-        <gcp-libraries-bom.version>26.93.0</gcp-libraries-bom.version>
+        <aws-sdk.version>2.60.1</aws-sdk.version>
+        <gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
-        <jedis.version>8.0.2</jedis.version>
         <commons-text.version>1.15.0</commons-text.version>
+        <commons-collections4.version>4.6.0</commons-collections4.version>
         <commons-lang3.version>3.22.0</commons-lang3.version>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
         </sonar.coverage.jacoco.xmlReportPaths>
-        <maven-artifact.version>3.10.1</maven-artifact.version>
+        <maven-artifact.version>3.10.3</maven-artifact.version>
         <commons-io.version>2.22.0</commons-io.version>
         <kubernetes-client.version>8.0.0</kubernetes-client.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <!--BUILDPACK DATA-->
-        <buildpack.builder>paketobuildpacks/builder-jammy-java-tiny:0.1.104</buildpack.builder>
-        <buildpack.java>paketobuildpacks/java:22.9.1</buildpack.java>
-        <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.3</buildpack.telemetry>
+        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.241</buildpack.builder>
+        <buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
+        <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.5</buildpack.telemetry>
     </properties>
     <build>
         <plugins>
@@ -65,16 +66,31 @@
                         <env>
                             <BP_OPENTELEMETRY_ENABLED>true</BP_OPENTELEMETRY_ENABLED>
                             <BP_JVM_VERSION>25</BP_JVM_VERSION>
+                            <!-- Paketo otherwise calculates -XX:MaxDirectMemorySize=10M, too small for Netty 4.2 (see docs/ops/jvm-direct-memory.md).
+                                 Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
+                            <BPE_DELIM_JAVA_TOOL_OPTIONS xml:space="preserve"> </BPE_DELIM_JAVA_TOOL_OPTIONS>
+                            <BPE_PREPEND_JAVA_TOOL_OPTIONS>-XX:MaxDirectMemorySize=64M</BPE_PREPEND_JAVA_TOOL_OPTIONS>
                         </env>
                     </image>
                 </configuration>
                 <executions>
                     <execution>
                         <goals>
-                            <goal>build-image</goal>
+                            <goal>build-image-no-fork</goal>
                         </goals>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Local storage keys files by job id, and each fork's in-memory database numbers
+                         jobs from 1: a home per fork keeps forks out of each other's files. -->
+                    <systemPropertyVariables>
+                        <user.home>${project.build.directory}/test-home/fork-${surefire.forkNumber}</user.home>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -86,12 +102,21 @@
                             <artifactId>lombok</artifactId>
                             <version>${lombok.version}</version>
                         </path>
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
+                        </path>
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
         </plugins>
     </build>
     <dependencies>
+        <dependency>
+            <groupId>io.terrakube.common</groupId>
+            <artifactId>terrakube-common</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
@@ -151,6 +176,13 @@
             <groupId>com.yahoo.elide</groupId>
             <artifactId>elide-spring-boot-starter</artifactId>
             <version>${elide.version}</version>
+            <exclusions>
+                <!-- Elide uses BeanUtils for type conversion, which does not require Collections 3.x. -->
+                <exclusion>
+                    <groupId>commons-collections</groupId>
+                    <artifactId>commons-collections</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -225,6 +257,12 @@
         <dependency>
             <groupId>org.bouncycastle</groupId>
             <artifactId>bcpkix-jdk18on</artifactId>
+            <version>${bouncy.castle}</version>
+        </dependency>
+        <dependency>
+            <!-- OpenPGP: verifies the signatures of uploaded provider releases -->
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpg-jdk18on</artifactId>
             <version>${bouncy.castle}</version>
         </dependency>
         <dependency>
@@ -323,6 +361,14 @@
             <artifactId>rds</artifactId>
         </dependency>
         <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>kms</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>arns</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.google.cloud</groupId>
             <artifactId>google-cloud-storage</artifactId>
         </dependency>
@@ -351,7 +397,7 @@
         <dependency>
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>
-            <version>10.10</version>
+            <version>10.11</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
@@ -382,6 +428,11 @@
     </dependencies>
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-collections4</artifactId>
+                <version>${commons-collections4.version}</version>
+            </dependency>
             <dependency>
                 <groupId>com.azure.spring</groupId>
                 <artifactId>spring-cloud-azure-dependencies</artifactId>

@@ -93,7 +93,7 @@ class WebhookJobAuditIntegrationTest extends ServerApplicationTests {
                 }
             });
             return null;
-        }).when(scheduling).createJobContext(any());
+        }).when(scheduling).createJobContextAfterCommit(any());
     }
 
     @AfterEach
@@ -152,7 +152,7 @@ class WebhookJobAuditIntegrationTest extends ServerApplicationTests {
         assertThat(committedOutsideActorScope).isTrue();
         assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
         var captor = ArgumentCaptor.forClass(Job.class);
-        verify(scheduling).createJobContext(captor.capture());
+        verify(scheduling).createJobContextAfterCommit(captor.capture());
         int id = captor.getValue().getId();
         try {
             Job saved = jobRepository.findById(id).orElseThrow();

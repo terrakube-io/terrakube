@@ -61,14 +61,16 @@ class VcsRepositoryAccessServiceTest {
         return vcs;
     }
 
+    // GHSA-jh8m-j8wq-fx4j: an executor service token is the identity of one job, not of an administrator
     @Test
-    void executorServiceAllowed() {
+    void executorServiceDenied() {
         JwtAuthenticationToken token = authWithClaims(Map.of(
                 "iss", "TerrakubeInternal",
-                "sub", "TerrakubeInternal (EXECUTOR)"
+                "sub", "TerrakubeInternal (EXECUTOR)",
+                "jobId", "42"
         ));
 
-        assertThat(subject.hasViewPermission(token, vcsId.toString())).isTrue();
+        assertThat(subject.hasViewPermission(token, vcsId.toString())).isFalse();
     }
 
     @Test

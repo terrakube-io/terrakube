@@ -385,13 +385,13 @@ When developing, verifying, or debugging RBAC permissions, run the following aut
 ### Backend Unit & Integration Tests (`api`)
 ```bash
 # Core RBAC role resolution tests
-mvn test -Dtest="RbacV2ServiceTest"
+mvn test -Dtest="RbacV2ServiceTest" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 
 # Execution rights, status transitions, and lifecycle hook tests
-mvn test -Dtest="JobRunRightsTest,JobApprovalHookTest,JobApprovalSecurityChecksTest,JobRunRightsTests"
+mvn test -Dtest="JobRunRightsTest,JobApprovalHookTest,JobApprovalSecurityChecksTest,JobRunRightsTests" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 
 # Terraform CLI and Remote execution run rights tests
-mvn test -Dtest="RemoteTfeRunRightsTests"
+mvn test -Dtest="RemoteTfeRunRightsTests" -pl api -am -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ### Frontend Tests (`ui`)

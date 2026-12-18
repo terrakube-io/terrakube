@@ -1,8 +1,10 @@
 import { CloudServerOutlined, ExportOutlined } from "@ant-design/icons";
+import { Tag } from "antd";
 import { Link, useParams } from "react-router-dom";
 import { parseProviderDescription } from "../Modules/registryHelpers";
 import { FlatProvider } from "./types";
 import "../Modules/Module.css";
+import "./HostedProvider.css";
 
 type Params = {
   orgid: string;
@@ -11,6 +13,13 @@ type Params = {
 type Props = {
   providers: FlatProvider[];
 };
+
+// Providers whose files were uploaded to Terrakube, as opposed to imported ones.
+export const CustomProviderTag = () => (
+  <Tag className="registry-custom-tag" title="Uploaded to this organization, not imported from a public registry">
+    Custom
+  </Tag>
+);
 
 export const ProviderList = ({ providers }: Props) => {
   const { orgid } = useParams<Params>();
@@ -25,9 +34,12 @@ export const ProviderList = ({ providers }: Props) => {
               <CloudServerOutlined />
             </span>
             <div className="registry-card-body">
-              <Link to={`/organizations/${orgid}/registry/providers/${item.id}`} className="registry-card-name">
-                {item.name}
-              </Link>
+              <span className="registry-card-title">
+                <Link to={`/organizations/${orgid}/registry/providers/${item.id}`} className="registry-card-name">
+                  {item.name}
+                </Link>
+                {item.hosted && <CustomProviderTag />}
+              </span>
               {text && <span className="registry-card-description">{text}</span>}
               <span className="registry-card-meta">
                 {item.registryNamespace && <span>By {item.registryNamespace}</span>}

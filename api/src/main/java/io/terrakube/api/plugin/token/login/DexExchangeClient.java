@@ -2,7 +2,9 @@ package io.terrakube.api.plugin.token.login;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
+import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
+import io.terrakube.api.plugin.token.TokenProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -16,37 +18,37 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
 @Component
 public class DexExchangeClient {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private final TerraformLoginProperties loginProperties;
     private final String issuerUri;
     private final String tokenUrl;
     private final String dexClientId;
     private final JwtDecoder jwtDecoder;
+    private final ObjectMapper objectMapper;
     private final WebClient webClient = WebClient.builder()
-        .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(
-            reactor.netty.http.client.HttpClient.create()
-                .option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
-                .responseTimeout(java.time.Duration.ofSeconds(10))))
+        .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(5), Duration.ofSeconds(10)))
         .build();
 
+    @Autowired
     public DexExchangeClient(TerraformLoginProperties loginProperties,
-                             @Value("${io.terrakube.token.issuer-uri}") String issuerUri,
-                             @Value("${io.terrakube.token.login.dex-token-url:}") String dexTokenUrl,
-                             @Value("${io.terrakube.token.login.dex-jwk-set-url:}") String dexJwkSetUrl,
-                             @Value("${io.terrakube.token.client-id}") String dexClientId) {
+                             TokenProperties tokenProperties,
+                             ObjectMapper objectMapper) {
+        String issuerUri = tokenProperties.getIssuerUri();
+        String dexTokenUrl = loginProperties.getDexTokenUrl();
+        String dexJwkSetUrl = loginProperties.getDexJwkSetUrl();
         this.loginProperties = loginProperties;
         this.issuerUri = issuerUri.endsWith("/") ? issuerUri.substring(0, issuerUri.length() - 1) : issuerUri;
         this.tokenUrl = dexTokenUrl == null || dexTokenUrl.isBlank()
             ? this.issuerUri + "/token"
             : dexTokenUrl;
-        this.dexClientId = dexClientId;
+        this.dexClientId = tokenProperties.getClientId();
+        this.objectMapper = objectMapper;
         String jwkSetUrl = dexJwkSetUrl == null || dexJwkSetUrl.isBlank()
             ? this.issuerUri + "/keys"
             : dexJwkSetUrl;
@@ -91,7 +93,7 @@ public class DexExchangeClient {
         }
 
         try {
-            JsonNode json = MAPPER.readTree(body);
+            JsonNode json = objectMapper.readTree(body);
             String idToken = json.path("id_token").asText(null);
             if (idToken == null) {
                 throw new BrokerUpstreamException("Dex response missing id_token");

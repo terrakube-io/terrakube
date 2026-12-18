@@ -1,3 +1,4 @@
+import { axe, toHaveNoViolations } from "jest-axe";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import WorkspaceTable from "../WorkspaceTable";
@@ -52,6 +53,8 @@ const defaultProps = {
   onSortChange: jest.fn(),
 };
 
+expect.extend(toHaveNoViolations);
+
 function renderTable(props = {}) {
   return render(
     <MemoryRouter>
@@ -61,6 +64,34 @@ function renderTable(props = {}) {
 }
 
 describe("WorkspaceTable", () => {
+  it("marks a drifted workspace on its row, and reads as a table to assistive technology", () => {
+    renderTable({ workspaces: [{ ...workspaces[0], driftStatus: "drifted" }, workspaces[1]] });
+
+    expect(screen.getAllByText("Drifted")).toHaveLength(1);
+    expect(screen.getByRole("table", { name: "Workspaces" })).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(3);
+    expect(screen.getAllByRole("row").length).toBe(3);
+  });
+
+  it("keeps the link that opens a workspace inside a cell of its row, as a table requires", async () => {
+    const { container } = renderTable();
+
+    screen.getAllByRole("row").forEach((row) => {
+      Array.from(row.children).forEach((child) =>
+        expect(["cell", "columnheader"]).toContain(child.getAttribute("role"))
+      );
+    });
+    expect(await axe(container, { runOnly: ["aria-required-children", "aria-required-parent"] })).toHaveNoViolations();
+  });
+
+  it("lets the project chip be used from the keyboard", () => {
+    renderTable({ workspaces: [{ ...workspaces[0], projectId: "proj-1", projectName: "platform" }] });
+
+    const chip = screen.getByRole("button", { name: "Show only workspaces in platform" });
+    fireEvent.keyDown(chip, { key: "Enter" });
+    expect(defaultProps.onSelectProject).toHaveBeenCalledWith("proj-1");
+  });
+
   beforeEach(() => {
     defaultProps.onSelectProject.mockClear();
     (defaultProps.onSortChange as jest.Mock).mockClear();
@@ -111,31 +142,17 @@ describe("WorkspaceTable", () => {
     expect(defaultProps.onSelectProject).toHaveBeenCalledWith("proj-1");
   });
 
-  it("shows a lock icon only for locked workspaces", () => {
+  it("shows a lock icon only for locked workspaces, named Locked", () => {
     renderTable();
-    expect(screen.getByLabelText("lock")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Locked")).toHaveLength(1);
   });
 
-  it("shows a spinning sync icon for a running workspace", () => {
+  it("says the status once, in its column, and not again as an icon beside the name", () => {
     const { container } = renderTable();
-    const icon = container.querySelector(".workspace-status-icon .anticon-sync");
-    expect(icon).toBeInTheDocument();
-    expect(icon).toHaveClass("anticon-spin");
-  });
-
-  it("shows a non-spinning status icon for a non-running workspace", () => {
-    const { container } = renderTable();
-    const rows = container.querySelectorAll(".workspace-row");
-    const failedRowIcon = rows[1].querySelector(".workspace-status-icon .anticon");
-    expect(failedRowIcon).toBeInTheDocument();
-    expect(failedRowIcon).not.toHaveClass("anticon-spin");
-  });
-
-  it("still shows a status icon for a workspace with no last run", () => {
-    const { container } = renderTable({
-      workspaces: [{ id: "ws-3", name: "never-run-ws", iacType: "terraform", source: "" }],
-    });
-    expect(container.querySelector(".workspace-status-icon .anticon")).toBeInTheDocument();
+    expect(container.querySelector(".workspace-status-icon")).not.toBeInTheDocument();
+    expect(
+      container.querySelector(".workspace-col-status .tk-status-tag, .workspace-col-status .ant-tag")
+    ).toBeTruthy();
   });
 
   it("links to the workspace from the row", () => {
@@ -217,15 +234,49 @@ describe("WorkspaceTable", () => {
 
   it("clicking the Status header applies the single status sort", () => {
     renderTable({ sortOption: "name_asc" });
-    fireEvent.click(screen.getByText("Status (grouped)"));
+    fireEvent.click(screen.getByText("Status"));
     expect(defaultProps.onSortChange).toHaveBeenCalledWith("status");
   });
 
-  it("is keyboard-operable: Enter on a sortable header sorts", () => {
-    renderTable({ sortOption: "status" });
+  it("starts the last run column with the newest runs, then flips", () => {
+    const { rerender } = renderTable({ sortOption: "name_asc" });
+    fireEvent.click(screen.getByText("Last run"));
+    expect(defaultProps.onSortChange).toHaveBeenLastCalledWith("lastRun_desc");
 
-    fireEvent.keyDown(screen.getByText("Name"), { key: "Enter" });
-    expect(defaultProps.onSortChange).toHaveBeenCalledWith("name_asc");
+    rerender(
+      <MemoryRouter>
+        <WorkspaceTable {...defaultProps} sortOption="lastRun_desc" />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByText("Last run"));
+    expect(defaultProps.onSortChange).toHaveBeenLastCalledWith("lastRun_asc");
+  });
+
+  it("offers a checkbox per row and for the page when it is given a selection", () => {
+    const onChange = jest.fn();
+    const rows = defaultProps.workspaces as WorkspaceListItem[];
+    renderTable({ selection: { selected: [], onChange } });
+
+    fireEvent.click(screen.getByLabelText(`Select ${rows[0].name}`));
+    expect(onChange).toHaveBeenLastCalledWith([rows[0]]);
+    fireEvent.click(screen.getByLabelText("Select this page"));
+    expect(onChange).toHaveBeenLastCalledWith(rows);
+  });
+
+  it("has no checkboxes without a selection", () => {
+    renderTable();
+
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("sorts from real buttons, and says which way a column is sorted in its name", () => {
+    renderTable({ sortOption: "name_asc" });
+
+    const sorted = screen.getByRole("button", { name: "Name, sorted ascending" });
+    expect(sorted.tagName).toBe("BUTTON");
+    fireEvent.click(sorted);
+    expect(defaultProps.onSortChange).toHaveBeenCalledWith("name_desc");
+    expect(screen.getByRole("button", { name: "Last run" }).tagName).toBe("BUTTON");
   });
 
   describe("grouped mode", () => {
@@ -322,7 +373,7 @@ describe("WorkspaceTable", () => {
 
       it("hides the rows of a collapsed group but keeps its heading and page-scoped count", () => {
         renderTable(collapsibleProps({ collapsedGroups: new Set(["proj-1"]) }));
-        const toggle = screen.getByRole("button", { name: /platform/ });
+        const toggle = screen.getByRole("button", { name: /^platform/ });
 
         expect(toggle).toHaveAttribute("aria-expanded", "false");
         expect(toggle).toHaveTextContent("1 workspace on this page");
@@ -339,7 +390,7 @@ describe("WorkspaceTable", () => {
 
       it("toggles a group when its heading button is clicked", () => {
         renderTable(collapsibleProps());
-        const toggle = screen.getByRole("button", { name: /platform/ });
+        const toggle = screen.getByRole("button", { name: /^platform/ });
 
         fireEvent.click(toggle);
         expect(onToggleGroup).toHaveBeenCalledWith("proj-1");
@@ -349,7 +400,7 @@ describe("WorkspaceTable", () => {
 
       it("points the toggle at the region it shows and hides", () => {
         const { container } = renderTable(collapsibleProps({ collapsedGroups: new Set(["proj-1"]) }));
-        const toggle = screen.getByRole("button", { name: /platform/ });
+        const toggle = screen.getByRole("button", { name: /^platform/ });
         const panel = container.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`);
         expect(panel).toBeInTheDocument();
         expect(panel).toBeEmptyDOMElement();
@@ -375,7 +426,7 @@ describe("WorkspaceTable", () => {
       it("keeps every group open and the controls off while forced open, without changing the choices", () => {
         const collapsedGroups = new Set(["proj-1"]);
         const { rerender } = renderTable(collapsibleProps({ collapsedGroups, groupsForcedOpen: true }));
-        const toggle = screen.getByRole("button", { name: /platform/ });
+        const toggle = screen.getByRole("button", { name: /^platform/ });
 
         expect(toggle).toHaveAttribute("aria-expanded", "true");
         expect(toggle).toHaveAttribute("aria-disabled", "true");
@@ -392,14 +443,45 @@ describe("WorkspaceTable", () => {
           </MemoryRouter>
         );
         expect(screen.queryByText("billing-api-staging")).not.toBeInTheDocument();
-        expect(screen.getByRole("button", { name: /platform/ })).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByRole("button", { name: /^platform/ })).toHaveAttribute("aria-expanded", "false");
       });
 
       it("keeps the heading static when no toggle handler is given", () => {
         renderTable({ groups });
-        expect(screen.queryByRole("button", { name: /platform/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /^platform/ })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Collapse all" })).not.toBeInTheDocument();
       });
+    });
+  });
+
+  describe("Estimated Monthly Cost column", () => {
+    it("displays formatted cost or em-dash and toggles cost_desc -> cost_asc on header click", () => {
+      const onSortChange = jest.fn();
+      const pricedWorkspaces: WorkspaceListItem[] = [
+        { ...workspaces[0], currentMonthlyCost: 210.5, costCurrency: "USD" },
+        { ...workspaces[1], currentMonthlyCost: null },
+      ];
+      const { rerender } = renderTable({ workspaces: pricedWorkspaces, onSortChange, sortOption: "name_asc" });
+
+      expect(screen.getByText("$210.50/mo")).toBeInTheDocument();
+      expect(screen.getByText("—")).toBeInTheDocument();
+
+      const header = screen.getByRole("button", { name: /Est\. Monthly Cost/i });
+      fireEvent.click(header);
+      expect(onSortChange).toHaveBeenCalledWith("cost_desc");
+
+      rerender(
+        <MemoryRouter>
+          <WorkspaceTable
+            {...defaultProps}
+            workspaces={pricedWorkspaces}
+            onSortChange={onSortChange}
+            sortOption="cost_desc"
+          />
+        </MemoryRouter>
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Est\. Monthly Cost/i }));
+      expect(onSortChange).toHaveBeenCalledWith("cost_asc");
     });
   });
 });

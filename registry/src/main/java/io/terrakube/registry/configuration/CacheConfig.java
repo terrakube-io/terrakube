@@ -64,7 +64,8 @@ public class CacheConfig {
                 .maximumSize(10000)
                 .build());
         Duration providerTtl = Duration.ofSeconds(openRegistryProperties.getProviderCacheTtlSeconds());
-        for (String name : new String[]{PROVIDER_VERSIONS_CACHE, PROVIDER_FILE_CACHE}) {
+        // Warnings follow the versions they describe: a deprecation shows up as soon as the version list changes.
+        for (String name : new String[]{PROVIDER_VERSIONS_CACHE, PROVIDER_FILE_CACHE, PROVIDER_WARNINGS_CACHE}) {
             cacheManager.registerCustomCache(name, Caffeine.newBuilder().recordStats()
                     .expireAfterWrite(providerTtl)
                     .maximumSize(1000)

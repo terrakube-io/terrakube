@@ -108,7 +108,7 @@ class WorkspaceSecurityTest {
     void writesOneCredentialsBlockWhenRegistryAndApiShareAHost() throws Exception {
         WorkspaceSecurityImpl singleDomain = new WorkspaceSecurityImpl(
                 new RestClientProperties(), "app.example.com", "https://app.example.com/api", SECRET);
-        singleDomain.addTerraformCredentials("ws-1");
+        singleDomain.addTerraformCredentials("org-1", "ws-1", "job-1", "step-1");
         String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
         assertEquals(1, content.split("credentials \"app.example.com\"", -1).length - 1, content);
     }
@@ -117,14 +117,14 @@ class WorkspaceSecurityTest {
     void writesOneCredentialsBlockWhenTheSharedHostHasAPort() throws Exception {
         WorkspaceSecurityImpl singleDomain = new WorkspaceSecurityImpl(
                 new RestClientProperties(), "localhost:8443", "https://localhost:8443/api", SECRET);
-        singleDomain.addTerraformCredentials("ws-1");
+        singleDomain.addTerraformCredentials("org-1", "ws-1", "job-1", "step-1");
         String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
         assertEquals(1, content.split("credentials \"", -1).length - 1, content);
     }
 
     @Test
     void writesBothCredentialsBlocksInSplitDomain() throws Exception {
-        workspaceSecurity.addTerraformCredentials("ws-1");
+        workspaceSecurity.addTerraformCredentials("org-1", "ws-1", "job-1", "step-1");
         String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
         assertTrue(content.contains("credentials \"registry.example.com\""), content);
         assertTrue(content.contains("credentials \"api.example.com\""), content);

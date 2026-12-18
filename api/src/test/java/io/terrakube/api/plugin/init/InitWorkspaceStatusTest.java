@@ -69,7 +69,7 @@ class InitWorkspaceStatusTest {
 
         assertEquals(JobStatus.waitingApproval, workspace.getLastJobStatus());
         assertEquals(date, workspace.getLastJobDate());
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(workspace.getId(), JobStatus.waitingApproval, date);
     }
 
     @Test
@@ -84,7 +84,7 @@ class InitWorkspaceStatusTest {
 
         init.initWorkspaceStatus();
 
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 
     @Test
@@ -94,7 +94,8 @@ class InitWorkspaceStatusTest {
 
         init.initWorkspaceStatus();
         assertEquals(JobStatus.NeverExecuted, workspace.getLastJobStatus());
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(workspace.getId(), JobStatus.NeverExecuted,
+                workspace.getLastJobDate());
     }
 
     @Test
@@ -104,7 +105,7 @@ class InitWorkspaceStatusTest {
 
         init.initWorkspaceStatus();
 
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 
     @Test
@@ -125,7 +126,7 @@ class InitWorkspaceStatusTest {
         init.initWorkspaceStatus();
 
         assertEquals(new Date(1_000_000_010L), workspace.getLastJobDate());
-        verify(workspaceRepository, never()).save(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 
     @Test
@@ -146,6 +147,6 @@ class InitWorkspaceStatusTest {
 
         assertEquals(JobStatus.failed, workspace.getLastJobStatus());
         assertEquals(new Date(2_000_000_000L), workspace.getLastJobDate());
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateLastJobStatus(workspace.getId(), JobStatus.failed, new Date(2_000_000_000L));
     }
 }

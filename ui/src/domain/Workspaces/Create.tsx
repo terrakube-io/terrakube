@@ -28,6 +28,7 @@ import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionType
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import organizationService from "@/modules/organizations/organizationService";
 import {
+  Organization,
   ProjectModel,
   SshKey,
   Template,
@@ -38,6 +39,7 @@ import {
   VcsRepositoryPage,
   VcsRepositorySummary,
   VcsTypeExtended,
+  sparseFields,
 } from "../types";
 import { compareVersions, gitRepoUrlPattern, validateTerraformVersion } from "./Workspaces";
 import projectService from "@/modules/projects/projectService";
@@ -55,6 +57,7 @@ const validateMessages = {
   },
 };
 const { Option } = Select;
+const ORGANIZATION_FIELDS = sparseFields<Organization>("organization")("default_project_id");
 
 type IacType = {
   id: string;
@@ -78,6 +81,8 @@ type CreateWorkspaceForm = {
 export const CreateWorkspace = () => {
   const [organizationName, setOrganizationName] = useState<string | null>();
   const [executionMode, setExecutionMode] = useState<string | null>();
+  const [projectDefaultMode, setProjectDefaultMode] = useState<string>();
+  const [projectDefaultVersion, setProjectDefaultVersion] = useState<string>();
   const [terraformVersions, setTerraformVersions] = useState<string[]>([]);
   const [vcs, setVCS] = useState<VcsModel[]>([]);
   const [sshKeys, setSSHKeys] = useState<SshKey[]>([]);
@@ -116,6 +121,7 @@ export const CreateWorkspace = () => {
     name: "Terraform",
   });
   const [projectList, setProjectList] = useState<ProjectModel[]>([]);
+  const [orgDefaultProjectId, setOrgDefaultProjectId] = useState<string>();
   const vcsLink = (vcsType: VcsTypeExtended, connectionType?: VcsConnectionType) =>
     `/organizations/${organizationId}/settings/vcs/new/${vcsType}${connectionType ? `?connectionType=${connectionType}` : ""}`;
 
@@ -200,15 +206,16 @@ export const CreateWorkspace = () => {
 
     const versionsApi = `${apiUrl("")}/${iacType.id}/index.json`;
 
-    // Parallel load: versions, SSH keys, templates, VCS, and projects
+    // Parallel load: versions, SSH keys, templates, VCS, projects, and organization default project
     Promise.all([
       axiosInstance.get(versionsApi),
       axiosInstance.get(`organization/${organizationId}/ssh`),
       axiosInstance.get(`organization/${organizationId}/template`),
       axiosInstance.get(`organization/${organizationId}/vcs`),
       projectService.listProjects(organizationId),
+      axiosInstance.get(`organization/${organizationId}?${ORGANIZATION_FIELDS}`).catch(() => null),
     ])
-      .then(([versionsRes, sshRes, templatesRes, vcsRes, projectsRes]) => {
+      .then(([versionsRes, sshRes, templatesRes, vcsRes, projectsRes, orgRes]) => {
         // Process versions
         const tfVersions: string[] = [];
         if (iacType.id === "tofu") {
@@ -238,11 +245,17 @@ export const CreateWorkspace = () => {
         // Set VCS
         setVCS(vcsRes.data.data);
 
+        const defaultProjectId: string | undefined = orgRes?.data?.data?.attributes?.default_project_id || undefined;
+        setOrgDefaultProjectId(defaultProjectId);
+
         // Set projects
         if (!projectsRes.isError) {
-          setProjectList(projectsRes.data ?? []);
+          const loadedProjects = projectsRes.data ?? [];
+          setProjectList(loadedProjects);
           if (preselectedProjectId) {
             form.setFieldsValue({ project: preselectedProjectId });
+          } else if (defaultProjectId && loadedProjects.some((p) => p.id === defaultProjectId)) {
+            form.setFieldsValue({ project: defaultProjectId });
           }
         }
 
@@ -254,6 +267,7 @@ export const CreateWorkspace = () => {
         setLoading(false);
       });
   }, [organizationId, orgid]);
+
   const handleClick = () => {
     setCurrent(2);
     setVersionControlFlow(true);
@@ -371,6 +385,33 @@ export const CreateWorkspace = () => {
   };
 
   const [form] = Form.useForm();
+
+  // A project can set the Terraform version and execution mode its workspaces start with. The API applies the mode
+  // when none is sent, but the CLI driven flow always sends one, so the project's own default is used instead of
+  // that fixed value when the project has one. The version is always sent, so it is prefilled.
+  const selectedProject = Form.useWatch("project", form);
+  useEffect(() => {
+    setProjectDefaultVersion(undefined);
+    setProjectDefaultMode(undefined);
+    if (!organizationId || !selectedProject || selectedProject === "none") return;
+    let cancelled = false;
+    projectService.getProject(organizationId, selectedProject).then((response) => {
+      if (cancelled || response.isError) return;
+      setProjectDefaultMode(response.data?.defaultExecutionMode ?? undefined);
+      const version = response.data?.defaultTerraformVersion;
+      if (version && terraformVersions.includes(version)) {
+        form.setFieldsValue({ terraformVersion: version });
+        setProjectDefaultVersion(version);
+      }
+      const template = response.data?.defaultTemplate;
+      if (template && orgTemplates.some((item) => item.id === template)) {
+        form.setFieldsValue({ defaultTemplate: template });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProject, organizationId, terraformVersions, orgTemplates]);
   const handleGitContinueClick = () => {
     setCurrent(4);
     setStep4Hidden(false);
@@ -393,11 +434,6 @@ export const CreateWorkspace = () => {
     setRequiredVcsPush(false);
     setExecutionMode("local");
     form.setFieldsValue({ source: "empty", branch: "remote-content" });
-  };
-
-  const onFinishFailed = (errorInfo: any) => {
-    console.log(errorInfo.values);
-    console.log(errorInfo.errorFields);
   };
 
   const loadVersions = (iacType: IacType) => {
@@ -444,7 +480,9 @@ export const CreateWorkspace = () => {
               branch: values.branch,
               iacType: iacType.id,
               defaultTemplate: values.defaultTemplate,
-              executionMode: executionMode,
+              executionMode: executionMode ? (projectDefaultMode ?? executionMode) : executionMode,
+              inheritExecutionMode: !executionMode || Boolean(projectDefaultMode),
+              inheritAgent: true,
             },
             relationships: {},
           },
@@ -564,15 +602,15 @@ export const CreateWorkspace = () => {
           responsive
           items={(versionControlFlow
             ? [
-                { title: "Choose IaC type", description: "Terraform or OpenTofu" },
-                { title: "Choose type", description: "How runs are triggered" },
+                { title: "Choose engine", description: "Terraform or OpenTofu" },
+                { title: "Choose workflow", description: "How runs are triggered" },
                 { title: "Connect to VCS", description: "Pick a git provider" },
                 { title: "Choose a repository", description: "Select your source code" },
                 { title: "Configure settings", description: "Name, branch & defaults" },
               ]
             : [
-                { title: "Choose IaC type", description: "Terraform or OpenTofu" },
-                { title: "Choose type", description: "How runs are triggered" },
+                { title: "Choose engine", description: "Terraform or OpenTofu" },
+                { title: "Choose workflow", description: "How runs are triggered" },
                 { title: "Configure settings", description: "Name & defaults" },
               ]
           ).map((step, index) => ({ ...step, disabled: index >= current }))}
@@ -733,7 +771,6 @@ export const CreateWorkspace = () => {
         name="create-workspace"
         layout="vertical"
         onFinish={onFinish}
-        onFinishFailed={onFinishFailed}
         validateMessages={validateMessages}
         initialValues={{ folder: "/" }}
       >
@@ -826,12 +863,13 @@ export const CreateWorkspace = () => {
             name="source"
             label="Git repo"
             tooltip="e.g. https://github.com/Terrakube/terraform-sample-repository.git or git@github.com:AzBuilder/terraform-azurerm-webapp-sample.git"
-            extra=" Git repo must be a valid git url using either https or ssh protocol."
+            extra="The Git repo must be a valid git URL, using either the https or the ssh protocol."
             hidden={repoPickerMode === "list"}
             rules={[
               {
                 required: true,
                 pattern: gitRepoUrlPattern,
+                message: "Enter a valid git URL that starts with https://, ssh:// or git@.",
               },
             ]}
           >
@@ -862,7 +900,7 @@ export const CreateWorkspace = () => {
                 message: "Only dashes, underscores, and alphanumeric characters are permitted.",
               },
             ]}
-            extra="The name of your workspace is unique and used in tools, routing, and UI. Dashes, underscores, and alphanumeric characters are permitted. Up to 128 characters."
+            extra="The name of your workspace is unique and used in tools, routing and addresses, so it has no spaces. Dashes, underscores and alphanumeric characters are permitted. Up to 128 characters."
           >
             <Input maxLength={128} />
           </Form.Item>
@@ -871,7 +909,7 @@ export const CreateWorkspace = () => {
             name="branch"
             label="VCS branch"
             extra="The branch from which the runs are kicked off, this is used for runs issued from the UI."
-            rules={[{ required: true }]}
+            rules={[{ required: true, message: "Enter the branch the runs start from." }]}
             hidden={!versionControlFlow}
           >
             <Input placeholder="Branch name" />
@@ -879,8 +917,8 @@ export const CreateWorkspace = () => {
           <Form.Item
             name="folder"
             label={iacType?.name + " Working Directory"}
-            extra=" Default workspace directory. Use / for the root folder"
-            rules={[{ required: true }]}
+            extra="The default workspace directory. Use / for the root folder."
+            rules={[{ required: true, message: "Enter the working directory. Use / for the root folder." }]}
             hidden={!versionControlFlow}
           >
             <Input placeholder="/" />
@@ -889,12 +927,16 @@ export const CreateWorkspace = () => {
             name="defaultTemplate"
             label="Default Template"
             tooltip="Template used for the terrakube apply PR comment command, and to pre-fill the template when manually creating a run."
-            rules={[{ required: requiredVcsPush }]}
+            rules={[{ required: requiredVcsPush, message: "Choose the default template." }]}
             hidden={!versionControlFlow}
           >
             <Select placeholder="Select Template" className="ws-create-field">
               {orgTemplates.map(function (template) {
-                return <Option key={template?.id}>{template?.attributes?.name}</Option>;
+                return (
+                  <Option key={template?.id} value={template?.id}>
+                    {template?.attributes?.name}
+                  </Option>
+                );
               })}
             </Select>
           </Form.Item>
@@ -925,19 +967,35 @@ export const CreateWorkspace = () => {
           >
             <Select placeholder="select SSH Key" className="ws-create-field">
               {sshKeys.map(function (sshKey) {
-                return <Option key={sshKey?.id}>{sshKey?.attributes?.name}</Option>;
+                return (
+                  <Option key={sshKey?.id} value={sshKey?.id}>
+                    {sshKey?.attributes?.name}
+                  </Option>
+                );
               })}
             </Select>
           </Form.Item>
           <Form.Item
             name="project"
             label="Project"
-            extra="Optional. Assigning a project lets you group and filter workspaces."
+            extra={
+              projectDefaultVersion
+                ? `Terraform version ${projectDefaultVersion} was defaulted from this project.`
+                : !preselectedProjectId && orgDefaultProjectId && selectedProject === orgDefaultProjectId
+                  ? "Pre-selected from the organization's default project. You can change it or choose (No project)."
+                  : "Optional. Assigning a project lets you group and filter workspaces."
+            }
           >
             <Select placeholder="(No project)" className="ws-create-field">
-              {!preselectedProjectId && <Option key="none">(No project)</Option>}
+              {!preselectedProjectId && (
+                <Option key="none" value="none">
+                  (No project)
+                </Option>
+              )}
               {projectList.map((p) => (
-                <Option key={p.id}>{p.name}</Option>
+                <Option key={p.id} value={p.id}>
+                  {p.name}
+                </Option>
               ))}
             </Select>
           </Form.Item>

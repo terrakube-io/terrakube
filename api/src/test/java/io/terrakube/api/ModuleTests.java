@@ -87,7 +87,7 @@ class ModuleTests extends ServerApplicationTests {
                         "      \"name\": \"terrakube-storage\",\n" +
                         "      \"description\": \"Terrakube Storage Module\",\n" +
                         "      \"provider\": \"azurerm\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
                         "    }\n" +
                         "  }\n" +
                         "}")
@@ -152,7 +152,7 @@ class ModuleTests extends ServerApplicationTests {
                 "      \"name\": \"terrakube-storage-dup\",\n" +
                 "      \"description\": \"Terrakube Storage Module\",\n" +
                 "      \"provider\": \"azurerm\",\n" +
-                "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
+                "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
                 "    }\n" +
                 "  }\n" +
                 "}";
@@ -202,7 +202,7 @@ class ModuleTests extends ServerApplicationTests {
                         "      \"name\": \"terrakube-storage-ecs\",\n" +
                         "      \"description\": \"Terrakube Storage Module\",\n" +
                         "      \"provider\": \"aws-ecs\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
                         "    }\n" +
                         "  }\n" +
                         "}")
@@ -261,7 +261,7 @@ class ModuleTests extends ServerApplicationTests {
                         "      \"name\": \"terrakube-storage-fake\",\n" +
                         "      \"description\": \"Terrakube Storage Module\",\n" +
                         "      \"provider\": \"azurerm\",\n" +
-                        "      \"source\": \"https://github.com/AzBuilder/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
+                        "      \"source\": \"https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage.git\"\n" +
                         "    }\n" +
                         "  }\n" +
                         "}")

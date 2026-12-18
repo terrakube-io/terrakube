@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.reconciliation;
 
+import io.terrakube.api.plugin.cost.WorkspaceCostTrackingService;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventWriter;
@@ -14,7 +15,6 @@ import io.terrakube.api.rs.job.step.Step;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobKey;
-import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.springframework.stereotype.Service;
@@ -58,6 +58,7 @@ public class JobReconciliationService {
     private final Scheduler scheduler;
     private final JobReconciliationMetrics metrics;
     private final RunTriggerEventWriter runTriggerEventWriter;
+    private final WorkspaceCostTrackingService workspaceCostTrackingService;
 
     @Transactional
     public ReconciliationResult reconcile(int jobId, boolean dryRun) {
@@ -105,12 +106,13 @@ public class JobReconciliationService {
         metrics.reconciled(target);
         log.info("Reconciled job {} from {} to {} (derived {})", jobId, from, target, outcome);
 
-        deleteTriggerAfterCommit(jobId);
         if (target == JobStatus.completed) {
+            afterCommit(() -> workspaceCostTrackingService.updateWorkspaceCostOnCompletion(job, steps));
             // Synchronous, unlike the Quartz cleanup above: the event row has to commit
             // atomically with the status transition it's about, not after it.
             runTriggerEventWriter.enqueueIfQualifying(job);
         }
+        deleteTriggerAfterCommit(jobId);
         return result(jobId, job, outcome, target, ReconciliationDisposition.APPLIED, evidence);
     }
 
@@ -159,13 +161,8 @@ public class JobReconciliationService {
         Runnable delete = () -> {
             try {
                 scheduler.deleteJob(new JobKey(PREFIX_JOB_CONTEXT + jobId));
-                Integer next = jobRepository.findNextDispatchableExecutableJobId();
-                if (next != null) {
-                    scheduleJobService.createJobContextNow(jobRepository.getReferenceById(next));
-                }
-            } catch (ObjectAlreadyExistsException e) {
-                metrics.quartzTriggerRace();
-                log.info("Quartz trigger race while reconciling job {}: {}", jobId, e.getMessage());
+                // Same wake as a finished dispatch, so it follows the admission flags (per-target FIFO included).
+                scheduleJobService.wakeQueueHead();
             } catch (SchedulerException e) {
                 metrics.quartzTriggerRace();
                 log.warn("Could not remove Quartz trigger for reconciled job {}: {}", jobId, e.getMessage());
@@ -176,18 +173,26 @@ public class JobReconciliationService {
 
     /**
      * Runs the action once this method's transaction has committed, or immediately when there
-     * is none to wait for (the admin endpoint calls in without one).
+     * is none to wait for (the admin endpoint calls in without one). Each callback is isolated
+     * so a failure in one post-commit action never skips subsequent callbacks.
      */
     private void afterCommit(Runnable action) {
+        Runnable safeAction = () -> {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                log.warn("Post-commit reconciliation action failed: {}", e.getMessage(), e);
+            }
+        };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    action.run();
+                    safeAction.run();
                 }
             });
         } else {
-            action.run();
+            safeAction.run();
         }
     }
 }

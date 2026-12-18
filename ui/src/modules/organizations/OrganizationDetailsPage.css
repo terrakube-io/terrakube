@@ -2,9 +2,3 @@
 .ant-list-item.workspace-card-item {
   position: relative;
 }
-
-.workspace-card-link {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-}

@@ -25,6 +25,12 @@ import static org.mockito.Mockito.*;
 
 class LocalTerraformStateImplTest {
 
+    // The tests below write under ~/.terraform-spring-boot and delete it recursively. A private
+    // user.home keeps them away from the directory api and registry tests use in parallel builds.
+    @TempDir
+    Path home;
+
+    private String originalHome;
     private TerrakubeClient terrakubeClient;
     private TerraformOutputPathService terraformOutputPathService;
     private TerraformStatePathService terraformStatePathService;
@@ -32,11 +38,13 @@ class LocalTerraformStateImplTest {
 
     @BeforeEach
     void setUp() {
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
         terrakubeClient = mock(TerrakubeClient.class, Answers.RETURNS_DEEP_STUBS);
         terraformOutputPathService = mock(TerraformOutputPathService.class);
         terraformStatePathService = mock(TerraformStatePathService.class);
 
-        localTerraformState = LocalTerraformStateImpl.builder()
+        localTerraformState = LocalTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .terrakubeClient(terrakubeClient)
                 .terraformOutputPathService(terraformOutputPathService)
                 .terraformStatePathService(terraformStatePathService)
@@ -351,6 +359,33 @@ class LocalTerraformStateImplTest {
     }
 
     @Test
+    void testSaveAndDownloadInfracostBinaryAndChecksum(@TempDir Path tempDir) throws IOException {
+        String version = "0.10.50-test";
+        String os = "linux";
+        String arch = "amd64";
+        String sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        File sourceFile = tempDir.resolve("infracost_mock").toFile();
+        FileUtils.writeStringToFile(sourceFile, "mock-infracost-binary-data", Charset.defaultCharset());
+
+        assertTrue(localTerraformState.saveInfracostBinary(version, os, arch, sourceFile));
+        assertTrue(localTerraformState.saveInfracostChecksum(version, os, arch, sha256));
+
+        File sidecarFile = new File(FileUtils.getUserDirectoryPath(),
+                ".terraform-spring-boot/local/infracost/" + version + "/" + os + "_" + arch + "/infracost.sha256");
+        assertTrue(sidecarFile.exists());
+        assertEquals(sha256, FileUtils.readFileToString(sidecarFile, Charset.defaultCharset()));
+
+        File targetFile = tempDir.resolve("infracost_restored").toFile();
+        assertTrue(localTerraformState.downloadInfracostBinary(version, os, arch, targetFile));
+        assertEquals("mock-infracost-binary-data", FileUtils.readFileToString(targetFile, Charset.defaultCharset()));
+        assertEquals(sha256, localTerraformState.downloadInfracostChecksum(version, os, arch).orElseThrow());
+
+        FileUtils.deleteQuietly(new File(FileUtils.getUserDirectoryPath(),
+                ".terraform-spring-boot/local/infracost/" + version));
+    }
+
+    @Test
     void testTerraformBinaryIsOnlyRestoredOnTheOsAndArchitectureItWasCachedFrom(@TempDir Path tempDir) throws IOException {
         // A version no real job uses, so only this test's own cache directory is created and removed.
         String version = "0.0.0-binary-cache-test";
@@ -421,6 +456,7 @@ class LocalTerraformStateImplTest {
     void removeOutputPartsOfTheTest() {
         FileUtils.deleteQuietly(new File(FileUtils.getUserDirectoryPath().concat(
                 FilenameUtils.separatorsToSystem("/.terraform-spring-boot/local/output/orgParts"))));
+        System.setProperty("user.home", originalHome);
     }
 
     @Test
@@ -452,7 +488,7 @@ class LocalTerraformStateImplTest {
 
     @Test
     void testSpoolContextPatchReturnsNullWhenNoSharedPath() {
-        LocalTerraformStateImpl unsharedState = LocalTerraformStateImpl.builder()
+        LocalTerraformStateImpl unsharedState = LocalTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .terrakubeClient(terrakubeClient)
                 .terraformOutputPathService(terraformOutputPathService)
                 .terraformStatePathService(terraformStatePathService)

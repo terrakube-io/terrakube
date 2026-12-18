@@ -200,7 +200,7 @@ class JobBranchPolicyTests extends ServerApplicationTests {
     private Workspace newWorkspace(boolean restricted) {
         Workspace created = new Workspace();
         created.setName(UUID.randomUUID().toString());
-        created.setSource("https://github.com/AzBuilder/terrakube-docker-compose.git");
+        created.setSource("https://github.com/terrakube-io/terrakube-docker-compose.git");
         created.setBranch("main");
         created.setTerraformVersion("1.2.5");
         created.setOrganization(organization);

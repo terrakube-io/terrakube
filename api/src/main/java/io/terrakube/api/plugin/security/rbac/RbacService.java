@@ -16,6 +16,8 @@ public interface RbacService {
 
     boolean canManageWorkspace(Team team);
 
+    boolean canManageExecutionSettings(Team team);
+
     boolean canManageModule(Team team);
 
     boolean canManageProvider(Team team);
@@ -29,6 +31,8 @@ public interface RbacService {
     boolean canManageCollection(Team team);
 
     boolean canManagePolicies(Team team);
+
+    boolean canManageAnnouncements(Team team);
 
     /**
      * Whether the team can create/queue jobs (plans).

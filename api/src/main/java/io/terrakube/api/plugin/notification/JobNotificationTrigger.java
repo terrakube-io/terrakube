@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import io.terrakube.api.plugin.cost.InfracostSummary;
 import io.terrakube.api.plugin.notification.payload.NotificationContext;
 import io.terrakube.api.plugin.notification.payload.NotificationPayloadRenderer;
 import io.terrakube.api.rs.job.Job;
@@ -57,27 +58,23 @@ public class JobNotificationTrigger {
     private final NotificationOutboxRepository notificationOutboxRepository;
     private final NotificationDispatchService notificationDispatchService;
     private final JobFailureSummaryService jobFailureSummaryService;
+    private final NotificationProperties notificationProperties;
 
     @Value("${io.terrakube.ui.url:}")
     private String uiUrl;
-
-    // How long to hold a notification for a potentially-transient status (RECOVERABLE_STATUSES)
-    // before the poller may deliver it, giving the executor's own status callback time to
-    // correct a dispatch-error flip. Only delays the delivery of these rows; every other status
-    // is still dispatched immediately.
-    @Value("${io.terrakube.notification.recoverableStatusGraceSeconds:90}")
-    private long recoverableStatusGraceSeconds;
 
     public JobNotificationTrigger(NotificationConfigResolver notificationConfigResolver,
             NotificationPayloadRenderer notificationPayloadRenderer,
             NotificationOutboxRepository notificationOutboxRepository,
             NotificationDispatchService notificationDispatchService,
-            JobFailureSummaryService jobFailureSummaryService) {
+            JobFailureSummaryService jobFailureSummaryService,
+            NotificationProperties notificationProperties) {
         this.notificationConfigResolver = notificationConfigResolver;
         this.notificationPayloadRenderer = notificationPayloadRenderer;
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.jobFailureSummaryService = jobFailureSummaryService;
+        this.notificationProperties = notificationProperties;
     }
 
     // Returns the ids of rows that are due for immediate dispatch. A row rendered for a
@@ -125,8 +122,8 @@ public class JobNotificationTrigger {
         outbox.setStatus(NotificationOutboxStatus.PENDING);
         outbox.setJobStatus(job.getStatus());
         if (deferred) {
-            outbox.setNextAttemptAt(
-                    new Date(System.currentTimeMillis() + recoverableStatusGraceSeconds * 1000L));
+            outbox.setNextAttemptAt(new Date(
+                    System.currentTimeMillis() + notificationProperties.getRecoverableStatusGraceSeconds() * 1000L));
         }
         notificationOutboxRepository.save(outbox);
         return outbox.getId();
@@ -161,6 +158,10 @@ public class JobNotificationTrigger {
     }
 
     NotificationContext buildContext(Job job, NotificationConfiguration configuration) {
+        return buildContext(job, configuration, null);
+    }
+
+    NotificationContext buildContext(Job job, NotificationConfiguration configuration, InfracostSummary costSummary) {
         String workspaceUrl = String.format("%s/organizations/%s/workspaces/%s", uiUrl,
                 job.getOrganization().getId(), job.getWorkspace().getId());
         String runUrl = workspaceUrl + "/runs/" + job.getId();
@@ -181,6 +182,7 @@ public class JobNotificationTrigger {
                 failureReason,
                 configuration.getName(),
                 workspaceUrl,
-                configuration.getMessageStyle());
+                configuration.getMessageStyle(),
+                costSummary);
     }
 }

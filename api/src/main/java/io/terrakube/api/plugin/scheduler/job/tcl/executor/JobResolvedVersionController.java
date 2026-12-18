@@ -1,8 +1,7 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
 import io.terrakube.api.plugin.security.authentication.dex.ActiveStepTokenValidator;
-import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
-import io.terrakube.api.plugin.security.token.InternalTokenType;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.rs.job.Job;
 import lombok.extern.slf4j.Slf4j;
@@ -46,8 +45,11 @@ public class JobResolvedVersionController {
     }
 
     private final JobRepository jobRepository;
-    public JobResolvedVersionController(JobRepository jobRepository) {
+    private final ExecutorServiceScope executorServiceScope;
+
+    public JobResolvedVersionController(JobRepository jobRepository, ExecutorServiceScope executorServiceScope) {
         this.jobRepository = jobRepository;
+        this.executorServiceScope = executorServiceScope;
     }
 
     @PutMapping("/organization/{organizationId}/job/{jobId}")
@@ -55,9 +57,9 @@ public class JobResolvedVersionController {
     public ResponseEntity<Map<String, String>> pin(Authentication authentication, @PathVariable String organizationId,
                                                    @PathVariable int jobId, @RequestBody PinRequest request) {
         // Recording a version is an executor-daemon operation. A step runner token is exposed to user
-        // scripts, so only the executor service token may do it.
+        // scripts, so only the executor service token may do it, and only for the job that token names.
         if (!(authentication instanceof JwtAuthenticationToken jwt)
-                || InternalTokenClassifier.classify(jwt.getTokenAttributes()) != InternalTokenType.EXECUTOR_SERVICE) {
+                || !executorServiceScope.coversJob(jwt.getTokenAttributes(), jobId)) {
             log.warn("Forbidden attempt to pin a version on job {} from a non-executor principal", jobId);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }

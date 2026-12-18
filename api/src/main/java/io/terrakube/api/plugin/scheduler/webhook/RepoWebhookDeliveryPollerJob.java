@@ -8,12 +8,13 @@ import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import io.terrakube.api.plugin.vcs.RepoWebhookDeliveryTransactions;
 import io.terrakube.api.plugin.vcs.RepoWebhookDispatchService;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.repository.RepoWebhookDeliveryRepository;
 import io.terrakube.api.rs.webhook.RepoWebhookDelivery;
 import io.terrakube.api.rs.webhook.RepoWebhookDeliveryStatus;
@@ -38,16 +39,16 @@ public class RepoWebhookDeliveryPollerJob implements Job {
     private final int batchSize;
     private final long stuckProcessingThresholdMillis;
 
+    @Autowired
     public RepoWebhookDeliveryPollerJob(RepoWebhookDeliveryRepository repoWebhookDeliveryRepository,
             RepoWebhookDispatchService repoWebhookDispatchService,
             RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions,
-            @Value("${io.terrakube.webhook.poller.batchSize:200}") int batchSize,
-            @Value("${io.terrakube.webhook.poller.stuckProcessingThresholdMinutes:5}") long stuckProcessingThresholdMinutes) {
+            WebhookProperties webhookProperties) {
         this.repoWebhookDeliveryRepository = repoWebhookDeliveryRepository;
         this.repoWebhookDispatchService = repoWebhookDispatchService;
         this.repoWebhookDeliveryTransactions = repoWebhookDeliveryTransactions;
-        this.batchSize = batchSize;
-        this.stuckProcessingThresholdMillis = stuckProcessingThresholdMinutes * 60_000L;
+        this.batchSize = webhookProperties.getPoller().getBatchSize();
+        this.stuckProcessingThresholdMillis = webhookProperties.getPoller().getStuckProcessingThresholdMinutes() * 60_000L;
     }
 
     @Override

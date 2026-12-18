@@ -1,7 +1,7 @@
-import { Button, Tag, Typography, Pagination } from "antd";
+import { Button, Checkbox, Flex, Tag, Tooltip, Typography, Pagination } from "antd";
+import { WorkspaceOrigin, listOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
 import {
   FolderOutlined,
-  ClockCircleOutlined,
   LockOutlined,
   CaretUpOutlined,
   CaretDownOutlined,
@@ -15,15 +15,15 @@ import { TagModel } from "@/modules/organizations/types";
 import WorkspaceTagChips from "@/modules/workspaces/components/WorkspaceTagChips";
 import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 import PolicyStatusTag from "@/components/display/PolicyStatusTag";
-import { statusColors } from "@/modules/workspaces/utils/workspaceStatusColors";
-import { getWorkspaceStatusIcon } from "@/modules/workspaces/utils/workspaceStatusIcon";
+import LastRun from "@/modules/workspaces/components/LastRun";
 import IacTypeLogo from "@/modules/workspaces/components/IacTypeLogo";
 import VcsLogo from "@/components/display/VcsLogo";
 import getVcsNameFromUrl from "@/modules/workspaces/utils/getVcsNameFromUrl";
 import getVcsTypeFromUrl from "@/modules/workspaces/utils/getVcsTypeFromUrl";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
-import "./WorkspaceTable.css";
+import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { relativeTime } from "@/modules/utils/dates";
+import "./WorkspaceTable.css";
 
 const GROUP_PREVIEW_SIZE = 10;
 
@@ -40,6 +40,14 @@ type Props = {
   /** Organization tags, used to turn the tag ids on each row into names. */
   tags?: TagModel[];
   onSelectProject: (projectId: string | null) => void;
+  /** Where "back" leads from a workspace opened here. The organization list unless told otherwise. */
+  origin?: WorkspaceOrigin;
+  /** On a project's own list the project is the page, so its chip is left out and the tags take its place. */
+  hideProject?: boolean;
+  /** The tags a project hands to its workspaces. Their rows say "from project" next to the tag. */
+  defaultTags?: ReadonlyMap<string, string>;
+  /** Adds a checkbox to every row and to the header, for actions on several workspaces at once. */
+  selection?: { selected: WorkspaceListItem[]; onChange: (rows: WorkspaceListItem[]) => void };
   sortOption: WorkspaceSortOption;
   onSortChange: (option: WorkspaceSortOption) => void;
   page?: number;
@@ -55,7 +63,14 @@ type Props = {
   groupsForcedOpen?: boolean;
 };
 
-type SortSpec = { asc: WorkspaceSortOption; desc: WorkspaceSortOption } | { single: WorkspaceSortOption };
+type SortSpec =
+  | {
+      asc: WorkspaceSortOption;
+      desc: WorkspaceSortOption;
+      /** Which way the first click on an unsorted column goes. Ascending unless a column reads better the other way. */
+      first?: "asc" | "desc";
+    }
+  | { single: WorkspaceSortOption };
 
 function activateOnKey(e: KeyboardEvent, callback: () => void) {
   if (e.key === "Enter" || e.key === " ") {
@@ -79,34 +94,35 @@ function SortableHeader({
     const active = sortOption === spec.single;
     const activate = () => onSortChange(spec.single);
     return (
-      <span
+      <button
+        type="button"
         className={active ? "workspace-sortable-header workspace-sortable-header--active" : "workspace-sortable-header"}
-        role="button"
-        tabIndex={0}
+        aria-label={active ? `${label}, sorted` : undefined}
         onClick={activate}
-        onKeyDown={(e) => activateOnKey(e, activate)}
       >
         {label}
-      </span>
+      </button>
     );
   }
   const isAsc = sortOption === spec.asc;
   const isDesc = sortOption === spec.desc;
-  const activate = () => onSortChange(isAsc ? spec.desc : spec.asc);
+  const startsDescending = spec.first === "desc";
+  // An active column flips; an unsorted one starts the way the column reads best.
+  const activate = () => onSortChange(isAsc ? spec.desc : isDesc ? spec.asc : startsDescending ? spec.desc : spec.asc);
   return (
-    <span
+    <button
+      type="button"
       className="workspace-sortable-header"
-      role="button"
-      tabIndex={0}
+      // A button cannot carry aria-sort, so the state is part of its name.
+      aria-label={isAsc ? `${label}, sorted ascending` : isDesc ? `${label}, sorted descending` : undefined}
       onClick={activate}
-      onKeyDown={(e) => activateOnKey(e, activate)}
     >
       {label}
-      <span className="workspace-sort-carets">
+      <span className="workspace-sort-carets" aria-hidden>
         <CaretUpOutlined className={isAsc ? "workspace-sort-caret--active" : undefined} />
         <CaretDownOutlined className={isDesc ? "workspace-sort-caret--active" : undefined} />
       </span>
-    </span>
+    </button>
   );
 }
 
@@ -115,45 +131,119 @@ function WorkspaceRow({
   organizationId,
   onSelectProject,
   tags,
+  origin,
+  hideProject,
+  defaultTags,
+  selection,
+  semantic = false,
 }: {
   item: WorkspaceListItem;
   organizationId: string;
   onSelectProject: (projectId: string | null) => void;
   tags: TagModel[];
+  origin: WorkspaceOrigin;
+  hideProject: boolean;
+  defaultTags?: ReadonlyMap<string, string>;
+  selection?: Props["selection"];
+  semantic?: boolean;
 }) {
+  const checked = !!selection?.selected.some((row) => row.id === item.id);
   return (
-    <div className="workspace-row">
-      <Link
-        to={`/organizations/${organizationId}/workspaces/${item.id}`}
-        className="workspace-row-link"
-        aria-label={`Open workspace ${item.name}`}
-      />
-      <div className="workspace-col-name">
-        <div className="workspace-name-line1">
-          <span
-            className="workspace-status-icon"
-            style={
-              { "--workspace-status-color": item.lastStatus && statusColors[item.lastStatus] } as React.CSSProperties
+    <div className="workspace-row" role={semantic ? "row" : undefined}>
+      {selection && (
+        <div className="workspace-col-select" role={semantic ? "cell" : undefined}>
+          <Checkbox
+            checked={checked}
+            aria-label={`Select ${item.name}`}
+            onChange={(event) =>
+              selection.onChange(
+                event.target.checked
+                  ? [...selection.selected, item]
+                  : selection.selected.filter((row) => row.id !== item.id)
+              )
             }
-          >
-            {getWorkspaceStatusIcon(item.lastStatus)}
-          </span>
-          {item.locked && <LockOutlined aria-label="lock" className="workspace-lock-icon" />}
+          />
+        </div>
+      )}
+      <div className="workspace-col-name" role={semantic ? "cell" : undefined}>
+        {/* In the name cell, so a table reader reaches it from a cell. It is stretched over the whole row, which is the
+            positioned element, and what else is in the row sits above it. */}
+        <Link
+          to={`/organizations/${organizationId}/workspaces/${item.id}`}
+          className="workspace-row-link"
+          aria-label={`Open workspace ${item.name}`}
+          onClick={() => rememberWorkspaceOrigin(item.id, origin)}
+        />
+        <div className="workspace-name-line1">
+          {item.locked && <LockOutlined aria-label="Locked" className="workspace-lock-icon" />}
           <Typography.Text className="workspace-name" ellipsis title={item.name}>
             {item.name}
           </Typography.Text>
           {/* The other columns have fixed widths, so the tags open from an icon and leave the room to the name */}
-          <WorkspaceTagChips bindings={item.tags} tags={tags} collapsed />
+          {!defaultTags && <WorkspaceTagChips bindings={item.tags} tags={tags} collapsed />}
         </div>
-        {item.projectName && (
+        {defaultTags && (item.tags ?? []).length > 0 && (
+          <Flex wrap gap={4} align="center" className="workspace-name-line2 workspace-name-tags">
+            {(item.tags ?? []).map((binding) => (
+              <span key={binding.tagId} className="workspace-tag-with-source">
+                <WorkspaceTagChips bindings={[binding]} tags={tags} />
+                {defaultTags.has(binding.tagId) && (defaultTags.get(binding.tagId) ?? "") === (binding.value ?? "") && (
+                  <span className="workspace-tag-source">from project</span>
+                )}
+              </span>
+            ))}
+          </Flex>
+        )}
+        {/* What the workspace runs and where it comes from: read second, so it sits under the name, not in a column. */}
+        <div className="workspace-name-meta">
+          {item.driftStatus === "drifted" && (
+            <Tag color="warning" className="workspace-drift-tag">
+              Drifted
+            </Tag>
+          )}
+          <span className="workspace-meta-version">
+            <IacTypeLogo type={item.iacType} />
+            <span>{item.terraformVersion}</span>
+          </span>
+          {item.branch !== "remote-content" && item.normalizedSource ? (
+            <span className="workspace-meta-source">
+              <VcsLogo type={getVcsTypeFromUrl(item.normalizedSource)} />
+              <Typography.Link
+                href={item.normalizedSource}
+                target="_blank"
+                rel="noreferrer"
+                title={getVcsNameFromUrl(item.normalizedSource)}
+                className="workspace-source-link"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {getVcsNameFromUrl(item.normalizedSource)}
+              </Typography.Link>
+            </span>
+          ) : (
+            <Typography.Text type="secondary" className="workspace-source-cli">
+              CLI or API
+            </Typography.Text>
+          )}
+        </div>
+        {!hideProject && item.projectName && (
           <div className="workspace-name-line2">
             <Tag
               icon={<FolderOutlined />}
               color="blue"
               className="workspace-clickable-tag"
+              role="button"
+              tabIndex={0}
+              aria-label={`Show only workspaces in ${item.projectName}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectProject(item.projectId ?? null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectProject(item.projectId ?? null);
+                }
               }}
             >
               {item.projectName}
@@ -161,10 +251,10 @@ function WorkspaceRow({
           </div>
         )}
       </div>
-      <div className="workspace-col-status">
+      <div className="workspace-col-status" role={semantic ? "cell" : undefined}>
         <WorkspaceStatusTag status={item.lastStatus} />
       </div>
-      <div className="workspace-col-policy">
+      <div className="workspace-col-policy" role={semantic ? "cell" : undefined}>
         <PolicyStatusTag
           status={item.policyComplianceStatus}
           organizationId={organizationId}
@@ -172,34 +262,21 @@ function WorkspaceRow({
           clickable
         />
       </div>
-      <div className="workspace-col-run">
-        <ClockCircleOutlined />
-        <span>{relativeTime(item.lastRun) ?? "Never executed"}</span>
+      <div className="workspace-col-run" role={semantic ? "cell" : undefined}>
+        <LastRun lastRun={item.lastRun} />
       </div>
-      <div className="workspace-col-version">
-        <IacTypeLogo type={item.iacType} />
-        <span>{item.terraformVersion}</span>
-      </div>
-      <div className="workspace-col-source">
-        {item.branch !== "remote-content" && item.normalizedSource ? (
-          <>
-            <VcsLogo type={getVcsTypeFromUrl(item.normalizedSource)} />
-            <Typography.Link
-              href={item.normalizedSource}
-              target="_blank"
-              rel="noreferrer"
-              title={getVcsNameFromUrl(item.normalizedSource)}
-              className="workspace-source-link"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {getVcsNameFromUrl(item.normalizedSource)}
-            </Typography.Link>
-          </>
-        ) : (
-          <Typography.Text type="secondary" className="workspace-source-cli">
-            cli/api driven workflow
-          </Typography.Text>
-        )}
+      <div className="workspace-col-cost" role={semantic ? "cell" : undefined}>
+        <Tooltip
+          title={
+            item.currentMonthlyCost != null
+              ? item.costUpdatedAt
+                ? `${COST_ESTIMATION_DISCLAIMER} Updated ${relativeTime(item.costUpdatedAt) ?? item.costUpdatedAt}.`
+                : COST_ESTIMATION_DISCLAIMER
+              : `No cost estimate recorded yet. ${COST_ESTIMATION_DISCLAIMER}`
+          }
+        >
+          <span>{formatMonthlyCost(item.currentMonthlyCost, item.costCurrency)}</span>
+        </Tooltip>
       </div>
     </div>
   );
@@ -211,6 +288,10 @@ export default function WorkspaceTable({
   groups,
   tags = [],
   onSelectProject,
+  origin,
+  hideProject = false,
+  defaultTags,
+  selection,
   sortOption,
   onSortChange,
   page: controlledPage,
@@ -223,6 +304,7 @@ export default function WorkspaceTable({
   groupsForcedOpen = false,
 }: Props) {
   const listId = useId();
+  const rowOrigin = origin ?? listOrigin(organizationId);
   const [internalPage, setInternalPage] = useState(1);
   const [internalPageSize, setInternalPageSize] = useState(20);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
@@ -288,125 +370,148 @@ export default function WorkspaceTable({
           </Button>
         </div>
       )}
-      <div className="workspace-list-header">
-        <div className="workspace-col-name">
-          <SortableHeader
-            label="Name"
-            spec={{ asc: "name_asc", desc: "name_desc" }}
-            sortOption={sortOption}
-            onSortChange={onSortChange}
-          />
-        </div>
-        <div className="workspace-col-status">
-          <SortableHeader
-            label="Status (grouped)"
-            spec={{ single: "status" }}
-            sortOption={sortOption}
-            onSortChange={onSortChange}
-          />
-        </div>
-        <div className="workspace-col-policy">
-          <span>Policy</span>
-        </div>
-        <div className="workspace-col-run">
-          <SortableHeader
-            label="Last run"
-            spec={{ asc: "lastRun_asc", desc: "lastRun_desc" }}
-            sortOption={sortOption}
-            onSortChange={onSortChange}
-          />
-        </div>
-        <div className="workspace-col-version">
-          <SortableHeader
-            label="Version"
-            spec={{ asc: "terraformVersion_asc", desc: "terraformVersion_desc" }}
-            sortOption={sortOption}
-            onSortChange={onSortChange}
-          />
-        </div>
-        <div className="workspace-col-source">
-          <SortableHeader
-            label="Source"
-            spec={{ asc: "source_asc", desc: "source_desc" }}
-            sortOption={sortOption}
-            onSortChange={onSortChange}
-          />
-        </div>
-      </div>
-
-      {isGrouped
-        ? groups!.map((group) => {
-            const isExpanded = expandedGroups.has(group.key);
-            const isCollapsed = collapsible && !groupsForcedOpen && !!collapsedGroups?.has(group.key);
-            const visibleItems = isControlled || isExpanded ? group.items : group.items.slice(0, GROUP_PREVIEW_SIZE);
-            const hiddenCount = group.items.length - visibleItems.length;
-            const panelId = `${listId}-group-${group.key}`;
-            const heading = (
-              <>
-                {collapsible && (isCollapsed ? <RightOutlined aria-hidden /> : <DownOutlined aria-hidden />)}
-                <span className="workspace-group-label">{group.label}</span>{" "}
-                <span className="workspace-group-count">
-                  {group.items.length} workspace{group.items.length === 1 ? "" : "s"}
-                  {isControlled ? " on this page" : ""}
-                </span>
-              </>
-            );
-            return (
-              <div key={group.key}>
-                <div className="workspace-group-divider">
-                  {collapsible ? (
-                    <button
-                      type="button"
-                      className="workspace-group-toggle"
-                      aria-expanded={!isCollapsed}
-                      aria-controls={panelId}
-                      aria-disabled={groupsForcedOpen || undefined}
-                      title={groupsForcedOpen ? "Groups stay open while searching" : undefined}
-                      onClick={() => {
-                        if (!groupsForcedOpen) onToggleGroup!(group.key);
-                      }}
-                    >
-                      {heading}
-                    </button>
-                  ) : (
-                    heading
-                  )}
-                </div>
-                <div id={panelId}>
-                  {!isCollapsed &&
-                    visibleItems.map((item) => (
-                      <WorkspaceRow
-                        key={item.id}
-                        item={item}
-                        organizationId={organizationId}
-                        onSelectProject={onSelectProject}
-                        tags={tags}
-                      />
-                    ))}
-                  {!isCollapsed && !isControlled && group.items.length > GROUP_PREVIEW_SIZE && (
-                    <div
-                      className="workspace-group-show-more"
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => toggleGroupExpanded(group.key)}
-                      onKeyDown={(e) => activateOnKey(e, () => toggleGroupExpanded(group.key))}
-                    >
-                      {isExpanded ? "Show less" : `Show ${hiddenCount} more workspace${hiddenCount === 1 ? "" : "s"}`}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        : pagedWorkspaces.map((item) => (
-            <WorkspaceRow
-              key={item.id}
-              item={item}
-              organizationId={organizationId}
-              onSelectProject={onSelectProject}
-              tags={tags}
+      <div
+        className="workspace-list-body"
+        role={isGrouped ? undefined : "table"}
+        aria-label={isGrouped ? undefined : "Workspaces"}
+      >
+        <div className="workspace-list-header" role={isGrouped ? undefined : "row"}>
+          {selection && (
+            <div className="workspace-col-select" role={isGrouped ? undefined : "columnheader"}>
+              <Checkbox
+                aria-label="Select this page"
+                checked={
+                  workspaces.length > 0 &&
+                  workspaces.every((item) => selection.selected.some((row) => row.id === item.id))
+                }
+                indeterminate={
+                  selection.selected.length > 0 &&
+                  !workspaces.every((item) => selection.selected.some((row) => row.id === item.id))
+                }
+                onChange={(event) => selection.onChange(event.target.checked ? [...workspaces] : [])}
+              />
+            </div>
+          )}
+          <div className="workspace-col-name" role={isGrouped ? undefined : "columnheader"}>
+            <SortableHeader
+              label="Name"
+              spec={{ asc: "name_asc", desc: "name_desc" }}
+              sortOption={sortOption}
+              onSortChange={onSortChange}
             />
-          ))}
+          </div>
+          <div className="workspace-col-status" role={isGrouped ? undefined : "columnheader"}>
+            <SortableHeader
+              label="Status"
+              spec={{ single: "status" }}
+              sortOption={sortOption}
+              onSortChange={onSortChange}
+            />
+          </div>
+          <div className="workspace-col-policy" role={isGrouped ? undefined : "columnheader"}>
+            <span>Policy</span>
+          </div>
+          <div className="workspace-col-run" role={isGrouped ? undefined : "columnheader"}>
+            <SortableHeader
+              label="Last run"
+              spec={{ asc: "lastRun_asc", desc: "lastRun_desc", first: "desc" }}
+              sortOption={sortOption}
+              onSortChange={onSortChange}
+            />
+          </div>
+          <div className="workspace-col-cost" role={isGrouped ? undefined : "columnheader"}>
+            <SortableHeader
+              label="Est. Monthly Cost"
+              spec={{ asc: "cost_asc", desc: "cost_desc", first: "desc" }}
+              sortOption={sortOption}
+              onSortChange={onSortChange}
+            />
+          </div>
+        </div>
+
+        {isGrouped
+          ? groups!.map((group) => {
+              const isExpanded = expandedGroups.has(group.key);
+              const isCollapsed = collapsible && !groupsForcedOpen && !!collapsedGroups?.has(group.key);
+              const visibleItems = isControlled || isExpanded ? group.items : group.items.slice(0, GROUP_PREVIEW_SIZE);
+              const hiddenCount = group.items.length - visibleItems.length;
+              const panelId = `${listId}-group-${group.key}`;
+              const heading = (
+                <>
+                  {collapsible && (isCollapsed ? <RightOutlined aria-hidden /> : <DownOutlined aria-hidden />)}
+                  <span className="workspace-group-label">{group.label}</span>{" "}
+                  <span className="workspace-group-count">
+                    {group.items.length} workspace{group.items.length === 1 ? "" : "s"}
+                    {isControlled ? " on this page" : ""}
+                  </span>
+                </>
+              );
+              return (
+                <div key={group.key}>
+                  <div className="workspace-group-divider">
+                    {collapsible ? (
+                      <button
+                        type="button"
+                        className="workspace-group-toggle"
+                        aria-expanded={!isCollapsed}
+                        aria-controls={panelId}
+                        aria-disabled={groupsForcedOpen || undefined}
+                        title={groupsForcedOpen ? "Groups stay open while searching" : undefined}
+                        onClick={() => {
+                          if (!groupsForcedOpen) onToggleGroup!(group.key);
+                        }}
+                      >
+                        {heading}
+                      </button>
+                    ) : (
+                      heading
+                    )}
+                  </div>
+                  <div id={panelId}>
+                    {!isCollapsed &&
+                      visibleItems.map((item) => (
+                        <WorkspaceRow
+                          key={item.id}
+                          item={item}
+                          organizationId={organizationId}
+                          onSelectProject={onSelectProject}
+                          tags={tags}
+                          origin={rowOrigin}
+                          hideProject={hideProject}
+                          defaultTags={defaultTags}
+                          selection={selection}
+                        />
+                      ))}
+                    {!isCollapsed && !isControlled && group.items.length > GROUP_PREVIEW_SIZE && (
+                      <div
+                        className="workspace-group-show-more"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggleGroupExpanded(group.key)}
+                        onKeyDown={(e) => activateOnKey(e, () => toggleGroupExpanded(group.key))}
+                      >
+                        {isExpanded ? "Show less" : `Show ${hiddenCount} more workspace${hiddenCount === 1 ? "" : "s"}`}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          : pagedWorkspaces.map((item) => (
+              <WorkspaceRow
+                key={item.id}
+                item={item}
+                organizationId={organizationId}
+                onSelectProject={onSelectProject}
+                tags={tags}
+                origin={rowOrigin}
+                hideProject={hideProject}
+                defaultTags={defaultTags}
+                selection={selection}
+                semantic
+              />
+            ))}
+      </div>
 
       {(!isGrouped || isControlled) && (
         <div className="workspace-list-pagination">

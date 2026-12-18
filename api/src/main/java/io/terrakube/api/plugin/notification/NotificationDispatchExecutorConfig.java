@@ -1,6 +1,5 @@
 package io.terrakube.api.plugin.notification;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -16,14 +15,12 @@ public class NotificationDispatchExecutorConfig {
     // rather than blocks the caller (JobNotificationHook's POSTCOMMIT): the row stays PENDING
     // and the outbox poller picks it up on its next tick, so a rejection is safe, not lossy.
     @Bean("notificationDispatchExecutor")
-    public ThreadPoolTaskExecutor notificationDispatchExecutor(
-            @Value("${io.terrakube.notification.dispatch.executor.corePoolSize:10}") int corePoolSize,
-            @Value("${io.terrakube.notification.dispatch.executor.maxPoolSize:20}") int maxPoolSize,
-            @Value("${io.terrakube.notification.dispatch.executor.queueCapacity:200}") int queueCapacity) {
+    public ThreadPoolTaskExecutor notificationDispatchExecutor(NotificationProperties notificationProperties) {
+        NotificationProperties.Dispatch.Executor props = notificationProperties.getDispatch().getExecutor();
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(corePoolSize);
-        executor.setMaxPoolSize(maxPoolSize);
-        executor.setQueueCapacity(queueCapacity);
+        executor.setCorePoolSize(props.getCorePoolSize());
+        executor.setMaxPoolSize(props.getMaxPoolSize());
+        executor.setQueueCapacity(props.getQueueCapacity());
         executor.setThreadNamePrefix("notification-dispatch-");
         executor.initialize();
         return executor;

@@ -1,6 +1,5 @@
 package io.terrakube.executor.service.scripts.groovy;
 
-import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,21 +17,25 @@ import static org.mockito.Mockito.when;
 
 class GroovyEngineSecurityTest {
 
-    private TerrakubeClient terrakubeClient;
     private WorkspaceSecurity workspaceSecurity;
     private GroovyEngine groovyEngine;
+    private final org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor processExecutor =
+            io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createProcessLauncherExecutor();
 
     @TempDir
     File tempDir;
 
     @BeforeEach
     void setUp() {
-        terrakubeClient = mock(TerrakubeClient.class);
         workspaceSecurity = mock(WorkspaceSecurity.class);
         when(workspaceSecurity.generateAccessToken(anyInt(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("mock-token");
-        when(workspaceSecurity.generateAccessToken(anyInt(), anyString())).thenReturn("mock-token");
-        groovyEngine = new GroovyEngine(terrakubeClient, workspaceSecurity, "http://localhost:8080");
+        groovyEngine = new GroovyEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        processExecutor.shutdown();
     }
 
     private TerraformJob createTestJob() {
@@ -190,5 +193,45 @@ class GroovyEngineSecurityTest {
         String resolved = groovyEngine.resolveClasspathForGroovy(mockAppDir.getAbsolutePath());
         assertTrue(resolved.contains(bootInfClasses.getAbsolutePath()), "Should resolve BOOT-INF/classes");
         assertTrue(resolved.contains(bootInfLib.getAbsolutePath() + "/*"), "Should resolve BOOT-INF/lib/*");
+    }
+
+    @Test
+    void testSshPrivateKeyNeverExposedAsAccessTokenInEnvironment() {
+        TerraformJob job = createTestJob();
+        job.setVcsType("SSH~id_rsa");
+        job.setAccessToken("-----BEGIN OPENSSH PRIVATE KEY-----SECRET-----END OPENSSH PRIVATE KEY-----");
+
+        String script = "def token = System.getenv('accessToken')\n" +
+                "if (token != null && token.contains('PRIVATE KEY')) {\n" +
+                "    throw new RuntimeException('SSH_PRIVATE_KEY_LEAKED_AS_ACCESS_TOKEN: ' + token)\n" +
+                "}\n" +
+                "println 'SSH_KEY_PROTECTION_PASSED: accessToken is ' + token\n";
+        AtomicReference<String> outputRef = new AtomicReference<>();
+
+        boolean result = groovyEngine.execute(job, script, tempDir, outputRef::set);
+
+        assertTrue(result, "Script execution should succeed without leaking SSH key");
+        assertNotNull(outputRef.get());
+        assertTrue(outputRef.get().contains("SSH_KEY_PROTECTION_PASSED: accessToken is "));
+    }
+
+    @Test
+    void testPrivateExtensionRepoTokenStrippedFromGroovyEnvironment() {
+        TerraformJob job = createTestJob();
+        job.setVcsType("GITHUB");
+        job.getEnvironmentVariables().put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "secret-ext-token");
+
+        String script = "def extToken = System.getenv('TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN')\n" +
+                "if (extToken != null && !extToken.isEmpty()) {\n" +
+                "    throw new RuntimeException('EXT_TOKEN_LEAKED: ' + extToken)\n" +
+                "}\n" +
+                "println 'EXT_TOKEN_STRIPPED'\n";
+        AtomicReference<String> outputRef = new AtomicReference<>();
+
+        boolean result = groovyEngine.execute(job, script, tempDir, outputRef::set);
+
+        assertTrue(result, "Groovy script must not see TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN");
+        assertNotNull(outputRef.get());
+        assertTrue(outputRef.get().contains("EXT_TOKEN_STRIPPED"));
     }
 }

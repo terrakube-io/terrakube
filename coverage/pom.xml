@@ -21,6 +21,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>io.terrakube.common</groupId>
+            <artifactId>terrakube-common</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <dependency>
             <groupId>io.terrakube.api</groupId>
             <artifactId>api-server</artifactId>
             <version>${revision}</version>

@@ -58,7 +58,7 @@ public class ProviderMirrorService {
     private final MirrorDownloadGuard guard;
     private final MirrorProperties properties;
     private final ModuleDownloadTicketService ticketService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper;
     /** Upstream metadata documents by URL: discovery, version lists, download details of one platform, SHA256SUMS. */
     private final Cache<URI, String> metadata;
     private final Map<String, CompletableFuture<Boolean>> inflight = new ConcurrentHashMap<>();
@@ -67,11 +67,12 @@ public class ProviderMirrorService {
     long fetchPermitWaitMillis = 10_000;
 
     public ProviderMirrorService(StorageService storageService, MirrorDownloadGuard guard, MirrorProperties properties,
-            ModuleDownloadTicketService ticketService) {
+            ModuleDownloadTicketService ticketService, ObjectMapper objectMapper) {
         this.storageService = storageService;
         this.guard = guard;
         this.properties = properties;
         this.ticketService = ticketService;
+        this.objectMapper = objectMapper;
         this.metadata = Caffeine.newBuilder()
                 .expireAfterWrite(Duration.ofSeconds(properties.getMetadataCacheTtlSeconds()))
                 // Weighed by characters: one document may be up to 16 MB, so a count bound could hold gigabytes.

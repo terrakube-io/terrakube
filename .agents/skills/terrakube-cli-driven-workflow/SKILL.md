@@ -202,7 +202,7 @@ When modifying API or Executor code (e.g. PR testing):
 
 ### 5.1 Compile Images
 ```bash
-mvn -pl "api,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+mvn -pl "api,executor" -am package -B --file pom.xml -Dmaven.test.skip=true
 ```
 
 ### 5.2 Avoid the Minikube Image Caching Trap

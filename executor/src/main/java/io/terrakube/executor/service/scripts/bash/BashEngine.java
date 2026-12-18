@@ -1,6 +1,7 @@
 package io.terrakube.executor.service.scripts.bash;
 
 import com.diogonunes.jcolor.AnsiFormat;
+import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.CommandExecution;
 import io.terrakube.executor.service.scripts.ScriptEngineService;
@@ -10,7 +11,10 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.filefilter.NotFileFilter;
 import org.apache.commons.io.filefilter.TrueFileFilter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
@@ -20,11 +24,13 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -42,15 +48,19 @@ public class BashEngine implements CommandExecution {
             "PATH", "HOME", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM"
     );
 
-    private final ExecutorService executor = Executors.newWorkStealingPool();
+    private final ExecutorService executor;
 
-    private String terrakubeApi;
+    private final String terrakubeApi;
 
-    private WorkspaceSecurity workspaceSecurity;
+    private final WorkspaceSecurity workspaceSecurity;
 
-    public BashEngine(WorkspaceSecurity workspaceSecurity, @Value("${io.terrakube.api.url}") String terrakubeApi) {
+    @Autowired
+    public BashEngine(WorkspaceSecurity workspaceSecurity,
+                      @Value("${io.terrakube.api.url}") String terrakubeApi,
+                      @Qualifier("processLauncherExecutor") ThreadPoolTaskExecutor processLauncherExecutor) {
         this.terrakubeApi = terrakubeApi;
         this.workspaceSecurity = workspaceSecurity;
+        this.executor = processLauncherExecutor.getThreadPoolExecutor();
     }
 
     @Override
@@ -102,6 +112,7 @@ public class BashEngine implements CommandExecution {
             }
         }
 
+        List<String> loadedTempEnvKeys = new ArrayList<>();
         String tempEnv = workingDirectory.getAbsolutePath() + "/.terrakube_temp_env";
         Path path = Paths.get(tempEnv);
         if (Files.exists(path)) {
@@ -114,6 +125,7 @@ public class BashEngine implements CommandExecution {
                         String key = line.substring(0, eqIdx);
                         String val = line.substring(eqIdx + 1);
                         log.info("Loading {}", key);
+                        loadedTempEnvKeys.add(key);
                         processLauncher.setEnvironmentVariable(key, val);
                     }
                 }
@@ -136,7 +148,8 @@ public class BashEngine implements CommandExecution {
         processLauncher.setEnvironmentVariable("source", terraformJob.getSource());
         processLauncher.setEnvironmentVariable("branch", terraformJob.getBranch());
         processLauncher.setEnvironmentVariable("vcsType", terraformJob.getVcsType() != null ? terraformJob.getVcsType() : "");
-        processLauncher.setEnvironmentVariable("accessToken", terraformJob.getAccessToken() != null ? terraformJob.getAccessToken() : "");
+        String accessTokenEnv = (!terraformJob.isSsh() && terraformJob.getAccessToken() != null) ? terraformJob.getAccessToken() : "";
+        processLauncher.setEnvironmentVariable("accessToken", accessTokenEnv);
         processLauncher.setEnvironmentVariable("terraformOutput", terraformJob.getTerraformOutput() != null ? terraformJob.getTerraformOutput() : "");
         processLauncher.setEnvironmentVariable("terrakubeApi", this.terrakubeApi);
         processLauncher.setEnvironmentVariable("terrakubeToken", workspaceSecurity.generateAccessToken(5,
@@ -146,6 +159,11 @@ public class BashEngine implements CommandExecution {
                 terraformJob.getStepId()));
         terraformJob.getEnvironmentVariables().forEach((key, value) -> processLauncher.setEnvironmentVariable(key, value));
         terraformJob.getVariables().forEach((key, value) -> processLauncher.setEnvironmentVariable(key, value));
+        InfracostEnvSanitizer.stripFromProcessLauncher(
+                processLauncher,
+                loadedTempEnvKeys,
+                terraformJob.getEnvironmentVariables() != null ? terraformJob.getEnvironmentVariables().keySet() : Collections.emptySet(),
+                terraformJob.getVariables() != null ? terraformJob.getVariables().keySet() : Collections.emptySet());
         processLauncher.setOrAppendEnvironmentVariable("PATH", workingDirectory.getAbsolutePath() + ScriptEngineService.TOOLS, ":");
 
         //Adding terraform to the process PATH

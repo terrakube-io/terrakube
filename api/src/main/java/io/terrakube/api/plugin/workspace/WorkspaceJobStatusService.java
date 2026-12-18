@@ -4,6 +4,7 @@ import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +28,10 @@ public class WorkspaceJobStatusService {
 
     private final JobRepository jobRepository;
     private final WorkspaceRepository workspaceRepository;
+
+    // Set by Spring, and not part of the constructor, so a service built by hand without it simply records no drift.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.terrakube.api.plugin.scheduler.drift.DriftCheckService driftCheckService;
 
     /** What the workspace shows: the status, and since when. */
     public record Shown(JobStatus status, Date date) {
@@ -89,6 +94,7 @@ public class WorkspaceJobStatusService {
         if (workspace == null) {
             return;
         }
+        recordDrift(changed);
         Shown shown = shownFor(changed);
         // A run that waits for approval is looked at again every 30 seconds. With the status unchanged the date
         // must stay the one of the change, or the workspace always reads "just now".
@@ -101,6 +107,38 @@ public class WorkspaceJobStatusService {
                 changed.getId(), changed.getStatus());
         workspace.setLastJobStatus(shown.status());
         workspace.setLastJobDate(shown.date());
-        workspaceRepository.save(workspace);
+        workspaceRepository.updateLastJobStatus(workspace.getId(), shown.status(), shown.date());
+    }
+
+    /** A scheduled or automated drift plan is a drift check. Failed workspace drift runs increment failure tracking. */
+    private void recordDrift(Job changed) {
+        if (driftCheckService == null) {
+            return;
+        }
+        if (changed.getStatus() == JobStatus.failed) {
+            if (changed.getDriftResult() != null || !JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())) {
+                return;
+            }
+            try {
+                driftCheckService.recordFailure(changed.getId());
+            } catch (RuntimeException e) {
+                log.warn("Could not record the drift failure of job {}: {}", changed.getId(), e.getMessage());
+            }
+            return;
+        }
+        if (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
+            return;
+        }
+        boolean allowBackfill = changed.getDriftResult() != null
+                && JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())
+                && changed.getPlanAdd() != null;
+        if (changed.getDriftResult() != null && !allowBackfill) {
+            return;
+        }
+        try {
+            driftCheckService.record(changed.getId());
+        } catch (RuntimeException e) {
+            log.warn("Could not record the drift check of job {}: {}", changed.getId(), e.getMessage());
+        }
     }
 }

@@ -37,13 +37,18 @@
 }
 
 /* General settings: delete section. */
+/* A danger zone: boxed and in the error colour, so it does not read as one more setting. */
 .project-delete-section {
   margin-top: 40px;
+  padding: 16px 20px;
+  border: 1px solid var(--tk-status-error);
+  border-radius: 8px;
 }
 
 .project-delete-title {
-  margin-top: 24px;
-  margin-bottom: 16px;
+  margin-top: 0;
+  margin-bottom: 8px;
+  color: var(--tk-status-error);
 }
 
 .project-delete-notice {
@@ -116,26 +121,509 @@
   font-size: 12px;
 }
 
-/* Name is sorted by default, which antd marks with a shaded column. Here that reads as a highlighted column
-   rather than a sort, and the caret in the header already says it, so the shading is dropped. */
-.project-workspaces-table .ant-table-tbody > tr > td.ant-table-column-sort {
+/* Projects index: health bar, chips, cards and table. */
+.project-health-bar {
+  display: flex;
+  width: 100%;
+  min-width: 120px;
+  height: 8px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.project-health-large .project-health-bar {
+  height: 12px;
+}
+
+.project-health-small {
+  min-width: 140px;
+}
+
+.project-health-segment,
+.project-health-swatch {
+  min-width: 4px;
+}
+
+.project-health-segment {
+  height: 100%;
+}
+
+.project-health-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+
+/* The same colours as every other status in the app, so a failed pill and a failed segment are one red. */
+.health-completed {
+  background: var(--tk-status-success);
+}
+
+.health-failed {
+  background: var(--tk-status-error);
+}
+
+.health-running {
+  background: var(--tk-status-info);
+}
+
+.health-waiting {
+  background: var(--tk-status-warning);
+}
+
+/* The three parts with no result are drawn in lines, not in fills, so none of them rests on a pale grey that
+   disappears on the card: hollow for never executed, hatched for queued, dotted for no run status.
+   --tk-text-tertiary clears 3:1 against the card in both themes. */
+.health-never {
   background: transparent;
+  box-shadow: inset 0 0 0 1px var(--tk-text-tertiary);
 }
 
-.project-workspaces-table .ant-table-thead > tr > th.ant-table-column-sort {
-  background: var(--ant-table-header-bg, var(--tk-fill-secondary));
+.health-queued {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--tk-text-tertiary),
+    var(--tk-text-tertiary) 2px,
+    var(--tk-bg-container) 2px,
+    var(--tk-bg-container) 5px
+  );
 }
 
-.project-workspace-source {
+.health-noStatus {
+  background: radial-gradient(circle, var(--tk-text-tertiary) 1px, var(--tk-bg-container) 1.5px) 0 0 / 4px 4px;
+}
+
+.project-health-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+.project-health-empty {
+  color: var(--tk-text-secondary, #8c8c8c);
+  font-size: 12px;
+}
+
+.projects-toolbar {
+  margin-bottom: 12px;
+}
+
+.projects-toolbar .projects-search-input {
+  margin-bottom: 0;
+}
+
+.projects-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.project-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--tk-border-secondary, #d9d9d9);
+  border-radius: 8px;
+  background: var(--tk-bg-container, #fff);
+}
+
+.project-card-unassigned {
+  border-style: dashed;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+.project-card-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  min-width: 0;
 }
 
-.project-workspace-source a {
-  min-width: 0;
+.project-card-name {
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Two lines at most, as in the table, so the cards of a row stay about as tall as each other. */
+.project-card-description {
+  margin: 0;
+  font-size: 13px;
+  color: var(--tk-text-secondary, #8c8c8c);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.search-shortcut {
+  padding: 0 6px;
+  border: 1px solid var(--tk-border-secondary, #d9d9d9);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+/* The whole card opens the project: the name link stretches over it, and what else is in the card sits above it. */
+
+a.project-card-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.project-card:has(a.project-card-name):hover {
+  border-color: var(--tk-text-tertiary);
+}
+
+.project-card-badge-link,
+.project-card .project-health-bar,
+.project-card-footer a,
+.project-card-footer [tabindex],
+.project-card-last-run {
+  position: relative;
+  z-index: 1;
+}
+
+.project-health-caption {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--tk-text-secondary);
+}
+
+.project-card-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+.project-unassigned-table {
+  margin-top: 8px;
+}
+
+.project-unassigned-row td {
+  font-style: italic;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+/* Project overview tab. */
+.project-overview-alert,
+.project-overview-health {
+  margin-bottom: 16px;
+}
+
+.project-overview-health {
+  margin-top: 16px;
+}
+
+.project-overview-meta {
+  margin: 12px 0 0;
+}
+
+.project-overview-link.ant-btn {
+  padding: 0;
+  height: auto;
+}
+
+/* Bulk selection bar on the project workspace list. */
+.project-bulk-bar {
+  margin-bottom: 12px;
+}
+
+.project-bulk-impact {
+  margin-top: 16px;
+}
+
+/* Default tags section of the project settings. */
+.project-default-tags {
+  margin-top: 32px;
+}
+
+.project-default-tags-list {
+  margin-bottom: 12px;
+}
+
+.project-attention-list {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.project-access-banner {
+  margin-bottom: 16px;
+}
+
+.project-overview-details {
+  margin: 0;
+}
+
+.project-overview-details > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--tk-border-secondary, #f0f0f0);
+}
+
+.project-overview-details > div:last-child {
+  border-bottom: 0;
+}
+
+.project-overview-details dt {
+  color: var(--tk-text-secondary);
+}
+
+.project-overview-detail-note {
+  display: block;
+  font-size: 13px;
+}
+
+.project-delivery-definitions {
+  margin: 0;
+  max-width: 320px;
+}
+
+.project-delivery-definitions dt {
+  font-weight: 600;
+}
+
+.project-delivery-definitions dd {
+  margin: 0 0 8px;
+}
+
+.project-overview-details dd {
+  margin: 0;
+}
+
+/* Move impact preview and delete pre-flight. */
+.project-move-impact {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--tk-border-secondary, #d9d9d9);
+  border-radius: 8px;
+}
+
+.project-move-impact dl {
+  margin: 0;
+}
+
+.project-move-impact-row {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.project-move-impact dt {
+  font-weight: 600;
+}
+
+.project-move-impact dd {
+  margin: 0;
+}
+
+.project-move-impact-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+.project-workspaces-toolbar {
+  margin: 12px 0;
+}
+
+.projects-card-pagination {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+.project-effective-variables {
+  margin-top: 32px;
+}
+
+/* Click-through numbers, descriptions and the results summary. */
+a.project-badge,
+.project-pill-link {
+  text-decoration: none;
+}
+
+.project-name-description {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--tk-text-secondary, #8c8c8c);
+}
+
+.projects-results-summary {
+  margin: -4px 0 12px;
+  font-size: 13px;
+  color: var(--tk-text-secondary, #595959);
+}
+
+.projects-clear-filters.ant-btn {
+  padding: 0;
+  height: auto;
+}
+
+.disabled-reason {
+  display: inline-block;
+  cursor: not-allowed;
+}
+
+/* The bulk bar stays in view while a long list scrolls under it. */
+.project-health-legend-hint {
+  color: var(--tk-text-secondary);
+}
+
+.project-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.project-bulk-bar-active {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--tk-bar-border);
+  border-radius: 6px;
+  background: var(--tk-bar-bg);
+  color: var(--tk-bar-text);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+/* The room is kept while nothing is ticked, so the first tick does not push the rows down under the pointer. */
+.project-bulk-bar-idle {
+  height: 48px;
+}
+
+.project-bulk-bar-active .ant-typography {
+  color: var(--tk-bar-text);
+}
+
+.project-bulk-bar-active .ant-typography.ant-typography-secondary {
+  color: var(--tk-bar-text-secondary);
+}
+
+.project-bulk-bar-active .ant-btn-link {
+  color: var(--tk-bar-link);
+}
+
+.project-bulk-bar-active .ant-btn:disabled {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: transparent;
+  color: var(--tk-bar-text-secondary);
+}
+
+/* The project lists wear the look of the workspace list: a bordered table with a quiet uppercase header. */
+.projects-table .ant-table {
+  border: 1px solid var(--tk-border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.projects-table .ant-table-thead > tr > th {
+  background: var(--tk-fill-secondary);
+  border-bottom: 1px solid var(--tk-border-primary);
+  color: var(--tk-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* Secondary text on the dark header fill is 3.9:1; primary clears 4.5. */
+[data-theme="dark"] .projects-table .ant-table-thead > tr > th {
+  color: var(--tk-text-primary);
+}
+
+.projects-table .ant-table-tbody > tr > td {
+  border-bottom: 1px solid var(--tk-border-secondary);
+}
+
+.projects-table .ant-table-tbody > tr:hover > td {
+  background: var(--tk-fill-secondary);
+}
+
+.projects-table .project-name-cell a,
+.project-card-name {
+  color: var(--tk-text-primary);
+}
+
+.project-card-badge-link {
+  flex-shrink: 0;
+}
+
+.project-chips {
+  margin-bottom: 16px;
+}
+
+/* The page-wide box of the cards view sits above the grid, where the table has its header box. */
+.projects-card-select-page {
+  margin-bottom: 12px;
+}
+
+.project-bulk-acknowledge {
+  display: flex;
+  margin-top: 12px;
+}
+
+.projects-load-error {
+  margin-bottom: 12px;
+}
+
+/* In the cards view the key to the health colours sits in the toolbar, so it pushes the view switch to the edge. */
+.projects-toolbar .projects-health-key {
+  margin-left: auto;
+}
+
+.projects-chip-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+/* The stretched link is the card's one focus target, so the ring goes around the whole card. */
+.project-card:has(a.project-card-name:focus-visible) {
+  outline: 2px solid var(--tk-accent);
+  outline-offset: 2px;
+}
+
+.project-personal-settings {
+  margin-top: 24px;
+}
+
+/* The rows on screen are from before a refetch that failed: keep them, but not as if they were current. */
+.projects-results-stale {
+  opacity: 0.55;
+}
+
+.projects-toast-link {
+  padding: 0 4px;
+  height: auto;
 }

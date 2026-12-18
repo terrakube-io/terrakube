@@ -10,6 +10,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.terrakube.api.plugin.routing.PublicUrls;
+import io.terrakube.common.routing.RemoteContentSource;
+import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.vcs.TokenService;
@@ -19,6 +22,7 @@ import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.VariableRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -45,8 +49,8 @@ import org.mockito.ArgumentCaptor;
 import io.terrakube.api.plugin.execution.JobVariablesService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.PersistentExecutorService;
 import io.terrakube.api.repository.GlobalVarRepository;
-import io.terrakube.api.repository.ReferenceRepository;
 import io.terrakube.api.repository.StepRepository;
+import io.terrakube.api.repository.VcsRepository;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -68,12 +72,14 @@ class ExecutorServiceTest {
     private TokenService tokenService;
 
     @Mock private GlobalVarRepository globalVarRepository;
-    @Mock private ReferenceRepository referenceRepository;
+    @Mock private CollectionResolutionService collectionResolutionService;
     @Mock private StepRepository stepRepository;
+    @Mock private VcsRepository vcsRepository;
     @Mock private PersistentExecutorService persistentExecutorService;
+    @Mock private io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral.EphemeralExecutorService ephemeralExecutorService;
     @Mock private io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService dynamicCredentialsService;
     @Mock private io.terrakube.api.plugin.scheduler.ExecutionLease lease;
-    @Spy private JobVariablesService jobVariablesService = new JobVariablesService(encryption());
+    @Spy private JobVariablesService jobVariablesService = new JobVariablesService(encryption(), new com.fasterxml.jackson.databind.ObjectMapper());
 
     private static io.terrakube.api.plugin.security.encryption.EncryptionService encryption() {
         var encryption = new io.terrakube.api.plugin.security.encryption.EncryptionService();
@@ -89,7 +95,7 @@ class ExecutorServiceTest {
 
     @BeforeEach
     void setUp() {
-        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "hostname", "localhost");
+        executorService.publicUrls = new PublicUrls("", "localhost", "");
 
         workspace = new Workspace();
         workspace.setName("my-workspace");
@@ -183,7 +189,9 @@ class ExecutorServiceTest {
                 .isInstanceOf(ExecutionException.class)
                 .hasMessageContaining("my-workspace")
                 .hasMessageContaining("LEGACY_VAR")
-                .hasMessageNotContaining("super-secret");
+                .hasMessageNotContaining("super-secret")
+                .extracting(thrown -> ((ExecutionException) thrown).getDiagnostic())
+                .isEqualTo(DispatchDiagnostic.VARIABLES);
     }
 
     @Test
@@ -331,7 +339,7 @@ class ExecutorServiceTest {
         executorService.persistAppliedConfigurationSource(job, flow(FlowType.terraformApply), applied);
 
         assertThat(workspace.getSource()).isEqualTo(applied);
-        verify(workspaceRepository).save(workspace);
+        verify(workspaceRepository).updateSource(workspace.getId(), applied);
     }
 
     @Test
@@ -576,13 +584,15 @@ class ExecutorServiceTest {
     @Test
     void shouldRethrowTerminalVcsTokenFailureAsExecutionException() throws Exception {
         Job vcsJob = jobWithVcsWorkspace();
-        when(tokenService.getAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
                 .thenThrow(new VcsTokenAcquisitionException("GitHub App cannot access 'example/repo' (404).", null, false));
 
         assertThatThrownBy(() -> executorService.execute(vcsJob, "step-1", flow(FlowType.terraformPlan)))
                 .isInstanceOf(ExecutionException.class)
                 .isNotInstanceOf(DispatchRetryableException.class)
-                .hasMessageContaining("GitHub App cannot access");
+                .hasMessageContaining("GitHub App cannot access")
+                .extracting(thrown -> ((ExecutionException) thrown).getDiagnostic())
+                .isEqualTo(DispatchDiagnostic.VCS_TOKEN);
     }
 
     // Issue #3665/#3666: a retryable VcsTokenAcquisitionException (e.g. a GitHub rate limit)
@@ -592,7 +602,7 @@ class ExecutorServiceTest {
     void shouldRethrowRetryableVcsTokenFailureAsDispatchRetryableExceptionWithHint() throws Exception {
         Job vcsJob = jobWithVcsWorkspace();
         Duration retryAfter = Duration.ofSeconds(30);
-        when(tokenService.getAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
                 .thenThrow(new VcsTokenAcquisitionException("GitHub rate-limited this request (429). Will retry.",
                         null, true, retryAfter));
 
@@ -711,6 +721,212 @@ class ExecutorServiceTest {
         workspace.setIacType("terraform");
     }
 
+    @Test
+    void inheritedAgentUsesPersistentExecutorWhenEphemeralIsEnabled() throws Exception {
+        dispatchableJob();
+        workspace.setInheritAgent(true);
+        workspace.getOrganization().setDefaultAgent(new Agent());
+        Variable enable = new Variable();
+        enable.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        enable.setValue("1");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        verify(persistentExecutorService).send(eq(job), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void noSelectedAgentKeepsEphemeralDispatch() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        enable.setValue("1");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        verify(ephemeralExecutorService).send(eq(job), any());
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    private Variable ephemeralFlag(Category category, String value) {
+        Variable enable = new Variable();
+        enable.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        enable.setValue(value);
+        enable.setCategory(category);
+        return enable;
+    }
+
+    private void workspaceFlag(String value) {
+        when(variableRepository.findFirstByWorkspaceAndCategoryAndKey(workspace, Category.ENV,
+                "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR")).thenReturn(Optional.of(ephemeralFlag(Category.ENV, value)));
+    }
+
+    private void organizationFlag(String key, String value) {
+        io.terrakube.api.rs.globalvar.Globalvar global = new io.terrakube.api.rs.globalvar.Globalvar();
+        global.setKey(key);
+        global.setValue(value);
+        global.setCategory(Category.ENV);
+        when(globalVarRepository.getGlobalvarByOrganizationAndCategoryAndKey(job.getOrganization(), Category.ENV, key))
+                .thenReturn(global);
+    }
+
+    private io.terrakube.api.rs.collection.Collection collectionWithFlag(String value) {
+        io.terrakube.api.rs.collection.item.Item item = new io.terrakube.api.rs.collection.item.Item();
+        item.setKey("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR");
+        item.setValue(value);
+        item.setCategory(Category.ENV);
+        io.terrakube.api.rs.collection.Collection collection = new io.terrakube.api.rs.collection.Collection();
+        collection.setItem(List.of(item));
+        return collection;
+    }
+
+    @Test
+    void aWorkspaceVariableMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        workspaceFlag("1");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+    }
+
+    @Test
+    void anOrganizationGlobalVariableMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "1");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+        verify(variableRepository, never()).findByWorkspace(any());
+        verify(globalVarRepository, never()).findByOrganization(any());
+    }
+
+    @Test
+    void aWorkspaceVariableSetToZeroWinsOverAnEnabledGlobalVariable() {
+        dispatchableJob();
+        workspaceFlag("0");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(globalVarRepository, never()).getGlobalvarByOrganizationAndCategoryAndKey(any(), any(), any());
+    }
+
+    @Test
+    void aCollectionItemMakesTheJobAnEphemeralCandidate() {
+        dispatchableJob();
+        when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of(collectionWithFlag("1")));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isTrue();
+    }
+
+    @Test
+    void anOrganizationGlobalVariableSetToZeroWinsOverAnEnabledCollection() {
+        dispatchableJob();
+        organizationFlag("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "0");
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(collectionResolutionService, never()).resolve(any(), any());
+    }
+
+    @Test
+    void aJobWithoutTheFlagIsNotAnEphemeralCandidate() {
+        dispatchableJob();
+        when(collectionResolutionService.resolve(any(), any())).thenReturn(List.of());
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+    }
+
+    @Test
+    void aTemplateWithInputsEnvIgnoresTheOrganizationDefaultsAndCollections() {
+        dispatchableJob();
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("SOME_OTHER_VARIABLE", "$SOME_GLOBAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isFalse();
+        verify(collectionResolutionService, never()).resolve(any(), any());
+        verify(globalVarRepository, never()).getGlobalvarByOrganizationAndCategoryAndKey(any(), any(),
+                eq("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR"));
+    }
+
+    @Test
+    void aTemplateThatMapsTheFlagFromAGlobalVariableIsAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isTrue();
+    }
+
+    @Test
+    void aTemplateThatImportsTheFlagIsAnEphemeralCandidate() {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands imported =
+                new io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands();
+        imported.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setImportCommands(imported);
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isTrue();
+    }
+
+    @Test
+    void aWorkspaceVariableStillWinsOverTheInputsOfATemplate() {
+        dispatchableJob();
+        workspaceFlag("0");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+
+        assertThat(executorService.isEphemeralCandidate(job, flow)).isFalse();
+    }
+
+    @Test
+    void aSelectedAgentIsNeverAnEphemeralCandidate() {
+        dispatchableJob();
+        workspace.setInheritAgent(true);
+        workspace.getOrganization().setDefaultAgent(new Agent());
+
+        assertThat(executorService.isEphemeralCandidate(job, flow(FlowType.terraformPlan))).isFalse();
+        verify(variableRepository, never()).findFirstByWorkspaceAndCategoryAndKey(any(), any(), any());
+    }
+
+    @Test
+    void anEphemeralStepIsSentWithoutAskingForAPoolSlot() throws Exception {
+        dispatchableJob();
+        when(variableRepository.findByWorkspace(workspace))
+                .thenReturn(Optional.of(List.of(ephemeralFlag(Category.ENV, "1"))));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> {
+            throw new AssertionError("an ephemeral step must not wait for the shared executor pool");
+        });
+
+        verify(ephemeralExecutorService).send(eq(job), any());
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aStepThatNeedsThePoolStaysQueuedWhileAnOlderJobIsWaitingForIt() throws Exception {
+        dispatchableJob();
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> false))
+                .isInstanceOf(DispatchNotClaimedException.class)
+                .hasMessageContaining("older job is waiting");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aStepThatNeedsThePoolIsSentOnceItIsTheOldestOneWaiting() throws Exception {
+        dispatchableJob();
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan), () -> true);
+
+        verify(persistentExecutorService).send(eq(job), any());
+    }
+
     @org.junit.jupiter.api.AfterEach
     void clearLease() {
         io.terrakube.api.plugin.scheduler.ExecutionLeaseContext.clear();
@@ -753,6 +969,163 @@ class ExecutorServiceTest {
                 .hasMessageContaining("Vault rejected the login with HTTP 403");
 
         verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aTaggedVaultFlagAloneSetsTheRunPhaseAndLogsIn() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED");
+        enable.setValue("true");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+        when(dynamicCredentialsService.runPhase(eq(job), any())).thenReturn("plan");
+        when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), eq("plan")))
+                .thenAnswer(inv -> {
+                    HashMap<String, String> env = new HashMap<>(inv.<HashMap<String, String>>getArgument(1));
+                    env.put("VAULT_TOKEN_SHARED", "shared-token");
+                    return env;
+                });
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
+        verify(dynamicCredentialsService).runPhase(eq(job), any());
+        verify(dynamicCredentialsService).generateDynamicCredentialsVault(eq(job), any(), eq("plan"));
+        assertThat(captor.getValue().getEnvironmentVariables())
+                .containsEntry("TERRAKUBE_RUN_PHASE", "plan")
+                .containsEntry("VAULT_TOKEN_SHARED", "shared-token");
+    }
+
+    @Test
+    void theDefaultAndTaggedVaultFlagsLogInWithOneCall() throws Exception {
+        dispatchableJob();
+        Variable enableDefault = new Variable();
+        enableDefault.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT");
+        enableDefault.setValue("true");
+        enableDefault.setCategory(Category.ENV);
+        Variable enableTagged = new Variable();
+        enableTagged.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED");
+        enableTagged.setValue("true");
+        enableTagged.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableDefault, enableTagged)));
+        when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), isNull()))
+                .thenAnswer(inv -> new HashMap<>(inv.<HashMap<String, String>>getArgument(1)));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        verify(dynamicCredentialsService, times(1)).generateDynamicCredentialsVault(eq(job), any(), any());
+        verify(persistentExecutorService, times(1)).send(eq(job), any());
+    }
+
+    @Test
+    void aFailedTaggedVaultLoginStopsTheDispatchBeforeAnythingIsSubmitted() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("ENABLE_DYNAMIC_CREDENTIALS_VAULT_SHARED");
+        enable.setValue("true");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+        when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), isNull()))
+                .thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                        "Vault dynamic credentials [SHARED]: VAULT_ADDR_SHARED is not set"));
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("[SHARED]: VAULT_ADDR_SHARED is not set");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    // GHSA-46v9-49r4-cgrj: a workspace whose name makes the token subject ambiguous gets no AWS, Azure or GCP token
+    // either, and the job stops before anything is submitted.
+    @Test
+    void refusedAwsCredentialsStopTheDispatchBeforeAnythingIsSubmitted() throws Exception {
+        dispatchableJob();
+        Variable enable = new Variable();
+        enable.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        enable.setValue("true");
+        enable.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enable)));
+        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull()))
+                .thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                        "Dynamic credentials: the workspace name 'prod:run_phase:apply' contains ':'"));
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("contains ':'");
+
+        verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"false", " FALSE "})
+    void disabledDynamicCredentialFlagsDoNotIssueTokensOrSetRunPhase(String value) throws Exception {
+        dispatchableJob();
+        var flags = new java.util.ArrayList<Variable>();
+        for (String provider : List.of("AWS", "AZURE", "GCP", "VAULT")) {
+            Variable flag = new Variable();
+            flag.setKey("ENABLE_DYNAMIC_CREDENTIALS_" + provider);
+            flag.setValue(value);
+            flag.setCategory(Category.ENV);
+            flags.add(flag);
+        }
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(flags));
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+        org.mockito.Mockito.verifyNoInteractions(dynamicCredentialsService);
+        ArgumentCaptor<ExecutorContext> context = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), context.capture());
+        assertThat(context.getValue().getEnvironmentVariables())
+                .doesNotContainKeys("TERRAKUBE_RUN_PHASE", "TF_VAR_terrakube_run_phase");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource("legacyCredentialFlags")
+    void legacyFlagsCannotDispatchWithoutTheRequestedCredentials(String provider, String value) throws Exception {
+        dispatchableJob();
+        Variable flag = new Variable();
+        flag.setKey("ENABLE_DYNAMIC_CREDENTIALS_" + provider);
+        flag.setValue(value);
+        flag.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(flag)));
+        var failure = new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException("signing unavailable");
+        switch (provider) {
+            case "AWS" -> when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull())).thenThrow(failure);
+            case "GCP" -> when(dynamicCredentialsService.generateDynamicCredentialsGcp(eq(job), any(), isNull())).thenThrow(failure);
+            case "AZURE" -> when(dynamicCredentialsService.generateDynamicCredentialsAzure(eq(job), any(), isNull())).thenThrow(failure);
+            case "VAULT" -> when(dynamicCredentialsService.generateDynamicCredentialsVault(eq(job), any(), isNull())).thenThrow(failure);
+        }
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isExactlyInstanceOf(ExecutionException.class).hasCause(failure);
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> legacyCredentialFlags() {
+        return List.of("AWS", "GCP", "AZURE", "VAULT").stream().flatMap(provider ->
+                List.of("1", "", "yes", "0").stream().map(value ->
+                        org.junit.jupiter.params.provider.Arguments.of(provider, value)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void onlyTransientCredentialFailuresEnterDispatchRetry(boolean retryable) throws Exception {
+        dispatchableJob();
+        Variable flag = new Variable();
+        flag.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        flag.setValue(" TRUE ");
+        flag.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(flag)));
+        var failure = new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
+                "AWS KMS could not sign the workload identity JWT", null, retryable);
+        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull())).thenThrow(failure);
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isExactlyInstanceOf(retryable ? DispatchRetryableException.class : ExecutionException.class)
+                .hasCause(failure);
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
     }
 
     @Test
@@ -979,25 +1352,69 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, never()).send(any(), any());
     }
 
-    @Test
-    void shouldAllowValidRemoteContentSourceInExecute() throws Exception {
-        Organization organization = new Organization();
-        organization.setId(UUID.randomUUID());
-        organization.setName("test");
-        job.setOrganization(organization);
-        workspace.setId(UUID.randomUUID());
-        workspace.setOrganization(organization);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "https://shared.example.com"})
+    void explicitHostnameWinsDuringMigration(String publicUrl) throws Exception {
+        dispatchableJob();
         workspace.setBranch("remote-content");
-        workspace.setSource("https://localhost/remote/tfe/v2/configuration-versions/"
-                + UUID.randomUUID() + "/terraformContent.tar.gz");
-        workspace.setTerraformVersion("1.14.0");
-        workspace.setIacType("terraform");
+        executorService.publicUrls = new PublicUrls(publicUrl, "localhost", "");
+        String path = "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+        workspace.setSource("https://localhost" + path);
 
         executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
 
         ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
-        verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
+        verify(persistentExecutorService).send(eq(job), captor.capture());
         assertThat(captor.getValue().getRemoteContentHostname()).isEqualTo("localhost");
+        assertThat(captor.getValue().getRemoteContentApiBaseUrl()).isNull();
+        job.setOverrideSource("https://shared.example.com/api" + path);
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class).hasMessageContaining("remote-content source URL is invalid");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"https://shared.example.com:8443", "http://localhost:8080"})
+    void singleDomainDispatchPersistsAppliedSourceAndReusesItForManualPlans(String publicUrl) throws Exception {
+        dispatchableJob();
+        workspace.setBranch("remote-content");
+        executorService.publicUrls = new PublicUrls(publicUrl, "", "");
+        String base = publicUrl + "/api";
+        String source = base + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
+        workspace.setSource("empty");
+        job.setOverrideSource(source);
+
+        executorService.execute(job, "apply-step", flow(FlowType.terraformApply));
+
+        verify(workspaceRepository).updateSource(workspace.getId(), source);
+        assertThat(workspace.getSource()).isEqualTo(source);
+        Job manual = new Job();
+        manual.setId(43);
+        manual.setOrganization(job.getOrganization());
+        manual.setWorkspace(workspace);
+        executorService.execute(manual, "plan-step", flow(FlowType.terraformPlan));
+
+        verify(jobRepository).save(manual);
+        assertThat(manual.getOverrideSource()).isEqualTo(source);
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(2)).send(any(), captor.capture());
+        assertThat(captor.getAllValues()).allSatisfy(context -> {
+            assertThat(context.getRemoteContentApiBaseUrl()).isEqualTo(base);
+            assertThat(context.getRemoteContentHostname()).isNull();
+            assertThat(context.getSource()).isEqualTo(source);
+        });
+    }
+
+    @Test
+    void singleDomainRejectsLegacyPathBeforePersistenceOrDispatch() throws Exception {
+        dispatchableJob();
+        workspace.setBranch("remote-content");
+        executorService.publicUrls = new PublicUrls("https://shared.example.com", "", "");
+        String source = "https://shared.example.com/remote/tfe/v2/configuration-versions/abc/terraformContent.tar.gz";
+        workspace.setSource(source);
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class).hasMessageContaining("remote-content source URL is invalid");
+        verify(jobRepository, never()).save(any());
+        verify(persistentExecutorService, never()).send(any(), any());
     }
 
     @Test
@@ -1016,23 +1433,23 @@ class ExecutorServiceTest {
     }
 
     @Test
-    void shouldValidateHostnameWithPortInIsValidRemoteContentSource() {
+    void shouldValidateHostnameWithPort() {
         String id = UUID.randomUUID().toString();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+        assertThat(RemoteContentSource.matchesApiBase(
                 "https://localhost:8080/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost:8080")).isTrue();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost:8080")).isTrue();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "https://localhost:9090/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost:8080")).isFalse();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost:8080")).isFalse();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "https://localhost/remote/tfe/v2/configuration-versions/" + id + "/../other/terraformContent.tar.gz",
-                "localhost")).isFalse();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost")).isFalse();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "http://localhost/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost")).isFalse();
-        assertThat(ExecutorService.isValidRemoteContentSource(
+                "https://localhost")).isFalse();
+        assertThat(RemoteContentSource.matchesApiBase(
                 "http://localhost:8080/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz",
-                "localhost:8080")).isFalse();
+                "https://localhost:8080")).isFalse();
     }
 
     @Test
@@ -1056,5 +1473,90 @@ class ExecutorServiceTest {
         ArgumentCaptor<ExecutorContext> payload = ArgumentCaptor.forClass(ExecutorContext.class);
         verify(persistentExecutorService).send(eq(job), payload.capture());
         assertThat(payload.getValue().getOrganizationName()).isEqualTo("acme");
+    }
+
+    @Test
+    void exposeVcsTokenToScriptsRequiresPlatformFlagAndScopedGitHubAppVcs() throws Exception {
+        Job vcsJob = jobWithVcsWorkspace();
+        vcsJob.getWorkspace().setTerraformVersion("1.9.0");
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+                .thenReturn("ghs_scoped");
+
+        // Default platform flag (false): must not expose token to scripts
+        executorService.execute(vcsJob, "step-default", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> defaultCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(vcsJob), defaultCaptor.capture());
+        assertThat(defaultCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+
+        // Platform flag enabled: GitHub App (STANDALONE, no static token) -> true
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "exposeVcsTokenToScripts", true);
+        executorService.execute(vcsJob, "step-github-app", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> appCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(2)).send(eq(vcsJob), appCaptor.capture());
+        assertThat(appCaptor.getValue().isExposeVcsTokenToScripts()).isTrue();
+
+        // Platform flag enabled, but scopeToSingleRepo=false -> must remain false so scripts never receive an org-wide token
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "scopeToSingleRepo", false);
+        executorService.execute(vcsJob, "step-org-wide", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> orgWideCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(3)).send(eq(vcsJob), orgWideCaptor.capture());
+        assertThat(orgWideCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+
+        // Platform flag and single-repo scope enabled, but OAuth / static accessToken VCS -> must remain false
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "scopeToSingleRepo", true);
+        vcsJob.getWorkspace().getVcs().setConnectionType(VcsConnectionType.OAUTH);
+        vcsJob.getWorkspace().getVcs().setAccessToken("oauth-full-token");
+        executorService.execute(vcsJob, "step-oauth", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> oauthCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(4)).send(eq(vcsJob), oauthCaptor.capture());
+        assertThat(oauthCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+    }
+
+    @Test
+    void privateExtensionRepoTokenOnlyAddedWhenFlowHasScripts() throws Exception {
+        Job vcsJob = jobWithVcsWorkspace();
+        vcsJob.getWorkspace().setTerraformVersion("1.9.0");
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+                .thenReturn("ghs_ws_scoped");
+
+        UUID extensionVcsId = UUID.randomUUID();
+        Vcs extVcs = new Vcs();
+        extVcs.setId(extensionVcsId);
+        extVcs.setVcsType(VcsType.GITHUB);
+        extVcs.setConnectionType(VcsConnectionType.STANDALONE);
+        when(vcsRepository.findById(extensionVcsId)).thenReturn(Optional.of(extVcs));
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "toolsRepository", "https://github.com/example/extensions.git");
+        when(tokenService.getReadOnlyRepositoryAccessToken("https://github.com/example/extensions.git", extVcs))
+                .thenReturn("ghs_ext_scoped");
+
+        Variable extAuth = new Variable();
+        extAuth.setCategory(Category.ENV);
+        extAuth.setKey("PRIVATE_EXTENSION_VCS_ID_AUTH");
+        extAuth.setValue(extensionVcsId.toString());
+        when(variableRepository.findByWorkspace(vcsJob.getWorkspace())).thenReturn(Optional.of(List.of(extAuth)));
+
+        // Step with no scripts: must NOT attach TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN
+        Flow noScriptFlow = flow(FlowType.terraformPlan);
+        executorService.execute(vcsJob, "step-no-scripts", noScriptFlow);
+
+        ArgumentCaptor<ExecutorContext> noScriptCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(vcsJob), noScriptCaptor.capture());
+        assertThat(noScriptCaptor.getValue().getEnvironmentVariables())
+                .doesNotContainKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN");
+        verify(tokenService, never()).getReadOnlyRepositoryAccessToken("https://github.com/example/extensions.git", extVcs);
+
+        // Step with scripts: attaches scoped TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN
+        Flow scriptFlow = flow(FlowType.terraformPlan);
+        Command cmd = new Command();
+        cmd.setRuntime("BASH");
+        cmd.setScript("echo hi");
+        cmd.setBefore(true);
+        scriptFlow.setCommands(List.of(cmd));
+        executorService.execute(vcsJob, "step-with-scripts", scriptFlow);
+
+        ArgumentCaptor<ExecutorContext> withScriptCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService, times(2)).send(eq(vcsJob), withScriptCaptor.capture());
+        assertThat(withScriptCaptor.getValue().getEnvironmentVariables())
+                .containsEntry("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "ghs_ext_scoped");
     }
 }

@@ -10,11 +10,16 @@
       }
     },
     {
+      "label": "install-common",
+      "type": "shell",
+      "command": "mvn -pl common -am install -B --file pom.xml -Dmaven.test.skip=true"
+    },
+    {
       "label": "setup-env",
       "type": "shell",
       "command": "./scripts/setupDevelopmentEnvironment.sh",
       "args": ["-s", "LOCAL", "-d", "H2"],
-      "dependsOn": ["docker-compose-up"],
+      "dependsOn": ["docker-compose-up", "install-common"],
       "group": {
         "isDefault": true,
         "kind": "build"
@@ -25,7 +30,7 @@
       "type": "shell",
       "command": "./scripts/setupDevelopmentEnvironment.sh",
       "args": ["-s", "MINIO", "-d", "POSTGRESQL"],
-      "dependsOn": ["docker-compose-up"],
+      "dependsOn": ["docker-compose-up", "install-common"],
       "group": {
         "isDefault": true,
         "kind": "build"
@@ -36,6 +41,7 @@
       "type": "shell",
       "command": "./scripts/setupDevelopmentEnvironment.sh",
       "args": ["-s", "MINIO", "-d", "MSSQL"],
+      "dependsOn": ["install-common"],
       "group": {
         "kind": "build",
         "isDefault": true

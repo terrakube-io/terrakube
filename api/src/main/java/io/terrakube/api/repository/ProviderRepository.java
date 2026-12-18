@@ -10,4 +10,8 @@ import java.util.UUID;
 public interface ProviderRepository extends JpaRepository<Provider, UUID> {
     List<Provider> findByOrganizationId(UUID organizationId);
     List<Provider> findByOrganizationIn(List<Organization> organizations);
+
+    boolean existsByOrganizationIdAndNameIgnoreCaseAndIdNot(UUID organizationId, String name, UUID id);
+
+    java.util.Optional<Provider> findByOrganizationIdAndName(UUID organizationId, String name);
 }

@@ -1,0 +1,8 @@
+{
+  "name": "terrakube-ci-corepack",
+  "private": true,
+  "description": "Pins Corepack for CI. Node 25+ no longer bundles it, and installing it from this lock file lets npm verify its integrity.",
+  "dependencies": {
+    "corepack": "0.36.0"
+  }
+}

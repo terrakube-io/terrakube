@@ -12,6 +12,13 @@ import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.rs.DeprecationMessageConverter;
 import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.provider.Provider;
+import io.terrakube.api.rs.provider.documentation.ProviderDocumentation;
+import io.terrakube.api.rs.provider.signingkey.ProviderSigningKey;
+import io.terrakube.api.plugin.security.audit.GenericAuditFields;
+import com.yahoo.elide.annotation.Exclude;
+import com.yahoo.elide.annotation.LifeCycleHookBinding;
+import io.terrakube.api.rs.hooks.provider.ProviderParentGuardHook;
+import io.terrakube.api.rs.hooks.provider.ProviderVersionManageHook;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -23,22 +30,25 @@ import java.util.UUID;
 
 @Include(rootLevel = false)
 @ReadPermission(expression = "team view provider version OR user is a registry service")
-@CreatePermission(expression = "team manage provider version")
+@CreatePermission(expression = "team manage provider version AND NOT version provider is hosted")
 @UpdatePermission(expression = "team manage provider version")
 @DeletePermission(expression = "team manage provider version")
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ProviderVersionManageHook.class)
 @Getter
 @Setter
 @Entity(name = "version")
-public class Version {
+public class Version extends GenericAuditFields {
 
     @Id
     @JdbcTypeCode(Types.VARCHAR)
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @UpdatePermission(expression = "team manage provider version AND NOT version provider is hosted")
     @Column(name = "version_number")
     private String versionNumber;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = ProviderVersionManageHook.class)
     @Column(name = "protocols")
     private String protocols;
 
@@ -53,12 +63,43 @@ public class Version {
     @Column(name = "deprecation_message")
     private String deprecationMessage;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = ProviderParentGuardHook.class)
     @ManyToOne
     private Provider provider;
 
+    // Hosted providers only: set by the publish service once the checksums file and its signature are verified.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "verified")
+    private boolean verified = false;
+
+    // Hosted providers only: the organization key the checksums file was signed with.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @ManyToOne
+    @JoinColumn(name = "signing_key_id")
+    private ProviderSigningKey signingKey;
+
+    // Hosted providers only: the documentation set. Version owns the link so that loading a version does not load it.
+    @CreatePermission(expression = "NONE")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = ProviderParentGuardHook.class)
+    @OneToOne(fetch = FetchType.LAZY, cascade = CascadeType.REMOVE)
+    @JoinColumn(name = "documentation_id")
+    private ProviderDocumentation documentation;
+
+    // Hosted providers only: the uploaded checksums file, as text.
+    @Exclude
+    @Column(name = "shasums")
+    private String shasums;
+
+    // Hosted providers only: the verified binary signature of the checksums file, Base64.
+    @Exclude
+    @Column(name = "shasums_signature")
+    private String shasumsSignature;
+
     // The registry lists every version with its platforms; load sibling collections together, not one per version.
     @BatchSize(size = 100)
-    @OneToMany(mappedBy = "version")
+    @OneToMany(mappedBy = "version", cascade = CascadeType.REMOVE)
     List<Implementation> implementation;
 
 }

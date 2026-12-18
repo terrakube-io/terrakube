@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.terraform;
 
+import io.terrakube.executor.configuration.ExecutorContextProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
@@ -40,11 +41,53 @@ class JobContextServiceTest {
         ContextRevision.end("100", 0);
     }
 
+    // GHSA-jh8m-j8wq-fx4j: a context request carries the token of the job in its path, never a token of the
+    // executor as such.
+    @Test
+    void everyContextRequestIsSentWithTheTokenOfItsJob() throws Exception {
+        WorkspaceSecurity security = Mockito.mock(WorkspaceSecurity.class);
+        JobContextService service = new JobContextService(
+                security, new ObjectMapper(),
+                "http://api.example", Mockito.mock(TerrakubeClient.class), contextProperties(1000, 1000));
+
+        service.buildConnection("http://api.example/context/v1/77", "GET");
+        service.buildConnection("http://api.example/context/v1/77/patch", "POST");
+
+        Mockito.verify(security, Mockito.times(2)).generateServiceToken(1, null, "77", null);
+        Mockito.verifyNoMoreInteractions(security);
+
+        assertThrows(java.io.IOException.class, () -> service.buildConnection("http://api.example/context/v1/", "GET"));
+        Mockito.verifyNoMoreInteractions(security);
+    }
+
+    // A context request is for the job in its path. One whose path names none is refused, and not sent with
+    // the token of the job the thread happens to run.
+    @Test
+    void aContextPathWithoutAJobIsNotSentWithTheTokenOfTheRunningJob() {
+        WorkspaceSecurity security = Mockito.mock(WorkspaceSecurity.class);
+        JobContextService service = new JobContextService(
+                security, new ObjectMapper(),
+                "http://api.example", Mockito.mock(TerrakubeClient.class), contextProperties(1000, 1000));
+        io.terrakube.executor.service.mode.TerraformJob running = new io.terrakube.executor.service.mode.TerraformJob();
+        running.setOrganizationId("org-1");
+        running.setJobId("7");
+        io.terrakube.executor.service.workspace.security.JobContextHolder.set(running);
+        try {
+            assertThrows(java.io.IOException.class,
+                    () -> service.buildConnection("http://api.example/context/v1/", "GET"));
+            assertThrows(java.io.IOException.class,
+                    () -> service.buildConnection("http://api.example/context/v1/not-a-job/patch", "POST"));
+            Mockito.verifyNoInteractions(security);
+        } finally {
+            io.terrakube.executor.service.workspace.security.JobContextHolder.clear();
+        }
+    }
+
     @Test
     void connectAndReadTimeoutsComeFromConfiguredValues() throws Exception {
         JobContextService service = new JobContextService(
                 Mockito.mock(WorkspaceSecurity.class), new ObjectMapper(),
-                "http://api.example", Mockito.mock(TerrakubeClient.class), 1234, 5678);
+                "http://api.example", Mockito.mock(TerrakubeClient.class), contextProperties(1234, 5678));
 
         HttpURLConnection connection = service.buildConnection("http://api.example/context/v1/1", "GET");
 
@@ -398,5 +441,12 @@ class JobContextServiceTest {
 
         assertEquals(JobContextService.PatchResult.FAILED, service.patchContext("org-1", "100", 1L, Map.of("key", "value")));
         Mockito.verify(service, Mockito.never()).buildConnection(Mockito.any(), Mockito.any());
+    }
+
+    private static ExecutorContextProperties contextProperties(int connectTimeoutMs, int readTimeoutMs) {
+        ExecutorContextProperties contextProperties = new ExecutorContextProperties();
+        contextProperties.setConnectTimeoutMs(connectTimeoutMs);
+        contextProperties.setReadTimeoutMs(readTimeoutMs);
+        return contextProperties;
     }
 }

@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
  * lets it redownload cleanly. Needs network access, so it's not named {@code *Test} and
  * {@code mvn test} skips it by default.
  *
- * <p>Run explicitly: {@code mvn -pl executor test -Dtest=BinaryCacheRecoveryRealDownloaderCheck}
+ * <p>Run explicitly: {@code mvn -pl executor -am test -Dtest=BinaryCacheRecoveryRealDownloaderCheck -Dsurefire.failIfNoSpecifiedTests=false}
  */
 class BinaryCacheRecoveryRealDownloaderCheck {
 

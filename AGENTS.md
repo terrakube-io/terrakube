@@ -14,6 +14,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * NEVER modify a JPA `@Entity` field, table name, column definition, or relationship constraint without adding a corresponding Liquibase migration file.
 * Migration files must be created in `api/src/main/resources/db/changelog/local/changelog-<version>-<feature>.xml`.
 * Every new migration file MUST be registered in `api/src/main/resources/db/changelog/changelog.xml` using `<include file="/db/changelog/local/changelog-....xml"/>`.
+* Whenever an Elide `@Entity` or Liquibase schema migration changes, regenerate `ui/src/domain/generated/resource-model.json` using `ResourceModelExportTest`, then `ui/src/domain/generated/apiResources.ts` and `apiPaths.ts` with `yarn api-types:generate` in `ui`, and commit all three (see [.agents/skills/terrakube-elide-api/SKILL.md](.agents/skills/terrakube-elide-api/SKILL.md)).
 
 ## 3. Ephemeral Executor (`io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral`)
 * The Ephemeral Executor builds Kubernetes `batch/v1` Jobs via Fabric8 Kubernetes client and Server-Side Apply.
@@ -31,11 +32,11 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * Guidelines: [.agents/rules/http-client-conventions.md](.agents/rules/http-client-conventions.md)
 
 ## 6. Job Processing, FIFO Queue & Distributed Locking (`io.terrakube.api.plugin.scheduler`)
-* Job dispatching, two-tier queueing (per-workspace serialization and cluster-level FIFO), and distributed locking are orchestrated in `io.terrakube.api.plugin.scheduler`.
+* Job dispatching, two-tier queueing (per-workspace serialization and a FIFO queue per executor target, `SchedulerReconciliationPerTargetFifoEnabled`), and distributed locking are orchestrated in `io.terrakube.api.plugin.scheduler`.
 * Any new scheduler trigger or lifecycle hook MUST use `ExecutionLease` (`job-execution-lock:<jobId>`, 90s TTL, 30s renewal, token-checked Lua release) and fail closed if Redis is unreachable.
 * FIFO admission queries MUST use the guarded executable variants (`isJobNextInDispatchOrderExecutableNotDeferred` / `isJobNextInDispatchOrderExecutable` / `findNextDispatchableExecutableNotDeferredJobId`) to prevent head-of-line blocking from jobs with no remaining executable steps.
 * `ExecutorService.sendClaimed()` MUST claim `job-dispatch-claim:<jobId>:<stepId>` while holding the lease before submitting to an executor, and the lease MUST be released in `finally` right after dispatch (never held during Terraform execution).
-* `DynamicCredentialsService.runPhase()` separates plan vs apply dynamic identities, and Vault logins are bounded via `WebClient` + Reactor `.timeout(...)` (failing the job on `DynamicCredentialsException`).
+* `DynamicCredentialsService.runPhase()` separates plan vs apply dynamic identities, and Vault logins are bounded via `WebClient` + Reactor `.timeout(...)`. Credential preparation must succeed before dispatch: terminal `DynamicCredentialsException` failures fail the job, while transient KMS failures become `DispatchRetryableException` and use the bounded dispatch retry policy. KMS public keys have a best-effort background warm-up on `ApplicationReadyEvent`, lazy fallback, and a 10-second failure cache, so KMS outages do not block readiness. Signing and JWKS wait up to 3 seconds for an in-flight lookup. Retryable JWKS failures return HTTP 503 with `Retry-After: 10`; permanent failures return HTTP 500 without a retry header. Both use `Cache-Control: no-store`, and key lookup failures are logged at their source without raw exception causes.
 * Guidelines: [.agents/skills/terrakube-job-scheduler/SKILL.md](.agents/skills/terrakube-job-scheduler/SKILL.md)
 
 ## 7. OPA Policy Governance (`io.terrakube.api.plugin.policy`)
@@ -82,12 +83,18 @@ For a structural overview of modules, packages, the end-to-end run execution pat
   - Fail closed by default on missing tickets, tokens, or security parameters (never allow missing input to bypass checks).
   - Classify all tokens via `InternalTokenClassifier` (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
   - Never grant blanket group membership (`isServiceMember` / `isMember`) or superuser status to any internal machine token.
-  - Contextually scope `WORKSPACE_EXECUTOR` tokens: must strictly match target workspace/job/step UUIDs (`ExecutorManageJob`, `ExecutorManageJobStep`, `ExecutorManageHistory`, etc.) and must NEVER access cross-workspace state, private SSH keys, or VCS tokens.
+  - Contextually scope `WORKSPACE_EXECUTOR` tokens: must strictly match target workspace/job/step UUIDs (`ExecutorReadJob`, `ExecutorReadJobStep`, `ExecutorReadHistory`, etc.) and must NEVER access cross-workspace state, private SSH keys, or VCS tokens. A runner token reads its job, its steps and its state history but never writes them: it is held by the code the step runs. (`History` writes are restricted to `EXECUTOR_SERVICE` and super services.)
   - Partition microservices with dedicated subjects (`EXECUTOR_SERVICE`, `REGISTRY_SERVICE`) and Elide checks (`IsExecutorService`, `IsRegistryService`).
+  - Bind every `EXECUTOR_SERVICE` token to one job: the executor mints it per request with a `jobId` claim (`WorkspaceSecurity.generateServiceToken`, `ApiRequestScope`), and the API accepts it only for that job, its steps, its workspace and its organization (`ExecutorServiceScope`). Never mint or accept an executor token that names no job, and never treat `EXECUTOR_SERVICE` as an instance-wide identity.
+  - Internal tokens report on a run and never decide on one: `JobApprovalHook` lets an internal token move a job only between the statuses of a run that is executing (from `pending`/`approved`/`queue`/`running` to `running`/`pending`/`completed`/`failed`/`waitingApproval`), never out of `waitingApproval` or `rejected` and never to `approved`. `Job` and `Step` are written by the executor daemon only, not by the runner token, and a `Job` only while it is executing (`executor service manage job`): not while it waits for approval or once it is finished.
+  - Context entries the executor records (`policyEvaluation`, `planStructuredOutput`, `planRenderedText`, `applyStructuredOutput`, `structuredOutputStatus`, `jobDiagnostics`, `terraformOutputs`) are written by the executor daemon only; a runner token writes its own entries (`ContextController.EXECUTOR_OWNED_KEYS`).
   - Unauthenticated endpoints (e.g., CLI redirects) must be completely stateless with zero DB queries and zero internal UUID exposure.
+  - Every JGit clone over SSH must verify the server's host key with `io.terrakube.common.ssh.VerifyingServerKeyDatabase` (built-in keys, `TerrakubeSshKnownHostsFile`, pins on first use in Redis; the registry only reads pins through `/internal/v1/ssh-host-key-pins`). Never install a `ServerKeyDatabase` that accepts any key (GHSA-rm8m-crfj-q73q).
   - Spawning dynamic scripts (Groovy, Bash) must execute out-of-process via child JVM/process runners with host secrets (`InternalSecret`, Redis passwords, cloud credentials) stripped.
   - Temporary credential files (`~/.terraformrc`) must use short-lived tokens with `jti` (revoked live via DB `Step` status or `pat`/`team_token` checks) and be purged in post-execution `finally` blocks.
   - Entity fields containing workflow YAML or execution logic (`Job.tcl`, `Schedule.tcl`) must use `@Exclude` to prevent external template injection.
+  - Filters and sorts on a field with its own `@ReadPermission` are refused (`ProtectedFieldQueryGuard`, HTTP 400). Secret fields get their own `@ReadPermission`.
+  - A filter crosses a relationship only to a to-one `id` (exact match or null), into a join in `ProtectedFieldQueryGuard.SAME_VISIBILITY`, or along a path in `EXACT_MATCH_PATHS`. A sort never crosses a relationship.
   - Guidelines: [.agents/rules/security-authorization.md](.agents/rules/security-authorization.md)
 
 ## 13. Workspace Dependency Graph & Run Triggers (`io.terrakube.api.rs.workspace.trigger`, `io.terrakube.api.plugin.scheduler.trigger`)
@@ -113,7 +120,8 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 ## 15. Internal Token Architecture & Microservice Access Controls (`io.terrakube.api.plugin.security.token`)
 * Tokens are classified into 5 discrete tiers (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
 * Internal machine tokens are barred from user group membership and platform superuser status.
-* Microservice permissions for Executor and Registry are partitioned using dedicated Elide checks (`IsExecutorService`, `IsRegistryService`), while `WORKSPACE_EXECUTOR` step tokens use UUID-scoped checks (`ExecutorManageJob`, `ExecutorManageJobStep`, `ExecutorManageHistory`).
+* Microservice permissions for Executor and Registry are partitioned using dedicated Elide checks (`IsExecutorService`, `IsRegistryService`), while `WORKSPACE_EXECUTOR` step tokens use UUID-scoped checks (`ExecutorReadJob`, `ExecutorReadJobStep`, `ExecutorReadHistory`).
+* `EXECUTOR_SERVICE` tokens are scoped to the job in their `jobId` claim (`ExecutorServiceScope`): `IsExecutorService` compares the entity with that job, step updates additionally need the `stepId` claim (`ExecutorServiceManageJobStep`), and an executor token without a job reaches nothing.
 * Groovy scripts execute out-of-process with scrubbed environments (`GroovyProcessRunner`), neutralizing reflection attacks.
 * Sensitive entity fields are excluded from external Elide manipulation (`@Exclude` on `Job.tcl` and `Schedule.tcl`).
 * Guidelines: [.agents/skills/terrakube-internal-tokens/SKILL.md](.agents/skills/terrakube-internal-tokens/SKILL.md)

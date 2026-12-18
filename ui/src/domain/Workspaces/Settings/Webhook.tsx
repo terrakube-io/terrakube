@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axiosInstance, { getErrorMessage } from "../../../config/axiosConfig";
 import { configuredBranch, isPlanOnlyTemplate } from "../../Jobs/planOnlyTemplate";
-import { Template, VcsType, WebhookEvent, WebhookEventPathType, Workspace } from "../../types";
+import { PrApplyRequirement, Template, VcsType, WebhookEvent, WebhookEventPathType, Workspace } from "../../types";
 import { atomicHeader } from "../Workspaces";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import SettingsSection from "@/components/settings/SettingsSection/SettingsSection";
@@ -30,6 +30,8 @@ type Trigger = {
   template?: string;
   prWorkflowEnabled: boolean;
   prApplyEnabled: boolean;
+  // Stored as prApplyRequirement: APPROVED when checked, WRITE otherwise.
+  prApplyRequireApproval: boolean;
   created?: boolean;
 };
 
@@ -51,6 +53,7 @@ const newTrigger = (overrides: Partial<Trigger> = {}): Trigger => ({
   paths: [],
   prWorkflowEnabled: false,
   prApplyEnabled: false,
+  prApplyRequireApproval: false,
   ...overrides,
 });
 
@@ -68,6 +71,7 @@ const fromEvent = (event: WebhookEvent): Trigger => {
     template: event.attributes.templateId,
     prWorkflowEnabled: event.attributes.prWorkflowEnabled || false,
     prApplyEnabled: event.attributes.prApplyEnabled || false,
+    prApplyRequireApproval: event.attributes.prApplyRequirement === "APPROVED",
     created: true,
   };
 };
@@ -85,10 +89,56 @@ const toAttributes = (trigger: Trigger, position: number) => ({
   templateId: trigger.template,
   prWorkflowEnabled: trigger.prWorkflowEnabled || false,
   prApplyEnabled: trigger.prApplyEnabled || false,
+  prApplyRequirement: trigger.prApplyRequireApproval ? "APPROVED" : "WRITE",
 });
 
+// What "approved" means, as the API checks it (PrApplyAuthorizationService), then where the setting applies.
+const ApprovalHelp = ({ notes }: { notes: string[] }) => (
+  <>
+    <div>
+      The pull request must also be approved under the repository&apos;s own rules, for the commit being applied.
+    </div>
+    <ul className="webhook-help-list">
+      <li>
+        <strong>GitHub</strong>: branch protection must require a review. Dismiss stale approvals so a new commit needs
+        a new approval.
+      </li>
+      <li>
+        <strong>GitLab</strong>: someone other than the author must approve after the latest push. Terrakube checks the
+        time of the approval itself, so this also holds without &quot;Reset approvals on push&quot;, which needs GitLab
+        Premium.
+      </li>
+      <li>
+        <strong>Bitbucket and Azure DevOps</strong>: cannot be checked yet, so their comments are refused.
+      </li>
+    </ul>
+    {notes.map((note) => (
+      <div key={note}>{note}</div>
+    ))}
+  </>
+);
+
+const REQUIRE_APPROVAL_LABEL = "Require an approved pull request";
+// The API checks a comment against the strictest pull request trigger that can start an apply, not only the one it
+// matched: which trigger matches depends on the pull request's branch and files, which its author controls.
+const WORKSPACE_NOTE = "It applies to every pull request trigger of this workspace that allows apply from a comment.";
+const APPROVAL_VCS = [VcsType.GITHUB, VcsType.GITLAB];
+const OTHER_TRIGGER_NOTE =
+  "Another pull request trigger of this workspace requires it, so comments on this one need an approved pull request too.";
+const ORG_NOTE: Record<PrApplyRequirement | "unknown", string> = {
+  WRITE: "The organization settings can require this for every workspace.",
+  APPROVED: "Required by the organization settings for every workspace.",
+  unknown: "Couldn't read the organization setting, which can require this for every workspace.",
+};
+
 const EVENT_LABELS: Record<string, string> = { push: "Push", pull_request: "Pull request", release: "Release" };
-const SHARED_WEBHOOK_VCS = [VcsType.GITHUB, VcsType.GITLAB, VcsType.AZURE_SP_MI, VcsType.AZURE_DEVOPS];
+const SHARED_WEBHOOK_VCS = [
+  VcsType.GITHUB,
+  VcsType.GITLAB,
+  VcsType.AZURE_SP_MI,
+  VcsType.AZURE_DEVOPS,
+  VcsType.BITBUCKET,
+];
 // Explicitly drop Content-Type: Elide's Spring routing maps DELETE requests carrying
 // "application/vnd.api+json" to its relationship-delete handler, which then rejects them.
 const deleteHeaders = { headers: { "Content-Type": undefined } };
@@ -123,14 +173,33 @@ export const WorkspaceWebhook = ({
   const [migratedV2, setMigratedV2] = useState(false);
   // Why the last background sync of the shared repository webhook failed, if it did.
   const [syncError, setSyncError] = useState("");
-  // Only for a webhook that does not exist yet: create it as the shared repository webhook straight away.
-  const [createShared, setCreateShared] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   // Save model: every change waits for "Save webhook", then deleted, edited and new triggers go in one
   // atomic request, so a failed save changes nothing.
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<Trigger | null>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
+  // The organization minimum: when it requires an approved pull request, every trigger does. "unknown" when it
+  // could not be read and null while it loads; the API applies it either way, so the page does not guess.
+  const [orgMinimum, setOrgMinimum] = useState<PrApplyRequirement | "unknown" | null>(null);
+  const orgRequiresApproval = orgMinimum === "APPROVED";
+  // A trigger that can start an apply from a comment and requires approval raises it for the whole workspace.
+  const anyTriggerRequiresApproval = triggers.some(
+    (t) => t.event === "pull_request" && t.prWorkflowEnabled && t.prApplyEnabled && t.prApplyRequireApproval
+  );
+  const workspaceRequiresApproval = orgRequiresApproval || anyTriggerRequiresApproval;
+  // Approvals are only read from GitHub and GitLab: elsewhere an approval-required comment is always refused.
+  const approvalsUncheckable = Boolean(vcsProvider && !APPROVAL_VCS.includes(vcsProvider));
+
+  useEffect(() => {
+    if (!hasVcs) {
+      return;
+    }
+    axiosInstance
+      .get(`organization/${organizationId}?fields[organization]=prApplyMinRequirement`)
+      .then((response) => setOrgMinimum(response.data?.data?.attributes?.prApplyMinRequirement ?? "WRITE"))
+      .catch(() => setOrgMinimum("unknown"));
+  }, [organizationId, hasVcs]);
 
   useEffect(() => {
     if (!webhookId || !hasVcs) {
@@ -211,7 +280,9 @@ export const WorkspaceWebhook = ({
           data: {
             type: "webhook",
             id: newWebhookId,
-            ...(!webhookId && createShared && { attributes: { migratedV2: true } }),
+            ...(!webhookId &&
+              vcsProvider &&
+              SHARED_WEBHOOK_VCS.includes(vcsProvider) && { attributes: { migratedV2: true } }),
           },
           relationships: {
             events: { data: events.map((event) => ({ type: "webhook_event", id: event.id })) },
@@ -237,7 +308,6 @@ export const WorkspaceWebhook = ({
       );
       setDeletedIds([]);
       setExpanded([]);
-      setCreateShared(false);
       message.success("Webhook saved");
       onWorkspaceUpdate?.();
     } catch (error: any) {
@@ -251,27 +321,23 @@ export const WorkspaceWebhook = ({
     }
   };
 
-  // Both directions are one PATCH. Going back to a dedicated webhook creates it on the repository straight away,
-  // so the new repository webhook ID is read again.
-  const setShared = async (shared: boolean) => {
+  // One-way migration from a legacy v1 per-workspace webhook to the shared v2 repository webhook.
+  const migrateToShared = async () => {
     setSaving(true);
     try {
       const response = await axiosInstance.patch(
         `${baseUrl}/${webhookId}`,
-        { data: { type: "webhook", id: webhookId, attributes: { migratedV2: shared } } },
+        { data: { type: "webhook", id: webhookId, attributes: { migratedV2: true } } },
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
       if (response.status !== 200 && response.status !== 204) {
         throw new Error(`Unexpected response ${response.status}`);
       }
-      setMigratedV2(shared);
-      if (!shared) {
-        const webhookRes = await axiosInstance.get(`${baseUrl}/${webhookId}`);
-        setRemoteHookId(webhookRes.data.data.attributes.remoteHookId ?? "");
-      }
-      message.success(shared ? "Migrated to a shared webhook" : "Switched to a webhook for this workspace");
+      setMigratedV2(true);
+      setRemoteHookId("");
+      message.success("Migrated to a shared webhook");
     } catch (error) {
-      message.error(`Couldn't ${shared ? "migrate" : "switch"} the webhook: ${getErrorMessage(error)}`);
+      message.error(`Couldn't migrate the webhook: ${getErrorMessage(error)}`);
     } finally {
       setSaving(false);
     }
@@ -376,28 +442,24 @@ export const WorkspaceWebhook = ({
                 disabled={!manageWorkspace}
               />
             </Form.Item>
-            {webhookEnabled && !webhookId && vcsProvider && SHARED_WEBHOOK_VCS.includes(vcsProvider) && (
-              <Form.Item
-                label="Shared webhook"
-                extra="One webhook on the repository serves every workspace that uses it, instead of one webhook per workspace. You can switch back after saving."
-              >
-                <Checkbox
-                  checked={createShared}
-                  onChange={(e) => setCreateShared(e.target.checked)}
-                  disabled={!manageWorkspace}
-                >
-                  Share one webhook across this repository
-                </Checkbox>
-              </Form.Item>
-            )}
-            {webhookEnabled && webhookId && migratedV2 && syncError && (
-              <Alert
-                type="warning"
-                showIcon
-                title="The repository webhook is not working"
-                description={`${syncError} Save the webhook again to try again.`}
-              />
-            )}
+            {webhookEnabled &&
+              webhookId &&
+              syncError &&
+              (syncError.startsWith("Pending shared repository webhook sync") ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="Setting up the shared webhook…"
+                  description="The shared repository webhook is being registered in the background. Refresh this page in a moment."
+                />
+              ) : (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="The repository webhook is not working"
+                  description={`${syncError} Save the webhook again to try again.`}
+                />
+              ))}
             {webhookEnabled && webhookId && (
               <>
                 <IdField id="webhook-id" label="Webhook ID" value={webhookId} copiedMessage="Webhook ID copied" />
@@ -413,30 +475,20 @@ export const WorkspaceWebhook = ({
                     />
                   )
                 )}
-                {vcsProvider && SHARED_WEBHOOK_VCS.includes(vcsProvider) && (
+                {!migratedV2 && vcsProvider && SHARED_WEBHOOK_VCS.includes(vcsProvider) && (
                   <Form.Item
                     label="Shared webhook"
-                    extra={
-                      migratedV2
-                        ? "One webhook on the repository serves every workspace that uses it. Switch back to give this workspace its own."
-                        : "Replace this workspace's webhook with one webhook that serves every workspace that uses this repository."
-                    }
+                    extra="Replace this workspace's webhook with one webhook that serves every workspace that uses this repository."
                   >
                     <Popconfirm
-                      title={migratedV2 ? "Switch to a webhook for this workspace?" : "Migrate to a shared webhook?"}
-                      description={
-                        migratedV2
-                          ? "A webhook dedicated to this workspace is created on the repository now. Other workspaces keep the shared webhook."
-                          : "This workspace's webhook is replaced by one webhook for the whole repository. Your triggers stay as they are."
-                      }
-                      okText={migratedV2 ? "Switch" : "Migrate"}
+                      title="Migrate to a shared webhook?"
+                      description="This workspace's webhook is replaced by one webhook for the whole repository. Your triggers stay as they are."
+                      okText="Migrate"
                       cancelText="Cancel"
-                      onConfirm={() => setShared(!migratedV2)}
+                      onConfirm={migrateToShared}
                       disabled={!manageWorkspace}
                     >
-                      <Button disabled={!manageWorkspace}>
-                        {migratedV2 ? "Switch to a webhook for this workspace" : "Migrate to shared webhook"}
-                      </Button>
+                      <Button disabled={!manageWorkspace}>Migrate to shared webhook</Button>
                     </Popconfirm>
                   </Form.Item>
                 )}
@@ -479,7 +531,13 @@ export const WorkspaceWebhook = ({
                             !isRelease && trigger.pathMode === WebhookEventPathType.REGEX && "Regex paths",
                             !isRelease && trigger.pathMode === WebhookEventPathType.PATTERN && "Wildcard paths",
                             trigger.event === "pull_request" && trigger.prWorkflowEnabled && "Plan posted on PRs",
-                            trigger.event === "pull_request" && trigger.prApplyEnabled && "Apply by comment",
+                            trigger.event === "pull_request" &&
+                              trigger.prApplyEnabled &&
+                              (!workspaceRequiresApproval
+                                ? "Apply by comment"
+                                : approvalsUncheckable
+                                  ? "Apply from the UI only: approvals cannot be checked"
+                                  : "Apply by comment once approved"),
                             !trigger.created && "Not saved",
                           ].filter(Boolean);
                           return (
@@ -751,8 +809,9 @@ export const WorkspaceWebhook = ({
                                               <>
                                                 Comment <code>terrakube apply</code> on the pull request to apply this
                                                 workspace. Needs the plan on pull requests. The run skips the
-                                                template&apos;s approval step, so on GitHub the author needs write
-                                                access to the repository, and on GitLab the Developer role.
+                                                template&apos;s approval step, so on GitHub and Bitbucket Cloud the
+                                                author needs write access to the repository, and on GitLab the Developer
+                                                role.
                                                 {restrictApply &&
                                                   ` Not available while this workspace only applies from ${workspaceBranch}: merge the pull request to apply it.`}
                                               </>
@@ -764,6 +823,38 @@ export const WorkspaceWebhook = ({
                                               Allow apply from a pull request comment
                                             </Checkbox>
                                           </Form.Item>
+                                          {orgRequiresApproval ? (
+                                            // Not bound to the form: the trigger keeps its own value, the API
+                                            // applies the stricter of the two.
+                                            <Form.Item extra={<ApprovalHelp notes={[ORG_NOTE.APPROVED]} />}>
+                                              <Checkbox checked={trigger.prApplyEnabled} disabled>
+                                                {REQUIRE_APPROVAL_LABEL}
+                                              </Checkbox>
+                                            </Form.Item>
+                                          ) : (
+                                            <Form.Item
+                                              name={[name, "prApplyRequireApproval"]}
+                                              valuePropName="checked"
+                                              extra={
+                                                <ApprovalHelp
+                                                  notes={[
+                                                    WORKSPACE_NOTE,
+                                                    workspaceRequiresApproval &&
+                                                    trigger.prApplyEnabled &&
+                                                    !trigger.prApplyRequireApproval
+                                                      ? OTHER_TRIGGER_NOTE
+                                                      : orgMinimum && ORG_NOTE[orgMinimum],
+                                                  ].filter((note): note is string => Boolean(note))}
+                                                />
+                                              }
+                                            >
+                                              <Checkbox
+                                                disabled={!manageWorkspace || !trigger.prApplyEnabled || restrictApply}
+                                              >
+                                                {REQUIRE_APPROVAL_LABEL}
+                                              </Checkbox>
+                                            </Form.Item>
+                                          )}
                                         </>
                                       )}
                                     </div>

@@ -6,68 +6,67 @@ on:
 
 permissions: {}
 
+# Never cancel a release that is publishing images.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     permissions:
       contents: read
     strategy:
       matrix:
-        os: [jammy, jammy-arm, alpaquita]
+        os: [noble, noble-arm, alpaquita]
     env:
       VERSION: ${{ github.event.release.tag_name }}
-    runs-on: ${{ matrix.os == 'jammy-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.os == 'noble-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-    - name: Cache Maven packages
-      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-      with:
-        path: ~/.m2
-        key: ${{ runner.os }}-m2-${{ hashFiles('pom.xml') }}
-        restore-keys: |
-          ${{ runner.os }}-m2
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Set up JDK 25
-      uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: '25'
         distribution: 'liberica'
 
-    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: ui/.node-version
 
     - name: Login to Docker Hub
-      uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         username: ${{ secrets.DOCKER_USER }}
         password: ${{ secrets.DOCKER_PASSWORD }}
 
     - name: Set environment label for Alpaquita
       if: matrix.os == 'alpaquita'
-      run: echo "VERSION=${{ env.VERSION }}-alpaquita" >> $GITHUB_ENV
+      run: echo "VERSION=${VERSION}-alpaquita" >> "$GITHUB_ENV"
 
-    - name: Set environment label for Jammy-ARM
-      if: matrix.os == 'jammy-arm'
-      run: echo "VERSION=${{ env.VERSION }}-arm" >> $GITHUB_ENV
+    - name: Set environment label for Noble-ARM
+      if: matrix.os == 'noble-arm'
+      run: echo "VERSION=${VERSION}-arm" >> "$GITHUB_ENV"
 
     - name: Build and Push UI Images
-      if: matrix.os == 'jammy' || matrix.os == 'jammy-arm'
+      if: matrix.os == 'noble' || matrix.os == 'noble-arm'
       working-directory: ./ui
       run: |
-        docker build --build-arg REACT_APP_TERRAKUBE_VERSION=v${{ env.VERSION }} -t azbuilder/terrakube-ui:${{ env.VERSION }} --push .
+        docker build --build-arg "REACT_APP_TERRAKUBE_VERSION=v${VERSION}" -t "azbuilder/terrakube-ui:${VERSION}" --push .
 
     - name: Update POM Version
-      run: mvn versions:set-property -Dproperty=revision -DnewVersion=${{ env.VERSION }} -DgenerateBackupPoms=false
+      run: mvn versions:set-property -Dproperty=revision -DnewVersion="${VERSION}" -DgenerateBackupPoms=false
+
+    - name: Install Common Module
+      run: mvn -pl common install -B --file pom.xml -Dmaven.test.skip=true
 
     - name: Build Image with Maven
       run: |
         if [ "${{ matrix.os }}" == "alpaquita" ]; then
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
-        elif [ "${{ matrix.os }}" == "jammy-arm" ]; then
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=heroku/builder:24
+          mvn -pl "api,registry,executor" -am package -B --file pom.xml -Dmaven.test.skip=true -Dbuildpack.builder=bellsoft/buildpacks.builder:glibc
         else
-          mvn -pl "api,registry,executor" spring-boot:build-image -B --file pom.xml -Dmaven.test.skip=true
+          mvn -pl "api,registry,executor" -am package -B --file pom.xml -Dmaven.test.skip=true
         fi
       env:
         USER_NAME: ${{ secrets.USER_NAME }}
@@ -75,89 +74,87 @@ jobs:
 
     - name: Tag and Push Executor Images
       run: |
-          IMAGE_ID=$(docker images executor:${{ env.VERSION }} -q)
+          IMAGE_ID="$(docker images "executor:${VERSION}" -q)"
       
           # Install Git
           if [ "${{ matrix.os }}" == "alpaquita" ]; then
-            docker tag $IMAGE_ID executortemp
+            docker tag "$IMAGE_ID" executortemp
           else
-            docker run --user="root" --entrypoint launcher $IMAGE_ID "apt-get update && apt-get install git jq curl -y"
-            if [ "${{ matrix.os }}" == "jammy-arm" ]; then
-              docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER heroku' $(docker ps -lq) executortemp
-            else
-              docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER cnb' $(docker ps -lq) executortemp
-            fi
+            docker run --user="root" --entrypoint launcher "$IMAGE_ID" "apt-get update && apt-get install git jq curl -y"
+            docker commit --change='ENTRYPOINT ["/cnb/process/web"]' --change='USER cnb' "$(docker ps -lq)" executortemp
           fi
       
-          IMAGE_ID=$(docker images executortemp -q)
-          docker tag $IMAGE_ID azbuilder/executor:${{ env.VERSION }}
-          docker tag $IMAGE_ID azbuilder/executor:latest
-          docker push azbuilder/executor:${{ env.VERSION }}
+          IMAGE_ID="$(docker images executortemp -q)"
+          docker tag "$IMAGE_ID" "azbuilder/executor:${VERSION}"
+          docker tag "$IMAGE_ID" azbuilder/executor:latest
+          docker push "azbuilder/executor:${VERSION}"
 
     - name: Tag and Push API Images
       run: |
-        IMAGE_ID=$(docker images api-server:${{ env.VERSION }} -q)
-        docker tag $IMAGE_ID azbuilder/api-server:${{ env.VERSION }}
-        docker tag $IMAGE_ID azbuilder/api-server:latest
-        docker push azbuilder/api-server:${{ env.VERSION }}
+        IMAGE_ID="$(docker images "api-server:${VERSION}" -q)"
+        docker tag "$IMAGE_ID" "azbuilder/api-server:${VERSION}"
+        docker tag "$IMAGE_ID" azbuilder/api-server:latest
+        docker push "azbuilder/api-server:${VERSION}"
 
     - name: Tag and Push Registry Images
       run: |
-        IMAGE_ID=$(docker images open-registry:${{ env.VERSION }} -q)
-        docker tag $IMAGE_ID azbuilder/open-registry:${{ env.VERSION }}
-        docker tag $IMAGE_ID azbuilder/open-registry:latest
-        docker push azbuilder/open-registry:${{ env.VERSION }}
+        IMAGE_ID="$(docker images "open-registry:${VERSION}" -q)"
+        docker tag "$IMAGE_ID" "azbuilder/open-registry:${VERSION}"
+        docker tag "$IMAGE_ID" azbuilder/open-registry:latest
+        docker push "azbuilder/open-registry:${VERSION}"
 
   merge:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       VERSION: ${{ github.event.release.tag_name }}
     steps:
     - name: Login to Docker Hub
-      uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         username: ${{ secrets.DOCKER_USER }}
         password: ${{ secrets.DOCKER_PASSWORD }}
 
     - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
     - name: Create and Push Multi-Platform Images
       run: |
         # API
         docker buildx imagetools create \
-          --tag azbuilder/api-server:${{ env.VERSION }} \
+          --tag "azbuilder/api-server:${VERSION}" \
           --tag azbuilder/api-server:latest \
-          azbuilder/api-server:${{ env.VERSION }} \
-          azbuilder/api-server:${{ env.VERSION }}-arm
+          "azbuilder/api-server:${VERSION}" \
+          "azbuilder/api-server:${VERSION}-arm"
 
         # Registry
         docker buildx imagetools create \
-          --tag azbuilder/open-registry:${{ env.VERSION }} \
+          --tag "azbuilder/open-registry:${VERSION}" \
           --tag azbuilder/open-registry:latest \
-          azbuilder/open-registry:${{ env.VERSION }} \
-          azbuilder/open-registry:${{ env.VERSION }}-arm
+          "azbuilder/open-registry:${VERSION}" \
+          "azbuilder/open-registry:${VERSION}-arm"
 
         # Executor
         docker buildx imagetools create \
-          --tag azbuilder/executor:${{ env.VERSION }} \
+          --tag "azbuilder/executor:${VERSION}" \
           --tag azbuilder/executor:latest \
-          azbuilder/executor:${{ env.VERSION }} \
-          azbuilder/executor:${{ env.VERSION }}-arm
+          "azbuilder/executor:${VERSION}" \
+          "azbuilder/executor:${VERSION}-arm"
 
         # UI
         docker buildx imagetools create \
-          --tag azbuilder/terrakube-ui:${{ env.VERSION }} \
+          --tag "azbuilder/terrakube-ui:${VERSION}" \
           --tag azbuilder/terrakube-ui:latest \
-          azbuilder/terrakube-ui:${{ env.VERSION }} \
-          azbuilder/terrakube-ui:${{ env.VERSION }}-arm
+          "azbuilder/terrakube-ui:${VERSION}" \
+          "azbuilder/terrakube-ui:${VERSION}-arm"
 
     - name: Delete ARM Images
+      shell: bash
       run: |
           ORGANIZATION="azbuilder"
           IMAGES=("api-server" "open-registry" "executor" "terrakube-ui")
-          TAG="${{ env.VERSION }}-arm"
+          TAG="${VERSION}-arm"
 
           login_data() {
           cat <<EOF

@@ -72,6 +72,20 @@ class RbacV2ServiceTest {
     }
 
     @Test
+    void canManageExecutionSettingsRequiresAdmin() {
+        Team admin = teamWithRole("admin");
+        admin.setManageWorkspace(false);
+        assertTrue(rbacService.canManageExecutionSettings(admin));
+
+        for (String role : new String[] {"custom", "write", "plan", "read", null, "", "unknown"}) {
+            Team team = teamWithRole(role);
+            team.setManageWorkspace(true);
+            assertFalse(rbacService.canManageExecutionSettings(team),
+                    "Role " + role + " must not manage organization execution settings");
+        }
+    }
+
+    @Test
     void canDestroyJob_adminAndWriteAlwaysPlanAndReadNever() {
         for (String role : new String[] {"admin", "write"}) {
             Team team = new Team();
@@ -121,5 +135,36 @@ class RbacV2ServiceTest {
         project.setRole("custom");
         project.setDestroyJob(false);
         assertFalse(rbacService.canDestroyJob(project));
+    }
+
+    @Test
+    void canManageAnnouncements_onlyAdminRoleAllowed() {
+        Team admin = teamWithRole("admin");
+        assertTrue(rbacService.canManageAnnouncements(admin));
+
+        for (String role : new String[] {"write", "plan", "read", "custom", null, ""}) {
+            Team team = teamWithRole(role);
+            team.setManageWorkspace(true);
+            team.setManagePolicies(true);
+            assertFalse(rbacService.canManageAnnouncements(team), "Role " + role + " must not manage announcements");
+        }
+    }
+
+    private static Team teamWithRole(String role) {
+        Team team = new Team();
+        team.setRole(role);
+        team.setManageState(false);
+        team.setManageCollection(false);
+        team.setManageJob(false);
+        team.setManageWorkspace(false);
+        team.setManageModule(false);
+        team.setManageProvider(false);
+        team.setManageVcs(false);
+        team.setManageTemplate(false);
+        team.setManagePolicies(false);
+        team.setPlanJob(false);
+        team.setApproveJob(false);
+        team.setDestroyJob(false);
+        return team;
     }
 }

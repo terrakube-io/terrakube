@@ -12,6 +12,7 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
 
 @AllArgsConstructor
 @Slf4j
@@ -20,16 +21,19 @@ public class CommonSearchService {
 
     TerrakubeClient terrakubeClient;
 
-    public static final String SEARCH_ORGANIZATION_GRAPHQL = "{ \n" +
-            "  organization(filter: \"name==%s\") {\n" +
-            "    edges {\n" +
-            "      node {\n" +
-            "        id\n" +
-            "        name\n" +
-            "      }\n" +
-            "    }\n" +
-            "  }\n" +
-            "}";
+    // The organization name travels as a GraphQL variable so it can never alter the query structure.
+    public static final String SEARCH_ORGANIZATION_GRAPHQL = """
+            query ($organizationFilter: String) {
+              organization(filter: $organizationFilter) {
+                edges {
+                  node {
+                    id
+                    name
+                  }
+                }
+              }
+            }
+            """;
 
     // No sync: it cannot be combined with unless, and a missing organization must be looked up again.
     @Cacheable(cacheNames = CacheConfig.ORGANIZATION_ID_CACHE, unless = "#result == null")
@@ -39,8 +43,8 @@ public class CommonSearchService {
             return null;
         }
 
-        GraphQLRequest query = new GraphQLRequest();
-        query.setQuery(String.format(SEARCH_ORGANIZATION_GRAPHQL, organizationName));
+        GraphQLRequest query = new GraphQLRequest(SEARCH_ORGANIZATION_GRAPHQL,
+                Map.of("organizationFilter", "name==" + organizationName));
         GraphQLResponse<SearchOrganizationResponse> response = terrakubeClient.searchOrganization(query);
         if (response == null
                 || response.getData() == null

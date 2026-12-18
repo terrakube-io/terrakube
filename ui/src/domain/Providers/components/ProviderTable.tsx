@@ -1,6 +1,7 @@
 import { Table } from "antd";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { parseProviderDescription } from "../../Modules/registryHelpers";
+import { CustomProviderTag } from "../ProviderList";
 import { FlatProvider } from "../types";
 
 type Params = {
@@ -25,9 +26,12 @@ export default function ProviderTable({ providers }: Props) {
         const { text } = parseProviderDescription(record.description);
         return (
           <>
-            <Link to={`/organizations/${orgid}/registry/providers/${record.id}`} className="registry-table-name">
-              {name}
-            </Link>
+            <span className="registry-table-title">
+              <Link to={`/organizations/${orgid}/registry/providers/${record.id}`} className="registry-table-name">
+                {name}
+              </Link>
+              {record.hosted && <CustomProviderTag />}
+            </span>
             {text && <span className="registry-table-description">{text}</span>}
           </>
         );

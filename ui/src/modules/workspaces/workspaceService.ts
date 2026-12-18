@@ -1,8 +1,10 @@
-import axiosInstance from "@/config/axiosConfig";
+import { apiUrl } from "@/config/apiUrls";
+import { axiosAuxiliary } from "@/config/axiosConfig";
 import { apiPost } from "@/modules/api/apiWrapper";
 import { ApiResponse } from "@/modules/api/types";
 import {
   ListWorkspacesResponse,
+  WorkspaceCostSummary,
   WorkspaceListItem,
   WorkspacePageRequest,
   WorkspacePageResponse,
@@ -34,6 +36,9 @@ async function listWorkspaces(organizationId: string): Promise<ApiResponse<ListW
                       lastJobDate
                       locked
                       policyComplianceStatus
+                      currentMonthlyCost
+                      costCurrency
+                      costUpdatedAt
                       workspaceTag {
                         edges {
                           node {
@@ -97,6 +102,9 @@ async function listWorkspaces(organizationId: string): Promise<ApiResponse<ListW
       terraformVersion: element.node.terraformVersion,
       locked: element.node.locked,
       policyComplianceStatus: element.node.policyComplianceStatus,
+      currentMonthlyCost: element.node.currentMonthlyCost != null ? Number(element.node.currentMonthlyCost) : null,
+      costCurrency: element.node.costCurrency ?? null,
+      costUpdatedAt: element.node.costUpdatedAt ?? null,
       tags: toTagBindings(element.node?.workspaceTag?.edges),
       projectId: element.node?.project?.edges?.[0]?.node?.id,
       projectName: element.node?.project?.edges?.[0]?.node?.name,
@@ -128,6 +136,8 @@ const workspaceSortMap: Record<WorkspacePageRequest["sort"], string> = {
   source_desc: "-source,-id",
   terraformVersion_asc: "terraformVersion,id",
   terraformVersion_desc: "-terraformVersion,-id",
+  cost_desc: "-currentMonthlyCost,-id",
+  cost_asc: "currentMonthlyCost,id",
 };
 
 function combineFilters(...filters: (string | undefined)[]): string | undefined {
@@ -144,7 +154,7 @@ function tagPairExpression({ tagId, value }: WorkspaceTagFilter): string {
   return value ? `${key};workspaceTag.value==${quoteRsql(value)}` : key;
 }
 
-type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus">;
+type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus" | "drift">;
 
 function workspaceFilter(
   request: WorkspacePageRequest,
@@ -153,6 +163,7 @@ function workspaceFilter(
 ): string | undefined {
   const status = overrides.status ?? request.status;
   const policyStatus = overrides.policyStatus ?? request.policyStatus;
+  const drift = overrides.drift ?? request.drift;
   const search = request.search?.trim();
   return combineFilters(
     search ? `(name=ini=${quoteRsql(`*${search}*`)},description=ini=${quoteRsql(`*${search}*`)})` : undefined,
@@ -175,7 +186,10 @@ function workspaceFilter(
       ? policyStatus === "UNKNOWN"
         ? "(policyComplianceStatus=isnull=true,policyComplianceStatus==UNKNOWN)"
         : `policyComplianceStatus==${quoteRsql(policyStatus)}`
-      : undefined
+      : undefined,
+    drift ? "driftStatus==drifted" : undefined,
+    // PostgreSQL sorts NULLs first on DESC; exclude unpriced workspaces when sorting by cost
+    request.sort === "cost_desc" || request.sort === "cost_asc" ? "currentMonthlyCost=isnull=false" : undefined
   );
 }
 
@@ -310,6 +324,9 @@ async function listWorkspacePage(
         ...Object.fromEntries(
           STATUS_COUNT_KEYS.map((key) => [`status_${key}`, workspaceFilter(request, { status: key }, tagExpression)])
         ),
+        // Only for a list that offers the drift filter (it passes `drift`): how many are drifted among the workspaces
+        // the other filters leave, so the pill can show its number. Other lists do not pay for the extra count.
+        ...(request.drift !== undefined ? { drifted: workspaceFilter(request, { drift: true }, tagExpression) } : {}),
         policyAll: workspaceFilter(request, { policyStatus: "All" }, tagExpression),
         ...Object.fromEntries(
           POLICY_COUNT_KEYS.map((key) => [
@@ -349,7 +366,11 @@ async function listWorkspacePage(
                   lastJobStatus
                   lastJobDate
                   locked
+                  driftStatus
                   policyComplianceStatus
+                  currentMonthlyCost
+                  costCurrency
+                  costUpdatedAt
                   workspaceTag { edges { node { tagId value } } }
                   project { edges { node { id name } } }
                 }
@@ -399,7 +420,11 @@ async function listWorkspacePage(
     lastStatus: node.lastJobStatus,
     lastRun: node.lastJobDate,
     locked: node.locked,
+    driftStatus: node.driftStatus,
     policyComplianceStatus: node.policyComplianceStatus,
+    currentMonthlyCost: node.currentMonthlyCost != null ? Number(node.currentMonthlyCost) : null,
+    costCurrency: node.costCurrency ?? null,
+    costUpdatedAt: node.costUpdatedAt ?? null,
     tags: toTagBindings(node.workspaceTag?.edges),
     projectId: node.project?.edges?.[0]?.node?.id,
     projectName: node.project?.edges?.[0]?.node?.name,
@@ -416,6 +441,7 @@ async function listWorkspacePage(
       statusCounts: {
         All: count("statusAll"),
         ...Object.fromEntries(STATUS_COUNT_KEYS.map((key) => [key, count(`status_${key}`)])),
+        ...(request.drift !== undefined ? { drifted: count("drifted") } : {}),
       },
       policyCounts: {
         All: count("policyAll"),
@@ -425,8 +451,9 @@ async function listWorkspacePage(
   };
 }
 
+// Used by the bulk move, which reports each workspace itself, so a failure must not take over the page.
 async function assignWorkspaceToProject(orgId: string, workspaceId: string, projectId: string): Promise<void> {
-  await axiosInstance.patch(
+  await axiosAuxiliary.patch(
     `organization/${orgId}/workspace/${workspaceId}/relationships/project`,
     { data: { type: "project", id: projectId } },
     { headers: { "Content-Type": "application/vnd.api+json" } }
@@ -434,16 +461,47 @@ async function assignWorkspaceToProject(orgId: string, workspaceId: string, proj
 }
 
 async function removeWorkspaceFromProject(orgId: string, workspaceId: string): Promise<void> {
-  await axiosInstance.patch(
+  await axiosAuxiliary.patch(
     `organization/${orgId}/workspace/${workspaceId}/relationships/project`,
     { data: null },
     { headers: { "Content-Type": "application/vnd.api+json" } }
   );
 }
 
+async function getCostSummary(
+  organizationId: string,
+  projectId?: string | null
+): Promise<ApiResponse<WorkspaceCostSummary>> {
+  try {
+    const response = await axiosAuxiliary.get<WorkspaceCostSummary>(
+      apiUrl(`/cost/v1/organization/${organizationId}/cost-summary`),
+      {
+        params: projectId ? { projectId } : undefined,
+        auxClass: "cost-summary",
+      }
+    );
+    return {
+      isError: false,
+      responseCode: response.status,
+      data: response.data,
+    };
+  } catch (err: any) {
+    return {
+      isError: true,
+      responseCode: err?.response?.status ?? 500,
+      error: {
+        status: String(err?.response?.status ?? 500),
+        message: err?.message ?? "Failed to load cost summary",
+      },
+      data: undefined,
+    };
+  }
+}
+
 const methods = {
   listWorkspaces,
   listWorkspacePage,
+  getCostSummary,
   clearTagFilterCache,
   assignWorkspaceToProject,
   removeWorkspaceFromProject,

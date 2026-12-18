@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { message } from "antd";
 import { DetailsJob } from "../Details";
 import { stepLogCache } from "../stepLogCache";
@@ -7,6 +7,13 @@ import { stepLogCache } from "../stepLogCache";
 // next (they reuse step ids like "step-1").
 beforeEach(() => {
   stepLogCache.clear();
+});
+
+// Details.tsx polls the job every 5s and re-checks context with a backoff of up to 8s. Tests that
+// wait for those turn on fake timers before rendering, so waitFor advances the clock instead of
+// the test sleeping through real seconds.
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 window._env_ = {
@@ -255,6 +262,7 @@ describe("DetailsJob terminal-status context reconciliation", () => {
   });
 
   it("loads the final structured diff after a terminal transition without a browser refresh", async () => {
+    jest.useFakeTimers();
     let jobStatus: "running" | "completed" = "running";
     let contextPersisted = false;
 
@@ -302,6 +310,7 @@ describe("DetailsJob terminal-status context reconciliation", () => {
   }, 12000);
 
   it("keeps the page and other steps usable when one archived step log returns 503", async () => {
+    jest.useFakeTimers();
     getMock.mockImplementation((url: string) => {
       if (url.includes("/context/v1/")) {
         return Promise.resolve({ data: { structuredOutputStatus: { state: "PERSISTED" } } });
@@ -345,6 +354,7 @@ describe("DetailsJob terminal-status context reconciliation", () => {
   }, 20000);
 
   it("keeps the page usable when context stays unavailable (503) - console shown, no spinner, never 'No changes'", async () => {
+    jest.useFakeTimers();
     let jobStatus: "running" | "completed" = "running";
 
     getMock.mockImplementation((url: string) => {
@@ -383,6 +393,7 @@ describe("DetailsJob SSE reconnect behavior", () => {
   });
 
   it("keeps Job Details rendered and HTTP polling delivering structured output while SSE is disconnected", async () => {
+    jest.useFakeTimers();
     // The SSE hook returns null the whole time (connection interrupted / never established).
     useStructuredOutputStreamMock.mockReturnValue(null);
     let contextHasData = false;
@@ -431,6 +442,7 @@ describe("DetailsJob SSE reconnect behavior", () => {
   }, 12000);
 
   it("keeps the last known structured output when the job leaves running and the live channel disables", async () => {
+    jest.useFakeTimers();
     let jobStatus: "running" | "completed" = "running";
 
     getMock.mockImplementation((url: string) => {
@@ -496,9 +508,7 @@ describe("DetailsJob SSE reconnect behavior", () => {
 
     jobStatus = "completed";
 
-    // Details.tsx polls the job every 5s (usePolling); real timers here (no fake-timer
-    // juggling with the interval that was already scheduled at mount) so wait past one cycle
-    // for the transition to actually happen.
+    // Details.tsx polls the job every 5s (usePolling): wait past one cycle for the transition.
     await waitFor(
       () => {
         expect(screen.getAllByText("Completed")).toHaveLength(2); // run header tag and Apply step
@@ -583,6 +593,7 @@ describe("DetailsJob no-change apply semantics", () => {
   });
 
   it("retains the no-change/no-op presentation when a later context read returns 503", async () => {
+    jest.useFakeTimers();
     let jobStatus = "running";
     let contextCalls = 0;
     getMock.mockImplementation((url: string) => {
@@ -806,6 +817,24 @@ describe("run actions", () => {
         expect.anything()
       )
     );
+  });
+
+  it("shows the policy result in the approval bar, next to the plan, so approving is informed", async () => {
+    useStructuredOutputStreamMock.mockReturnValue(null);
+    sessionStorage.setItem("ORGANIZATION_ARCHIVE", "org-1");
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.includes("/context/v1/")
+          ? { policyEvaluation: { hardMandatoryViolations: 0, softMandatoryViolations: 0 } }
+          : { data: { id: "7", attributes: { status: "waitingApproval", createdBy: "a@example.com" } }, included: [] },
+      })
+    );
+
+    render(<DetailsJob jobId="7" canApprove />);
+
+    const bar = await screen.findByRole("region", { name: "Run approval" });
+    await waitFor(() => expect(within(bar).getByText("Compliant")).toBeInTheDocument());
+    expect(within(bar).getByText("Policy")).toBeInTheDocument();
   });
 
   const mockJobStatus = (getStatus: () => string) =>
@@ -1220,6 +1249,7 @@ describe("DetailsJob run diagnostics and output completeness (#3693)", () => {
   });
 
   it("keeps re-checking until the final output is acknowledged, then stops", async () => {
+    jest.useFakeTimers();
     let delivered = false;
     let contextCalls = 0;
     getMock.mockImplementation((url: string) => {
@@ -1241,13 +1271,18 @@ describe("DetailsJob run diagnostics and output completeness (#3693)", () => {
     });
 
     render(<DetailsJob jobId="1" />);
+    // Let the first loads settle before waitFor: it advances fake timers synchronously, which
+    // would fire the first re-check before those promises resolve.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
     await waitFor(() =>
       expect(screen.getByTestId("output-completeness")).toHaveAttribute("data-state", "awaiting-final")
     );
 
     // Several re-checks that find nothing new must not end the re-checking.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3500));
+      await jest.advanceTimersByTimeAsync(3500);
     });
     expect(screen.getByTestId("output-completeness")).toHaveAttribute("data-state", "awaiting-final");
 
@@ -1259,11 +1294,11 @@ describe("DetailsJob run diagnostics and output completeness (#3693)", () => {
 
     // Confirmed final: the re-checking has stopped.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await jest.advanceTimersByTimeAsync(1500);
     });
     const callsAfterSettling = contextCalls;
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3500));
+      await jest.advanceTimersByTimeAsync(3500);
     });
     expect(contextCalls).toBe(callsAfterSettling);
   }, 30000);
@@ -1346,5 +1381,196 @@ describe("DetailsJob job variables notice", () => {
     await waitFor(() => expect(getMock).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText(/Loading|loading/)).not.toBeInTheDocument());
     expect(screen.queryByText(/run variables?/)).not.toBeInTheDocument();
+  });
+});
+
+describe("DetailsJob Infracost estimation panel", () => {
+  beforeEach(() => {
+    useStructuredOutputStreamMock.mockReturnValue(null);
+  });
+
+  it("renders the Cost Estimation (Infracost) panel when context contains infracost data", async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/context/v1/")) {
+        return Promise.resolve({
+          data: {
+            infracost: {
+              status: "SUCCESS",
+              currency: "USD",
+              totalMonthlyCost: "142.50",
+              pastTotalMonthlyCost: "100.00",
+              diffTotalMonthlyCost: "42.50",
+              summary: {
+                totalDetectedResources: 1,
+                totalSupportedResources: 1,
+                totalUnsupportedResources: 0,
+                totalNoPriceResources: 0,
+              },
+              projects: [
+                {
+                  name: "infra",
+                  pastBreakdown: { resources: [] },
+                  breakdown: {
+                    resources: [
+                      {
+                        name: "aws_instance.app",
+                        resourceType: "aws_instance",
+                        monthlyCost: "142.50",
+                      },
+                    ],
+                  },
+                  diff: {
+                    resources: [{ name: "aws_instance.app", monthlyCost: "42.50" }],
+                  },
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          data: { id: "1", attributes: { status: "completed" } },
+          included: [],
+        },
+      });
+    });
+
+    render(<DetailsJob jobId="1" />);
+
+    expect(await screen.findByText("Cost Estimation (Infracost)")).toBeInTheDocument();
+    expect(screen.getAllByText("$142.50/mo").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("aws_instance.app")).toBeInTheDocument();
+  });
+
+  it("selects step-scoped infracost/<stepId> by highest stepNumber and keeps polling fingerprint stable", async () => {
+    const { extractInfracostFromContext, infracostFingerprint } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const payload = {
+      infracost: { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 10 },
+      "infracost/step-b": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 188.25,
+        pastTotalMonthlyCost: 100,
+        diffTotalMonthlyCost: 88.25,
+        timeGenerated: "2026-11-26T10:00:00Z",
+      },
+      "infracost/step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 50 },
+    };
+
+    const selected = extractInfracostFromContext(payload, [step1, step2]);
+    expect(selected?.totalMonthlyCost).toBe(188.25);
+
+    const copy = { ...selected! };
+    expect(infracostFingerprint(selected)).toBe(infracostFingerprint(copy));
+    expect(infracostFingerprint({ ...selected!, totalMonthlyCost: 190 })).not.toBe(infracostFingerprint(selected));
+
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/context/v1/")) {
+        return Promise.resolve({ data: payload });
+      }
+      return Promise.resolve({
+        data: {
+          data: { id: "1", attributes: { status: "completed" } },
+          included: [
+            { id: "step-a", type: "step", attributes: { stepNumber: 100, name: "plan1", status: "completed" } },
+            { id: "step-b", type: "step", attributes: { stepNumber: 200, name: "plan2", status: "completed" } },
+          ],
+        },
+      });
+    });
+
+    render(<DetailsJob jobId="1" />);
+    expect((await screen.findAllByText("$188.25/mo")).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("extracts nested data.infracost[stepId] produced by ContextPatchApplier", async () => {
+    const { extractInfracostFromContext } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const nestedPayload = {
+      infracost: {
+        "step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 40 },
+        "step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 275.5 },
+      },
+    };
+
+    expect(extractInfracostFromContext(nestedPayload, [step1, step2])?.totalMonthlyCost).toBe(275.5);
+    expect(extractInfracostFromContext(nestedPayload)?.totalMonthlyCost).toBe(275.5);
+  });
+
+  it("prefers executor-owned infracostSteps over legacy infracost and breaks ties deterministically", async () => {
+    const { extractInfracostFromContext } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const mixedPayload = {
+      infracost: { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 9999 },
+      "infracost/step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 8888 },
+      infracostSteps: {
+        "step-a": {
+          status: "SUCCESS" as const,
+          currency: "USD",
+          totalMonthlyCost: 111.1,
+          timeGenerated: "2026-12-10T10:00:00Z",
+        },
+        "step-b": {
+          status: "SUCCESS" as const,
+          currency: "USD",
+          totalMonthlyCost: 222.2,
+          timeGenerated: "2026-12-10T11:00:00Z",
+        },
+      },
+    };
+
+    expect(extractInfracostFromContext(mixedPayload, [step1, step2])?.totalMonthlyCost).toBe(222.2);
+    expect(extractInfracostFromContext(mixedPayload)?.totalMonthlyCost).toBe(222.2);
+
+    // Two-pass precedence: executor infracostSteps on lower step 100 wins over legacy infracost on higher step 200.
+    const step100WinsPayload = {
+      "infracost/step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 9999 },
+      infracostSteps: {
+        "step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 120.5 },
+      },
+    };
+    expect(extractInfracostFromContext(step100WinsPayload, [step1, step2])?.totalMonthlyCost).toBe(120.5);
+
+    // Forged flat "infracostSteps/<stepId>" keys are ignored both with and without steps.
+    const flatStepsPayload = {
+      "infracostSteps/step-a": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 300,
+        timeGenerated: "2026-12-10T12:00:00Z",
+      },
+      "infracostSteps/step-z": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 150,
+        timeGenerated: "2026-12-10T09:00:00Z",
+      },
+    };
+    expect(extractInfracostFromContext(flatStepsPayload, [step1, step2])).toBeUndefined();
+    expect(extractInfracostFromContext(flatStepsPayload)).toBeUndefined();
+
+    // Direct payload written under data.infracostSteps (when executor had no stepId) returns payload rather than summary.
+    const directNoStepPayload = {
+      infracostSteps: {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 412.75,
+        summary: { totalDetectedResources: 3, totalSupportedResources: 3 },
+      },
+    };
+    const directResult = extractInfracostFromContext(directNoStepPayload);
+    expect(directResult?.status).toBe("SUCCESS");
+    expect(directResult?.totalMonthlyCost).toBe(412.75);
   });
 });

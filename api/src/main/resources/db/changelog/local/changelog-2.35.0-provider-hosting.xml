@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!--
+      Hosted (uploaded) providers: Terrakube stores the release files of a provider an organization built
+      itself and serves them through the registry. The unique constraints const_provider, const_version and
+      const_implementation from changelog-1.2 are enforced on the supported databases (ProviderHostedConstraintTest),
+      so no constraint is added here.
+    -->
+
+    <changeSet id="2-35-0-provider-signing-key" author="terrakube">
+        <createTable tableName="provider_signing_key">
+            <column name="id" type="varchar(36)">
+                <constraints primaryKey="true"/>
+            </column>
+            <column name="ascii_armor" type="clob">
+                <constraints nullable="false"/>
+            </column>
+            <column name="key_id" type="varchar(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="fingerprint" type="varchar(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="algorithm" type="varchar(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="identity" type="varchar(512)"/>
+            <column name="expires_date" type="datetime"/>
+            <column name="description" type="varchar(256)"/>
+            <column name="organization_id" type="varchar(36)">
+                <constraints nullable="false" foreignKeyName="fk_provider_signing_key_org" references="organization(id)"/>
+            </column>
+            <column name="created_date" type="datetime"/>
+            <column name="updated_date" type="datetime"/>
+            <column name="created_by" type="varchar(128)"/>
+            <column name="updated_by" type="varchar(128)"/>
+        </createTable>
+        <addUniqueConstraint tableName="provider_signing_key" columnNames="organization_id, key_id"
+                             constraintName="uq_provider_signing_key_org_key"/>
+    </changeSet>
+
+    <changeSet id="2-35-0-provider-hosted" author="terrakube">
+        <addColumn tableName="provider">
+            <column name="hosted" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_date" type="datetime"/>
+            <column name="updated_date" type="datetime"/>
+            <column name="created_by" type="varchar(128)"/>
+            <column name="updated_by" type="varchar(128)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="2-35-0-provider-version-hosted" author="terrakube">
+        <addColumn tableName="version">
+            <column name="verified" type="boolean" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="signing_key_id" type="varchar(36)">
+                <constraints nullable="true" foreignKeyName="fk_version_signing_key" references="provider_signing_key(id)"/>
+            </column>
+            <column name="shasums" type="clob"/>
+            <column name="shasums_signature" type="clob"/>
+            <column name="created_date" type="datetime"/>
+            <column name="updated_date" type="datetime"/>
+            <column name="created_by" type="varchar(128)"/>
+            <column name="updated_by" type="varchar(128)"/>
+        </addColumn>
+        <createIndex tableName="version" indexName="idx_version_signing_key">
+            <column name="signing_key_id"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- A hosted platform has no external URLs and no inline key: the registry builds them per request. -->
+    <changeSet id="2-35-0-provider-implementation-hosted" author="terrakube">
+        <addColumn tableName="implementation">
+            <column name="size_bytes" type="bigint"/>
+            <column name="created_date" type="datetime"/>
+            <column name="updated_date" type="datetime"/>
+            <column name="created_by" type="varchar(128)"/>
+            <column name="updated_by" type="varchar(128)"/>
+        </addColumn>
+        <dropNotNullConstraint tableName="implementation" columnName="download_url" columnDataType="varchar(1024)"/>
+        <dropNotNullConstraint tableName="implementation" columnName="shasums_url" columnDataType="varchar(1024)"/>
+        <dropNotNullConstraint tableName="implementation" columnName="shasums_signature_url" columnDataType="varchar(1024)"/>
+        <dropNotNullConstraint tableName="implementation" columnName="key_id" columnDataType="varchar(32)"/>
+        <dropNotNullConstraint tableName="implementation" columnName="trust_signature" columnDataType="clob"/>
+        <dropNotNullConstraint tableName="implementation" columnName="source" columnDataType="varchar(64)"/>
+        <dropNotNullConstraint tableName="implementation" columnName="source_url" columnDataType="varchar(512)"/>
+    </changeSet>
+
+    <changeSet id="2-35-0-provider-publish-event" author="terrakube">
+        <createTable tableName="provider_publish_event">
+            <column name="id" type="varchar(36)">
+                <constraints primaryKey="true"/>
+            </column>
+            <column name="organization_id" type="varchar(36)">
+                <constraints nullable="false" foreignKeyName="fk_provider_publish_event_org" references="organization(id)"/>
+            </column>
+            <column name="action" type="varchar(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="provider_name" type="varchar(32)"/>
+            <column name="version_number" type="varchar(64)"/>
+            <column name="detail" type="varchar(512)"/>
+            <column name="actor" type="varchar(128)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_date" type="datetime">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex tableName="provider_publish_event" indexName="idx_provider_publish_event_lookup">
+            <column name="organization_id"/>
+            <column name="provider_name"/>
+            <column name="created_date"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- Documentation of a hosted provider version: one set per version, one row per page (research D8). -->
+    <changeSet id="2-35-0-provider-documentation" author="terrakube">
+        <createTable tableName="provider_documentation">
+            <column name="id" type="varchar(36)">
+                <constraints primaryKey="true"/>
+            </column>
+            <column name="navigation" type="clob">
+                <constraints nullable="false"/>
+            </column>
+            <column name="page_count" type="int">
+                <constraints nullable="false"/>
+            </column>
+            <column name="total_bytes" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_date" type="datetime"/>
+            <column name="updated_date" type="datetime"/>
+            <column name="created_by" type="varchar(128)"/>
+            <column name="updated_by" type="varchar(128)"/>
+        </createTable>
+        <createTable tableName="provider_documentation_page">
+            <column name="id" type="varchar(36)">
+                <constraints primaryKey="true"/>
+            </column>
+            <column name="documentation_id" type="varchar(36)">
+                <constraints nullable="false" foreignKeyName="fk_provider_documentation_page_set" references="provider_documentation(id)"/>
+            </column>
+            <column name="kind" type="varchar(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="slug" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="title" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="subcategory" type="varchar(255)"/>
+            <column name="description" type="varchar(1024)"/>
+            <column name="content" type="clob">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint tableName="provider_documentation_page" columnNames="documentation_id, kind, slug"
+                             constraintName="uq_provider_documentation_page"/>
+        <addColumn tableName="version">
+            <column name="documentation_id" type="varchar(36)">
+                <constraints nullable="true" unique="true" uniqueConstraintName="uq_version_documentation"
+                             foreignKeyName="fk_version_documentation" references="provider_documentation(id)"/>
+            </column>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

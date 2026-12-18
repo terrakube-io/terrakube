@@ -9,6 +9,7 @@ import feign.jackson.JacksonDecoder;
 import feign.jackson.JacksonEncoder;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
+import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,8 +24,9 @@ public class TerrakubeClientConfiguration {
     @Bean
     public TerrakubeClient terrakubeClient(
             RestClientProperties restClientProperties,
-            WorkspaceSecurity workspaceSecurity) {
-        ObjectMapper objectMapper = new ObjectMapper();
+            WorkspaceSecurity workspaceSecurity,
+            ObjectMapper sharedObjectMapper) {
+        ObjectMapper objectMapper = sharedObjectMapper.copy();
         objectMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
         objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
@@ -41,7 +43,14 @@ public class TerrakubeClientConfiguration {
                 .decoder(new JacksonDecoder(objectMapper))
                 .client(new Http2Client())
                 .requestInterceptor(template -> {
-                    String token = workspaceSecurity.generateAccessToken(1);
+                    // One token per request, for the job the request is about and nothing else.
+                    ApiRequestScope.Scope scope = ApiRequestScope.resolve(template.path());
+                    if (scope == null) {
+                        throw new IllegalStateException("Refusing to call the Terrakube API without a job: "
+                                + template.method() + " " + template.path());
+                    }
+                    String token = workspaceSecurity.generateServiceToken(
+                            1, scope.organizationId(), scope.jobId(), scope.stepId());
                     template.header("Authorization", "Bearer " + token);
                 })
                 .target(TerrakubeClient.class, restClientProperties.getUrl());

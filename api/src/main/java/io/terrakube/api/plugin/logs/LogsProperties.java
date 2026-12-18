@@ -3,11 +3,9 @@ package io.terrakube.api.plugin.logs;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.logs")
@@ -55,4 +53,22 @@ public class LogsProperties {
     private long appendMaxBytes = 4_194_304L;
     /** Largest line, in bytes, kept in the live stream when logs are ingested via the API; a longer one is cut. */
     private int appendLineMaxBytes = 65_536;
+
+    /** Max trailing lines the running-step plain GET returns from the Redis stream. */
+    private int liveTailRecords = 5000;
+
+    private StreamCleanup streamCleanup = new StreamCleanup();
+
+    @Getter
+    @Setter
+    public static class StreamCleanup {
+        /** Quartz cron expression for cleaning up Redis streams of completed jobs. */
+        private String cron = "0 */10 * * * ?";
+
+        /** Minutes a job must be terminal before its Redis streams are deleted. */
+        private long gracePeriodMinutes = 30;
+
+        /** Trailing lookback window in hours for scanning terminal jobs during stream cleanup. */
+        private long lookbackHours = 24;
+    }
 }

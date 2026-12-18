@@ -238,6 +238,7 @@ services:
         - terrakube.${DOMAIN}
         - terrakube-registry.${DOMAIN}
         - terrakube-dex.${DOMAIN}
+        - aws-emulator.${DOMAIN}
     environment: *traefik_env
     dns: *terrakube_dns
     ports:
@@ -317,6 +318,35 @@ services:
       - 5432:5432
     networks:
       - terrakube-network
+  aws-emulator:
+    build:
+      context: ./aws-emulator
+      dockerfile: Dockerfile
+    command: ["-p", "9297", "--auth", "off"]
+    environment:
+      EMULATOR_BIND_ADDRESS: "0.0.0.0"
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:9297:9297"
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.aws-emulator-https.rule: Host(`aws-emulator.${DOMAIN}`)
+      traefik.http.routers.aws-emulator-https.entrypoints: websecure
+      traefik.http.routers.aws-emulator-https.tls: "true"
+      traefik.http.routers.aws-emulator-https.service: aws-emulator-https
+      traefik.http.services.aws-emulator-https.loadbalancer.server.scheme: https
+      traefik.http.services.aws-emulator-https.loadbalancer.server.port: "9297"
+      traefik.http.services.aws-emulator-https.loadbalancer.serversTransport: aws-emulator-insecure@file
+      traefik.http.routers.aws-emulator-http.rule: Host(`aws-emulator.${DOMAIN}`)
+      traefik.http.routers.aws-emulator-http.entrypoints: web
+      traefik.http.routers.aws-emulator-http.service: aws-emulator-https
+      traefik.http.routers.aws-emulator-http.middlewares: aws-emulator-redirect-https
+      traefik.http.middlewares.aws-emulator-redirect-https.redirectscheme.scheme: https
+    networks:
+      terrakube-network:
+        aliases:
+          - aws-emulator
+    restart: unless-stopped
 #  mssql-service:
 #    image: mcr.microsoft.com/mssql/server:2022-latest
 #    container_name: mssql-service

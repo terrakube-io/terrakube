@@ -17,6 +17,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.UriUtils;
 
@@ -90,8 +91,8 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
     private final AzDevOpsTokenService azDevOpsTokenService;
     private final WebhookProperties webhookProperties;
 
-    @Value("#{@publicUrls.apiBaseUrl()}")
-    private String apiBaseUrl;
+    @Value("#{@publicUrls.webhookBaseUrl()}")
+    private String webhookBaseUrl;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;
 
@@ -346,7 +347,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
 
         String secret = Base64.getEncoder()
                 .encodeToString(workspace.getId().toString().getBytes(StandardCharsets.UTF_8));
-        String webhookUrl = String.format("%s/webhook/v1/%s", apiBaseUrl, webhook.getId());
+        String webhookUrl = String.format("%s/webhook/v1/%s", webhookBaseUrl, webhook.getId());
 
         Set<String> azureEventTypes = resolveAzureEventTypes(webhook);
 
@@ -370,14 +371,25 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
         return String.join(",", subscriptionIds);
     }
 
-    public void deleteWebhook(Workspace workspace, String webhookRemoteId) {
+    public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         AzureRepo repo = parseSource(workspace.getSource());
         if (repo == null) {
             log.warn("Unable to parse Azure DevOps repository from source {}, skipping deletion",
                     workspace.getSource());
-            return;
+            return false;
+        }
+        String token = resolveToken(workspace.getVcs());
+        if (token == null || token.isEmpty()) {
+            log.error("No Azure DevOps access token available for vcs {}", workspace.getVcs().getId());
+            return false;
         }
 
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Accept", "application/json");
+        headers.set("Content-Type", "application/json");
+        headers.set("Authorization", "Bearer " + token);
+
+        boolean allDeleted = true;
         for (String subscriptionId : webhookRemoteId.split(",")) {
             subscriptionId = subscriptionId.trim();
             if (subscriptionId.isEmpty()) {
@@ -385,14 +397,23 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
             }
             String apiUrl = String.format("%s/_apis/hooks/subscriptions/%s?api-version=%s",
                     repo.orgBaseUrl, subscriptionId, HOOKS_API_VERSION);
-            ResponseEntity<String> response = callAzureApi(workspace.getVcs(), "", apiUrl, HttpMethod.DELETE);
-            if (response != null && response.getStatusCode().is2xxSuccessful()) {
-                log.info("Azure DevOps subscription {} deleted successfully", subscriptionId);
-            } else {
-                log.warn("Failed to delete Azure DevOps subscription {}, message {}", subscriptionId,
-                        response != null ? response.getBody() : NO_RESPONSE);
+            try {
+                ResponseEntity<String> response = makeApiRequest(headers, "", apiUrl, HttpMethod.DELETE);
+                if (response != null && response.getStatusCode().is2xxSuccessful()) {
+                    log.info("Azure DevOps subscription {} deleted successfully", subscriptionId);
+                } else {
+                    log.warn("Failed to delete Azure DevOps subscription {}, message {}", subscriptionId,
+                            response != null ? response.getBody() : NO_RESPONSE);
+                    allDeleted = false;
+                }
+            } catch (HttpClientErrorException.NotFound _) {
+                log.info("Azure DevOps subscription {} no longer exists", subscriptionId);
+            } catch (RestClientException e) {
+                log.warn("Failed to delete Azure DevOps subscription {}: {}", subscriptionId, e.getMessage());
+                allDeleted = false;
             }
         }
+        return allDeleted;
     }
 
     public void sendCommitStatus(Job job, JobStatus jobStatus, String runSummary) {
@@ -1082,7 +1103,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
             deleteRepoWebhookSubscriptions(vcs, repo, remoteHookId);
         }
 
-        String webhookUrl = String.format("%s/webhook/v2/%s", apiBaseUrl, repoWebhook.getId().toString());
+        String webhookUrl = String.format("%s/webhook/v2/%s", webhookBaseUrl, repoWebhook.getId().toString());
         String secret = repoWebhook.getWebhookSecret();
 
         Set<String> azureEventTypes = resolveAzureEventTypesFromSet(eventTypes, tagEvents);

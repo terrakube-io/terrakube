@@ -57,8 +57,46 @@ export const axiosAuxiliary = axios.create({
   withCredentials: sendCookiesWithRequests,
 });
 
-// Shared request interceptor that attaches the Bearer token
+// Origins that may receive the user's access token: the Terrakube API and the configured registry.
+function tokenOrigins(): string[] {
+  const origins: string[] = [];
+  for (const candidate of [window._env_.REACT_APP_TERRAKUBE_API_URL, window._env_.REACT_APP_REGISTRY_URI]) {
+    if (!candidate) continue;
+    try {
+      const origin = new URL(candidate).origin;
+      if (origin !== "null") {
+        origins.push(origin);
+      }
+    } catch {
+      // Ignore invalid or unconfigured optional origins (e.g., optional registry URI).
+    }
+  }
+  return origins;
+}
+
+// Resolves the request target the way axios does: an absolute or protocol-relative url wins,
+// otherwise the url is combined with baseURL (inserting a "/" between them when both are non-empty).
+function requestOrigin(config: { url?: string; baseURL?: string }): string | null {
+  const url = config.url ?? "";
+  const target = /^([a-z][a-z\d+\-.]*:)?\/\//i.test(url)
+    ? url
+    : config.baseURL && url
+      ? `${config.baseURL.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`
+      : `${config.baseURL ?? ""}${url}`;
+  try {
+    const origin = new URL(target, window.location.href).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+// Shared request interceptor that attaches the Bearer token, only for trusted origins
 function attachAuthToken(config: any) {
+  const origin = requestOrigin(config);
+  if (origin == null || !tokenOrigins().includes(origin)) {
+    return config;
+  }
   const user = getUserFromStorage();
   const accessToken = user?.access_token;
   config.headers["Authorization"] = `Bearer ${accessToken}`;

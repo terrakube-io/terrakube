@@ -10,6 +10,9 @@ import io.terrakube.executor.plugin.tfstate.ArtifactVerificationException;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.service.artifact.ArtifactPackagingService;
 import io.terrakube.executor.service.artifact.ArtifactRestoreService;
+import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
+import io.terrakube.executor.service.infracost.InfracostExecutorService;
+import io.terrakube.executor.service.infracost.InfracostResult;
 import io.terrakube.executor.service.executor.ExecutorJobResult;
 import io.terrakube.executor.service.logs.ExecutorLogsProperties;
 import io.terrakube.executor.service.logs.LogsConsumer;
@@ -50,6 +53,7 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import io.terrakube.common.credentials.DynamicCredentialFlags;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -129,7 +133,13 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
     StructuredOutputProperties structuredOutputProperties;
     MeterRegistry meterRegistry;
     OpaExecutorService opaExecutorService;
+    InfracostExecutorService infracostExecutorService;
     BinaryCacheRecoveryService binaryCacheRecoveryService;
+
+    @Autowired(required = false)
+    void setInfracostExecutorService(InfracostExecutorService infracostExecutorService) {
+        this.infracostExecutorService = infracostExecutorService;
+    }
     // The per-call JSON clients below are not Spring beans, so on SIGTERM Spring only closes the
     // shared terraformClient - which has no live process at that point. Tracked here so
     // closeLiveJsonClients() can terminate the running terraform (letting it release its state
@@ -331,9 +341,19 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                     }
                 }
 
+                File infracostOpaDataFile = null;
+                if (infracostExecutorService != null && planJsonFile.exists()) {
+                    InfracostResult infracostResult = infracostExecutorService.evaluateCost(
+                            terraformJob, terraformWorkingDir, planJsonFile, planOutput);
+                    if (infracostResult != null) {
+                        infracostOpaDataFile = infracostResult.getInfracostOpaDataFile();
+                    }
+                }
+
                 if (opaExecutorService != null && terraformJob.getPolicyList() != null && !terraformJob.getPolicyList().isEmpty()) {
                     if (planJsonFile.exists()) {
-                        List<OpaEvaluationResult> opaResults = opaExecutorService.evaluateAllPolicies(terraformJob, terraformWorkingDir, planJsonFile, planOutput);
+                        List<OpaEvaluationResult> opaResults = opaExecutorService.evaluateAllPolicies(
+                                terraformJob, terraformWorkingDir, planJsonFile, infracostOpaDataFile, planOutput);
                         boolean hasHardViolations = opaResults.stream().anyMatch(r -> r.getHardMandatoryViolations() > 0);
                         hasSoftViolations = opaResults.stream().anyMatch(r -> r.getSoftMandatoryViolations() > 0);
                         if (hasSoftViolations && terraformJob.getPolicyList() != null) {
@@ -1132,7 +1152,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                 }
             });
         }
-        terraformProcessData.setTerraformEnvironmentVariables(backendCredentials);
+        terraformProcessData.setTerraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(backendCredentials));
         Boolean showJsonState = terraformClient.show(terraformProcessData,
                 getStringConsumer(jsonState), getStringConsumer(showError)).get();
         Boolean showRawState = terraformClient.statePull(terraformProcessData,
@@ -1610,8 +1630,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
 
         File sshKeyFile = null;
 
-        if (terraformJob.getVcsType() != null
-                && terraformJob.getVcsType().startsWith("SSH")
+        if (terraformJob.isSsh()
                 && terraformJob.getModuleSshKey() != null
                 && !terraformJob.getModuleSshKey().isEmpty()) {
 
@@ -1620,8 +1639,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
             log.warn("1 - Using module SSH key from root workspace: {}",
                     sshKeyFile != null ? sshKeyFile.getAbsolutePath() : null);
 
-        } else if (terraformJob.getVcsType() != null
-                && terraformJob.getVcsType().startsWith("SSH")) {
+        } else if (terraformJob.isSsh()) {
 
             sshKeyFile = getSshFile(workspaceRootDirectory, terraformJob);
 
@@ -1659,7 +1677,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         return TerraformProcessData.builder()
                 .terraformVersion(terraformJob.getTerraformVersion())
                 .terraformVariables(argumentVariables(terraformJob))
-                .terraformEnvironmentVariables(environmentVariables)
+                .terraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(environmentVariables))
                 .workingDirectory(terraformWorkingDir)
                 .refresh(terraformJob.isRefresh())
                 .refreshOnly(terraformJob.isRefreshOnly())
@@ -1780,12 +1798,12 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
             log.info("File terrakube_env does not exist");
         }
 
-        if (terraformJob.getEnvironmentVariables().containsKey("ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+        if (DynamicCredentialFlags.isEnabled(terraformJob.getEnvironmentVariables(), "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
             log.info("AWS_WEB_IDENTITY_TOKEN_FILE updating location to: {}", workspaceRootDirectory.getAbsolutePath() + "/terrakube_config_dynamic_credentials_aws.txt");
             terraformJob.getEnvironmentVariables().put("AWS_WEB_IDENTITY_TOKEN_FILE", workspaceRootDirectory.getAbsolutePath() + "/terrakube_config_dynamic_credentials_aws.txt");
         }
 
-        if (terraformJob.getEnvironmentVariables().containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
+        if (DynamicCredentialFlags.isEnabled(terraformJob.getEnvironmentVariables(), "ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
             log.info("GOOGLE_APPLICATION_CREDENTIALS updating location to: {}", workspaceRootDirectory.getAbsolutePath() + "/terrakube_config_dynamic_credentials.json");
             terraformJob.getEnvironmentVariables().put("GOOGLE_APPLICATION_CREDENTIALS", workspaceRootDirectory.getAbsolutePath() + "/terrakube_config_dynamic_credentials.json");
         }

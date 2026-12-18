@@ -3,6 +3,7 @@ package io.terrakube.executor.service.logs;
 import io.terrakube.client.TerrakubeClient;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.terrakube.client.model.organization.job.LogsRequest;
+import io.terrakube.executor.service.workspace.security.ApiRequestScope;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -54,6 +55,49 @@ class LogsServiceApiTest {
         flush.get(5, TimeUnit.SECONDS);
         scheduledRun.get(5, TimeUnit.SECONDS);
         assertEquals(List.of(1, 2), sentLines);
+    }
+
+    // GHSA-jh8m-j8wq-fx4j: the API takes the lines of the job that the request's token names, so a request
+    // never mixes jobs and each one is sent on behalf of its own job.
+    @Test
+    void theLinesOfEachJobGoInARequestOfTheirOwnSentForThatJob() {
+        TerrakubeClient terrakubeClient = Mockito.mock(TerrakubeClient.class);
+        LogsServiceApi service = new LogsServiceApi(terrakubeClient, new ExecutorLogsProperties(), new SimpleMeterRegistry());
+        List<String> requests = new ArrayList<>();
+        doAnswer(invocation -> {
+            LogsRequest request = invocation.getArgument(0);
+            // What the client's interceptor would resolve for POST /logs while this request is sent
+            String tokenJob = ApiRequestScope.resolve("/logs").jobId();
+            requests.add("token of job " + tokenJob + ": " + request.getData().stream()
+                    .map(line -> line.getJobId() + "/" + line.getLineNumber()).toList());
+            return null;
+        }).when(terrakubeClient).appendLogs(any());
+
+        // The tail of job 41 is still queued when job 42 starts
+        service.sendLogs(41, "a", 7, "last line of 41");
+        service.sendLogs(42, "b", 1, "first line of 42");
+        service.sendLogs(42, "b", 2, "second line of 42");
+        service.flush();
+
+        assertEquals(List.of("token of job 41: [41/7]", "token of job 42: [42/1, 42/2]"), requests);
+        // Nothing of the scope is left on the thread once the lines are sent
+        assertEquals(null, ApiRequestScope.resolve("/logs"));
+    }
+
+    @Test
+    void aLineWithoutAJobIsDroppedInsteadOfBlockingTheQueue() {
+        TerrakubeClient terrakubeClient = Mockito.mock(TerrakubeClient.class);
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        LogsServiceApi service = new LogsServiceApi(terrakubeClient, new ExecutorLogsProperties(), meters);
+
+        service.sendLogs(null, "a", 1, "no job");
+        service.sendLogs(42, "b", 1, "a line of 42");
+        service.flush();
+
+        org.mockito.ArgumentCaptor<LogsRequest> sent = org.mockito.ArgumentCaptor.forClass(LogsRequest.class);
+        Mockito.verify(terrakubeClient).appendLogs(sent.capture());
+        assertEquals(Integer.valueOf(42), sent.getValue().getData().get(0).getJobId());
+        assertEquals(1.0, meters.get("terrakube.executor.logs.dropped").counter().count());
     }
 
     @Test

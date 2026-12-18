@@ -4,6 +4,8 @@ import com.yahoo.elide.annotation.SecurityCheck;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
 import com.yahoo.elide.core.security.checks.OperationCheck;
+import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.rs.job.step.Step;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -28,15 +30,16 @@ public class ExecutorReadJobStep extends OperationCheck<Step> {
         }
 
         Map<String, Object> claims = jwt.getTokenAttributes();
-        if (!"TerrakubeInternal".equals(claims.get("iss"))) {
+        // A runner token, for a step of a job in its own workspace: the workspace has to match, not merely
+        // be absent from the token or from the step.
+        if (InternalTokenClassifier.classify(claims) != InternalTokenType.WORKSPACE_EXECUTOR) {
             return false;
         }
 
         Object workspaceId = claims.get("workspaceId");
-        if (workspaceId != null && step.getJob() != null && step.getJob().getWorkspace() != null) {
-            if (!step.getJob().getWorkspace().getId().toString().equals(String.valueOf(workspaceId))) {
-                return false;
-            }
+        if (step.getJob() == null || step.getJob().getWorkspace() == null
+                || !step.getJob().getWorkspace().getId().toString().equals(String.valueOf(workspaceId))) {
+            return false;
         }
 
         Object stepId = claims.get("stepId");

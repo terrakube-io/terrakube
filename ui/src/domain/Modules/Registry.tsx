@@ -1,4 +1,4 @@
-import { Flex, Input, Pagination, Segmented, Spin, Typography } from "antd";
+import { Button, Flex, Input, Pagination, Segmented, Spin, Typography } from "antd";
 import { CloudUploadOutlined, ExportOutlined, SearchOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
@@ -9,6 +9,7 @@ import { ModuleList } from "./ModuleList";
 import ModuleTable from "./components/ModuleTable";
 import { ProviderList } from "../Providers/ProviderList";
 import ProviderTable from "../Providers/components/ProviderTable";
+import CreateProviderModal from "../Providers/components/CreateProviderModal";
 import axiosInstance from "../../config/axiosConfig";
 import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionTypes";
 import { FlatModule } from "../types";
@@ -36,7 +37,7 @@ type Props = {
 
 // Lightweight fetch: only the fields the list views actually need
 // Modules: ~1.5KB instead of ~73KB (98% smaller)
-// Providers: ~200B instead of ~2KB
+// Providers: ~200B instead of ~2KB (attributes include `hosted`, which marks custom providers)
 // Org name: ~100B instead of ~75KB
 
 async function fetchModules(orgId: string): Promise<FlatModule[]> {
@@ -91,6 +92,7 @@ export const Registry = ({ setOrganizationName, organizationName }: Props) => {
   const [error, setError] = useState<ErrorInformation | undefined>(undefined);
   const [listViewMode, setListViewMode] = useState<ListViewMode>(() => getStoredListViewMode());
   const { permissions } = useOrgPermissions();
+  const [createProviderOpen, setCreateProviderOpen] = useState(false);
 
   // Track which data has been loaded to avoid re-fetching
   const modulesLoaded = useRef(false);
@@ -190,11 +192,17 @@ export const Registry = ({ setOrganizationName, organizationName }: Props) => {
   const pageItems = filtered?.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) ?? [];
   const noun = isModules ? "modules" : "providers";
 
-  const publishButton = permissions.manageModule && (
-    <LinkButton type="primary" icon={<CloudUploadOutlined />} to={`/organizations/${orgid}/registry/create`}>
-      Publish module
-    </LinkButton>
-  );
+  const publishButton = isModules
+    ? permissions.manageModule && (
+        <LinkButton type="primary" icon={<CloudUploadOutlined />} to={`/organizations/${orgid}/registry/create`}>
+          Publish module
+        </LinkButton>
+      )
+    : permissions.manageProvider && (
+        <Button type="primary" icon={<CloudUploadOutlined />} onClick={() => setCreateProviderOpen(true)}>
+          Publish provider
+        </Button>
+      );
   const searchButton = (type?: "primary") => (
     <LinkButton
       type={type}
@@ -213,10 +221,10 @@ export const Registry = ({ setOrganizationName, organizationName }: Props) => {
           description={
             isModules
               ? `There are no modules in ${organizationName} yet. Publish one from a Git repository, or add one from the public registry.`
-              : `There are no providers in ${organizationName} yet. Add one from the public registry.`
+              : `There are no providers in ${organizationName} yet. Add one from the public registry, or publish your own.`
           }
         >
-          {isModules && publishButton ? publishButton : searchButton("primary")}
+          {publishButton || searchButton("primary")}
         </EmptyState>
       );
     }
@@ -304,6 +312,14 @@ export const Registry = ({ setOrganizationName, organizationName }: Props) => {
         </Typography.Title>
       )}
       {renderItems()}
+      {orgid && (
+        <CreateProviderModal
+          open={createProviderOpen}
+          orgId={orgid}
+          organizationName={organizationName}
+          onCancel={() => setCreateProviderOpen(false)}
+        />
+      )}
     </PageWrapper>
   );
 };

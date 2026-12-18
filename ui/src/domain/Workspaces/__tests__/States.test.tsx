@@ -1,15 +1,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { States, stateRequestUrl } from "../States";
+import { DownloadState } from "../DownloadState";
+import { States } from "../States";
+import { stateRequestUrl } from "../stateRequestUrl";
 import { FlatJobHistory, Workspace } from "../../types";
 
 const apiGet = jest.fn();
+const apiPut = jest.fn();
 const clientGet = jest.fn();
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
-  default: { get: (...args: unknown[]) => apiGet(...args), put: jest.fn() },
+  default: { get: (...args: unknown[]) => apiGet(...args), put: (...args: unknown[]) => apiPut(...args) },
   axiosClient: { get: (...args: unknown[]) => clientGet(...args) },
   getErrorMessage: (error: Error) => error.message,
 }));
@@ -60,6 +63,7 @@ const StatefulStates = ({ history }: { history: FlatJobHistory[] }) => {
 
 beforeEach(() => {
   apiGet.mockReset();
+  apiPut.mockReset();
   clientGet.mockReset();
 });
 
@@ -103,6 +107,65 @@ describe("States", () => {
     expect(clientGet).toHaveBeenCalledTimes(1);
     expect(clientGet).toHaveBeenCalledWith(`${storage}/2.json?sv=2024&sig=abc.json`);
     expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it("blocks rollback when the state URL is not on the Terrakube API", async () => {
+    const storage = "https://bucket.blob.core.windows.net/tfstate";
+    clientGet.mockResolvedValue({ data: { values: {} } });
+    render(<StatefulStates history={[version("1", `${storage}/1.json`, "2026-01-01")]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Version 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Roll back to this version/ }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Roll back" }));
+
+    expect(apiPut).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
+
+describe("DownloadState", () => {
+  const originalEnv = window._env_;
+  const { createObjectURL, revokeObjectURL } = URL;
+  const presigned = "https://bucket.s3.amazonaws.com/tfstate/o/w/state.json?X-Amz-Signature=a%2Bb&expires=123";
+
+  afterEach(() => {
+    window._env_ = originalEnv;
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    {
+      source: "the current API",
+      output: "https://old-api.example.com/tfstate/v1/organization/o/workspace/w/state/1.json?v=1",
+      expected: "https://app.example.com/api/tfstate/v1/organization/o/workspace/w/state/1.json?v=1",
+      get: apiGet,
+      unused: clientGet,
+    },
+    { source: "presigned storage", output: presigned, expected: presigned, get: clientGet, unused: apiGet },
+  ])("downloads JSON from $source", async ({ output, expected, get, unused }) => {
+    window._env_ = {
+      ...originalEnv,
+      REACT_APP_TERRAKUBE_API_URL: "https://app.example.com/api/v1/",
+      REACT_APP_TERRAKUBE_PUBLIC_URL: "https://app.example.com",
+    };
+    const blob = new Blob(["{}"]);
+    get.mockResolvedValue({ data: blob });
+    URL.createObjectURL = jest.fn().mockReturnValue("blob:state");
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<DownloadState stateUrl={output} manageState />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(get).toHaveBeenCalledWith(expected, { responseType: "blob" });
+    expect(unused).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
+    expect(click.mock.contexts[0]).toHaveProperty("download", "terrakube-state.json");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:state");
   });
 });
 
