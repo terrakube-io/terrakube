@@ -60,6 +60,7 @@ import "./Workspaces.css";
 import { UNLOCK_CONFIRM_TEXT } from "./Settings/lockingCopy";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
+import WorkspaceStarButton from "@/modules/workspaces/components/WorkspaceStarButton";
 import { LinkButton } from "@/components/navigation/LinkButton";
 import RunList, { PolicyReadState } from "@/modules/workspaces/components/RunList";
 import WorkspaceStates from "@/modules/workspaces/components/WorkspaceStates";
@@ -1066,6 +1067,12 @@ export const WorkspaceDetails = ({
   const pageActions =
     !loading && workspace && !isSettings ? (
       <Space orientation="horizontal">
+        <WorkspaceStarButton
+          organizationId={organizationId}
+          workspaceId={id!}
+          workspaceName={workspaceName}
+          favoriteId={workspace.relationships.favorite?.data?.[0]?.id}
+        />
         {actions &&
           actions
             .reduce((acc: ActionWithSettings[], action: ActionWithSettings) => {

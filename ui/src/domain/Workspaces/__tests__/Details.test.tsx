@@ -112,7 +112,7 @@ describe("WorkspaceDetails", () => {
     "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
     "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
     "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
-    "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion,updatedBy,updatedDate,access,agent,history,job," +
+    "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion,updatedBy,updatedDate,access,agent,favorite,history,job," +
     "notificationConfiguration,organization,project,reference,runTriggers,schedule,sourceRunTriggers,ssh,variable," +
     "vcs,webhook,workspaceTag";
   const BASE_FIELDS =

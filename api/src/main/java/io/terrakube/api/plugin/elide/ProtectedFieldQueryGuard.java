@@ -73,11 +73,14 @@ public final class ProtectedFieldQueryGuard {
      *     teams.</li>
      *     <li>{@code project_summary.projectAccess.name}: the "My projects" list limits projects to the caller's
      *     teams.</li>
+     *     <li>{@code workspace.favorite.userId}: the workspace list limits workspaces to the ones the caller starred.
+     *     With another user's email it tells which of the workspaces the caller can read that user starred.</li>
      * </ul>
      */
     static final Set<String> EXACT_MATCH_PATHS = Set.of(
             "workspace.project.ownerTeam",
-            "project_summary.projectAccess.name");
+            "project_summary.projectAccess.name",
+            "workspace.favorite.userId");
 
     private static final Set<Operator> REFERENCE_OPERATORS =
             Set.of(Operator.IN, Operator.NOT, Operator.ISNULL, Operator.NOTNULL);

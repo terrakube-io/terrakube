@@ -70,7 +70,7 @@ const WORKSPACE_FIELDS =
   "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
   "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
   "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion," +
-  "updatedBy,updatedDate,access,agent,history,job,notificationConfiguration,organization,project,reference," +
+  "updatedBy,updatedDate,access,agent,favorite,history,job,notificationConfiguration,organization,project,reference," +
   "runTriggers,schedule,sourceRunTriggers,ssh,variable,vcs,webhook,workspaceTag";
 
 // Without planDurationMs/applyDurationMs, which would load every job's steps.

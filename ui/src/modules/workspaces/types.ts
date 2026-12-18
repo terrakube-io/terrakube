@@ -33,6 +33,8 @@ export type WorkspaceListItem = {
   currentMonthlyCost?: number | null;
   costCurrency?: string | null;
   costUpdatedAt?: string | null;
+  /** The id of the caller's star on this workspace, when they starred it. */
+  favoriteId?: string;
 };
 
 export type ListWorkspacesResponse = {
@@ -64,6 +66,8 @@ export type WorkspacePageRequest = {
   policyStatus?: string;
   /** Only the workspaces whose last drift check found changes. */
   drift?: boolean;
+  /** Only the workspaces this user (by email) starred. */
+  starredBy?: string;
   tagFilters?: WorkspaceTagFilter[];
   projectId?: string | null;
   sort:

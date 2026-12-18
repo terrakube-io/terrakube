@@ -21,7 +21,8 @@ jest.mock("@/components/layout/PageWrapper/PageWrapper", () => ({
     );
   },
 }));
-jest.mock("@/config/authConfig", () => ({ useAuth: () => ({ user: { profile: { sub: "user-1" } } }) }));
+let mockProfile: { sub: string; email?: string } = { sub: "user-1" };
+jest.mock("@/config/authConfig", () => ({ useAuth: () => ({ user: { profile: mockProfile } }) }));
 jest.mock("@/hooks", () => ({ usePolling: jest.fn(), useOrganizationJobStatusSubscription: jest.fn() }));
 jest.mock("@/modules/workspaces/components/WorkspaceFilter", () => () => null);
 let tableProps: any;
@@ -177,5 +178,51 @@ describe("OrganizationDetailsPage project filter", () => {
         true
       )
     );
+  });
+});
+
+describe("OrganizationDetailsPage starred workspaces", () => {
+  const starredWorkspace = { id: "ws-1", name: "prod", iacType: "terraform", source: "", favoriteId: "fav-1" };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    sessionStorage.clear();
+    localStorage.clear();
+    tableProps = undefined;
+    mockProfile = { sub: "user-1", email: "ana@example.com" };
+    (projectService.listProjects as jest.Mock).mockResolvedValue({ isError: false, data: [] });
+    (workspaceService.listWorkspacePage as jest.Mock).mockImplementation(async (request) =>
+      request.starredBy ? { ...emptyPage, data: { ...emptyPage.data, workspaces: [starredWorkspace] } } : emptyPage
+    );
+  });
+
+  afterAll(() => {
+    mockProfile = { sub: "user-1" };
+  });
+
+  it("shows the caller's starred workspaces, with the same filters, in a group above the list", async () => {
+    localStorage.setItem("groupByProject", "false");
+    render(<OrganizationsDetailPage organizationName="org" setOrganizationName={jest.fn()} />);
+
+    await waitFor(() => expect(tableProps?.groups?.[0]?.items).toEqual([starredWorkspace]));
+    expect(tableProps.groups.map((group: { key: string; label: string }) => group.label)).toEqual([
+      "Starred",
+      "All workspaces",
+    ]);
+    const [[listRequest], [starredRequest, starredCounts]] = (workspaceService.listWorkspacePage as jest.Mock).mock
+      .calls;
+    expect(listRequest.starredBy).toBeUndefined();
+    expect(starredRequest).toEqual({ ...listRequest, starredBy: "ana@example.com", first: 100 });
+    expect(starredCounts).toBe(false);
+  });
+
+  it("lists only the starred workspaces once Starred only is on, without a separate group", async () => {
+    sessionStorage.setItem("starredFilter", "true");
+    render(<OrganizationsDetailPage organizationName="org" setOrganizationName={jest.fn()} />);
+
+    await waitFor(() => expect(tableProps?.workspaces).toEqual([starredWorkspace]));
+    const calls = (workspaceService.listWorkspacePage as jest.Mock).mock.calls;
+    expect(calls.every(([request]) => request.starredBy === "ana@example.com" && request.first === 20)).toBe(true);
+    expect(tableProps.groups.map((group: { key: string }) => group.key)).not.toContain("__starred__");
   });
 });

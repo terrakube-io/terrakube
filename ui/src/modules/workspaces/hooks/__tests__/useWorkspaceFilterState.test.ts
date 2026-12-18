@@ -46,6 +46,17 @@ describe("useWorkspaceFilterState", () => {
     expect(localStorage.getItem("groupByProject")).toBe("false");
   });
 
+  it("setStarredOnly updates state and persists to sessionStorage, like the other filters", () => {
+    const { result } = renderHook(() => useWorkspaceFilterState());
+    expect(result.current.starredOnly).toBe(false);
+    act(() => result.current.setStarredOnly(true));
+    expect(result.current.starredOnly).toBe(true);
+    expect(sessionStorage.getItem("starredFilter")).toBe("true");
+
+    const { result: reopened } = renderHook(() => useWorkspaceFilterState());
+    expect(reopened.current.starredOnly).toBe(true);
+  });
+
   it("setTagFilters updates state", () => {
     const { result } = renderHook(() => useWorkspaceFilterState());
     act(() => result.current.setTagFilters([{ tagId: "tag-1", value: "prod" }, { tagId: "tag-2" }]));

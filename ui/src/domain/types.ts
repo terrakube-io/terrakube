@@ -644,6 +644,8 @@ export type Workspace = {
     project?: RelationshipItem;
     history?: RelationshipArray;
     vcs?: RelationshipItem;
+    /** The caller's own star, when they starred the workspace. */
+    favorite?: { data: { type: string; id: string }[] };
   };
 };
 export type WorkspaceAttributes = {

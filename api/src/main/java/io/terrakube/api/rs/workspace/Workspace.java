@@ -25,6 +25,7 @@ import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.webhook.Webhook;
 import io.terrakube.api.rs.workspace.access.Access;
 import io.terrakube.api.rs.workspace.content.Content;
+import io.terrakube.api.rs.workspace.favorite.WorkspaceFavorite;
 import io.terrakube.api.rs.workspace.history.History;
 import io.terrakube.api.rs.workspace.parameters.Variable;
 import io.terrakube.api.rs.workspace.schedule.Schedule;
@@ -319,6 +320,16 @@ public class Workspace extends GenericAuditFields {
 
     @OneToMany(mappedBy = "workspace")
     private List<WorkspaceTag> workspaceTag;
+
+    /**
+     * The stars of this workspace; each caller reads only their own (WorkspaceFavoriteOwner).
+     *
+     * The permission mirrors the one on {@link #job}: anyone who sees the workspace may star it, and Elide adds the
+     * new favorite to this collection when it is created, so a stricter rule here would lock out readers.
+     */
+    @UpdatePermission(expression = "team view workspace OR team project limited view workspace OR team limited view workspace")
+    @OneToMany(mappedBy = "workspace")
+    private List<WorkspaceFavorite> favorite;
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = WorkspaceProjectTagHook.class)

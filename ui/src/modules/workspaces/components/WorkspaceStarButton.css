@@ -1,0 +1,9 @@
+/* Above the link stretched over a row or card, so starring does not open the workspace. */
+.workspace-star-button {
+  position: relative;
+  z-index: 2;
+}
+
+.ant-btn.workspace-star-button--starred {
+  color: var(--tk-status-warning);
+}

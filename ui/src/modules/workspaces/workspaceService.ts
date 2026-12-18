@@ -186,6 +186,7 @@ function workspaceFilter(
         : `policyComplianceStatus==${quoteRsql(policyStatus)}`
       : undefined,
     drift ? "driftStatus==drifted" : undefined,
+    request.starredBy ? `favorite.userId==${quoteRsql(request.starredBy)}` : undefined,
     // PostgreSQL sorts NULLs first on DESC; exclude unpriced workspaces when sorting by cost
     request.sort === "cost_desc" || request.sort === "cost_asc" ? "currentMonthlyCost=isnull=false" : undefined
   );
@@ -371,6 +372,7 @@ async function listWorkspacePage(
                   costUpdatedAt
                   workspaceTag { edges { node { tagId value } } }
                   project { edges { node { id name } } }
+                  favorite { edges { node { id } } }
                 }
               }
               pageInfo { endCursor hasNextPage totalRecords }
@@ -426,6 +428,8 @@ async function listWorkspacePage(
     tags: toTagBindings(node.workspaceTag?.edges),
     projectId: node.project?.edges?.[0]?.node?.id,
     projectName: node.project?.edges?.[0]?.node?.name,
+    // The API returns only the caller's own star.
+    favoriteId: node.favorite?.edges?.[0]?.node?.id,
   }));
   const count = (alias: string) => organization?.[alias]?.pageInfo?.totalRecords ?? 0;
 
@@ -466,12 +470,28 @@ async function removeWorkspaceFromProject(orgId: string, workspaceId: string): P
   );
 }
 
+// The API makes the caller the owner of the star, so nothing else is sent.
+async function starWorkspace(orgId: string, workspaceId: string): Promise<string> {
+  const response = await axiosAuxiliary.post(
+    `organization/${orgId}/workspace/${workspaceId}/favorite`,
+    { data: { type: "workspace_favorite" } },
+    { headers: { "Content-Type": "application/vnd.api+json" } }
+  );
+  return response.data.data.id;
+}
+
+async function unstarWorkspace(orgId: string, workspaceId: string, favoriteId: string): Promise<void> {
+  await axiosAuxiliary.delete(`organization/${orgId}/workspace/${workspaceId}/favorite/${favoriteId}`);
+}
+
 const methods = {
   listWorkspaces,
   listWorkspacePage,
   clearTagFilterCache,
   assignWorkspaceToProject,
   removeWorkspaceFromProject,
+  starWorkspace,
+  unstarWorkspace,
 };
 
 export default methods;

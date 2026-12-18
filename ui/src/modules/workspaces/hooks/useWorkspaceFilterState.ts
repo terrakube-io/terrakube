@@ -7,6 +7,7 @@ export function useWorkspaceFilterState() {
   const [search, setSearch] = useState<string>(sessionStorage.getItem("searchValue") || "");
   const [tagFilters, setTagFilters] = useState<WorkspaceTagFilter[]>([]);
   const [projectId, setProjectIdState] = useState<string | null>(sessionStorage.getItem("projectFilter") || null);
+  const [starredOnly, setStarredOnlyState] = useState<boolean>(sessionStorage.getItem("starredFilter") === "true");
   const [groupByProject, setGroupByProjectState] = useState<boolean>(
     localStorage.getItem("groupByProject") !== "false"
   );
@@ -19,6 +20,11 @@ export function useWorkspaceFilterState() {
   const setProjectId = (value: string | null) => {
     setProjectIdState(value);
     sessionStorage.setItem("projectFilter", value ?? "");
+  };
+
+  const setStarredOnly = (value: boolean) => {
+    setStarredOnlyState(value);
+    sessionStorage.setItem("starredFilter", String(value));
   };
 
   const setGroupByProject = (value: boolean) => {
@@ -37,6 +43,8 @@ export function useWorkspaceFilterState() {
     setTagFilters,
     projectId,
     setProjectId,
+    starredOnly,
+    setStarredOnly,
     groupByProject,
     setGroupByProject,
   };

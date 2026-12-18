@@ -356,6 +356,7 @@ describe("workspacePageRequest", () => {
       "updatedDate",
       "access",
       "agent",
+      "favorite",
       "history",
       "job",
       "notificationConfiguration",

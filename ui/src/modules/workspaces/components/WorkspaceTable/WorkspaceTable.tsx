@@ -16,6 +16,7 @@ import WorkspaceTagChips from "@/modules/workspaces/components/WorkspaceTagChips
 import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 import PolicyStatusTag from "@/components/display/PolicyStatusTag";
 import LastRun from "@/modules/workspaces/components/LastRun";
+import WorkspaceStarButton from "@/modules/workspaces/components/WorkspaceStarButton";
 import IacTypeLogo from "@/modules/workspaces/components/IacTypeLogo";
 import VcsLogo from "@/components/display/VcsLogo";
 import getVcsNameFromUrl from "@/modules/workspaces/utils/getVcsNameFromUrl";
@@ -61,6 +62,8 @@ type Props = {
   onSetGroupsCollapsed?: (keys: string[], collapsed: boolean) => void;
   /** Shows every group open, e.g. while a search is active, without touching the stored choices. */
   groupsForcedOpen?: boolean;
+  /** Called after the caller stars or unstars a workspace from its row. */
+  onFavoriteChange?: (item: WorkspaceListItem, favoriteId?: string) => void;
 };
 
 type SortSpec =
@@ -135,6 +138,7 @@ function WorkspaceRow({
   hideProject,
   defaultTags,
   selection,
+  onFavoriteChange,
   semantic = false,
 }: {
   item: WorkspaceListItem;
@@ -145,6 +149,7 @@ function WorkspaceRow({
   hideProject: boolean;
   defaultTags?: ReadonlyMap<string, string>;
   selection?: Props["selection"];
+  onFavoriteChange?: Props["onFavoriteChange"];
   semantic?: boolean;
 }) {
   const checked = !!selection?.selected.some((row) => row.id === item.id);
@@ -175,6 +180,13 @@ function WorkspaceRow({
           onClick={() => rememberWorkspaceOrigin(item.id, origin)}
         />
         <div className="workspace-name-line1">
+          <WorkspaceStarButton
+            organizationId={organizationId}
+            workspaceId={item.id}
+            workspaceName={item.name}
+            favoriteId={item.favoriteId}
+            onChange={(favoriteId) => onFavoriteChange?.(item, favoriteId)}
+          />
           {item.locked && <LockOutlined aria-label="Locked" className="workspace-lock-icon" />}
           <Typography.Text className="workspace-name" ellipsis title={item.name}>
             {item.name}
@@ -302,6 +314,7 @@ export default function WorkspaceTable({
   onToggleGroup,
   onSetGroupsCollapsed,
   groupsForcedOpen = false,
+  onFavoriteChange,
 }: Props) {
   const listId = useId();
   const rowOrigin = origin ?? listOrigin(organizationId);
@@ -480,6 +493,7 @@ export default function WorkspaceTable({
                           hideProject={hideProject}
                           defaultTags={defaultTags}
                           selection={selection}
+                          onFavoriteChange={onFavoriteChange}
                         />
                       ))}
                     {!isCollapsed && !isControlled && group.items.length > GROUP_PREVIEW_SIZE && (
@@ -508,6 +522,7 @@ export default function WorkspaceTable({
                 hideProject={hideProject}
                 defaultTags={defaultTags}
                 selection={selection}
+                onFavoriteChange={onFavoriteChange}
                 semantic
               />
             ))}

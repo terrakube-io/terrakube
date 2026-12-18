@@ -837,6 +837,13 @@ export interface ApiAttributes {
     updatedBy: string | null;
     updatedDate: string | null;
   };
+  workspace_favorite: {
+    createdBy: string | null;
+    createdDate: string | null;
+    updatedBy: string | null;
+    updatedDate: string | null;
+    userId: string;
+  };
   workspacetag: {
     createdBy: string | null;
     createdDate: string | null;
@@ -1638,6 +1645,7 @@ export const API_SCHEMA = {
     relationships: {
       access: { type: "access", many: true, required: false },
       agent: { type: "agent", many: false, required: false },
+      favorite: { type: "workspace_favorite", many: true, required: false },
       history: { type: "history", many: true, required: false },
       job: { type: "job", many: true, required: false },
       notificationConfiguration: { type: "notification_configuration", many: true, required: false },
@@ -1652,6 +1660,13 @@ export const API_SCHEMA = {
       vcs: { type: "vcs", many: false, required: false },
       webhook: { type: "webhook", many: false, required: false },
       workspaceTag: { type: "workspacetag", many: true, required: false },
+    },
+  },
+  workspace_favorite: {
+    root: false,
+    attributes: ["createdBy", "createdDate", "updatedBy", "updatedDate", "userId"],
+    relationships: {
+      workspace: { type: "workspace", many: false, required: true },
     },
   },
   workspacetag: {

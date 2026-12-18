@@ -273,6 +273,24 @@ describe("WorkspaceFilter", () => {
     expect(onDriftedChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("offers Starred only where the list can show the caller's stars, and Clear all turns it off", () => {
+    const onStarredOnlyChange = jest.fn();
+    const { rerender } = render(<WorkspaceFilter {...baseProps} compact />);
+    expect(screen.queryByRole("button", { name: /Starred only/ })).not.toBeInTheDocument();
+
+    rerender(<WorkspaceFilter {...baseProps} compact onStarredOnlyChange={onStarredOnlyChange} />);
+    const pill = screen.getByRole("button", { name: /Starred only/ });
+    expect(pill).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByText("Clear all")).not.toBeInTheDocument();
+    fireEvent.click(pill);
+    expect(onStarredOnlyChange).toHaveBeenCalledWith(true);
+
+    rerender(<WorkspaceFilter {...baseProps} compact starredOnly onStarredOnlyChange={onStarredOnlyChange} />);
+    expect(screen.getByRole("button", { name: /Starred only/ })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByText("Clear all"));
+    expect(onStarredOnlyChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("keeps the Drifted pill when nothing has drifted, so the filter can be found", () => {
     render(
       <WorkspaceFilter {...baseProps} compact statusCounts={{ All: 9, drifted: 0 }} onDriftedChange={jest.fn()} />

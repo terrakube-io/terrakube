@@ -168,6 +168,45 @@ describe("workspaceService.listWorkspacePage", () => {
     expect(without.variables.filter).not.toContain("driftStatus");
   });
 
+  it("lists only the caller's starred workspaces, in the page and in its counts, and reads the caller's star", async () => {
+    mockApiPost.mockResolvedValue({
+      isError: false,
+      responseCode: 200,
+      data: {
+        organization: {
+          edges: [
+            {
+              node: {
+                name: "acme",
+                workspace: {
+                  edges: [
+                    { node: { id: "ws-1", name: "starred", favorite: { edges: [{ node: { id: "fav-1" } }] } } },
+                    { node: { id: "ws-2", name: "plain", favorite: { edges: [] } } },
+                  ],
+                  pageInfo: { hasNextPage: false, totalRecords: 2 },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    const result = await workspaceService.listWorkspacePage({
+      organizationId: "org-1",
+      first: 20,
+      after: 0,
+      sort: "name_asc",
+      starredBy: "ana@example.com",
+    });
+
+    const { query, variables } = mockApiPost.mock.calls[0][1];
+    expect(query).toContain("favorite { edges { node { id } } }");
+    expect(variables.filter).toBe('favorite.userId=="ana@example.com"');
+    expect(variables.statusAll).toBe('favorite.userId=="ana@example.com"');
+    expect(result.data!.workspaces.map((workspace) => workspace.favoriteId)).toEqual(["fav-1", undefined]);
+  });
+
   it("matches the full request exercised by the API integration test", async () => {
     mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
     await workspaceService.listWorkspacePage({

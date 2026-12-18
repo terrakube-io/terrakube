@@ -172,4 +172,5 @@
     <include file="/db/changelog/local/changelog-2.35.0-provider-hosting.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-dispatch-error.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-workspace-drift-config.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-workspace-favorite.xml"/>
 </databaseChangeLog>

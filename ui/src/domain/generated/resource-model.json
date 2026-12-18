@@ -5392,6 +5392,12 @@
           "required": false
         },
         {
+          "name": "favorite",
+          "target": "workspace_favorite",
+          "many": true,
+          "required": false
+        },
+        {
           "name": "history",
           "target": "history",
           "many": true,
@@ -5474,6 +5480,62 @@
           "target": "workspacetag",
           "many": true,
           "required": false
+        }
+      ]
+    },
+    {
+      "name": "workspace_favorite",
+      "root": false,
+      "attributes": [
+        {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "userId",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "workspace",
+          "target": "workspace",
+          "many": false,
+          "required": true
         }
       ]
     },

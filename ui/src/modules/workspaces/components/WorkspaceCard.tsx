@@ -13,6 +13,7 @@ import WorkspaceTagChips from "@/modules/workspaces/components/WorkspaceTagChips
 import { TagModel } from "@/modules/organizations/types";
 import { ORGANIZATION_ARCHIVE } from "@/config/actionTypes";
 import IacTypeLogo from "./IacTypeLogo";
+import WorkspaceStarButton from "./WorkspaceStarButton";
 import { relativeTime, NEVER_RUN_LABEL } from "@/modules/utils/dates";
 import "./WorkspaceCard.css";
 
@@ -22,8 +23,10 @@ type Props = {
   organizationId?: string;
   /** Left out where every card is in the same project, as on the project's own page. */
   hideProject?: boolean;
+  /** Called after the caller stars or unstars the workspace from its card. */
+  onFavoriteChange?: (favoriteId?: string) => void;
 };
-export default function WorkspaceCard({ item, tags, organizationId, hideProject = false }: Props) {
+export default function WorkspaceCard({ item, tags, organizationId, hideProject = false, onFavoriteChange }: Props) {
   const orgId = organizationId || sessionStorage.getItem(ORGANIZATION_ARCHIVE) || undefined;
   return (
     <Card hoverable className="workspace-card">
@@ -39,6 +42,15 @@ export default function WorkspaceCard({ item, tags, organizationId, hideProject 
             </Tag>
           )}
           <WorkspaceTagChips bindings={item.tags} tags={tags} />
+          {orgId && (
+            <WorkspaceStarButton
+              organizationId={orgId}
+              workspaceId={item.id}
+              workspaceName={item.name}
+              favoriteId={item.favoriteId}
+              onChange={onFavoriteChange}
+            />
+          )}
         </Flex>
       </div>
       <Typography.Paragraph type="secondary" className="workspace-card-description" ellipsis={{ rows: 2 }}>

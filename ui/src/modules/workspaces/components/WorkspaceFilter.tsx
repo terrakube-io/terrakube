@@ -7,6 +7,7 @@ import {
   DownOutlined,
   PlusOutlined,
   SearchOutlined,
+  StarOutlined,
 } from "@ant-design/icons";
 import { Button, Input, Popover, Select, Switch, Tag } from "antd";
 import clsx from "classnames";
@@ -46,6 +47,9 @@ type Props = {
   /** Offered where the list can be narrowed to the workspaces whose last drift check found changes. */
   drifted?: boolean;
   onDriftedChange?: (drifted: boolean) => void;
+  /** Offered where the list can be narrowed to the workspaces the caller starred. */
+  starredOnly?: boolean;
+  onStarredOnlyChange?: (starredOnly: boolean) => void;
 };
 
 export default function WorkspaceFilter({
@@ -71,6 +75,8 @@ export default function WorkspaceFilter({
   statusCounts,
   drifted = false,
   onDriftedChange,
+  starredOnly = false,
+  onStarredOnlyChange,
 }: Props) {
   const [searchInputValue, setSearchInputValue] = useState(search);
   const searchRef = useRef<InputRef>(null);
@@ -219,6 +225,7 @@ export default function WorkspaceFilter({
     tagFilters.length > 0 ||
     !!projectId ||
     drifted ||
+    starredOnly ||
     search.trim() !== "";
   const handleClearFilters = () => {
     setSearchInputValue("");
@@ -231,6 +238,7 @@ export default function WorkspaceFilter({
     setTempTagRows([{ key: "", value: "" }]);
     onProjectIdChange(null);
     onDriftedChange?.(false);
+    onStarredOnlyChange?.(false);
     if (costSorted) onSortChange("name_asc");
   };
 
@@ -368,6 +376,19 @@ export default function WorkspaceFilter({
               {statusCounts?.drifted !== undefined && (
                 <span className="workspace-status-count">{statusCounts.drifted}</span>
               )}
+            </button>
+          </div>
+        )}
+        {onStarredOnlyChange && (
+          <div className="workspace-status-pills" role="group" aria-label="Starred">
+            <button
+              type="button"
+              aria-pressed={starredOnly}
+              className={clsx("workspace-status-pill", { "workspace-status-pill--active": starredOnly })}
+              onClick={() => onStarredOnlyChange(!starredOnly)}
+            >
+              <StarOutlined aria-hidden />
+              Starred only
             </button>
           </div>
         )}

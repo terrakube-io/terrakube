@@ -52,5 +52,6 @@ export const fields: Fields = {
   webhook: fragmentBuilder("webhook"),
   webhook_event: fragmentBuilder("webhook_event"),
   workspace: fragmentBuilder("workspace"),
+  workspace_favorite: fragmentBuilder("workspace_favorite"),
   workspacetag: fragmentBuilder("workspacetag"),
 };

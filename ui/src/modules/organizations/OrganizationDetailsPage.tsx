@@ -1,4 +1,4 @@
-import { Flex, List, message, Pagination, Space } from "antd";
+import { Flex, List, message, Pagination, Space, Typography } from "antd";
 import { listOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import { ImportOutlined, PlusOutlined } from "@ant-design/icons";
@@ -35,13 +35,18 @@ type Props = {
 };
 
 const DEFAULT_PAGE_SIZE = 20;
+// The most starred workspaces the group above the first page shows; "Starred only" pages through all of them.
+const STARRED_GROUP_SIZE = 100;
 
 export default function OrganizationsDetailPage({ organizationName, setOrganizationName }: Props) {
   const { id } = useParams();
   const filterState = useWorkspaceFilterState();
   const auth = useAuth();
   const collapsedGroups = useCollapsedProjectGroups(auth.user?.profile?.sub, id);
+  // Stars belong to the email the API sees in the caller's token.
+  const email = auth.user?.profile?.email;
   const [workspaces, setWorkspaces] = useState<WorkspaceListItem[]>([]);
+  const [starred, setStarred] = useState<WorkspaceListItem[]>([]);
   const [sortOption, setSortOption] = useState<WorkspaceSortOption>(() => getStoredWorkspaceSortOption());
   const [tags, setTags] = useState<TagModel[]>([]);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
@@ -73,6 +78,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     filterState.policyStatus,
     filterState.tagFilters,
     filterState.projectId,
+    filterState.starredOnly,
     sortOption,
     pageSize,
   ]);
@@ -88,6 +94,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       policyStatus: filterState.policyStatus,
       tagFilters: filterState.tagFilters,
       projectId: filterState.projectId,
+      starredBy: filterState.starredOnly ? email : undefined,
       sort: sortOption,
     };
   }, [
@@ -99,6 +106,8 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     filterState.policyStatus,
     filterState.tagFilters,
     filterState.projectId,
+    filterState.starredOnly,
+    email,
     sortOption,
   ]);
 
@@ -116,7 +125,15 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       if (!request) return;
       const includeStatusCounts = !silent && countsKey !== loadedCountsKey.current;
       const sequence = ++requestSequence.current;
-      const response = await workspaceService.listWorkspacePage(request, includeStatusCounts);
+      // The starred workspaces among the ones the filters leave, above the list on its first page.
+      const starredRequest =
+        email && !request.starredBy && request.after === 0
+          ? { ...request, starredBy: email, first: STARRED_GROUP_SIZE }
+          : undefined;
+      const [response, starredResponse] = await Promise.all([
+        workspaceService.listWorkspacePage(request, includeStatusCounts),
+        starredRequest ? workspaceService.listWorkspacePage(starredRequest, false) : undefined,
+      ]);
       if (sequence !== requestSequence.current) return;
 
       if (response.isError || !response.data) {
@@ -134,6 +151,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       }
 
       setWorkspaces(response.data.workspaces);
+      if (!starredResponse?.isError) setStarred(starredResponse?.data?.workspaces ?? []);
       if (response.data.organizationName) {
         sessionStorage.setItem(ORGANIZATION_NAME, response.data.organizationName);
         setOrganizationName(response.data.organizationName);
@@ -148,7 +166,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       setError(undefined);
       setLoading(false);
     },
-    [request, countsKey, setOrganizationName]
+    [request, countsKey, email, setOrganizationName]
   );
 
   useEffect(() => {
@@ -185,11 +203,12 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     organizationId: id ?? "",
     enabled: Boolean(id),
     onEvent: (event) => {
-      setWorkspaces((current) =>
+      const withStatus = (current: WorkspaceListItem[]) =>
         current.map((workspace) =>
           workspace.id === event.workspaceId ? { ...workspace, lastStatus: event.status as JobStatus } : workspace
-        )
-      );
+        );
+      setWorkspaces(withStatus);
+      setStarred(withStatus);
     },
   });
 
@@ -220,6 +239,26 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   };
 
   const showGrouped = listViewMode === "compact" && filterState.groupByProject && filterState.projectId === null;
+  const starredGroup = { key: "__starred__", label: "Starred", items: starred };
+  const tableGroups =
+    starred.length > 0
+      ? [starredGroup, ...(showGrouped ? groups : [{ key: "__all__", label: "All workspaces", items: workspaces }])]
+      : showGrouped
+        ? groups
+        : undefined;
+  const refreshAfterStar = () => fetchPage(true);
+
+  const renderCard = (item: WorkspaceListItem) => (
+    <List.Item className="workspace-card-item">
+      <Link
+        to={`/organizations/${id}/workspaces/${item.id}`}
+        aria-label={`Open workspace ${item.name}`}
+        className="workspace-card-link"
+        onClick={() => rememberWorkspaceOrigin(item.id, listOrigin(id!))}
+      />
+      <WorkspaceCard tags={tags} item={item} organizationId={id} onFavoriteChange={refreshAfterStar} />
+    </List.Item>
+  );
 
   return (
     <PageWrapper
@@ -267,6 +306,8 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             onProjectIdChange={filterState.setProjectId}
             groupByProject={filterState.groupByProject}
             onGroupByProjectChange={filterState.setGroupByProject}
+            starredOnly={Boolean(email) && filterState.starredOnly}
+            onStarredOnlyChange={email ? filterState.setStarredOnly : undefined}
           />
         )}
         <EstimatedSpendRollupCard
@@ -279,7 +320,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
           <WorkspaceTable
             organizationId={id}
             workspaces={workspaces}
-            groups={showGrouped ? groups : undefined}
+            groups={tableGroups}
             tags={tags}
             onSelectProject={filterState.setProjectId}
             sortOption={sortOption}
@@ -292,25 +333,19 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             onToggleGroup={collapsedGroups.toggle}
             onSetGroupsCollapsed={collapsedGroups.setCollapsed}
             groupsForcedOpen={debouncedSearch.trim() !== ""}
+            onFavoriteChange={refreshAfterStar}
           />
         )}
         {listViewMode === "cards" && (
           <>
-            <List
-              split={false}
-              dataSource={workspaces}
-              renderItem={(item) => (
-                <List.Item className="workspace-card-item">
-                  <Link
-                    to={`/organizations/${id}/workspaces/${item.id}`}
-                    aria-label={`Open workspace ${item.name}`}
-                    className="workspace-card-link"
-                    onClick={() => rememberWorkspaceOrigin(item.id, listOrigin(id!))}
-                  />
-                  <WorkspaceCard tags={tags} item={item} organizationId={id} />
-                </List.Item>
-              )}
-            />
+            {starred.length > 0 && (
+              <>
+                <Typography.Title level={5}>Starred</Typography.Title>
+                <List split={false} dataSource={starred} renderItem={renderCard} />
+                <Typography.Title level={5}>All workspaces</Typography.Title>
+              </>
+            )}
+            <List split={false} dataSource={workspaces} renderItem={renderCard} />
             <Pagination
               current={page}
               pageSize={pageSize}
