@@ -6,7 +6,7 @@ OAuth callbacks and webhooks each default to the API base URL. You can override 
 
 Set `TerrakubeVcsPublicUrl` (`io.terrakube.vcs.public-url`) to an HTTP or HTTPS base URL with an optional path prefix. For example, `https://oauth.example.com/prod/` produces `https://oauth.example.com/prod/callback/v1/vcs/<callback-id>`.
 
-Before changing the setting, configure the proxy to forward the prefixed callback path to the API and update the callback registered with each OAuth provider. Keep the existing callback ID. Terrakube does not update provider registrations automatically.
+Before changing the setting, configure the proxy to strip any path prefix so `/callback/v1/vcs/*` reaches the API (or `/api/callback/v1/vcs/*` in single-domain mode), and update the callback registered with each OAuth provider. Keep the existing callback ID. Terrakube does not update provider registrations automatically.
 
 ## Webhooks
 
