@@ -7,7 +7,7 @@ import {
   workspacePageRequest,
   addsCollection,
 } from "../workspaceDataUtils";
-import { Resource } from "../../types";
+import { Resource, VcsType } from "../../types";
 
 const baseResource: Resource = {
   name: "example",
@@ -184,6 +184,7 @@ describe("setupWorkspaceIncludes job and history titles", () => {
   const runSetup = async (payload: any) => {
     let capturedJobs: any[] = [];
     let capturedHistory: any[] = [];
+    let capturedVcsProvider: VcsType | undefined;
     await setupWorkspaceIncludes(
       payload,
       { jobs: true, variables: true, schedule: true },
@@ -197,7 +198,9 @@ describe("setupWorkspaceIncludes job and history titles", () => {
       },
       () => {},
       [],
-      () => {},
+      (vcsProvider) => {
+        capturedVcsProvider = vcsProvider;
+      },
       () => {},
       "",
       { get: () => Promise.resolve({ data: {} }) },
@@ -211,8 +214,16 @@ describe("setupWorkspaceIncludes job and history titles", () => {
       "org-1",
       "ws-1"
     );
-    return { jobs: capturedJobs, history: capturedHistory };
+    return { jobs: capturedJobs, history: capturedHistory, vcsProvider: capturedVcsProvider };
   };
+
+  // Run links are built in this provider's URL scheme, so a workspace without one must not keep the last one's.
+  it("reports the workspace's VCS provider, and none for a workspace without a VCS connection", async () => {
+    const withVcs = createPayload("UI");
+    withVcs.included.push({ id: "vcs-1", type: "vcs", attributes: { vcsType: "GITLAB" } } as never);
+    expect((await runSetup(withVcs)).vcsProvider).toBe("GITLAB");
+    expect((await runSetup(createPayload("UI"))).vcsProvider).toBe(VcsType.UNKNOWN);
+  });
 
   it("preserves approval details in run history", async () => {
     const payload = createPayload("UI");

@@ -671,3 +671,15 @@
 [data-theme="light"] .ant-typography.ant-typography-warning {
   color: var(--tk-status-warning);
 }
+
+/*
+ * The UI mixes two icon libraries. Antd's icons come wrapped in .anticon, which antd aligns with
+ * vertical-align: -0.125em. react-icons render a bare 1em-tall <svg> whose bottom edge would rest on the text
+ * baseline, putting its middle half an em up: above the middle of the capitals, so it looks high. index.tsx
+ * gives them this class. Rather than antd's fixed guess, centre the icon on the cap height of the surrounding
+ * font: moving its bottom edge by (cap - em) / 2, a negative amount, puts its middle at half the cap height.
+ * In a flex row vertical-align does nothing, as for .anticon.
+ */
+.react-icon {
+  vertical-align: calc((1cap - 1em) / 2);
+}

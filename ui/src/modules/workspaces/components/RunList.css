@@ -130,9 +130,10 @@
   font-size: 12px;
 }
 
-/* Tooltips in a row sit above the stretched link. */
+/* Tooltips and links out of a row (pull request, commit) sit above the stretched link. */
 .run-row-time,
-.run-row-warning {
+.run-row-warning,
+.run-row-meta a {
   position: relative;
   z-index: 1;
 }

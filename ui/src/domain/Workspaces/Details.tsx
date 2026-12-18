@@ -82,6 +82,8 @@ import RunList, { PolicyReadState } from "@/modules/workspaces/components/RunLis
 import WorkspaceStates from "@/modules/workspaces/components/WorkspaceStates";
 import { PolicyResult, listRunPolicyResults } from "@/modules/workspaces/runPolicyService";
 import PlanSummaryText from "@/modules/workspaces/components/PlanSummaryText";
+import VcsRunRef, { JobViaRef } from "@/modules/workspaces/components/VcsRunRef";
+import runVcsLinks from "@/modules/workspaces/utils/runVcsLinks";
 import { shortAgo } from "@/modules/projects/projectHealth";
 import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 
@@ -394,6 +396,7 @@ export const WorkspaceDetails = ({
     setCollectionEnvVariables([]);
     setGlobalVariables([]);
     setGlobalEnvVariables([]);
+    setVCSProvider(VcsType.UNKNOWN);
     loadedRequest.current = tabRequest;
     setLoading(true);
     setLoadError(null);
@@ -682,6 +685,15 @@ export const WorkspaceDetails = ({
   const metrics = computeWorkspaceMetrics(jobs ?? []);
 
   const renderSection = (workspace: Workspace) => {
+    const latestJobVcs = latestJob
+      ? runVcsLinks({
+          source: workspace.attributes.source,
+          vcsType: vcsProvider,
+          via: latestJob.via,
+          prNumber: latestJob.prNumber,
+          commitId: latestJob.commitId,
+        })
+      : {};
     switch (activeKey) {
       case TAB_OVERVIEW:
         return (
@@ -726,11 +738,16 @@ export const WorkspaceDetails = ({
                         <Avatar size={20} shape="square" icon={<UserOutlined />} />
                         <span>
                           <strong>{latestJob.createdBy}</strong> triggered a run {latestJob.latestChange} via{" "}
-                          <strong>{latestJob.via || "UI"}</strong>
-                          {latestJob.commitId && latestJob.commitId !== "000000000" && (
+                          <strong>
+                            <JobViaRef via={latestJob.via} pullRequest={latestJobVcs.pullRequest} />
+                          </strong>
+                          {latestJobVcs.commit && (
                             <>
                               {" · "}
-                              <FiGitCommit aria-label="commit" /> <code>{latestJob.commitId.substring(0, 7)}</code>
+                              <FiGitCommit aria-label="commit" />{" "}
+                              <VcsRunRef link={latestJobVcs.commit}>
+                                <code>{latestJobVcs.commit.label}</code>
+                              </VcsRunRef>
                             </>
                           )}{" "}
                           <ApprovalAttribution approvedBy={latestJob.approvedBy} approvedAt={latestJob.approvedAt} />
@@ -992,6 +1009,8 @@ export const WorkspaceDetails = ({
           <RunList
             key={id}
             workspaceId={id}
+            source={workspace.attributes.source}
+            vcsType={vcsProvider}
             jobs={jobs}
             onRunClick={changeJob}
             runLink={runLink}
