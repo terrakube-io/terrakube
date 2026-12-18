@@ -11,10 +11,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
+import org.mockito.Mockito;
+import org.quartz.JobDataMap;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobKey;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import io.terrakube.api.plugin.scheduler.workspace.MigrateWorkspaceProjectJob;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter;
 import io.terrakube.api.repository.ProjectTagRepository;
 import io.terrakube.api.repository.TagRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -41,6 +50,14 @@ class ProjectDefaultTagTests extends ServerApplicationTests {
     private WorkspaceTagRepository workspaceTagRepository;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private WorkspaceMigrationPending migrationPending;
+    @Autowired
+    private WorkspaceProjectAssignmentWriter assignmentWriter;
+    @Autowired
+    private MigrateWorkspaceProjectJob migrationJob;
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     private Project project;
     private Tag tag;
@@ -156,6 +173,127 @@ class ProjectDefaultTagTests extends ServerApplicationTests {
             jdbcTemplate.update("delete from workspacetag where tag_id = ?", secondId);
             jdbcTemplate.update("delete from project_tag where tag_id = ?", secondId);
             jdbcTemplate.update("delete from tag where id = ?", secondId);
+        }
+    }
+
+    @Test
+    void defaultProjectMigrationCopiesTagsAtomicallyAndPreservesExistingValues() throws Exception {
+        Organization organization = organizationRepository.findById(UUID.fromString(ORG)).orElseThrow();
+        String previousDefault = organization.getDefault_project_id();
+        Tag second = new Tag();
+        second.setName("m-" + UUID.randomUUID().toString().substring(0, 8));
+        second.setOrganization(organization);
+        second = tagRepository.save(second);
+        String secondId = second.getId().toString();
+        ProjectTag secondDefault = new ProjectTag();
+        secondDefault.setProject(project);
+        secondDefault.setTagId(secondId);
+        secondDefault.setValue("second-from-project");
+        projectTagRepository.save(secondDefault);
+
+        Workspace workspace = new Workspace();
+        workspace.setName(workspaceName);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.14.0");
+        workspace.setOrganization(organization);
+        workspace = workspaceRepository.save(workspace);
+        UUID workspaceId = workspace.getId();
+        UUID organizationId = organization.getId();
+        WorkspaceTag own = new WorkspaceTag();
+        own.setWorkspace(workspace);
+        own.setTagId(tag.getId().toString());
+        own.setValue("own-value");
+        workspaceTagRepository.save(own);
+
+        pauseScheduler();
+        try {
+            organization.setDefault_project_id(null);
+            organizationRepository.saveAndFlush(organization);
+            given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"),
+                            "Content-Type", "application/vnd.api+json")
+                    .body("{\"data\":{\"type\":\"organization\",\"id\":\"" + ORG
+                            + "\",\"attributes\":{\"default_project_id\":\"" + project.getId() + "\"}}}")
+                    .patch("/api/v1/organization/" + ORG).then().log().ifValidationFails().statusCode(204);
+            jdbcTemplate.update("delete from workspace_project_migration where organization_id = ? and workspace_id <> ?",
+                    ORG, workspaceId.toString());
+            assertThat(migrationPending.contains(workspaceId, organization.getId(), project.getId())).isTrue();
+
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Organization currentOrganization = organizationRepository.findById(organizationId).orElseThrow();
+                assertThat(assignmentWriter.assignPendingIfUnchanged(workspaceId, currentOrganization, project, null))
+                        .isTrue();
+                status.setRollbackOnly();
+            });
+            assertThat(workspaceRepository.findById(workspaceId).orElseThrow().getProject()).isNull();
+            assertThat(tagsOf(workspaceName)).extracting(WorkspaceTag::getTagId)
+                    .containsExactly(tag.getId().toString());
+            assertThat(migrationPending.contains(workspaceId, organization.getId(), project.getId())).isTrue();
+
+            JobDataMap data = new JobDataMap();
+            data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, ORG);
+            data.put(MigrateWorkspaceProjectJob.PROJECT_ID, project.getId().toString());
+            JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
+            when(context.getMergedJobDataMap()).thenReturn(data);
+            migrationJob.execute(context);
+            migrationJob.execute(context);
+
+            assertThat(workspaceRepository.findById(workspaceId).orElseThrow().getProject().getId())
+                    .isEqualTo(project.getId());
+            assertThat(migrationPending.contains(workspaceId, organization.getId(), project.getId())).isFalse();
+            List<WorkspaceTag> tags = tagsOf(workspaceName);
+            assertThat(tags).hasSize(2);
+            assertThat(tags).filteredOn(t -> t.getTagId().equals(tag.getId().toString()))
+                    .extracting(WorkspaceTag::getValue).containsExactly("own-value");
+            assertThat(tags).filteredOn(t -> t.getTagId().equals(secondId))
+                    .extracting(WorkspaceTag::getValue).containsExactly("second-from-project");
+        } finally {
+            scheduler.deleteJob(new JobKey("WorkspaceMigration_" + ORG + "_" + project.getId(), "WorkspaceMigrationGroup"));
+            organization = organizationRepository.findById(UUID.fromString(ORG)).orElseThrow();
+            organization.setDefault_project_id(previousDefault);
+            organizationRepository.saveAndFlush(organization);
+            jdbcTemplate.update("delete from workspacetag where tag_id = ?", secondId);
+            jdbcTemplate.update("delete from project_tag where tag_id = ?", secondId);
+            jdbcTemplate.update("delete from tag where id = ?", secondId);
+            resumeScheduler();
+        }
+    }
+
+    @Test
+    void migrationDoesNotCopyTagsWhenTheWorkspaceWasReassigned() {
+        Organization organization = organizationRepository.findById(UUID.fromString(ORG)).orElseThrow();
+        String previousDefault = organization.getDefault_project_id();
+        Project other = new Project();
+        other.setName("other-" + UUID.randomUUID());
+        other.setOrganization(organization);
+        other = projectRepository.save(other);
+
+        Workspace workspace = new Workspace();
+        workspace.setName(workspaceName);
+        workspace.setSource("empty");
+        workspace.setBranch("remote-content");
+        workspace.setTerraformVersion("1.14.0");
+        workspace.setOrganization(organization);
+        workspace = workspaceRepository.save(workspace);
+        try {
+            organization.setDefault_project_id(project.getId().toString());
+            organization = organizationRepository.saveAndFlush(organization);
+            jdbcTemplate.update("insert into workspace_project_migration (workspace_id, organization_id, project_id) values (?, ?, ?)",
+                    workspace.getId().toString(), organization.getId().toString(), project.getId().toString());
+            workspace.setProject(other);
+            workspaceRepository.saveAndFlush(workspace);
+
+            assertThat(assignmentWriter.assignPendingIfUnchanged(workspace.getId(), organization, project, null))
+                    .isFalse();
+            assertThat(tagsOf(workspaceName)).isEmpty();
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                    .isEqualTo(other.getId());
+        } finally {
+            organization.setDefault_project_id(previousDefault);
+            organizationRepository.saveAndFlush(organization);
+            jdbcTemplate.update("delete from workspace_project_migration where workspace_id = ?", workspace.getId().toString());
+            jdbcTemplate.update("delete from workspace where id = ?", workspace.getId().toString());
+            projectRepository.deleteById(other.getId());
         }
     }
 
