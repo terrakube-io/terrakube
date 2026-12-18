@@ -156,6 +156,66 @@ describe("StructuredPlanOutput", () => {
     expect(screen.getByText("Show 1 unchanged attribute")).toBeInTheDocument();
   });
 
+  it("shows the full line diff of a long multi-line string on demand", () => {
+    const before = ["replicas: 2", "image:", "  repository: nginx", "  tag: 1.27.0", "resources: {}"].join("\n");
+    const after = ["replicas: 2", "image:", "  repository: nginx", "  tag: 1.27.1", "resources: {}"].join("\n");
+    const { container } = render(
+      <StructuredPlanOutput
+        changes={[
+          {
+            address: "helm_release.web",
+            action: "update",
+            actions: ["update"],
+            before: { values: [before], name: "web" },
+            after: { values: [after], name: "web" },
+          },
+        ]}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /helm_release\.web/i }));
+    expect(container.querySelector(".structured-plan-fullValueContent")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show full change/ }));
+
+    const lines = Array.from(container.querySelectorAll(".structured-plan-fullValueLine")).map((line) => [
+      line.className.replace(/.*--/, ""),
+      line.textContent,
+    ]);
+    expect(lines).toEqual([
+      ["unchanged", "  replicas: 2"],
+      ["unchanged", "  image:"],
+      ["unchanged", "    repository: nginx"],
+      ["removed", "-   tag: 1.27.0"],
+      ["added", "+   tag: 1.27.1"],
+      ["unchanged", "  resources: {}"],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Hide full change/ }));
+    expect(container.querySelector(".structured-plan-fullValueContent")).toBeNull();
+  });
+
+  it("does not offer a full value view for short strings or sensitive values", () => {
+    render(
+      <StructuredPlanOutput
+        changes={[
+          {
+            address: "aws_instance.example",
+            action: "update",
+            actions: ["update"],
+            before: { instance_type: "t3.small", password: "a".repeat(100) },
+            after: { instance_type: "t3.medium", password: "b".repeat(100) },
+            beforeSensitive: { password: true },
+            afterSensitive: { password: true },
+          },
+        ]}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /aws_instance\.example/i }));
+    expect(screen.queryByRole("button", { name: /Show full/ })).not.toBeInTheDocument();
+  });
+
   it("filters rows by multiple selected actions with counts shown", () => {
     render(
       <StructuredPlanOutput
