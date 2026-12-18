@@ -1103,3 +1103,42 @@
   font-size: 12px;
   opacity: 0.7;
 }
+
+.structured-plan-fullValue {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.structured-plan-fullValue .structured-plan-hiddenCountToggle {
+  margin-top: 0;
+}
+
+.structured-plan-fullValueContent {
+  background: var(--tk-bg-elevated);
+  border: 1px solid var(--tk-border-primary);
+  border-radius: 6px;
+  color: var(--tk-text-primary);
+  font-family: "SFMono-Regular", Consolas, Monaco, monospace;
+  font-size: 11px;
+  margin: 6px 0 0;
+  max-height: 400px;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.structured-plan-fullValueLine {
+  min-height: 1.5em;
+  padding: 0 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.structured-plan-fullValueLine--added {
+  background: var(--run-create-bg);
+  color: var(--run-create);
+}
+
+.structured-plan-fullValueLine--removed {
+  background: var(--run-delete-bg);
+  color: var(--run-delete);
+}
