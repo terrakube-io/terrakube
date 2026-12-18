@@ -97,7 +97,7 @@ class TerraformOutputControllerTest {
 
     @Test
     void stepLogUnavailableMapsToControlled503WithRetryHint() {
-        ResponseEntity<?> response = controller.onStepLogUnavailable(
+        ResponseEntity<?> response = new TerraformStateExceptionHandler().handleStepLogUnavailable(
                 new StepLogUnavailableException("step log read failed", new RuntimeException("S3 timeout")));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
@@ -229,7 +229,7 @@ class TerraformOutputControllerTest {
 
     @Test
     void sseCapacityExceededMapsTo503WithRetryAfter() {
-        ResponseEntity<Void> response = controller.onSseCapacityExceeded();
+        ResponseEntity<Void> response = new TerraformStateExceptionHandler().handleSseCapacityExceeded();
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertEquals("5", response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));

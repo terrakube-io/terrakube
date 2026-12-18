@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.controller;
 
+import io.terrakube.api.plugin.http.TerrakubeApiExceptionHandler;
 import io.terrakube.api.plugin.vcs.discovery.VcsDiscoveryNotSupportedException;
 import io.terrakube.api.plugin.vcs.discovery.VcsGroupSummary;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryDiscoveryFacade;
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Collections;
 import java.util.List;
@@ -19,12 +22,16 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class VcsRepositoryControllerTest {
 
     VcsRepositoryDiscoveryFacade discoveryFacade;
     VcsRepository vcsRepository;
     VcsRepositoryController subject;
+    MockMvc mockMvc;
 
     final UUID vcsId = UUID.randomUUID();
 
@@ -33,6 +40,9 @@ class VcsRepositoryControllerTest {
         discoveryFacade = mock(VcsRepositoryDiscoveryFacade.class);
         vcsRepository = mock(VcsRepository.class);
         subject = new VcsRepositoryController(discoveryFacade, vcsRepository, mock(io.terrakube.api.plugin.vcs.VcsOAuthStateService.class));
+        mockMvc = MockMvcBuilders.standaloneSetup(subject)
+                .setControllerAdvice(new TerrakubeApiExceptionHandler())
+                .build();
     }
 
     private Vcs vcs() {
@@ -64,25 +74,25 @@ class VcsRepositoryControllerTest {
     }
 
     @Test
-    void listGroupsReturns422WhenDiscoveryNotSupported() {
+    void listGroupsReturns422WhenDiscoveryNotSupported() throws Exception {
         Vcs vcs = vcs();
         when(vcsRepository.findById(vcsId)).thenReturn(Optional.of(vcs));
         when(discoveryFacade.listGroups(vcs)).thenThrow(new VcsDiscoveryNotSupportedException("nope"));
 
-        ResponseEntity<List<VcsGroupSummary>> response = subject.listGroups(vcsId.toString());
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        mockMvc.perform(get("/vcs/v1/{vcsId}/groups", vcsId))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("nope"));
     }
 
     @Test
-    void listGroupsReturns500OnUnexpectedError() {
+    void listGroupsReturns500OnUnexpectedError() throws Exception {
         Vcs vcs = vcs();
         when(vcsRepository.findById(vcsId)).thenReturn(Optional.of(vcs));
         when(discoveryFacade.listGroups(vcs)).thenThrow(new RuntimeException("boom"));
 
-        ResponseEntity<List<VcsGroupSummary>> response = subject.listGroups(vcsId.toString());
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        mockMvc.perform(get("/vcs/v1/{vcsId}/groups", vcsId))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.detail").value("An unexpected error occurred"));
     }
 
     @Test
@@ -108,24 +118,24 @@ class VcsRepositoryControllerTest {
     }
 
     @Test
-    void listRepositoriesReturns422WhenDiscoveryNotSupported() {
+    void listRepositoriesReturns422WhenDiscoveryNotSupported() throws Exception {
         Vcs vcs = vcs();
         when(vcsRepository.findById(vcsId)).thenReturn(Optional.of(vcs));
         when(discoveryFacade.listRepositories(vcs, "group", "", 1)).thenThrow(new VcsDiscoveryNotSupportedException("nope"));
 
-        ResponseEntity<VcsRepositoryPage> response = subject.listRepositories(vcsId.toString(), "group", "", 1);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        mockMvc.perform(get("/vcs/v1/{vcsId}/repositories", vcsId).param("group", "group"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("nope"));
     }
 
     @Test
-    void listRepositoriesReturns500OnUnexpectedError() {
+    void listRepositoriesReturns500OnUnexpectedError() throws Exception {
         Vcs vcs = vcs();
         when(vcsRepository.findById(vcsId)).thenReturn(Optional.of(vcs));
         when(discoveryFacade.listRepositories(vcs, "group", "", 1)).thenThrow(new RuntimeException("boom"));
 
-        ResponseEntity<VcsRepositoryPage> response = subject.listRepositories(vcsId.toString(), "group", "", 1);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        mockMvc.perform(get("/vcs/v1/{vcsId}/repositories", vcsId).param("group", "group"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.detail").value("An unexpected error occurred"));
     }
 }

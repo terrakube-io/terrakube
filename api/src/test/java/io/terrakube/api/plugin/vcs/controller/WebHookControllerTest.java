@@ -8,7 +8,10 @@ import io.terrakube.api.plugin.vcs.WebhookService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Map;
 import java.util.UUID;
@@ -20,6 +23,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class WebHookControllerTest {
 
@@ -40,7 +47,7 @@ class WebHookControllerTest {
     }
 
     @Test
-    void processWebhookReturns404WhenV1DisabledForValidAndInvalidIds() {
+    void processWebhookReturns404WhenV1DisabledForValidAndInvalidIds() throws Exception {
         assertTrue(webhookProperties.getV1().isDisabled());
 
         ResponseEntity<String> validResponse = controller.processWebhook(
@@ -54,7 +61,7 @@ class WebHookControllerTest {
     }
 
     @Test
-    void processWebhookProcessesRequestWhenV1Enabled() {
+    void processWebhookProcessesRequestWhenV1Enabled() throws Exception {
         webhookProperties.getV1().setDisabled(false);
         String webhookId = UUID.randomUUID().toString();
 
@@ -65,5 +72,28 @@ class WebHookControllerTest {
         assertEquals(HttpStatus.UNAUTHORIZED, invalidResponse.getStatusCode());
         assertEquals(HttpStatus.OK, validResponse.getStatusCode());
         verify(webhookService).processWebhook(eq(webhookId), any(), eq(Map.of("X-Test", "1")));
+    }
+
+    @Test
+    void v2WebhookRejectedSignatureAndUnexpectedErrorsReturnBodylessStatusCodes() throws Exception {
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new WebHookExceptionHandler())
+                .build();
+        String webhookId = UUID.randomUUID().toString();
+        when(controller.repoWebhookService.acceptV2Webhook(eq(webhookId), any(), any()))
+                .thenThrow(new SecurityException("bad sig"))
+                .thenThrow(new RuntimeException("boom"));
+
+        mockMvc.perform(post("/webhook/v2/{id}", webhookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(""));
+
+        mockMvc.perform(post("/webhook/v2/{id}", webhookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().string(""));
     }
 }

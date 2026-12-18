@@ -175,8 +175,11 @@ class TerraformStateControllerTest {
         };
         request.setContent(oversized);
 
-        ResponseEntity<Void> response = controller.updateHttpBackendState(request, AUTH_HEADER, null, ORG_ID, WS_ID);
+        TerraformStateController.PayloadTooLargeException thrown = assertThrows(
+                TerraformStateController.PayloadTooLargeException.class,
+                () -> controller.updateHttpBackendState(request, AUTH_HEADER, null, ORG_ID, WS_ID));
 
+        ResponseEntity<Void> response = new TerraformStateExceptionHandler().handlePayloadTooLarge(thrown);
         assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, response.getStatusCode());
         verify(storageTypeService, never()).saveCurrentTerraformState(anyString(), anyString(), any());
     }

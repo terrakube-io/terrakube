@@ -138,14 +138,20 @@ class OnlineModeServiceImplTest {
     }
 
     @Test
-    void anAsyncPoolRejectionReleasesTheGateRestoresReadinessAndReturns503() {
+    void anAsyncPoolRejectionReleasesTheGateRestoresReadinessAndReturns503() throws Exception {
         ExecutorCapacityGate gate = new ExecutorCapacityGate();
         doThrow(new TaskRejectedException("pool exhausted")).when(executorJob).createJob(Mockito.any());
         OnlineModeServiceImpl subject = new OnlineModeServiceImpl(executorJob, gate, eventPublisher, terrakubeClient);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(subject)
+                .setControllerAdvice(new ExecutorExceptionHandler())
+                .build();
 
-        ResponseEntity<TerraformJob> response = subject.terraformJob(job());
+        mockMvc.perform(post("/api/v1/terraform-rs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"organizationId\":\"org\",\"workspaceId\":\"workspace\",\"jobId\":\"job-1\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string(""));
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertEquals(2, publishedEvents.size());
         assertEquals(ReadinessState.REFUSING_TRAFFIC, stateAt(0));
         assertEquals(ReadinessState.ACCEPTING_TRAFFIC, stateAt(1));
