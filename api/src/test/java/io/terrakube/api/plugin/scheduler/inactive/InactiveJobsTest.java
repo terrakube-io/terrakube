@@ -28,6 +28,9 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
+import io.terrakube.api.plugin.scheduler.PrJobCompletion;
+import io.terrakube.api.plugin.vcs.PrCommentService;
+import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
 import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabWebhookService;
@@ -55,10 +58,13 @@ class InactiveJobsTest {
     private final ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
     private final GitHubWebhookService gitHubWebhookService = mock(GitHubWebhookService.class);
 
+    private final PrCommentService comments = mock(PrCommentService.class);
+    private final WorkspaceRepository workspaces = mock(WorkspaceRepository.class);
+
     private InactiveJobs subject() {
         return new InactiveJobs(mock(GitLabWebhookService.class), jobRepository, redisTemplate,
                 gitHubWebhookService, mock(AzDevOpsWebhookService.class), stepRepository, properties,
-                jobStatusChangeService);
+                jobStatusChangeService, new PrJobCompletion(comments, workspaces));
     }
 
     @BeforeEach
@@ -279,5 +285,18 @@ class InactiveJobsTest {
         subject().execute(context);
 
         verify(gitHubWebhookService).sendCommitStatus(stuck, JobStatus.failed, null);
+    }
+
+    @Test
+    void expiredApplyReleasesItsLockEvenWhenCommentFails() throws Exception {
+        Job stuck = job(2, JobStatus.running, 7);
+        stuck.setAutoApply(true);
+        stuck.setPrNumber(12);
+        jobs(stuck);
+        org.mockito.Mockito.doThrow(new RuntimeException("VCS unavailable")).when(comments)
+                .postExpiredApplyResult(eq(stuck), anyString());
+        subject().execute(context);
+        verify(comments).postExpiredApplyResult(eq(stuck), anyString());
+        verify(workspaces).releasePrApplyLock(any(), anyString(), eq(2), eq(12), any());
     }
 }

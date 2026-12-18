@@ -41,31 +41,42 @@ public class PolicyDriftDispatchTransactions {
     private final JobCreationWriter jobCreationWriter;
     private final ScheduleJobService scheduleJobService;
 
+    // Evaluations reuse a plan. Only its producer can identify the revision under review.
+    public static Optional<Job> planSource(JobRepository repository, Workspace workspace) {
+        Optional<Job> source = workspace.isRequireApproveToPlan()
+                ? repository.findFirstByWorkspaceAndStatusAndPolicyEvaluationOnlyFalseOrderByIdDesc(
+                        workspace, JobStatus.completed)
+                : repository.findFirstByWorkspaceAndStatusInOrderByIdDesc(workspace, List.of(JobStatus.completed));
+        return source.filter(job -> job.getTerraformPlan() != null && !job.getTerraformPlan().isBlank())
+                .filter(job -> !workspace.isRequireApproveToPlan()
+                        || (job.getCommitId() != null && job.getCommitId().matches("[a-fA-F0-9]{40}")));
+    }
+
     @Transactional
     public Job dispatchDriftEvaluationJob(Workspace workspace) {
-        Optional<Job> lastCompletedJob = jobRepository.findFirstByWorkspaceAndStatusInOrderByIdDesc(
-                workspace, List.of(JobStatus.completed)
-        );
-        String planUrl = lastCompletedJob.map(Job::getTerraformPlan).orElse(null);
-        return dispatchDriftEvaluationJob(workspace, planUrl);
+        Job source = planSource(jobRepository, workspace)
+                .orElseThrow(() -> new IllegalStateException("No saved plan eligible for policy evaluation"));
+        return dispatchDriftEvaluationJob(workspace, source);
     }
 
     @Transactional
-    public Job dispatchDriftEvaluationJob(Workspace workspace, String terraformPlan) {
-        return dispatchPolicyEvaluationJob(workspace, terraformPlan, "serviceAccount", JobVia.DRIFT.getValue());
+    public Job dispatchDriftEvaluationJob(Workspace workspace, Job source) {
+        return dispatchPolicyEvaluationJob(workspace, source, "serviceAccount", JobVia.DRIFT.getValue());
     }
 
     @Transactional
-    public Job dispatchPolicyEvaluationJob(Workspace workspace, String terraformPlan, String username, String via) {
+    public Job dispatchPolicyEvaluationJob(Workspace workspace, Job source, String username, String via) {
         try {
             Job job = new Job();
             String encodedTcl = Base64.getEncoder().encodeToString(POLICY_EVAL_TCL.getBytes(StandardCharsets.UTF_8));
             job.setTcl(encodedTcl);
+            job.setPolicyEvaluationOnly(true);
             job.setWorkspace(workspace);
             job.setOrganization(workspace.getOrganization());
             job.setStatus(JobStatus.pending);
             job.setPlanChanges(true);
-            job.setTerraformPlan(terraformPlan);
+            job.setTerraformPlan(source.getTerraformPlan());
+            if (workspace.isRequireApproveToPlan()) job.setCommitId(source.getCommitId());
             job.setCreatedBy(username != null ? username : "serviceAccount");
             job.setUpdatedBy(username != null ? username : "serviceAccount");
             job.setVia(via != null ? via : JobVia.DRIFT.getValue());

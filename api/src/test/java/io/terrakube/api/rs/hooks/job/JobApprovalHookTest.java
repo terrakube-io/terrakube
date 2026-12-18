@@ -13,7 +13,11 @@ import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.plugin.security.audit.JobApprovalService;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -52,7 +56,8 @@ class JobApprovalHookTest {
 
     @BeforeEach
     void setUp() {
-        hook = new JobApprovalHook(jobApprovalService, policyApprovalGuard, tclService, rights);
+        hook = new JobApprovalHook(jobApprovalService, policyApprovalGuard, tclService, rights,
+                org.mockito.Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class));
         job = new Job();
         job.setId(7);
         org.mockito.Mockito.lenient().when(tclService.templateDestroys(any())).thenReturn(TclService.Destroys.NO);
@@ -350,5 +355,48 @@ class JobApprovalHookTest {
                 Optional.of(new ChangeSpec(null, "comments", "a", "b")));
 
         verifyNoInteractions(policyApprovalGuard, jobApprovalService, scope);
+    }
+
+    private void planDecision(String value) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader(JobApprovalHook.PLAN_DECISION_HEADER, value);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    }
+
+    @AfterEach
+    void clearDecision() {
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = JobStatus.class, names = {"approved", "rejected"})
+    void planDecisionCannotBeReplayedAcrossPhasesJobsOrCommits(JobStatus decision) {
+        principal();
+        job.setCommitId("a".repeat(40));
+        job.setPlanApprovalPending(true);
+        var change = statusChange(JobStatus.waitingApproval, decision);
+        Runnable submit = () -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, job, scope, change);
+        assertThrows(PolicyBlocksApprovalException.class, submit::run);
+        planDecision("7:" + "b".repeat(40));
+        assertThrows(PolicyBlocksApprovalException.class, submit::run);
+        planDecision("8:" + job.getCommitId());
+        assertThrows(PolicyBlocksApprovalException.class, submit::run);
+        planDecision("7:" + job.getCommitId());
+        assertThrows(JobRightForbiddenException.class, submit::run);
+        job.setPlanApprovalPending(false);
+        assertThrows(PolicyBlocksApprovalException.class, submit::run);
+        verifyNoInteractions(jobApprovalService);
+    }
+
+    @Test
+    void planApprovalUsesTheSameAuditorAsApply() {
+        JobApprovalService service = new JobApprovalService(() -> Optional.of("approver@example.com"));
+        job.setCommitId("a".repeat(40));
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject("user").build();
+        service.recordPlanApproval(job, new JwtAuthenticationToken(jwt));
+        assertEquals("approver@example.com", job.getPlanApprovedBy());
+        assertEquals(job.getCommitId(), job.getPlanApprovedCommit());
+        org.junit.jupiter.api.Assertions.assertNotNull(job.getPlanApprovedAt());
+        org.junit.jupiter.api.Assertions.assertNull(job.getApprovedAt());
     }
 }

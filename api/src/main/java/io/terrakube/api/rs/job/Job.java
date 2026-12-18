@@ -188,6 +188,30 @@ public class Job extends GenericAuditFields {
     @Column(name = "output")
     private String output;
 
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "plan_approval_pending", nullable = false)
+    private boolean planApprovalPending;
+
+    // Only the server-created evaluation of an existing plan is independent of Git plan requests.
+    @Exclude
+    @Column(name = "policy_evaluation_only", nullable = false)
+    private boolean policyEvaluationOnly;
+
+    @Exclude
+    @Column(name = "plan_approved_commit")
+    private String planApprovedCommit;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "plan_approved_by")
+    private String planApprovedBy;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "plan_approved_at")
+    private Date planApprovedAt;
+
     @UpdatePermission(expression = BRANCH_FIELDS_UPDATE)
     @Column(name = "commit_id")
     private String commitId;

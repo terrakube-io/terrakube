@@ -127,13 +127,11 @@ public class PrCommentService {
     }
 
     /**
-     * Publishes the plan when the job starts waiting for approval, so the reviewer can read it on the
-     * pull request before approving. The job's final result then replaces this comment in place. A job
-     * started by the "terrakube apply" command is left out: it has already been reviewed, and its
-     * comment is an apply result (see {@link #postApplyResult}).
+     * Ask the reviewer to check the commit before planning or the plan before applying.
+     * A PR apply only needs the first notice. The final result replaces the notice.
      */
     public void postPlanAwaitingApproval(Job job) {
-        if (job.getPrNumber() == null || job.getPrNumber() == 0 || job.isAutoApply()) return;
+        if (job.getPrNumber() == null || job.getPrNumber() == 0 || (job.isAutoApply() && !job.isPlanApprovalPending())) return;
 
         // A failure here must not stop the job from waiting for its approval.
         try {
@@ -145,6 +143,9 @@ public class PrCommentService {
 
     private void publishPlanComment(Job job) {
         if (!job.isPrCommentInterim() && alreadyPublished(job)) return;
+        if (!job.isPrCommentInterim() && job.getWorkspace().isRequireApproveToPlan()
+                && jobRepository.existsByWorkspaceAndPrNumberAndIdGreaterThanAndCommitIdNot(
+                        job.getWorkspace(), job.getPrNumber(), job.getId(), job.getCommitId())) return;
 
         if (job.isPrCommentInterim() && commentTakenByNewerJob(job)) {
             log.info("Comment {} on PR #{} now belongs to a newer job, leaving it as it is for job {}",
@@ -168,12 +169,12 @@ public class PrCommentService {
     }
 
     private void publishPlanComment(Job job, boolean interim) {
-        String planOutput = fetchPlanDiffText(job);
+        String planOutput = job.isPlanApprovalPending() ? null : fetchPlanDiffText(job);
         String markdownComment = formatPlanComment(job, planOutput);
 
         String existingCommentId = job.getPrCommentId() != null && !job.getPrCommentId().isBlank()
                 ? job.getPrCommentId()
-                : findReusablePlanCommentId(job);
+                : job.isAutoApply() ? null : findReusablePlanCommentId(job);
         String commentId = existingCommentId != null
                 ? attemptUpdateComment(job, existingCommentId, markdownComment)
                 : attemptPostComment(job, markdownComment);
@@ -227,13 +228,34 @@ public class PrCommentService {
     }
 
     public void postApplyResult(Job job) {
+        publishApplyResult(job, null);
+    }
+
+    public void postExpiredApplyResult(Job job, String reason) {
+        publishApplyResult(job, reason);
+    }
+
+    private void publishApplyResult(Job job, String expiryReason) {
         if (job.getPrNumber() == null || job.getPrNumber() == 0) return;
 
-        if (alreadyPublished(job)) return;
+        if (!job.isPrCommentInterim() && alreadyPublished(job)) return;
 
-        String output = fetchStepOutputText(job);
-        String markdownComment = formatApplyComment(job, output);
-        String commentId = attemptPostComment(job, markdownComment);
+        String markdownComment;
+        if (declinedBeforePlanning(job)) {
+            markdownComment = declinedRequestComment(job, "apply", "No apply ran.");
+        } else if (expiryReason != null) {
+            markdownComment = "## Terrakube apply expired\n\n**Workspace:** " + job.getWorkspace().getName()
+                    + "\n\n**Job:** " + jobReference(job) + "\n\n" + expiryReason + "\n";
+        } else {
+            markdownComment = formatApplyComment(job, fetchStepOutputText(job));
+        }
+        String commentId = job.isPrCommentInterim()
+                ? attemptUpdateComment(job, job.getPrCommentId(), markdownComment)
+                : attemptPostComment(job, markdownComment);
+        if (commentId != null && job.isPrCommentInterim()) {
+            job.setPrCommentInterim(false);
+            jobRepository.updatePrCommentInterim(job.getId(), false);
+        }
         // Remembered only so a repeated completion pass does not post the apply result again.
         // Plan replans never reuse an apply job's comment (see findReusablePlanCommentId).
         if (commentId != null) {
@@ -661,8 +683,27 @@ public class PrCommentService {
         };
     }
 
+    private boolean declinedBeforePlanning(Job job) {
+        return job.isPlanApprovalPending()
+                && (job.getStatus() == JobStatus.rejected || job.getStatus() == JobStatus.cancelled);
+    }
+
+    private String declinedRequestComment(Job job, String action, String outcome) {
+        return "## Terrakube " + action + " request " + job.getStatus()
+                + "\n\n**Workspace:** " + job.getWorkspace().getName()
+                + "\n\n**Commit:** `" + job.getCommitId() + "`\n\n" + outcome + " " + jobReference(job)
+                + "\n\nTo re-plan, comment: `terrakube plan`\n";
+    }
+
     private String formatPlanComment(Job job, String planOutput) {
         StringBuilder sb = new StringBuilder();
+        if (job.isPlanApprovalPending() && job.getStatus() == JobStatus.waitingApproval) {
+            return "## Terrakube plan approval required\n\n**Workspace:** " + job.getWorkspace().getName()
+                    + "\n\n**Commit:** `" + job.getCommitId() + "`\n\nReview this commit before allowing it to use workspace credentials. "
+                    + (job.isAutoApply() ? "**This run will also apply changes automatically.** " : "")
+                    + "Approve or reject in Terrakube: " + jobReference(job) + "\n";
+        }
+        if (declinedBeforePlanning(job)) return declinedRequestComment(job, "plan", "No plan ran.");
         sb.append("## Terrakube Plan Output\n\n");
         sb.append("**Workspace:** ").append(job.getWorkspace().getName()).append("\n");
         sb.append("**Status:** ").append(job.getStatus()).append("\n");
@@ -704,7 +745,8 @@ public class PrCommentService {
         sb.append("---\n");
         if (job.getStatus() == JobStatus.waitingApproval) {
             sb.append("This run is waiting for approval. Approve or reject it in the Terrakube UI.\n");
-        } else if (job.isPrCommentInterim()) {
+        } else if (job.isPrCommentInterim() && !(job.getPlanApprovedCommit() != null
+                && job.getApprovedAt() == null && job.getStatus() == JobStatus.completed)) {
             sb.append(approvalOutcome(job.getStatus())).append("\n");
         } else if (job.isPrApplyEnabled() && requiresApprovedPullRequest(job)) {
             if (canCheckApprovals(job)) {

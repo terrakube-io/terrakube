@@ -2518,6 +2518,10 @@ public class RemoteTfeService {
             throw new org.springframework.security.access.AccessDeniedException(
                     "User does not have permission to apply runs in this workspace");
         }
+        if (job.isPlanApprovalPending()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Review the commit and approve the plan in Terrakube before confirming an apply.");
+        }
         // Confirming a run that destroys is allowing the destroy.
         if (tclService.templateDestroys(job.getTemplateReference()) != TclService.Destroys.NO
                 && !jobRunRights.canDestroy(new User(currentUser), job.getWorkspace())) {

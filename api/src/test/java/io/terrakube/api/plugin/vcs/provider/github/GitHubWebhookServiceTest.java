@@ -736,6 +736,18 @@ public class GitHubWebhookServiceTest {
         }
 
         @Test
+        void resolvesManualBranchesAsFullyQualifiedRefs() throws Exception {
+            String sha = "a".repeat(40);
+            stubGraphql("""
+                    {"data":{"repository":{"ref":{"target":{"oid":"%s"}}}}}
+                    """.formatted(sha));
+            assertEquals(sha, reviewSubject.branchHead(vcs, "https://github.com/owner/repo", "feat/one").orElseThrow());
+            var request = new ObjectMapper().readTree(
+                    wireMockServer.findAll(postRequestedFor(urlEqualTo("/graphql"))).getFirst().getBodyAsString());
+            assertEquals("refs/heads/feat/one", request.at("/variables/ref").asText());
+        }
+
+        @Test
         void readsTheReviewDecisionAndHeadOfThePullRequest() throws Exception {
             stubGraphql("{\"data\":{\"repository\":{\"pullRequest\":"
                     + "{\"reviewDecision\":\"APPROVED\",\"headRefOid\":\"abc123\",\"state\":\"OPEN\"}}}}");

@@ -66,3 +66,98 @@ different organization. Older migrated workspaces can retain such a dormant refe
 activated as a custom pool, but it does not prevent other relationship changes.
 The migration endpoint returns HTTP 409 when an active run blocks an effective execution-mode or
 agent-pool change; wait for the run to finish and retry.
+
+## Require approval before planning
+
+A Terraform plan can run code from a pull request (PR) with workspace credentials.
+Use this setting to review the code before Terrakube sends the run or its credentials
+to an executor. The setting is off by default.
+
+### Enable plan approval
+
+1. Upgrade all API instances. Wait for active runs to finish. A change to this setting
+   cannot revoke credentials that an executor has received.
+2. Open **Settings → General** in the workspace.
+3. Select **Require approval before planning** and save the settings.
+
+You can also set the workspace JSON:API attribute `requireApproveToPlan` to `true`.
+For PRs that only need a plan, use a template that contains only plan steps.
+You can keep `restrictApplyToConfiguredBranch` enabled.
+
+### Review a run
+
+Terrakube requests approval for each run. This includes PRs, pushes, manual runs,
+scheduled runs, and the `terrakube plan` and `terrakube apply` commands.
+
+1. Open the run in Terrakube. The PR comment shows the workspace and commit SHA.
+   It includes a link to the run if you configured the UI URL. If Terrakube cannot
+   post the comment, the run still waits for approval.
+2. Check the full commit SHA. Review the code and the run template.
+3. Approve or reject the request. You need permission to approve runs in the workspace.
+
+**An auto-apply run can apply changes without another prompt.** After approval,
+Terrakube starts the template at the first step. Template approvals and policy checks
+still apply. If you reject the request, Terrakube skips all steps, including scripts
+that run on rejection.
+
+Terrakube records the reviewer and time separately for plan and apply approvals.
+The execution timeout starts when you approve the plan. You cannot approve plan
+requests in bulk or with the Terraform CLI apply action.
+
+### Commit checks
+
+For a GitHub PR or GitLab merge request, Terrakube checks that the request is open
+and that its latest commit matches the reviewed SHA. It checks again before it sends
+each step to an executor. If the request closes or the commit changes, Terrakube
+stops the run. Review the new run or request a new plan.
+
+Terrakube also checks pending PR requests at most once every 15 minutes. This check
+is separate from the check before each step.
+
+For a manual GitHub run, Terrakube can look up the selected branch's commit before
+review. Terrakube retries temporary lookup errors up to the configured dispatch retry
+limit. It cannot start the step until the check succeeds.
+
+Supply the full commit SHA for other Git runs. Terrakube blocks remote uploads and
+PRs from providers that cannot verify the latest commit.
+
+### Waiting requests and workspace locks
+
+A run that waits for plan approval does not lock the workspace or block the queue.
+A PR apply locks the workspace when you approve the plan. A run that waits for a
+template approval keeps its place in the queue.
+
+Terrakube groups push, manual, and scheduled requests by template.
+
+- One group contains runs with only plan or destroy-plan steps.
+- The other group contains all other runs.
+
+A new request replaces older requests that still need review in the same group.
+This applies even if the requests use different branches or the same commit.
+For example, a nightly plan leaves a pending plan-and-apply request in place.
+Approving a newer PR apply also replaces older requests in the second group.
+If you cancel or delete a newer run, start a new run to review an older commit.
+
+### Policy evaluations
+
+Policy evaluations require separate approval. Terrakube uses the saved plan and
+commit from the latest completed run, excluding policy evaluations. If the plan
+or full commit SHA is missing, the scheduler skips the workspace. A manual request
+returns HTTP 400.
+
+A policy evaluation and a Git run can wait for approval at the same time.
+The scheduler waits for the evaluation to finish before it starts another one.
+
+### Approve or reject a plan through the API
+
+Read the job and check its full `commitId`. When `planApprovalPending` is `true`,
+send a PATCH request to set the job status to `approved` or `rejected`.
+Include this header with the job ID and the commit SHA you reviewed.
+
+```http
+X-Terrakube-Plan-Decision: <job-id>:<commitId>
+```
+
+If the header is missing or the decision no longer matches the request, the API
+returns HTTP 409. Reload the job and review the request again. Omit the header
+when you approve a later template step.
