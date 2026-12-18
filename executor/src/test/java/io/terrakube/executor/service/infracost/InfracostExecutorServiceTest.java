@@ -160,7 +160,7 @@ class InfracostExecutorServiceTest {
 
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(jobContextService).patchContextFresh(eq("org-1"), eq("100"), captor.capture());
-        assertTrue(captor.getValue().containsKey("infracost/step-1"));
+        assertTrue(captor.getValue().containsKey("infracostSteps/step-1"));
 
         JsonNode opaNode = objectMapper.readTree(result.getInfracostOpaDataFile()).path("infracost");
         assertEquals("SUCCESS", opaNode.path("status").asText());
@@ -196,7 +196,7 @@ class InfracostExecutorServiceTest {
 
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(jobContextService).patchContextFresh(eq("org-1"), eq("100"), captor.capture());
-        Map<String, Object> infracostMap = (Map<String, Object>) captor.getValue().get("infracost/step-1");
+        Map<String, Object> infracostMap = (Map<String, Object>) captor.getValue().get("infracostSteps/step-1");
         assertEquals("ERROR", infracostMap.get("status"));
         assertFalse(String.valueOf(infracostMap.get("errorMessage")).contains(secret));
     }
@@ -410,8 +410,8 @@ class InfracostExecutorServiceTest {
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(jobContextService, times(2)).patchContextFresh(eq("org-1"), eq("100"), captor.capture());
         List<Map<String, Object>> patches = captor.getAllValues();
-        assertTrue(patches.get(0).containsKey("infracost/plan-1"));
-        assertTrue(patches.get(1).containsKey("infracost/plan-2"));
+        assertTrue(patches.get(0).containsKey("infracostSteps/plan-1"));
+        assertTrue(patches.get(1).containsKey("infracostSteps/plan-2"));
     }
 
     @Test
@@ -452,7 +452,7 @@ class InfracostExecutorServiceTest {
         // Context patch is bounded to <= contextMaxBytes and marks truncation
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(jobContextService).patchContextFresh(eq("org-1"), eq("100"), captor.capture());
-        Map<String, Object> ctx = (Map<String, Object>) captor.getValue().get("infracost/step-1");
+        Map<String, Object> ctx = (Map<String, Object>) captor.getValue().get("infracostSteps/step-1");
         assertEquals(true, ctx.get("truncated"));
         assertTrue(((Number) ctx.get("omittedResourceCount")).intValue() >= 7);
         assertTrue(objectMapper.writeValueAsBytes(ctx).length <= 2500);
