@@ -23,10 +23,13 @@ public sealed interface TypeDescriptor
         permits TypeDescriptor.Str, TypeDescriptor.Num, TypeDescriptor.Bool, TypeDescriptor.Unknown,
         TypeDescriptor.EnumOf, TypeDescriptor.ArrayOf, TypeDescriptor.MapOf, TypeDescriptor.DateTime {
 
-    record Str() implements TypeDescriptor {
+    record Str(String format) implements TypeDescriptor {
+        public Str() {
+            this(null);
+        }
     }
 
-    record Num() implements TypeDescriptor {
+    record Num(String format) implements TypeDescriptor {
     }
 
     record Bool() implements TypeDescriptor {

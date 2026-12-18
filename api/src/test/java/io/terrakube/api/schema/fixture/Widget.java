@@ -1,5 +1,6 @@
 package io.terrakube.api.schema.fixture;
 
+import com.yahoo.elide.annotation.ComputedAttribute;
 import com.yahoo.elide.annotation.CreatePermission;
 import com.yahoo.elide.annotation.DeletePermission;
 import com.yahoo.elide.annotation.Include;
@@ -11,9 +12,11 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
+import java.math.BigDecimal;
 import java.time.Year;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Include(name = "widget", rootLevel = true)
 @ReadPermission(expression = "deny")
@@ -26,6 +29,20 @@ public class Widget extends ExampleBase {
     private Long id;
 
     private int retries;
+
+    private UUID externalId;
+
+    private BigDecimal price;
+
+    private double ratio;
+
+    @ComputedAttribute
+    private String summary;
+
+    @ComputedAttribute
+    public long getRetryDelay() {
+        return retries * 1000L;
+    }
 
     private String label = "label";
 

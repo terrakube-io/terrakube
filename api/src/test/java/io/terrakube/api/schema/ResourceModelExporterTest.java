@@ -35,6 +35,10 @@ class ResourceModelExporterTest {
                 {
                   "name": "widget",
                   "root": true,
+                  "idType": {
+                    "kind": "string",
+                    "format": "uuid"
+                  },
                   "attributes": [
                     {
                       "name": "kind",
@@ -46,7 +50,8 @@ class ResourceModelExporterTest {
                         ]
                       },
                       "nullable": true,
-                      "optional": true
+                      "optional": true,
+                      "computed": true
                     },
                     {
                       "name": "state",
@@ -163,6 +168,39 @@ class ResourceModelExporterTest {
     }
 
     @Test
+    void distinguishesIdentifierAndAttributeFormatsWithoutGuessingNumericDomains() {
+        ResourceModel model = export((entity, property) -> false);
+        ResourceModel.TypeModel widget = type(model, "widget");
+
+        assertThat(widget.idType()).isEqualTo(new TypeDescriptor.Num("int64"));
+        assertThat(attribute(widget, "externalId").type()).isEqualTo(new TypeDescriptor.Str("uuid"));
+        assertThat(attribute(widget, "label").type()).isEqualTo(new TypeDescriptor.Str());
+        assertThat(attribute(widget, "retries").type()).isEqualTo(new TypeDescriptor.Num("int32"));
+        assertThat(attribute(widget, "retryDelay").type()).isEqualTo(new TypeDescriptor.Num("int64"));
+        assertThat(attribute(widget, "price").type()).isEqualTo(new TypeDescriptor.Num("decimal"));
+        assertThat(attribute(widget, "ratio").type()).isEqualTo(new TypeDescriptor.Num(null));
+        assertThat(model.problems()).contains("widget.ratio: no known number format for Java type double");
+    }
+
+    @Test
+    void marksComputedFieldsAndGettersOnly() {
+        ResourceModel.TypeModel widget = type(export((entity, property) -> false), "widget");
+
+        assertThat(attribute(widget, "summary").computed()).isTrue();
+        assertThat(attribute(widget, "retryDelay").computed()).isTrue();
+        assertThat(attribute(widget, "retries").computed()).isFalse();
+    }
+
+    @Test
+    void computedFieldRetainsColumnNullability() {
+        ResourceModel model = export((entity, property) -> property.equals("summary"));
+
+        ResourceModel.AttributeModel summary = attribute(type(model, "widget"), "summary");
+        assertThat(summary.computed()).isTrue();
+        assertThat(summary.nullable()).isFalse();
+    }
+
+    @Test
     void primitiveIsNonNullButInitialiserIsNot() {
         ResourceModel model = export((entity, property) -> false);
 
@@ -259,16 +297,17 @@ class ResourceModelExporterTest {
                 List.of(new ResourceModel.TypeModel(
                         "widget",
                         true,
+                        new TypeDescriptor.Str("uuid"),
                         List.of(
                                 new ResourceModel.AttributeModel(
-                                        "kind", new TypeDescriptor.EnumOf(null, List.of("MEDIUM", "LOW")), true, true),
+                                        "kind", new TypeDescriptor.EnumOf(null, List.of("MEDIUM", "LOW")),
+                                        true, true, true),
                                 new ResourceModel.AttributeModel(
                                         "state",
                                         new TypeDescriptor.EnumOf("WidgetState", List.of("ON")),
-                                        false,
-                                        false),
+                                        false, false, false),
                                 new ResourceModel.AttributeModel(
-                                        "when", new TypeDescriptor.DateTime(RFC3339_SECONDS_UTC), true, false)),
+                                        "when", new TypeDescriptor.DateTime(RFC3339_SECONDS_UTC), true, false, false)),
                         List.of(
                                 new ResourceModel.RelationshipModel("missing", null, true, false),
                                 new ResourceModel.RelationshipModel("owner", "widget", false, true)))),
