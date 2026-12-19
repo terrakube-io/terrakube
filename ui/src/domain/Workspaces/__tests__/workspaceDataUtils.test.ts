@@ -358,6 +358,7 @@ describe("workspacePageRequest", () => {
       "policyHardViolations",
       "policySoftViolations",
       "projectRemoteState",
+      "prPlanChangesOnly",
       "requireApproveToApply",
       "restrictApplyToConfiguredBranch",
       "sharedIds",

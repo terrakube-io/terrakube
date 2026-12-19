@@ -44,6 +44,7 @@
   background: var(--run-delete-solid);
 }
 
+.structured-plan-summarySegment--forget,
 .structured-plan-summarySegment--import {
   background: var(--run-import-solid);
 }
@@ -309,6 +310,7 @@
   color: var(--tk-text-secondary);
 }
 
+.structured-plan-actionIcon--forget,
 .structured-plan-actionIcon--import {
   background: var(--run-import-bg);
   border-color: var(--run-import-border);
@@ -448,6 +450,7 @@
   color: var(--tk-text-secondary);
 }
 
+.structured-plan-actionPill--forget,
 .structured-plan-actionPill--import {
   background: var(--run-import-bg);
   border-color: var(--run-import-border);

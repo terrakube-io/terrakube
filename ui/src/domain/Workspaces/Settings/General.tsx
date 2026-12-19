@@ -42,6 +42,7 @@ type UpdateWorkspaceForm = {
   branch: string;
   defaultTemplate?: string;
   restrictApplyToConfiguredBranch?: boolean;
+  prPlanChangesOnly?: boolean;
   requireApproveToApply?: boolean;
   executorAgent?: string;
   project?: string;
@@ -78,6 +79,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
   const initialVcsId = workspaceData.relationships?.vcs?.data?.id ?? "public";
   // CLI-driven workspaces have no repository to point at.
   const vcsDriven = workspaceData.attributes?.source !== "empty";
+  const showPrPlanChangesOnly = vcsDriven && workspaceData.attributes?.prPlanChangesOnly !== undefined;
 
   const loadVersions = (iacType: string) => {
     const versionsApi = `${apiUrl("")}/${iacType}/index.json`;
@@ -190,6 +192,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
               branch: values.branch,
               source: values.source,
               defaultTemplate: values.defaultTemplate,
+              ...(showPrPlanChangesOnly ? { prPlanChangesOnly: Boolean(values.prPlanChangesOnly) } : {}),
               // Only sent to an API that has the setting (it reports it), so a newer UI still saves against an older
               // API. A manager limited to this workspace cannot change it, and the API refuses a change from them.
               ...(supportsBranchRestriction && orgPermissions.manageWorkspace
@@ -282,6 +285,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             branch: workspaceData.attributes?.branch,
             defaultTemplate: workspaceData.attributes?.defaultTemplate,
             restrictApplyToConfiguredBranch: workspaceData.attributes?.restrictApplyToConfiguredBranch ?? false,
+            prPlanChangesOnly: workspaceData.attributes?.prPlanChangesOnly ?? false,
             requireApproveToApply: workspaceData.attributes?.requireApproveToApply ?? false,
             executorAgent: workspaceData.attributes?.inheritAgent
               ? "inherit"
@@ -536,6 +540,17 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 ]}
               >
                 <Input disabled={!manageWorkspace} placeholder="https://github.com/org/repo.git" />
+              </Form.Item>
+            )}
+            {showPrPlanChangesOnly && (
+              <Form.Item
+                name="prPlanChangesOnly"
+                valuePropName="checked"
+                extra="List creates, updates, replacements, deletes, imports and removals from state. Hide data reads and output changes. The full plan remains available under Show Plan."
+              >
+                <Checkbox disabled={!manageWorkspace}>
+                  Show only resource changes in pull request plan comments
+                </Checkbox>
               </Form.Item>
             )}
           </SettingsSection>

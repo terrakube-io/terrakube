@@ -682,6 +682,7 @@ export type WorkspaceAttributes = {
   lastJobDate?: string;
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;
+  prPlanChangesOnly?: boolean;
   requireApproveToApply?: boolean;
 } & AuditFieldBase;
 
