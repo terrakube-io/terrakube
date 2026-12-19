@@ -2,6 +2,7 @@ package io.terrakube.executor.service.scripts.groovy;
 
 import com.diogonunes.jcolor.AnsiFormat;
 import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
+import io.terrakube.executor.service.workspace.AwsProviderConfigFiles;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.CommandExecution;
 import io.terrakube.executor.service.scripts.ScriptEngineService;
@@ -189,6 +190,7 @@ public class GroovyEngine implements CommandExecution {
                 loadedTempEnvKeys,
                 terraformJob.getEnvironmentVariables() != null ? terraformJob.getEnvironmentVariables().keySet() : Collections.emptySet(),
                 terraformJob.getVariables() != null ? terraformJob.getVariables().keySet() : Collections.emptySet());
+        AwsProviderConfigFiles.applyAwsEnvironment(terraformJob, processLauncher::setEnvironmentVariable);
         processLauncher.setOrAppendEnvironmentVariable("PATH", workingDirectory.getAbsolutePath() + ScriptEngineService.TOOLS, ":");
 
         processLauncher.setOutputListener(outputListener);

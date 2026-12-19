@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.artifact;
 
+import io.terrakube.executor.service.workspace.AwsProviderConfigFiles;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
@@ -34,7 +35,7 @@ public class ArtifactGlobMatcher {
     }
 
     private static final Set<String> EXCLUDED_NAMES = Set.of(
-            ".git", ".terraform", ".ssh", ".sshModule",
+            ".git", ".terraform", ".ssh", ".sshModule", AwsProviderConfigFiles.DIRECTORY,
             "terrakube_config_dynamic_credentials_aws.txt",
             "terrakube_dynamic_credentials.json",
             "terrakube_config_dynamic_credentials.json",

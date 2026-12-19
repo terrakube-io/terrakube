@@ -194,6 +194,7 @@ public class ExecutorJobImpl implements ExecutorJob {
                 }
             }
         } finally {
+            terraformJob.setAwsProviderIdentities(null);
             // Unconditionally scrub accessToken and private extension repo token from memory
             terraformJob.setAccessToken(null);
             if (terraformJob.getEnvironmentVariables() != null) {

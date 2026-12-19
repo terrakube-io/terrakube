@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 
+import io.terrakube.common.credentials.AwsWebIdentity;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +57,11 @@ public class TerraformJob {
     private boolean tofu;
     private String agentUrl;
     @ToString.Exclude
+    private Map<String, AwsWebIdentity> awsProviderIdentities;
+    // Executor-local file selected for unaliased AWS providers. Never accepted from the wire.
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.nio.file.Path awsProviderDefaultConfig;
+    @ToString.Exclude
     private HashMap<String, String> environmentVariables;
     @ToString.Exclude
     private HashMap<String, String> variables;
@@ -78,6 +84,10 @@ public class TerraformJob {
     // Set by the plan step once it stored the bundle: where, and its sha256. Recorded on the job.
     private String artifactsUrl;
     private String artifactsChecksum;
+
+    public String firstFolder() {
+        return folder == null ? "/" : folder.split(",", -1)[0];
+    }
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isSsh() {

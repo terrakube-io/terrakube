@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -86,6 +87,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.terrakube.executor.service.executor.ExecutorJobResult;
+import io.terrakube.common.credentials.AwsWebIdentity;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.terraform.TerraformExecutor;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
@@ -1489,6 +1491,99 @@ public class SetupWorkspaceTest {
         Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
                 "https://terrakube-api.example.com/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz?foo=bar",
                 internalApiUrl, publicHost));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/", ","})
+    public void preparesSeparateAwsProviderConfigsInTheWorkspace(String folder) throws Exception {
+        byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
+        HttpServer server = startServer(200, tarBytes, null, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            job.setFolder(folder);
+            job.setAwsProviderIdentities(Map.of(
+                    "", new AwsWebIdentity("arn:aws:iam::111111111111:role/default", "default-token"),
+                    "hub", new AwsWebIdentity("arn:aws:iam::222222222222:role/hub", "hub-token")));
+            Path root = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity()).prepareWorkspace(job).toPath();
+            var env = job.getEnvironmentVariables();
+            var input = new com.fasterxml.jackson.databind.ObjectMapper().readTree(env.get("TF_VAR_tfc_aws_dynamic_credentials"));
+            Path hubConfig = root.resolve(input.at("/aliases/hub/shared_config_file").textValue());
+            Path defaultConfig = root.resolve(input.at("/default/shared_config_file").textValue());
+            Assertions.assertNotEquals(defaultConfig, hubConfig);
+            Assertions.assertTrue(Files.readString(defaultConfig).contains("arn:aws:iam::111111111111:role/default"));
+            String[] hub = Files.readString(hubConfig).split("\\n");
+            Assertions.assertEquals("[default]", hub[0]);
+            Assertions.assertEquals("role_arn = arn:aws:iam::222222222222:role/hub", hub[1]);
+            Assertions.assertEquals("hub-token", Files.readString(Path.of(hub[2].substring("web_identity_token_file = ".length()))));
+            Assertions.assertFalse(env.containsKey("AWS_ROLE_ARN"));
+            var source = new HashMap<>(env);
+            source.put("AWS_ACCESS_KEY_ID", "ambient-key");
+            source.put("AWS_PROFILE", "other");
+            var process = AwsProviderConfigFiles.terraformEnvironment(job, source);
+            Assertions.assertEquals(defaultConfig, Path.of(process.get("AWS_CONFIG_FILE")));
+            Assertions.assertEquals("", Files.readString(Path.of(process.get("AWS_SHARED_CREDENTIALS_FILE"))));
+            for (String key : java.util.List.of("AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_ROLE_ARN",
+                    "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_FULL_URI")) {
+                Assertions.assertTrue(process.containsKey(key));
+                Assertions.assertNull(process.get(key));
+            }
+            Assertions.assertEquals("ambient-key", source.get("AWS_ACCESS_KEY_ID"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void defaultOnlyUsesGeneratedConfigAndFreshWorkspaceUsesApplyToken(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+        String savedReference = null;
+        for (String phase : java.util.List.of("plan", "apply")) {
+            Path root = Files.createDirectory(temp.resolve(phase));
+            TerraformJob job = new TerraformJob();
+            job.setEnvironmentVariables(new HashMap<>());
+            job.setAwsProviderIdentities(Map.of("", new AwsWebIdentity("arn:aws:iam::111111111111:role/" + phase, phase)));
+            AwsProviderConfigFiles.prepare(root, job);
+            String reference = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(job.getEnvironmentVariables().get("TF_VAR_tfc_aws_dynamic_credentials"))
+                    .at("/default/shared_config_file").textValue();
+            if (savedReference == null) {
+                savedReference = reference;
+            }
+            Assertions.assertEquals(savedReference, reference);
+            Path config = root.resolve(savedReference);
+            Assertions.assertEquals(config.toString(), AwsProviderConfigFiles.terraformEnvironment(job, Map.of()).get("AWS_CONFIG_FILE"));
+            String pathLine = Files.readAllLines(config).get(2);
+            Assertions.assertEquals(phase, Files.readString(Path.of(pathLine.substring("web_identity_token_file = ".length()))));
+            FileUtils.deleteDirectory(root.toFile());
+        }
+    }
+
+    @Test
+    public void rejectsInvalidAliasTagsBeforeWritingFiles(@org.junit.jupiter.api.io.TempDir Path root) {
+        TerraformJob job = new TerraformJob();
+        job.setEnvironmentVariables(new HashMap<>());
+        var identity = new AwsWebIdentity("arn:aws:iam::111111111111:role/hub", "token");
+        for (String tag : java.util.List.of("TYPE", "a".repeat(129))) {
+            job.setAwsProviderIdentities(Map.of(tag, identity));
+            var error = Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+            Assertions.assertEquals("Invalid AWS provider credentials", error.getMessage());
+            Assertions.assertFalse(Files.exists(root.resolve(AwsProviderConfigFiles.DIRECTORY)));
+        }
+    }
+
+    @Test
+    public void failedAliasPreparationRemovesOnlyNewCredentials(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        TerraformJob job = new TerraformJob();
+        job.setEnvironmentVariables(new HashMap<>());
+        var identities = new java.util.LinkedHashMap<String, AwsWebIdentity>();
+        identities.put("ok", new AwsWebIdentity("arn:aws:iam::111111111111:role/ok", "first-token"));
+        identities.put("invalid", new AwsWebIdentity("invalid", "second-token"));
+        job.setAwsProviderIdentities(identities);
+        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+        Path dir = root.resolve(AwsProviderConfigFiles.DIRECTORY);
+        Assertions.assertFalse(Files.exists(dir));
+        Files.createDirectory(dir);
+        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+        Assertions.assertTrue(Files.isDirectory(dir));
     }
 
     @org.junit.jupiter.params.ParameterizedTest

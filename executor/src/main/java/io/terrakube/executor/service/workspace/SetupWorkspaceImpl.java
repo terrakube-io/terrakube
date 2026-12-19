@@ -127,6 +127,17 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                         workspaceCloneFolder,
                         terraformJob.getEnvironmentVariables().get("TERRAKUBE_AWS_CREDENTIALS_FILE"));
             }
+            var identities = terraformJob.getAwsProviderIdentities();
+            if (identities != null && !identities.isEmpty() && !"policyEvaluation".equals(terraformJob.getType())) {
+                Path root = workspaceCloneFolder.toPath().toRealPath();
+                String folder = terraformJob.firstFolder();
+                Path workingDir = Path.of(root.toString(), folder).toRealPath();
+                if (!workingDir.startsWith(root)) {
+                    throw new IOException("AWS provider configuration directory is outside the workspace");
+                }
+                AwsProviderConfigFiles.prepare(workingDir, terraformJob);
+                terraformJob.setAwsProviderIdentities(null);
+            }
             return workspaceCloneFolder;
         } catch (Exception e) {
             // No partial workspace is left behind (a rejected upload, a failed clone): the job fails
