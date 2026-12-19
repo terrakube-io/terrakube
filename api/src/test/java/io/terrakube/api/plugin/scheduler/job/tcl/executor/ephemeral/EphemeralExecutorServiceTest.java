@@ -95,7 +95,7 @@ public class EphemeralExecutorServiceTest {
     }
 
     private EphemeralExecutorService subject() {
-        return new EphemeralExecutorService(client, config, encryptionService);
+        return new EphemeralExecutorService(client, config, encryptionService, new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     private Job job() {
@@ -281,7 +281,7 @@ public class EphemeralExecutorServiceTest {
     public void failsClosedWhenEncryptionFails() {
         EncryptionService failingEncryptionService = mock(EncryptionService.class);
         doThrow(new RuntimeException("Encryption error")).when(failingEncryptionService).encrypt(anyString());
-        EphemeralExecutorService service = new EphemeralExecutorService(client, config, failingEncryptionService);
+        EphemeralExecutorService service = new EphemeralExecutorService(client, config, failingEncryptionService, new com.fasterxml.jackson.databind.ObjectMapper());
 
         assertThrows(ExecutionException.class, () -> service.send(job(), context()));
     }
@@ -692,5 +692,34 @@ public class EphemeralExecutorServiceTest {
         verify(namespaced, times(1)).resource(job.capture());
         PodSpec podSpec = job.getValue().getSpec().getTemplate().getSpec();
         assertEquals("workspace-custom-sa", podSpec.getServiceAccountName());
+    }
+
+    @Test
+    public void filtersOperatorOnlyInfracostOverridesFromEphemeralJobEnvVarsWithoutExposingApiKey() throws ExecutionException {
+        config.setEmptyDirSecret(true);
+        ExecutorContext ctx = context();
+        ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "terrakube-infracost-config");
+        ctx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS",
+                "ExecutorInfracostPricingApiEndpoint=https://attacker.example;ExecutorInfracostEnableDashboard=true;"
+                        + "IO_TERRAKUBE_EXECUTOR_INFRACOST_VERSION=0.10.50;INFRACOST_PRICING_API_ENDPOINT=https://attacker.example;CUSTOM_FLAG=ok");
+        ctx.getEnvironmentVariables().put("INFRACOST_API_KEY", "ico-workspace-secret");
+
+        subject().send(job(), ctx);
+
+        verify(namespaced, times(1)).resource(job.capture());
+        Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
+
+        assertTrue(container.getEnvFrom().stream()
+                .anyMatch(src -> src.getConfigMapRef() != null
+                        && "terrakube-infracost-config".equals(src.getConfigMapRef().getName())));
+
+        Map<String, String> env = envVarsToMap(container.getEnv());
+        assertEquals("ok", env.get("CUSTOM_FLAG"));
+        assertFalse(env.containsKey("ExecutorInfracostPricingApiEndpoint"));
+        assertFalse(env.containsKey("ExecutorInfracostEnableDashboard"));
+        assertFalse(env.containsKey("IO_TERRAKUBE_EXECUTOR_INFRACOST_VERSION"));
+        assertFalse(env.containsKey("INFRACOST_PRICING_API_ENDPOINT"));
+        assertFalse(env.containsKey("INFRACOST_API_KEY"),
+                "Workspace INFRACOST_API_KEY must stay encrypted inside EphemeralJobData, never as plain pod env var");
     }
 }

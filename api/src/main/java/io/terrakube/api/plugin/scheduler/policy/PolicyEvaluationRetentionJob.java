@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.policy;
 
+import io.terrakube.api.plugin.policy.PolicyProperties;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.PolicyEvaluationRepository;
 import io.terrakube.api.repository.PolicyOverrideRepository;
@@ -8,7 +9,7 @@ import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
@@ -24,15 +25,16 @@ public class PolicyEvaluationRetentionJob implements Job {
     private final StorageTypeService storageTypeService;
     private final long retentionMillis;
 
+    @Autowired
     public PolicyEvaluationRetentionJob(
             PolicyEvaluationRepository policyEvaluationRepository,
             PolicyOverrideRepository policyOverrideRepository,
             StorageTypeService storageTypeService,
-            @Value("${io.terrakube.policy.evaluation.retentionDays:90}") long retentionDays) {
+            PolicyProperties policyProperties) {
         this.policyEvaluationRepository = policyEvaluationRepository;
         this.policyOverrideRepository = policyOverrideRepository;
         this.storageTypeService = storageTypeService;
-        this.retentionMillis = retentionDays * 24 * 60 * 60 * 1000L;
+        this.retentionMillis = policyProperties.getEvaluation().getRetentionDays() * 24 * 60 * 60 * 1000L;
     }
 
     @Override

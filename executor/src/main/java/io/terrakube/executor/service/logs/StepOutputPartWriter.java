@@ -1,13 +1,16 @@
 package io.terrakube.executor.service.logs;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.time.Instant;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -49,16 +52,23 @@ public class StepOutputPartWriter {
     private final int maxParts;
     private final LongSupplier clock;
     private final String description;
-    private ScheduledExecutorService scheduler;
+    private final Object lifecycleLock = new Object();
+    private final Object tickMonitor = new Object();
+    private TaskScheduler externalScheduler;
+    private ThreadPoolTaskScheduler ownedScheduler;
+    private ScheduledFuture<?> scheduledFuture;
+    // The thread running safeTick(), guarded by tickMonitor; stop() interrupts it when an upload hangs.
+    private Thread tickThread;
     private MeterRegistry meterRegistry;
 
     private long uploaded;
-    private int parts;
+    // Read by stop() without the writer's lock, which a hung upload in tick() may hold.
+    private volatile int parts;
     private long lastWrite;
     private int failures;
     private long retryNotBefore;
     private boolean capLogged;
-    private boolean stopped;
+    private volatile boolean stopped;
 
     public StepOutputPartWriter(StepOutputBuffer buffer, Sink sink, long partBytes, Duration interval, int maxParts, String description) {
         this(buffer, sink, partBytes, interval, maxParts, description, System::currentTimeMillis);
@@ -75,6 +85,17 @@ public class StepOutputPartWriter {
         this.lastWrite = clock.getAsLong();
     }
 
+    /**
+     * Runs the writer on a shared scheduler instead of a scheduler of its own. Optional; call before
+     * {@link #start()}.
+     */
+    public StepOutputPartWriter withScheduler(TaskScheduler scheduler) {
+        synchronized (lifecycleLock) {
+            this.externalScheduler = scheduler;
+        }
+        return this;
+    }
+
     /** Counts parts written and failed in {@code terrakube.executor.output.parts}. Optional. */
     public StepOutputPartWriter withMetrics(MeterRegistry registry) {
         this.meterRegistry = registry;
@@ -87,48 +108,88 @@ public class StepOutputPartWriter {
         }
     }
 
-    public synchronized void start() {
-        if (scheduler != null || stopped) {
-            return;
+    public void start() {
+        synchronized (lifecycleLock) {
+            if (scheduledFuture != null || stopped) {
+                return;
+            }
+            TaskScheduler activeScheduler = externalScheduler;
+            if (activeScheduler == null) {
+                ownedScheduler = ExecutorThreadPoolConfiguration.createStepOutputPartsScheduler();
+                activeScheduler = ownedScheduler;
+            }
+            scheduledFuture = activeScheduler.scheduleWithFixedDelay(
+                    this::safeTick,
+                    Instant.now().plusMillis(POLL_MILLIS),
+                    Duration.ofMillis(POLL_MILLIS));
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "step-output-parts");
-            thread.setDaemon(true);
-            return thread;
-        });
-        scheduler.scheduleWithFixedDelay(this::safeTick, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     /** Stops the writer, waits for an upload in progress, and returns the number of parts written. */
     public int stop() {
-        ScheduledExecutorService toStop;
-        synchronized (this) {
+        ScheduledFuture<?> toCancel;
+        ThreadPoolTaskScheduler toShutdown;
+        synchronized (lifecycleLock) {
             stopped = true;
-            toStop = scheduler;
-            scheduler = null;
+            toCancel = scheduledFuture;
+            scheduledFuture = null;
+            toShutdown = ownedScheduler;
+            ownedScheduler = null;
         }
-        if (toStop != null) {
-            toStop.shutdown();
+        if (toCancel != null) {
+            toCancel.cancel(false);
+            awaitTick();
+        }
+        if (toShutdown != null) {
+            toShutdown.shutdown();
+        }
+        return parts;
+    }
+
+    /**
+     * Waits up to 30 seconds for a tick in progress. The scheduler thread may be shared with other writers,
+     * so a hung upload is interrupted rather than left holding it.
+     */
+    private void awaitTick() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        synchronized (tickMonitor) {
             try {
-                if (!toStop.awaitTermination(30, TimeUnit.SECONDS)) {
-                    toStop.shutdownNow();
-                    log.warn("Step output part upload for {} did not finish in time, leftover parts are removed with the job", description);
+                long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                while (tickThread != null && remainingMillis > 0) {
+                    tickMonitor.wait(remainingMillis);
+                    remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                 }
             } catch (InterruptedException _) {
-                toStop.shutdownNow();
                 Thread.currentThread().interrupt();
             }
-        }
-        synchronized (this) {
-            return parts;
+            if (tickThread != null) {
+                tickThread.interrupt();
+                log.warn("Step output part upload for {} did not finish in time, leftover parts are removed with the job", description);
+            }
         }
     }
 
     private void safeTick() {
+        synchronized (tickMonitor) {
+            if (stopped) {
+                return;
+            }
+            tickThread = Thread.currentThread();
+        }
         try {
             tick();
         } catch (RuntimeException e) {
             log.warn("Unable to archive a part of the output of {}: {}", description, e.toString());
+        } finally {
+            synchronized (tickMonitor) {
+                tickThread = null;
+                if (stopped) {
+                    // An interrupt from awaitTick() that landed after the upload returned must not reach the
+                    // next task on a shared scheduler thread.
+                    Thread.interrupted();
+                }
+                tickMonitor.notifyAll();
+            }
         }
     }
 

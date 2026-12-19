@@ -4,8 +4,10 @@ import io.terrakube.common.ssh.JGitSshDefaults;
 import io.terrakube.common.ssh.KnownHostKeys;
 import io.terrakube.common.ssh.RedisSshHostKeyPins;
 import io.terrakube.common.ssh.SshHostKeyPins;
+import io.terrakube.common.ssh.SshHostKeyProperties;
 import io.terrakube.common.ssh.VerifyingServerKeyDatabase;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -16,6 +18,7 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
  * {@link InternalSshHostKeyPinController}.
  */
 @Configuration
+@EnableConfigurationProperties(SshHostKeyProperties.class)
 public class SshHostKeyConfiguration {
 
     @Bean
@@ -27,10 +30,11 @@ public class SshHostKeyConfiguration {
     @Bean
     public VerifyingServerKeyDatabase sshServerKeyDatabase(
             SshHostKeyPins sshHostKeyPins,
-            @Value("${io.terrakube.ssh.host-key-verification:true}") boolean enabled,
-            @Value("${io.terrakube.ssh.known-hosts-file:}") String knownHostsFile) {
-        VerifyingServerKeyDatabase database =
-                new VerifyingServerKeyDatabase(KnownHostKeys.load(knownHostsFile), sshHostKeyPins, enabled);
+            SshHostKeyProperties sshHostKeyProperties) {
+        VerifyingServerKeyDatabase database = new VerifyingServerKeyDatabase(
+                KnownHostKeys.load(sshHostKeyProperties.getKnownHostsFile()),
+                sshHostKeyPins,
+                sshHostKeyProperties.isHostKeyVerification());
         JGitSshDefaults.install(database);
         return database;
     }

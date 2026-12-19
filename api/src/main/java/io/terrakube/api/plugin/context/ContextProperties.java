@@ -3,7 +3,6 @@ package io.terrakube.api.plugin.context;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
@@ -12,7 +11,6 @@ import java.time.Duration;
  * storage, single-flight coalescing of concurrent misses, and an overall read timeout applied
  * independently of the shared S3 client timeouts.
  */
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.context")

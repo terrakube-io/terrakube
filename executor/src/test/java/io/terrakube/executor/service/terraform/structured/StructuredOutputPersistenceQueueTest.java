@@ -546,4 +546,42 @@ class StructuredOutputPersistenceQueueTest {
         assertEquals(1.0, registry.get("terrakube.executor.structured.output.persist").tag("outcome", "success").counter().count());
         queue.stop();
     }
+
+    @Test
+    void stopBeforeTheWorkerStartsReturnsAtOnceAndTheWorkerNeverRuns() throws Exception {
+        org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor executor =
+                io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createStructuredOutputPersistenceExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            // Keep the only thread busy so the worker loop stays in the queue.
+            executor.execute(() -> {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            java.util.concurrent.atomic.AtomicInteger persisted = new java.util.concurrent.atomic.AtomicInteger();
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            StructuredOutputPersistenceQueue queue = new StructuredOutputPersistenceQueue(props(4), flags(false),
+                    registry, s -> persisted.incrementAndGet() > 0, executor, null);
+            queue.start();
+            queue.submit(snap("s1", 1, "a"));
+
+            long startedAt = System.nanoTime();
+            queue.stop();
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 2_000,
+                    "stop() waited for a worker that never started");
+
+            release.countDown();
+            CountDownLatch idle = new CountDownLatch(1);
+            executor.execute(idle::countDown);
+            assertTrue(idle.await(10, TimeUnit.SECONDS));
+            assertEquals(0, persisted.get());
+            assertEquals(1.0, registry.get("terrakube.executor.structured.output.dropped").tag("reason", "shutdown").counter().count());
+        } finally {
+            release.countDown();
+            executor.shutdown();
+        }
+    }
 }

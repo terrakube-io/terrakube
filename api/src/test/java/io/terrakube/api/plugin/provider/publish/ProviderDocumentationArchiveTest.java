@@ -28,7 +28,8 @@ class ProviderDocumentationArchiveTest {
     private final ProviderPublishProperties properties = new ProviderPublishProperties();
 
     private ProviderDocumentationService service() {
-        return new ProviderDocumentationService(null, null, null, null, properties, mock(PlatformTransactionManager.class));
+        return new ProviderDocumentationService(null, null, null, null, properties, mock(PlatformTransactionManager.class),
+                new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     private Path zip(Map<String, byte[]> entries) throws IOException {
@@ -203,7 +204,7 @@ class ProviderDocumentationArchiveTest {
 
     @Test
     void navigationIsSortedByKindSubcategoryAndTitle() {
-        String navigation = ProviderDocumentationService.navigation(java.util.List.of(
+        String navigation = service().navigation(java.util.List.of(
                 new ProviderDocumentationService.Page(ProviderDocumentationKind.guide, "start", "Start", null, null, ""),
                 new ProviderDocumentationService.Page(ProviderDocumentationKind.resource, "b", "b", "Widgets", null, ""),
                 new ProviderDocumentationService.Page(ProviderDocumentationKind.resource, "a", "a", null, null, ""),

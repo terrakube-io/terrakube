@@ -36,7 +36,7 @@ class JwksFailureTest {
                         .errorMessage("sensitive-service-response").build())
                 .message("sensitive-service-response").build();
         when(kms.getPublicKey(any(GetPublicKeyRequest.class))).thenThrow(failure);
-        var controller = new JwksController();
+        var controller = new JwksController(new DynamicCredentialsProperties());
         var ticks = new java.util.concurrent.atomic.AtomicLong();
         controller.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms, ticks::get);
         var logger = (Logger) LoggerFactory.getLogger(AwsKmsDynamicCredentialSigner.class);
@@ -73,7 +73,7 @@ class JwksFailureTest {
     void malformedPemReturnsPermanentFailureAndLogsWithoutKeyMaterial(String contents) throws Exception {
         Path pem = tempDir.resolve("public.pem");
         Files.writeString(pem, contents);
-        var controller = new JwksController();
+        var controller = new JwksController(new DynamicCredentialsProperties());
         var ticks = new java.util.concurrent.atomic.AtomicLong();
         controller.signingProvider = new PemDynamicCredentialSigner(pem.toString(), "", ticks::get);
         var logger = (Logger) LoggerFactory.getLogger(PemDynamicCredentialSigner.class);
@@ -166,7 +166,7 @@ class JwksFailureTest {
             assertThat(release.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
             throw KmsException.builder().statusCode(503).build();
         });
-        var controller = new JwksController();
+        var controller = new JwksController(new DynamicCredentialsProperties());
         controller.signingProvider = new AwsKmsDynamicCredentialSigner("key", kms);
         var logger = (Logger) LoggerFactory.getLogger(AwsKmsDynamicCredentialSigner.class);
         var logs = new ListAppender<ILoggingEvent>();

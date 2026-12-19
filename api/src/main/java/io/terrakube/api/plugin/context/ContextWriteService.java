@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -137,6 +138,14 @@ public class ContextWriteService {
                 stored = objectMapper.createObjectNode();
             }
             ContextPatchApplier.protectRevisions(stored, incoming);
+            List<String> keysToDrop = new ArrayList<>();
+            incoming.fieldNames().forEachRemaining(field -> {
+                int slash = field.indexOf('/');
+                if (slash > 0 && keptKeys.contains(field.substring(0, slash))) {
+                    keysToDrop.add(field);
+                }
+            });
+            keysToDrop.forEach(incoming::remove);
             for (String key : keptKeys) {
                 if (stored.has(key)) {
                     incoming.set(key, stored.get(key));

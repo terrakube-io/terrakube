@@ -589,7 +589,6 @@ public class BitBucketWebhookService extends WebhookServiceBase {
 
             // Extract the id from the response
             if (response.getStatusCode().value() == 201) {
-                ObjectMapper objectMapper = new ObjectMapper();
                 try {
                     JsonNode rootNode = objectMapper.readTree(response.getBody());
                     remoteHookId = rootNode.path("uuid").asText();

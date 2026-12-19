@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.opa;
 
+import io.terrakube.executor.configuration.OpaProperties;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import org.apache.commons.io.FileUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -81,7 +82,7 @@ class OpaBinaryServiceTest {
         assertEquals("1.2.3-rc.1", opaBinaryService.normalizeAndValidateVersion("1.2.3-rc.1"));
 
         // Custom default in constructor
-        OpaBinaryService customDefaultService = new OpaBinaryService(terraformState, redisTemplate, "0.68.0");
+        OpaBinaryService customDefaultService = new OpaBinaryService(terraformState, redisTemplate, opaProperties("0.68.0"));
         assertEquals("0.68.0", customDefaultService.normalizeAndValidateVersion(null));
         assertEquals("0.68.0", customDefaultService.normalizeAndValidateVersion(""));
 
@@ -161,5 +162,11 @@ class OpaBinaryServiceTest {
         File resolved = opaBinaryService.getOpaBinary("9.9.7");
         assertNotNull(resolved);
         FileUtils.deleteQuietly(resolved.getParentFile().getParentFile());
+    }
+
+    private static OpaProperties opaProperties(String defaultVersion) {
+        OpaProperties opaProperties = new OpaProperties();
+        opaProperties.setDefaultVersion(defaultVersion);
+        return opaProperties;
     }
 }

@@ -19,6 +19,8 @@ import lombok.extern.slf4j.Slf4j;
  * <p>{@code io.terrakube.webhook.public-url} moves only VCS webhook URLs to another base, for
  * deployments that keep the API private and expose {@code /webhook/v2/*} through a public relay.
  * Unlike the public URL it may carry a path, such as an API Gateway stage or a reverse-proxy subpath.
+ * {@code io.terrakube.vcs.public-url} optionally overrides the OAuth callback base. When it is
+ * unset, callbacks use the API base URL independently of the webhook setting.
  */
 @Slf4j
 @Component
@@ -27,13 +29,16 @@ public class PublicUrls {
     private final String publicUrl;
     private final String hostname;
     private final String webhookPublicUrl;
+    private final String vcsPublicUrl;
 
     public PublicUrls(@Value("${io.terrakube.public-url:}") String publicUrl,
                       @Value("${io.terrakube.hostname:}") String hostname,
-                      @Value("${io.terrakube.webhook.public-url:}") String webhookPublicUrl) {
+                      @Value("${io.terrakube.webhook.public-url:}") String webhookPublicUrl,
+                      @Value("${io.terrakube.vcs.public-url:}") String vcsPublicUrl) {
         this.publicUrl = validateBaseUrl("TerrakubePublicUrl", publicUrl);
         this.hostname = hostname == null ? "" : hostname.trim();
-        this.webhookPublicUrl = validateWebhookPublicUrl(webhookPublicUrl);
+        this.webhookPublicUrl = validatePublicUrlWithOptionalPath("TerrakubeWebhookPublicUrl", webhookPublicUrl);
+        this.vcsPublicUrl = validatePublicUrlWithOptionalPath("TerrakubeVcsPublicUrl", vcsPublicUrl);
         if (this.publicUrl.isEmpty() && this.hostname.isEmpty()) {
             throw new IllegalStateException(
                     "Set TerrakubeHostname (split-domain) or TerrakubePublicUrl (single-domain)");
@@ -81,6 +86,32 @@ public class PublicUrls {
     }
 
     /**
+     * OAuth callback URL for VCS connections. An explicit URL may include a path prefix.
+     * Defaults to the API base URL.
+     */
+    public String oauthBaseUrl() {
+        return vcsPublicUrl.isEmpty() ? apiBaseUrl() : vcsPublicUrl;
+    }
+
+    private static String validatePublicUrlWithOptionalPath(String setting, String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String url = value.trim();
+        if (url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        URI uri = parseAbsoluteHttpUrl(setting, url);
+        String rawPath = uri.getRawPath();
+        if ((rawPath != null && rawPath.endsWith("/")) || uri.getRawQuery() != null
+                || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
+            throw invalid(setting, url,
+                    "an absolute http(s) URL with no query, fragment or user info and no trailing slash");
+        }
+        return url;
+    }
+
+    /**
      * Default host for the dynamic-credential token issuer when DynamicCredentialHostname is unset:
      * an explicitly set hostname first (so migrating installations keep their issuer), then the
      * public URL's host.
@@ -103,24 +134,6 @@ public class PublicUrls {
         boolean noPath = uri.getRawPath() == null || uri.getRawPath().isEmpty();
         if (!noPath || uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
             throw invalid(setting, url, "an absolute http(s) URL with no path, query or trailing slash");
-        }
-        return url;
-    }
-
-    static String validateWebhookPublicUrl(String value) {
-        if (value == null || value.isBlank()) {
-            return "";
-        }
-        String url = value.trim();
-        if (url.endsWith("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
-        URI uri = parseAbsoluteHttpUrl("TerrakubeWebhookPublicUrl", url);
-        String rawPath = uri.getRawPath();
-        if ((rawPath != null && rawPath.endsWith("/")) || uri.getRawQuery() != null
-                || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
-            throw invalid("TerrakubeWebhookPublicUrl", url,
-                    "an absolute http(s) URL with no query, fragment or user info and no trailing slash");
         }
         return url;
     }

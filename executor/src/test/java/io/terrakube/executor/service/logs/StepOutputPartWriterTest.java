@@ -212,4 +212,48 @@ class StepOutputPartWriterTest {
         assertEquals(1.0, registry.get("terrakube.executor.output.parts").tag("result", "failed").counter().count());
         assertEquals(1.0, registry.get("terrakube.executor.output.parts").tag("result", "written").counter().count());
     }
+
+    @Test
+    void stopInterruptsAHungUploadSoTheSharedSchedulerThreadIsFreed() throws Exception {
+        org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler shared =
+                io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createStepOutputPartsScheduler();
+        try {
+            StepOutputBuffer buffer = new StepOutputBuffer();
+            java.util.concurrent.CountDownLatch uploading = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch interrupted = new java.util.concurrent.CountDownLatch(1);
+            StepOutputPartWriter writer = new StepOutputPartWriter(buffer, (number, data) -> {
+                uploading.countDown();
+                try {
+                    Thread.sleep(Long.MAX_VALUE);
+                } catch (InterruptedException e) {
+                    interrupted.countDown();
+                    throw new IOException("interrupted", e);
+                }
+            }, 4, Duration.ofSeconds(30), 100, "test").withScheduler(shared);
+            writer.start();
+            buffer.append("abcd");
+            assertTrue(uploading.await(10, java.util.concurrent.TimeUnit.SECONDS));
+
+            // Interrupting the thread that waits in stop() ends the wait early, and stop() then interrupts the
+            // upload. A plain Future.cancel(true) after cancel(false) would not reach it.
+            Thread stopper = new Thread(writer::stop);
+            stopper.start();
+            stopper.interrupt();
+
+            assertTrue(interrupted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            stopper.join(10_000);
+            assertFalse(stopper.isAlive());
+
+            java.util.concurrent.atomic.AtomicBoolean nextInterrupted = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.concurrent.CountDownLatch next = new java.util.concurrent.CountDownLatch(1);
+            shared.execute(() -> {
+                nextInterrupted.set(Thread.currentThread().isInterrupted());
+                next.countDown();
+            });
+            assertTrue(next.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(nextInterrupted.get(), "the interrupt for the hung upload leaked to the next task");
+        } finally {
+            shared.shutdown();
+        }
+    }
 }

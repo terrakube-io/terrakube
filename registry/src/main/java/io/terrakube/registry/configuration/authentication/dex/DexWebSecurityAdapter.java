@@ -17,6 +17,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.service.token.TokenStatusClient;
@@ -47,7 +48,15 @@ public class DexWebSecurityAdapter {
 
     @Bean
     @Order(1)
-    public SecurityFilterChain filterChain(HttpSecurity http, @Value("${io.terrakube.token.issuer-uri:}") String issuerUri, @Value("${io.terrakube.registry.authentication.type:DEX}") String authType, @Value("${io.terrakube.token.audience-validation:false}") boolean audienceValidation, @Value("${io.terrakube.token.extra-audiences:}") String extraAudiences, @Value("${io.terrakube.token.pat}") String patJwtSecret, @Value("${io.terrakube.token.internal}") String internalJwtSecret, TerrakubeClient terrakubeClient, TokenStatusClient tokenStatusClient, OpenRegistryProperties openRegistryProperties) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http,
+                                           RegistryTokenProperties tokenProperties,
+                                           @Value("${io.terrakube.registry.authentication.type:DEX}") String authType,
+                                           TerrakubeClient terrakubeClient,
+                                           TokenStatusClient tokenStatusClient,
+                                           OpenRegistryProperties openRegistryProperties,
+                                           ObjectMapper objectMapper) throws Exception {
+        tokenProperties.requireSecrets();
+        String issuerUri = tokenProperties.getIssuerUri();
         if (issuerUri == null || issuerUri.isBlank()) {
             throw new IllegalStateException("io.terrakube.token.issuer-uri (DexIssuerUri) must be configured when io.terrakube.registry.authentication.type=" + authType);
         }
@@ -67,9 +76,11 @@ public class DexWebSecurityAdapter {
                     AuthenticationManagerResolver<HttpServletRequest> authenticationManagerResolver = RegistryAuthenticationManagerResolver
                             .builder()
                             .issuerUri(issuerUri)
-                            .dexAudiences(audienceValidation ? acceptedAudiences(openRegistryProperties.getClientId(), extraAudiences) : List.of())
-                            .patSecret(patJwtSecret)
-                            .internalSecret(internalJwtSecret)
+                            .dexAudiences(tokenProperties.isAudienceValidation()
+                                    ? acceptedAudiences(openRegistryProperties.getClientId(), tokenProperties.getExtraAudiences())
+                                    : List.of())
+                            .patSecret(tokenProperties.getPat())
+                            .internalSecret(tokenProperties.getInternal())
                             .terrakubeClient(terrakubeClient)
                             .tokenStatusClient(tokenStatusClient)
                             .federatedCacheExpireAfterWrite(openRegistryProperties.getFederatedCacheExpireAfterWrite())
@@ -78,6 +89,7 @@ public class DexWebSecurityAdapter {
                             .providerManagerCacheMaximumSize(openRegistryProperties.getProviderManagerCacheMaximumSize())
                             .patRevocationCacheTtlSeconds(openRegistryProperties.getPatRevocationCacheTtlSeconds())
                             .patRevocationCacheMaximumSize(openRegistryProperties.getPatRevocationCacheMaximumSize())
+                            .objectMapper(objectMapper)
                             .build();
                     oauth2.authenticationManagerResolver(authenticationManagerResolver);
                 });

@@ -221,15 +221,19 @@ public class ContextController {
     }
 
     // What the executor records about a run: the result of its policy checks, which decides whether the run
-    // can be approved, and the plan, apply and output values that the person who approves it reads. The code
-    // of a step cannot rewrite them with its runner token. "infracost" is not here: templates write it from a
-    // script (Context.saveFile), and it decides nothing.
+    // can be approved, step-scoped Infracost estimates ("infracostSteps/<stepId>"), which drive workspace cost
+    // tracking, PR comments, and notifications, and the plan, apply and output values that the person who
+    // approves it reads. The code of a step cannot rewrite them with its runner token. Legacy top-level
+    // "infracost" remains writable for older Groovy templates (Context.saveFile).
     static final Set<String> EXECUTOR_OWNED_KEYS = Set.of("policyEvaluation", "planStructuredOutput",
             "planRenderedText", "applyStructuredOutput", "structuredOutputStatus", "jobDiagnostics",
-            "terraformOutputs");
+            "terraformOutputs", "infracostSteps");
 
     // A patch names an entry as "key" or "key/child".
-    private static boolean isExecutorOwned(String path) {
+    static boolean isExecutorOwned(String path) {
+        if (path == null) {
+            return false;
+        }
         int slash = path.indexOf('/');
         return EXECUTOR_OWNED_KEYS.contains(slash < 0 ? path : path.substring(0, slash));
     }

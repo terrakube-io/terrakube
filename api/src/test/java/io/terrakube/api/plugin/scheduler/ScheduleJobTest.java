@@ -230,7 +230,8 @@ public class ScheduleJobTest {
                 dispatchRetryCalculator,
                 dispatchRetryMetrics,
                 inactiveJobsProperties,
-                jobStatusChangeService);
+                jobStatusChangeService,
+                new org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler());
     }
 
     private Job job(JobStatus status) {

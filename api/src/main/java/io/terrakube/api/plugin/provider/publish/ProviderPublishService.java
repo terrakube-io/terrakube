@@ -66,7 +66,6 @@ public class ProviderPublishService {
     private static final int RETRY_AFTER_SECONDS = 5;
     private static final int MAX_PROTOCOLS_LENGTH = 64;
     private static final Pattern PROTOCOL = Pattern.compile("\\d+\\.\\d+");
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     // Lowercase names are the values of the publish response that the UI and docs use (like JobStatus).
     @SuppressWarnings("java:S115")
@@ -94,6 +93,7 @@ public class ProviderPublishService {
     private final ProviderPublishProperties properties;
     private final TransactionTemplate transaction;
     private final Semaphore packageUploads;
+    private final ObjectMapper objectMapper;
 
     public ProviderPublishService(ProviderVersionRepository versionRepository,
                                   ProviderImplementationRepository implementationRepository,
@@ -103,7 +103,8 @@ public class ProviderPublishService {
                                   PackageInspector packageInspector,
                                   ProviderPublishEventRecorder eventRecorder,
                                   ProviderPublishProperties properties,
-                                  PlatformTransactionManager transactionManager) {
+                                  PlatformTransactionManager transactionManager,
+                                  ObjectMapper objectMapper) {
         this.versionRepository = versionRepository;
         this.implementationRepository = implementationRepository;
         this.signingKeyRepository = signingKeyRepository;
@@ -115,6 +116,7 @@ public class ProviderPublishService {
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.packageUploads = new Semaphore(Math.max(1, properties.getMaxConcurrentPackageUploads()));
+        this.objectMapper = objectMapper;
     }
 
     /** The largest body accepted for {@code role}, checked against Content-Length before anything is read. */
@@ -266,9 +268,9 @@ public class ProviderPublishService {
                 file, (long) content.length, state(current), List.of());
     }
 
-    static String parseProtocols(byte[] content, ReleaseFileName file) {
+    String parseProtocols(byte[] content, ReleaseFileName file) {
         try {
-            JsonNode protocols = JSON.readTree(content).path("metadata").path("protocol_versions");
+            JsonNode protocols = objectMapper.readTree(content).path("metadata").path("protocol_versions");
             List<String> values = new ArrayList<>();
             if (protocols.isArray()) {
                 for (JsonNode protocol : protocols) {

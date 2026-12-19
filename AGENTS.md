@@ -93,6 +93,8 @@ For a structural overview of modules, packages, the end-to-end run execution pat
   - Spawning dynamic scripts (Groovy, Bash) must execute out-of-process via child JVM/process runners with host secrets (`InternalSecret`, Redis passwords, cloud credentials) stripped.
   - Temporary credential files (`~/.terraformrc`) must use short-lived tokens with `jti` (revoked live via DB `Step` status or `pat`/`team_token` checks) and be purged in post-execution `finally` blocks.
   - Entity fields containing workflow YAML or execution logic (`Job.tcl`, `Schedule.tcl`) must use `@Exclude` to prevent external template injection.
+  - Filters and sorts on a field with its own `@ReadPermission` are refused (`ProtectedFieldQueryGuard`, HTTP 400). Secret fields get their own `@ReadPermission`.
+  - A filter crosses a relationship only to a to-one `id` (exact match or null), into a join in `ProtectedFieldQueryGuard.SAME_VISIBILITY`, or along a path in `EXACT_MATCH_PATHS`. A sort never crosses a relationship.
   - Guidelines: [.agents/rules/security-authorization.md](.agents/rules/security-authorization.md)
 
 ## 13. Workspace Dependency Graph & Run Triggers (`io.terrakube.api.rs.workspace.trigger`, `io.terrakube.api.plugin.scheduler.trigger`)

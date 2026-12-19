@@ -15,7 +15,6 @@ import org.apache.hc.core5.http.HttpRequest;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.util.Timeout;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
@@ -45,11 +44,20 @@ public class WebhookHttpClientConfig {
     // closes the client and its pool. Proxy and TLS settings come from system properties
     // (-Dhttps.proxyHost, -Dhttp.nonProxyHosts, ...), as they did for the per-call client.
     @Bean(name = "webhookRequestFactory", destroyMethod = "destroy")
+    public HttpComponentsClientHttpRequestFactory webhookRequestFactory(WebhookProperties webhookProperties) {
+        WebhookProperties.Dispatch.Http http = webhookProperties.getDispatch().getHttp();
+        return webhookRequestFactory(
+                http.getConnectTimeoutSeconds(),
+                http.getResponseTimeoutSeconds(),
+                http.getConnectionRequestTimeoutSeconds(),
+                webhookProperties.getWorkspaceFanout().getConcurrency());
+    }
+
     public HttpComponentsClientHttpRequestFactory webhookRequestFactory(
-            @Value("${io.terrakube.webhook.dispatch.http.connectTimeoutSeconds:5}") long connectTimeoutSeconds,
-            @Value("${io.terrakube.webhook.dispatch.http.responseTimeoutSeconds:30}") long responseTimeoutSeconds,
-            @Value("${io.terrakube.webhook.dispatch.http.connectionRequestTimeoutSeconds:2}") long connectionRequestTimeoutSeconds,
-            @Value("${io.terrakube.webhook.workspace-fanout.concurrency:4}") int maxConnectionsPerRoute) {
+            long connectTimeoutSeconds,
+            long responseTimeoutSeconds,
+            long connectionRequestTimeoutSeconds,
+            int maxConnectionsPerRoute) {
         PoolingHttpClientConnectionManager connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
                 .useSystemProperties()
                 .setMaxConnTotal(maxConnectionsPerRoute * 5)

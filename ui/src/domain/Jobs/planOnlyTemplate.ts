@@ -16,7 +16,10 @@ export const isPlanOnlyTemplate = (tcl?: string): boolean => {
   } catch {
     return false;
   }
-  const types = [...flow.matchAll(/^\s*(?:-\s*)?type:\s*["']?([A-Za-z]+)["']?\s*$/gm)].map((match) => match[1]);
+  // The key may be quoted too, as Terraform's yamlencode writes it: "type": "terraformPlan".
+  const types = [...flow.matchAll(/^\s*(?:-\s*)?(["']?)type\1:\s*["']?([A-Za-z]+)["']?\s*$/gm)].map(
+    (match) => match[2]
+  );
   return types.length > 0 && types.every((type) => PLAN_ONLY_FLOW_TYPES.has(type));
 };
 

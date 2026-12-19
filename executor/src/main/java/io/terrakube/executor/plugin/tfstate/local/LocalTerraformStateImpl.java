@@ -85,8 +85,7 @@ public class LocalTerraformStateImpl implements TerraformState {
     @Builder.Default
     WorkspaceSecurity workspaceSecurity = null;
 
-    @Builder.Default
-    private TerraformStateMetadataService terraformStateMetadataService = new TerraformStateMetadataService(null);
+    private TerraformStateMetadataService terraformStateMetadataService;
 
     @Override
     public String getBackendStateFile(String organizationId, String workspaceId, File workingDirectory, String terraformVersion) {

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.provider.github;
 
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.patch;
@@ -62,7 +63,7 @@ import io.terrakube.api.rs.workspace.Workspace;
 
 public class GitHubWebhookServiceTest {
 
-    private final GitHubWebhookService subject = new GitHubWebhookService(new ObjectMapper(), null);
+    private final GitHubWebhookService subject = new GitHubWebhookService(new ObjectMapper(), null, new WebhookProperties());
 
     @Nested
     class WebhookRunAuthor {
@@ -295,7 +296,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
             subjectWithRestClient.setWebhookRestClient(
                     RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
@@ -405,7 +406,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
             subjectWithRestClient.setWebhookRestClient(RestClientFactory.builder(new SimpleClientHttpRequestFactory()).build());
 
             wireMockServer.stubFor(post(urlPathMatching("/repos/owner/repo/statuses/.*"))
@@ -455,7 +456,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestClient = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
             subjectWithRestClient.setWebhookRestClient(
                     RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
@@ -482,7 +483,7 @@ public class GitHubWebhookServiceTest {
             TokenService failing = mock(TokenService.class);
             when(failing.getAccessToken(any(String[].class), any()))
                     .thenThrow(new io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException("no token", null, false));
-            GitHubWebhookService noToken = new GitHubWebhookService(new ObjectMapper(), failing);
+            GitHubWebhookService noToken = new GitHubWebhookService(new ObjectMapper(), failing, new WebhookProperties());
             noToken.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
             repoWebhook.setRemoteHookId("111");
 
@@ -717,7 +718,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            reviewSubject = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            reviewSubject = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
             reviewSubject.setWebhookRestClient(
                     RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
             vcs = new Vcs();
@@ -848,7 +849,7 @@ public class GitHubWebhookServiceTest {
             try {
                 TokenService tokenService = mock(TokenService.class);
                 when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("gh-token");
-                GitHubWebhookService localSubject = new GitHubWebhookService(new ObjectMapper(), tokenService);
+                GitHubWebhookService localSubject = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
                 localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
 
                 Vcs vcs = new Vcs();

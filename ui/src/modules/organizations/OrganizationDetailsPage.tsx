@@ -5,7 +5,12 @@ import { ImportOutlined, PlusOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WorkspaceFilter from "@/modules/workspaces/components/WorkspaceFilter";
 import EstimatedSpendRollupCard from "@/modules/workspaces/components/EstimatedSpendRollupCard";
-import { WorkspaceListItem, WorkspacePageInfo, WorkspacePageRequest } from "@/modules/workspaces/types";
+import {
+  WorkspaceCostSummary,
+  WorkspaceListItem,
+  WorkspacePageInfo,
+  WorkspacePageRequest,
+} from "@/modules/workspaces/types";
 import { JobStatus } from "@/domain/types";
 import { Link, useParams } from "react-router-dom";
 import { LinkButton } from "@/components/navigation/LinkButton";
@@ -52,6 +57,9 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const [pageInfo, setPageInfo] = useState<WorkspacePageInfo>({ hasNextPage: false, totalRecords: 0 });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>({});
+  const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
+  const costSummarySequence = useRef(0);
+  const costSummaryInFlight = useRef(false);
   const [debouncedSearch, setDebouncedSearch] = useState(filterState.search);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInformation>();
@@ -158,6 +166,36 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     };
   }, [fetchPage]);
 
+  const fetchCostSummary = useCallback(
+    async (fromPoll = false) => {
+      if (!id) return;
+      if (fromPoll && costSummaryInFlight.current) return;
+      const sequence = ++costSummarySequence.current;
+      costSummaryInFlight.current = true;
+      try {
+        const response = await workspaceService.getCostSummary(id, filterState.projectId);
+        if (sequence !== costSummarySequence.current) return;
+        if (!response?.isError && response?.data) {
+          setCostSummary(response.data);
+        }
+      } finally {
+        if (sequence === costSummarySequence.current) {
+          costSummaryInFlight.current = false;
+        }
+      }
+    },
+    [id, filterState.projectId]
+  );
+
+  useEffect(() => {
+    setCostSummary(null);
+    fetchCostSummary();
+    return () => {
+      costSummaryInFlight.current = false;
+      costSummarySequence.current += 1;
+    };
+  }, [fetchCostSummary]);
+
   useEffect(() => {
     if (!id) return;
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, id);
@@ -179,7 +217,16 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     if (!projects.some((project) => project.id === projectId)) setProjectId(null);
   }, [projectsLoaded, projects, filterState.projectId]);
 
-  usePolling(() => fetchPage(true), { interval: 10000, enabled: Boolean(request), immediate: false });
+  usePolling(
+    async () => {
+      await Promise.all([fetchPage(true), fetchCostSummary(true)]);
+    },
+    {
+      interval: 10000,
+      enabled: Boolean(request),
+      immediate: false,
+    }
+  );
 
   useOrganizationJobStatusSubscription({
     organizationId: id ?? "",
@@ -271,9 +318,24 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
         )}
         <EstimatedSpendRollupCard
           workspaces={workspaces}
-          title="Estimated Monthly Spend (Current Page)"
+          summary={costSummary}
+          title={
+            costSummary
+              ? filterState.projectId === "__unassigned__"
+                ? "Estimated Unassigned Monthly Spend"
+                : filterState.projectId
+                  ? "Estimated Project Monthly Spend"
+                  : "Estimated Organization Monthly Spend"
+              : "Estimated Monthly Spend (Current Page)"
+          }
           showProjectBreakdown
           costSortActive={sortOption.startsWith("cost_")}
+          filtersActive={
+            debouncedSearch !== "" ||
+            filterState.status !== "All" ||
+            filterState.policyStatus !== "All" ||
+            filterState.tagFilters.length > 0
+          }
         />
         {listViewMode === "compact" && id && (
           <WorkspaceTable

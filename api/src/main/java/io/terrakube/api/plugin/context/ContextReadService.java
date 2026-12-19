@@ -7,19 +7,19 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Fast, coalesced {@code /context/v1} reads. A short per-pod Caffeine cache absorbs repeat opens of
@@ -38,12 +38,32 @@ public class ContextReadService {
 
     private final Cache<Integer, String> cache;
     private final ConcurrentHashMap<Integer, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
-    private final ThreadPoolExecutor ioPool;
+    private final ThreadPoolTaskExecutor ioPool;
+    private final boolean ownsPool;
+
+    @Autowired
+    public ContextReadService(StorageTypeService storageTypeService,
+                              ContextStorageMetrics contextStorageMetrics,
+                              ContextProperties properties,
+                              MeterRegistry meterRegistry,
+                              @Qualifier("contextReadExecutor") ThreadPoolTaskExecutor ioPool) {
+        this(storageTypeService, contextStorageMetrics, properties, meterRegistry, ioPool, false);
+    }
 
     public ContextReadService(StorageTypeService storageTypeService,
                               ContextStorageMetrics contextStorageMetrics,
                               ContextProperties properties,
                               MeterRegistry meterRegistry) {
+        this(storageTypeService, contextStorageMetrics, properties, meterRegistry,
+                ContextReadExecutorConfig.createContextReadExecutor(properties), true);
+    }
+
+    private ContextReadService(StorageTypeService storageTypeService,
+                               ContextStorageMetrics contextStorageMetrics,
+                               ContextProperties properties,
+                               MeterRegistry meterRegistry,
+                               ThreadPoolTaskExecutor ioPool,
+                               boolean ownsPool) {
         this.storageTypeService = storageTypeService;
         this.contextStorageMetrics = contextStorageMetrics;
         this.properties = properties;
@@ -52,17 +72,8 @@ public class ContextReadService {
                 .maximumSize(Math.max(1, properties.getCacheMaxEntries()))
                 .expireAfterWrite(properties.getCacheTtl())
                 .build();
-        AtomicInteger threadIndex = new AtomicInteger();
-        int workers = Math.max(1, properties.getReadWorkers());
-        this.ioPool = new ThreadPoolExecutor(
-                Math.min(2, workers), workers, 60, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(Math.max(1, properties.getReadQueueCapacity())),
-                r -> {
-                    Thread t = new Thread(r, "context-read-" + threadIndex.incrementAndGet());
-                    t.setDaemon(true);
-                    return t;
-                },
-                new ThreadPoolExecutor.AbortPolicy());
+        this.ioPool = ioPool;
+        this.ownsPool = ownsPool;
         Gauge.builder("terrakube.api.context.inflight.reads", inFlight, Map::size)
                 .description("In-flight object-store context reads (single-flight)")
                 .register(meterRegistry);
@@ -70,7 +81,9 @@ public class ContextReadService {
 
     @PreDestroy
     void shutdown() {
-        ioPool.shutdownNow();
+        if (ownsPool) {
+            ioPool.shutdown();
+        }
     }
 
     /**

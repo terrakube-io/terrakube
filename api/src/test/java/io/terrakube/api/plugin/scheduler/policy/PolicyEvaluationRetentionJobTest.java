@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.policy;
 
+import io.terrakube.api.plugin.policy.PolicyProperties;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.PolicyEvaluationRepository;
 import io.terrakube.api.repository.PolicyOverrideRepository;
@@ -31,7 +32,9 @@ class PolicyEvaluationRetentionJobTest {
         policyEvaluationRepository = Mockito.mock(PolicyEvaluationRepository.class);
         policyOverrideRepository = Mockito.mock(PolicyOverrideRepository.class);
         storageTypeService = Mockito.mock(StorageTypeService.class);
-        job = new PolicyEvaluationRetentionJob(policyEvaluationRepository, policyOverrideRepository, storageTypeService, 90);
+        PolicyProperties policyProperties = new PolicyProperties();
+        policyProperties.getEvaluation().setRetentionDays(90);
+        job = new PolicyEvaluationRetentionJob(policyEvaluationRepository, policyOverrideRepository, storageTypeService, policyProperties);
     }
 
     @Test

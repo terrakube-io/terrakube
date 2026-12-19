@@ -10,7 +10,9 @@ import {
   ArrowRightOutlined,
   BranchesOutlined,
   ClockCircleOutlined,
+  DollarOutlined,
   FolderOutlined,
+  InfoCircleOutlined,
   LockOutlined,
   ProfileOutlined,
   ProjectOutlined,
@@ -18,7 +20,22 @@ import {
   UnlockOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Alert, Avatar, Button, Col, Empty, message, Row, Space, Table, Tabs, Tag, Typography, Modal } from "antd";
+import {
+  Alert,
+  Avatar,
+  Button,
+  Col,
+  Empty,
+  message,
+  Row,
+  Space,
+  Table,
+  Tabs,
+  Tag,
+  Tooltip,
+  Typography,
+  Modal,
+} from "antd";
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useJobStatusSubscription, usePolling } from "../../hooks";
@@ -65,6 +82,8 @@ import RunList, { PolicyReadState } from "@/modules/workspaces/components/RunLis
 import WorkspaceStates from "@/modules/workspaces/components/WorkspaceStates";
 import { PolicyResult, listRunPolicyResults } from "@/modules/workspaces/runPolicyService";
 import PlanSummaryText from "@/modules/workspaces/components/PlanSummaryText";
+import VcsRunRef, { JobViaRef } from "@/modules/workspaces/components/VcsRunRef";
+import runVcsLinks from "@/modules/workspaces/utils/runVcsLinks";
 import { shortAgo } from "@/modules/projects/projectHealth";
 import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 
@@ -79,6 +98,7 @@ import {
 } from "./workspaceDataUtils";
 import VcsLogo from "@/components/display/VcsLogo";
 import { formatDateTime, formatDuration, relativeTime, NEVER_RUN_LABEL } from "@/modules/utils/dates";
+import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { computeWorkspaceMetrics, FINISHED_JOB_STATUSES } from "./workspaceMetrics";
 import { selectCurrentRun } from "./currentRun";
 import { CurrentRunApproval } from "./components/CurrentRunApproval";
@@ -376,6 +396,7 @@ export const WorkspaceDetails = ({
     setCollectionEnvVariables([]);
     setGlobalVariables([]);
     setGlobalEnvVariables([]);
+    setVCSProvider(VcsType.UNKNOWN);
     loadedRequest.current = tabRequest;
     setLoading(true);
     setLoadError(null);
@@ -664,6 +685,15 @@ export const WorkspaceDetails = ({
   const metrics = computeWorkspaceMetrics(jobs ?? []);
 
   const renderSection = (workspace: Workspace) => {
+    const latestJobVcs = latestJob
+      ? runVcsLinks({
+          source: workspace.attributes.source,
+          vcsType: vcsProvider,
+          via: latestJob.via,
+          prNumber: latestJob.prNumber,
+          commitId: latestJob.commitId,
+        })
+      : {};
     switch (activeKey) {
       case TAB_OVERVIEW:
         return (
@@ -708,11 +738,16 @@ export const WorkspaceDetails = ({
                         <Avatar size={20} shape="square" icon={<UserOutlined />} />
                         <span>
                           <strong>{latestJob.createdBy}</strong> triggered a run {latestJob.latestChange} via{" "}
-                          <strong>{latestJob.via || "UI"}</strong>
-                          {latestJob.commitId && latestJob.commitId !== "000000000" && (
+                          <strong>
+                            <JobViaRef via={latestJob.via} pullRequest={latestJobVcs.pullRequest} />
+                          </strong>
+                          {latestJobVcs.commit && (
                             <>
                               {" · "}
-                              <FiGitCommit aria-label="commit" /> <code>{latestJob.commitId.substring(0, 7)}</code>
+                              <FiGitCommit aria-label="commit" />{" "}
+                              <VcsRunRef link={latestJobVcs.commit}>
+                                <code>{latestJobVcs.commit.label}</code>
+                              </VcsRunRef>
                             </>
                           )}{" "}
                           <ApprovalAttribution approvedBy={latestJob.approvedBy} approvedAt={latestJob.approvedAt} />
@@ -893,6 +928,27 @@ export const WorkspaceDetails = ({
                       <span>None</span>
                     )}
                   </li>
+                  {workspace.attributes.currentMonthlyCost != null && (
+                    <li data-testid="workspace-rail-cost">
+                      <DollarOutlined aria-hidden />
+                      <span className="workspace-rail-label">Est. monthly cost:</span>
+                      <strong>
+                        {formatMonthlyCost(workspace.attributes.currentMonthlyCost, workspace.attributes.costCurrency)}
+                      </strong>
+                      {workspace.attributes.costUpdatedAt && (
+                        <time
+                          className="workspace-rail-heading-note"
+                          dateTime={workspace.attributes.costUpdatedAt}
+                          title={formatDateTime(workspace.attributes.costUpdatedAt)}
+                        >
+                          ({relativeTime(workspace.attributes.costUpdatedAt) ?? workspace.attributes.costUpdatedAt})
+                        </time>
+                      )}
+                      <Tooltip title={COST_ESTIMATION_DISCLAIMER}>
+                        <InfoCircleOutlined aria-label="Cost estimation disclaimer" />
+                      </Tooltip>
+                    </li>
+                  )}
                 </ul>
                 {metrics && (
                   <section className="workspace-rail-section" aria-labelledby="workspace-rail-metrics">
@@ -953,6 +1009,8 @@ export const WorkspaceDetails = ({
           <RunList
             key={id}
             workspaceId={id}
+            source={workspace.attributes.source}
+            vcsType={vcsProvider}
             jobs={jobs}
             onRunClick={changeJob}
             runLink={runLink}

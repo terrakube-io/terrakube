@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.token.login;
 
+import io.terrakube.api.plugin.token.TokenProperties;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -45,7 +46,10 @@ class DexExchangeClientTest {
         props.setEnabled(true);
         props.setApiUrl("https://api.local");
         props.normalize();
-        client = new DexExchangeClient(props, issuer, "", "", "terrakube-app");
+        TokenProperties tokenProperties = new TokenProperties();
+        tokenProperties.setIssuerUri(issuer);
+        tokenProperties.setClientId("terrakube-app");
+        client = new DexExchangeClient(props, tokenProperties, new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     @AfterEach

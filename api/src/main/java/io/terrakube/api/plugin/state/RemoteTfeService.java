@@ -245,6 +245,8 @@ public class RemoteTfeService {
     @Autowired(required = false)
     private ConfigurationUploadTicketService uploadTicketService;
 
+    private final ObjectMapper objectMapper;
+
     @Autowired(required = false)
     private StepLogService stepLogService;
 
@@ -296,7 +298,7 @@ public class RemoteTfeService {
                             TeamTokenService teamTokenService,
                             ArchiveRepository archiveRepository,
                             AccessRepository accessRepository,
-                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService) {
+                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService, ObjectMapper objectMapper) {
         this.jobRepository = jobRepository;
         this.contentRepository = contentRepository;
         this.organizationRepository = organizationRepository;
@@ -322,6 +324,7 @@ public class RemoteTfeService {
         this.rbacService = rbacService;
         this.jobNotificationTrigger = jobNotificationTrigger;
         this.projectDefaultTagService = projectDefaultTagService;
+        this.objectMapper = objectMapper;
     }
 
     // The executor daemon is not an identity of its own here. Its token names one job and reaches the
@@ -1846,7 +1849,7 @@ public class RemoteTfeService {
                             workspace.getId().toString()));
 
             String stateString = new String(currentState, StandardCharsets.UTF_8);
-            Map<String, Object> result = new ObjectMapper().readValue(stateString, HashMap.class);
+            Map<String, Object> result = objectMapper.readValue(stateString, HashMap.class);
             responseAttributes.put("serial", Integer.valueOf(result.get("serial").toString()));
             // OpenTofu client-side encrypted state only exposes serial/lineage/meta/encrypted_data
             // at the top level, so fall back to the workspace version when terraform_version is absent.
@@ -3055,7 +3058,7 @@ public class RemoteTfeService {
         byte[] currentState = storageTypeService
                 .getCurrentTerraformState(workspace.getOrganization().getId().toString(), workspace.getId().toString());
         String state = new String(currentState, StandardCharsets.UTF_8);
-        TerraformState terraformState = new ObjectMapper().readValue(state, TerraformState.class);
+        TerraformState terraformState = objectMapper.readValue(state, TerraformState.class);
         return terraformState.getOutputs() != null ? terraformState.getOutputs() : Map.of();
     }
 

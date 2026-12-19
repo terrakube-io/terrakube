@@ -1,10 +1,12 @@
 import { Alert, Button, message, Modal, Pagination, Tag, Tooltip, Typography } from "antd";
 import { PolicyResult } from "../runPolicyService";
 import RunPolicyTag from "./RunPolicyTag";
+import VcsRunRef, { JobViaRef } from "./VcsRunRef";
+import runVcsLinks from "../utils/runVcsLinks";
 import { FieldTimeOutlined, WarningOutlined } from "@ant-design/icons";
 import { FiGitCommit } from "react-icons/fi";
 import { Link, useParams } from "react-router-dom";
-import { FlatJob, formatJobVia, JobStatus } from "../../../domain/types";
+import { FlatJob, JobStatus } from "../../../domain/types";
 import { useState, useEffect, useMemo, useRef } from "react";
 import axiosInstance from "../../../config/axiosConfig";
 import { ORGANIZATION_ARCHIVE } from "../../../config/actionTypes";
@@ -41,6 +43,10 @@ const safeJsonParse = (jsonString: string | null, fallback: any): any => {
 type Props = {
   /** The workspace the runs belong to. The filters and the page are remembered per workspace. */
   workspaceId?: string;
+  /** The workspace's repository, for linking each run's pull request and commit. */
+  source?: string;
+  /** The workspace's VCS connection type, which names the provider of a self-hosted repository. */
+  vcsType?: string;
   jobs: FlatJob[];
   onRunClick: (id: string) => void;
   runLink: (id: string) => string;
@@ -133,6 +139,8 @@ function ApproveButton({ held, reading, onApprove }: { held: boolean; reading: b
 
 export default function RunList({
   workspaceId,
+  source,
+  vcsType,
   jobs,
   onRunClick,
   runLink,
@@ -291,7 +299,13 @@ export default function RunList({
           ) : (
             <ul className="run-list">
               {paginatedJobs.map((item) => {
-                const commitId = item.commitId && item.commitId !== "000000000" ? item.commitId : undefined;
+                const vcs = runVcsLinks({
+                  source,
+                  vcsType,
+                  via: item.via,
+                  prNumber: item.prNumber,
+                  commitId: item.commitId,
+                });
                 const templateName = item.templateReference ? templateNames[item.templateReference] : undefined;
                 const duration = isTerminalStatus(item.status)
                   ? formatDuration(item.createdDate, item.updatedDate)
@@ -321,17 +335,19 @@ export default function RunList({
                           </Tooltip>
                         </span>
                         <span>
-                          via {formatJobVia(item.via)}
-                          {item.prNumber ? ` PR #${item.prNumber}` : ""}
+                          via <JobViaRef via={item.via} pullRequest={vcs.pullRequest} />
                         </span>
                         {item.driftResult && <span>{driftLabel(item.driftResult)}</span>}
                         {item.planAdd != null && (
                           <PlanSummaryText add={item.planAdd} change={item.planChange} destroy={item.planDestroy} />
                         )}
                         {templateName && <span>{templateName}</span>}
-                        {commitId && (
+                        {vcs.commit && (
                           <span>
-                            <FiGitCommit aria-label="commit" /> <code>{commitId.substring(0, 7)}</code>
+                            <FiGitCommit aria-label="commit" />{" "}
+                            <VcsRunRef link={vcs.commit}>
+                              <code>{vcs.commit.label}</code>
+                            </VcsRunRef>
                           </span>
                         )}
                         {duration && (

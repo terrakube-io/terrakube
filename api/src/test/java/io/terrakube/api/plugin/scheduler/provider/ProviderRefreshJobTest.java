@@ -71,6 +71,7 @@ class ProviderRefreshJobTest {
 
         ProviderRefreshJob job = new ProviderRefreshJob();
         ReflectionTestUtils.setField(job, "webClient", webClient);
+        ReflectionTestUtils.setField(job, "objectMapper", new com.fasterxml.jackson.databind.ObjectMapper());
         ReflectionTestUtils.setField(job, "providerRepository", providerRepository);
         ReflectionTestUtils.setField(job, "providerVersionRepository", versionRepository);
         ReflectionTestUtils.setField(job, "providerImplementationRepository", implementationRepository);

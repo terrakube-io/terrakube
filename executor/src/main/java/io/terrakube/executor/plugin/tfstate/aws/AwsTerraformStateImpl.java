@@ -100,8 +100,7 @@ public class AwsTerraformStateImpl implements TerraformState {
     @NonNull
     TerraformStatePathService terraformStatePathService;
 
-    @Builder.Default
-    private TerraformStateMetadataService terraformStateMetadataService = new TerraformStateMetadataService(null);
+    private TerraformStateMetadataService terraformStateMetadataService;
 
     @NonNull
     StorageRetryMetrics storageRetryMetrics;

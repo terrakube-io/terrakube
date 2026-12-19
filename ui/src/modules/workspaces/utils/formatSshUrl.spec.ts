@@ -11,6 +11,18 @@ describe("formatSshUrl", () => {
     expect(result).toBe("https://dev.azure.com/org-name/project-name/repo-name");
   });
 
+  test.each([
+    ["ssh://git@github.com/org-name/repo-name.git", "https://github.com/org-name/repo-name"],
+    ["ssh://git@gitlab.acme.internal:2222/group/repo-name.git", "https://gitlab.acme.internal/group/repo-name"],
+    ["ssh://git@bitbucket.acme.internal:7999/plat/repo-name.git", "https://bitbucket.acme.internal/plat/repo-name"],
+    [
+      "ssh://git@ssh.dev.azure.com/v3/org-name/project-name/repo-name",
+      "https://dev.azure.com/org-name/project-name/repo-name",
+    ],
+  ])("ssh:// url %s is formatted as %s", (source, expected) => {
+    expect(formatSshUrl(source)).toBe(expected);
+  });
+
   test("GitHub SSH url is formattted correctly", () => {
     const result = formatSshUrl("git@github.com:org-name/repo-name.git");
     expect(result).toBe("https://github.com/org-name/repo-name");

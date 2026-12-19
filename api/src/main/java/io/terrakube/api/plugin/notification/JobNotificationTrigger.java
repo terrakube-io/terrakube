@@ -58,27 +58,23 @@ public class JobNotificationTrigger {
     private final NotificationOutboxRepository notificationOutboxRepository;
     private final NotificationDispatchService notificationDispatchService;
     private final JobFailureSummaryService jobFailureSummaryService;
+    private final NotificationProperties notificationProperties;
 
     @Value("${io.terrakube.ui.url:}")
     private String uiUrl;
-
-    // How long to hold a notification for a potentially-transient status (RECOVERABLE_STATUSES)
-    // before the poller may deliver it, giving the executor's own status callback time to
-    // correct a dispatch-error flip. Only delays the delivery of these rows; every other status
-    // is still dispatched immediately.
-    @Value("${io.terrakube.notification.recoverableStatusGraceSeconds:90}")
-    private long recoverableStatusGraceSeconds;
 
     public JobNotificationTrigger(NotificationConfigResolver notificationConfigResolver,
             NotificationPayloadRenderer notificationPayloadRenderer,
             NotificationOutboxRepository notificationOutboxRepository,
             NotificationDispatchService notificationDispatchService,
-            JobFailureSummaryService jobFailureSummaryService) {
+            JobFailureSummaryService jobFailureSummaryService,
+            NotificationProperties notificationProperties) {
         this.notificationConfigResolver = notificationConfigResolver;
         this.notificationPayloadRenderer = notificationPayloadRenderer;
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.jobFailureSummaryService = jobFailureSummaryService;
+        this.notificationProperties = notificationProperties;
     }
 
     // Returns the ids of rows that are due for immediate dispatch. A row rendered for a
@@ -126,8 +122,8 @@ public class JobNotificationTrigger {
         outbox.setStatus(NotificationOutboxStatus.PENDING);
         outbox.setJobStatus(job.getStatus());
         if (deferred) {
-            outbox.setNextAttemptAt(
-                    new Date(System.currentTimeMillis() + recoverableStatusGraceSeconds * 1000L));
+            outbox.setNextAttemptAt(new Date(
+                    System.currentTimeMillis() + notificationProperties.getRecoverableStatusGraceSeconds() * 1000L));
         }
         notificationOutboxRepository.save(outbox);
         return outbox.getId();

@@ -79,8 +79,7 @@ public class AzureTerraformStateImpl implements TerraformState {
     @NonNull
     TerraformStatePathService terraformStatePathService;
 
-    @Builder.Default
-    private TerraformStateMetadataService terraformStateMetadataService = new TerraformStateMetadataService(null);
+    private TerraformStateMetadataService terraformStateMetadataService;
 
     @NonNull
     StorageRetryMetrics storageRetryMetrics;

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.notification.sender;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -10,8 +11,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DestinationUrlValidatorTest {
 
-    private final DestinationUrlValidator blocking = new DestinationUrlValidator(true);
-    private final DestinationUrlValidator permissive = new DestinationUrlValidator(false);
+    private final DestinationUrlValidator blocking = validator(true);
+    private final DestinationUrlValidator permissive = validator(false);
+
+    private static DestinationUrlValidator validator(boolean blockPrivateNetworks) {
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getSsrf().setBlockPrivateNetworks(blockPrivateNetworks);
+        return new DestinationUrlValidator(notificationProperties);
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {
