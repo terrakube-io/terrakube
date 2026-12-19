@@ -73,6 +73,8 @@ public class ModuleRefreshWorker {
             return;
         }
 
+        // Not treated as "every tag was deleted": a flaky proxy, a partial auth failure or a mirror that is mid-sync
+        // answers the same way, and pruning on it would empty the module's version list.
         if (rawRepoTags.isEmpty()) {
             log.error("There are no tags available for module {} on organization/user {}", module.name(),
                     module.organizationName());
