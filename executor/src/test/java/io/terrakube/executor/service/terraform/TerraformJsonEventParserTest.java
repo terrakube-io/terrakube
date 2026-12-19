@@ -436,6 +436,17 @@ class TerraformJsonEventParserTest {
     }
 
     @Test
+    void streamedRemovalMatchesSavedPlanForgetWithoutAnActionsArray() {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        subject().parseLine("""
+                {"type":"planned_change","change":{"resource":{"addr":"aws_instance.old"},"action":"remove"}}
+                """, changes, new ArrayList<>());
+
+        assertEquals("forget", changes.get(0).get("action"));
+        assertEquals("planned", changes.get(0).get("status"));
+    }
+
+    @Test
     void plannedChangeSeedsANewEntryWhenNoneExists() {
         List<Map<String, Object>> changes = new ArrayList<>();
         List<Map<String, Object>> jobDiagnostics = new ArrayList<>();

@@ -5574,6 +5574,14 @@
           "optional": false
         },
         {
+          "name": "prPlanChangesOnly",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "requireApproveToApply",
           "type": {
             "kind": "boolean"

@@ -829,6 +829,7 @@ export interface ApiAttributes {
     policyHardViolations: number | null;
     policySoftViolations: number | null;
     projectRemoteState: boolean;
+    prPlanChangesOnly: boolean;
     requireApproveToApply: boolean;
     restrictApplyToConfiguredBranch: boolean;
     sharedIds: string | null;
@@ -1627,6 +1628,7 @@ export const API_SCHEMA = {
       "policyHardViolations",
       "policySoftViolations",
       "projectRemoteState",
+      "prPlanChangesOnly",
       "requireApproveToApply",
       "restrictApplyToConfiguredBranch",
       "sharedIds",

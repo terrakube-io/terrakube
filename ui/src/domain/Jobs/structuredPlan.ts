@@ -77,6 +77,10 @@ export const getPlanChangeActionLabel = (actions: string[] = [], fallback?: stri
     return "update";
   }
 
+  if (normalizedActions.includes("forget")) {
+    return "forget";
+  }
+
   if (normalizedActions.includes("read")) {
     return "read";
   }
@@ -100,7 +104,7 @@ export const getPlanChangeActionLabel = (actions: string[] = [], fallback?: stri
 
   const fallbackValue = toOptionalString(fallback);
   if (fallbackValue) {
-    return fallbackValue;
+    return fallbackValue === "remove" ? "forget" : fallbackValue;
   }
 
   return "unknown";
