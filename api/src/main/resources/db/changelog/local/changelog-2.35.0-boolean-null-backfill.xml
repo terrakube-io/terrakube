@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-boolean-null-backfill" author="terrakube">
+        <update tableName="project">
+            <column name="inherit_agent" valueBoolean="true"/>
+            <where>inherit_agent IS NULL</where>
+        </update>
+        <update tableName="workspace">
+            <column name="inherit_execution_mode" valueBoolean="false"/>
+            <where>inherit_execution_mode IS NULL</where>
+        </update>
+        <update tableName="workspace">
+            <column name="inherit_agent" valueBoolean="false"/>
+            <where>inherit_agent IS NULL</where>
+        </update>
+        <update tableName="job">
+            <column name="pr_comment_interim" valueBoolean="false"/>
+            <where>pr_comment_interim IS NULL</where>
+        </update>
+        <update tableName="provider">
+            <column name="hosted" valueBoolean="false"/>
+            <where>hosted IS NULL</where>
+        </update>
+        <update tableName="version">
+            <column name="verified" valueBoolean="false"/>
+            <where>verified IS NULL</where>
+        </update>
+        <update tableName="workspace">
+            <column name="drift_detection_enabled" valueBoolean="false"/>
+            <where>drift_detection_enabled IS NULL</where>
+        </update>
+        <update tableName="workspace">
+            <column name="drift_auto_remediate" valueBoolean="false"/>
+            <where>drift_auto_remediate IS NULL</where>
+        </update>
+        <update tableName="workspace">
+            <column name="drift_auto_paused" valueBoolean="false"/>
+            <where>drift_auto_paused IS NULL</where>
+        </update>
+    </changeSet>
+</databaseChangeLog>
