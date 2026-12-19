@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.executor;
 
+import io.terrakube.common.credentials.AwsWebIdentity;
 import io.terrakube.executor.configuration.ExecutorFlagsProperties;
 import io.terrakube.executor.service.mode.Command;
 import io.terrakube.executor.service.mode.TerraformJob;
@@ -28,6 +29,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -335,6 +337,7 @@ class ExecutorJobImplTest {
     @Test
     void cleansTerraformCredentialsWhenWorkspacePreparationFails() throws Exception {
         TerraformJob job = createJob("terraformPlan");
+        job.setAwsProviderIdentities(Map.of("hub", new AwsWebIdentity("arn:aws:iam::111111111111:role/hub", "token")));
         when(setupWorkspace.prepareWorkspace(job)).thenThrow(new WorkspaceException(new RuntimeException("Cannot prepare")));
 
         WorkspaceSecurity mockSecurity = Mockito.mock(WorkspaceSecurity.class);
@@ -345,6 +348,7 @@ class ExecutorJobImplTest {
 
         subjectWithSecurity.createJob(job);
 
+        assertNull(job.getAwsProviderIdentities());
         verify(mockSecurity).cleanTerraformCredentials();
     }
 
