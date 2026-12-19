@@ -24,6 +24,11 @@ const enumConst = (name: string, values: readonly string[]): string => {
   if (!isIdentifier(name)) {
     throw new Error(`enum name is not a TypeScript identifier: ${JSON.stringify(name)}`);
   }
+
+  if (name === "API_FIELD_METADATA") {
+    throw new Error(`enum name conflicts with generated export: ${name}`);
+  }
+
   const members = values.map((value) => `  ${propertyKey(value)}: ${JSON.stringify(value)},`);
   return [
     `/** The values the API serialises for the \`${name}\` Java enum. */`,
@@ -35,18 +40,25 @@ const enumConst = (name: string, values: readonly string[]): string => {
   ].join("\n");
 };
 
-/** Renders the generated module below the caller's header: enum consts, the attribute map, API_SCHEMA and ApiTypeName. */
+/** Renders the generated module below the caller's header: enums, attributes, schema and field metadata. */
 export const emitResources = (model: ResourceModel, header: readonly string[]): string => {
   const byName = [...model.types].sort((a, b) => byCodeUnit(a.name, b.name));
   const enums = new Map<string, readonly string[]>();
   const attributeEntries: string[] = [];
   const schemaEntries: string[] = [];
+  const metadataEntries: string[] = [];
   for (const resource of byName) {
     const attributeLines = resource.attributes.map(
       (attribute) =>
         `    ${propertyKey(attribute.name)}${attribute.optional ? "?" : ""}: ${attribute.enumName ?? attribute.tsType}${attribute.nullable ? " | null" : ""};`
     );
     attributeEntries.push([`  ${JSON.stringify(resource.name)}: {`, ...attributeLines, "  };"].join("\n"));
+
+    const formats = Object.fromEntries(resource.attributes.map(({ name, format }) => [name, format]));
+    const computed = resource.attributes.filter((attribute) => attribute.computed).map(({ name }) => name);
+    metadataEntries.push(
+      `  ${propertyKey(resource.name)}: ${JSON.stringify({ idType: resource.idType, formats, computed })},`
+    );
 
     const relationshipLines = resource.relationships.map(
       (relationship) =>
@@ -101,6 +113,11 @@ export const emitResources = (model: ResourceModel, header: readonly string[]): 
     "",
     "/** A JSON:API resource type name the API serves. */",
     "export type ApiTypeName = keyof typeof API_SCHEMA;",
+    "",
+    "/** Java identifier types, UUID and number formats by attribute, and computed attribute names. */",
+    "export const API_FIELD_METADATA = {",
+    ...metadataEntries,
+    "} as const;",
     "",
   ].join("\n");
 };
