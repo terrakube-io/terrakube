@@ -546,6 +546,10 @@ public class PlanStructuredOutputService {
             return "update";
         }
 
+        if (actions.contains("forget")) {
+            return "forget";
+        }
+
         if (actions.contains("read")) {
             return "read";
         }

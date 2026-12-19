@@ -111,7 +111,7 @@ describe("WorkspaceDetails", () => {
     "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
     "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
     "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
-    "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
+    "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,prPlanChangesOnly,requireApproveToApply," +
     "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion,updatedBy,updatedDate,access,agent,history,job," +
     "notificationConfiguration,organization,project,reference,runTriggers,schedule,sourceRunTriggers,ssh,variable," +
     "vcs,webhook,workspaceTag";

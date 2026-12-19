@@ -52,7 +52,8 @@ type Props = {
   isStepRunning?: boolean;
 };
 
-type ActionName = "create" | "update" | "replace" | "delete" | "read" | "import" | "unknown" | "no-op" | "ephemeral";
+type ActionName =
+  "create" | "update" | "replace" | "delete" | "read" | "import" | "forget" | "unknown" | "no-op" | "ephemeral";
 
 type DiffRow = {
   key: string;
@@ -99,6 +100,7 @@ type SummaryCounts = {
   delete: number;
   read: number;
   import: number;
+  forget: number;
   unknown: number;
   // Resources whose action is specifically "replace" - create/delete above also count a replace
   // toward each of them (matching Terraform's own "Plan: N to add, N to destroy" convention,
@@ -135,7 +137,7 @@ type PreparedOutputChangeRow = {
 };
 
 type SummarySegment = {
-  key: "create" | "update" | "delete" | "import";
+  key: "create" | "update" | "delete" | "import" | "forget";
   label: string;
   count: number;
   symbol: string;
@@ -186,6 +188,12 @@ const actionMeta: Record<
     symbol: "i",
     className: "import",
   },
+  forget: {
+    displayLabel: "forget",
+    filterLabel: "Forget",
+    symbol: "↑",
+    className: "forget",
+  },
   unknown: {
     displayLabel: "unknown",
     filterLabel: "Unknown",
@@ -215,6 +223,7 @@ const applyStatusVerbs: Record<ActionName, { gerund: string; done: string }> = {
   delete: { gerund: "destroying", done: "destroyed" },
   read: { gerund: "reading", done: "refreshed" },
   import: { gerund: "importing", done: "imported" },
+  forget: { gerund: "forgetting", done: "forgotten" },
   unknown: { gerund: "applying", done: "applied" },
   // "unchanged", not "applied" - a no-op resource had nothing done to it (it's why it never
   // shows a diff), so labeling it the same as a resource that was actually just created/updated
@@ -1208,6 +1217,7 @@ const normalizeActionName = (value: string): ActionName => {
     value === "delete" ||
     value === "read" ||
     value === "import" ||
+    value === "forget" ||
     value === "unknown" ||
     value === "no-op" ||
     value === "ephemeral"
@@ -1407,6 +1417,11 @@ const buildSummary = (rows: PreparedChangeRow[]): SummaryCounts => {
         return summary;
       }
 
+      if (row.action === "forget") {
+        summary.forget += 1;
+        return summary;
+      }
+
       summary.unknown += 1;
       return summary;
     },
@@ -1416,6 +1431,7 @@ const buildSummary = (rows: PreparedChangeRow[]): SummaryCounts => {
       delete: 0,
       read: 0,
       import: 0,
+      forget: 0,
       unknown: 0,
       replace: 0,
     }
@@ -1461,6 +1477,15 @@ const buildSummarySegments = (summary: SummaryCounts): SummarySegment[] => {
     });
   }
 
+  if (summary.forget > 0) {
+    segments.push({
+      key: "forget",
+      label: `${summary.forget} to forget`,
+      count: summary.forget,
+      symbol: actionMeta.forget.symbol,
+    });
+  }
+
   return segments;
 };
 
@@ -1481,6 +1506,10 @@ const formatResourceSummary = (summary: SummaryCounts) => {
 
   if (summary.import > 0) {
     parts.push(`${summary.import} to import`);
+  }
+
+  if (summary.forget > 0) {
+    parts.push(`${summary.forget} to forget`);
   }
 
   if (parts.length === 0) {
@@ -1978,6 +2007,7 @@ export const StructuredPlanOutput = ({
                       ["delete", summary.delete - summary.replace],
                       ["read", summary.read],
                       ["import", summary.import],
+                      ["forget", summary.forget],
                     ] as [ActionName, number][]
                   ).map(([action, count]) => {
                     const label = `${actionMeta[action].filterLabel} (${count})`;

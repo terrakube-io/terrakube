@@ -34,6 +34,27 @@ describe("StructuredPlanOutput", () => {
     ).toBeInTheDocument();
   });
 
+  it("counts and filters state removals separately from destroys, including older snapshots", () => {
+    render(
+      <StructuredPlanOutput
+        changes={[
+          { address: "aws_instance.old", action: "unknown", actions: ["forget"] },
+          { address: "aws_instance.streamed", action: "remove" },
+          { address: "aws_instance.current", action: "forget" },
+          { address: "aws_instance.destroy", action: "delete" },
+        ]}
+      />
+    );
+
+    expect(screen.getByText("3 to forget")).toBeInTheDocument();
+    expect(screen.getByText("1 to destroy")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter by operation" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Forget (3)" }));
+    expect(screen.queryByText("aws_instance.destroy")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /aws_instance.old/ }));
+    expect(screen.getByText("forget")).toBeInTheDocument();
+  });
+
   it("renders a normalized replacement label", () => {
     render(
       <StructuredPlanOutput

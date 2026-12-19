@@ -491,7 +491,8 @@ public class TerraformJsonEventParser {
 
         Map<String, Object> change = findOrSeedChange(changes, address);
         if (action != null) {
-            change.put("action", action);
+            // Terraform streams "remove" for the saved plan's "forget" action.
+            change.put("action", "remove".equals(action) ? "forget" : action);
         }
         change.put("status", "planned");
     }
