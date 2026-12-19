@@ -16,6 +16,7 @@ The full user and administrator documentation is at [docs.terrakube.io](https://
 | [SSH host key verification](ops/ssh-host-key-verification.md) | A git clone over SSH is refused because of its host key, or you use a self-hosted git server over SSH. |
 | [Execution settings](ops/execution-settings.md) | You want to configure inherited execution modes and agent pools. |
 | [JVM direct memory limit](ops/jvm-direct-memory.md) | A service logs `OutOfDirectMemoryError`, or a container stops starting after an image upgrade because the memory calculator runs out of room. |
+| [API request header size](ops/api-request-header-size.md) | The UI shows "Network Error" for users in many groups, or the API logs `Request header is too large`. |
 | [Single-domain route table](single-domain/README.md) | You add an endpoint under a new root path, or change single-domain routing. |
 | [Module version refresh](ops/module-version-refresh.md) | A new module tag does not show up as a version, a module page shows a refresh error, or you are upgrading from the fixed refresh interval. |
 | [Registry caching and revalidation](ops/registry-caching.md) | You want to know how long the registry caches module and provider lookups, how `ETag` and `Cache-Control` behave, or why a module's download count lags. |
