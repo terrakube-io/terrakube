@@ -575,13 +575,31 @@ class StructuredOutputPersistenceQueueTest {
 
             release.countDown();
             CountDownLatch idle = new CountDownLatch(1);
-            executor.execute(idle::countDown);
+            executeOnceTheQueueHasRoom(executor, idle::countDown);
             assertTrue(idle.await(10, TimeUnit.SECONDS));
             assertEquals(0, persisted.get());
             assertEquals(1.0, registry.get("terrakube.executor.structured.output.dropped").tag("reason", "shutdown").counter().count());
         } finally {
             release.countDown();
             executor.shutdown();
+        }
+    }
+
+    // The worker that stop() cancelled keeps the only queue slot until the thread takes it, so a task
+    // submitted right after the thread is released can still be refused.
+    private static void executeOnceTheQueueHasRoom(
+            org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor executor, Runnable task) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true) {
+            try {
+                executor.execute(task);
+                return;
+            } catch (org.springframework.core.task.TaskRejectedException e) {
+                if (System.nanoTime() > deadline) {
+                    throw e;
+                }
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+            }
         }
     }
 }
