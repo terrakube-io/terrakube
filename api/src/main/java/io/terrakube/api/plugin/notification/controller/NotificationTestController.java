@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.notification.controller;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.http.ResponseEntity;
@@ -49,18 +50,16 @@ public class NotificationTestController {
         // destination is exactly the anti-pattern the outbox's claim/deliver/record-result split
         // was built to avoid for real deliveries; a burst of concurrent "Send Test" clicks against
         // a slow/hanging destination shouldn't be able to exhaust the connection pool.
-        NotificationConfiguration configuration = readOnlyTransactionTemplate.execute(status -> {
-            NotificationConfiguration found = notificationConfigurationRepository
-                    .findById(UUID.fromString(configId)).orElse(null);
-            if (found != null) {
-                found.getOrganization().getName();
-            }
+        Optional<NotificationConfiguration> configuration = readOnlyTransactionTemplate.execute(status -> {
+            Optional<NotificationConfiguration> found = notificationConfigurationRepository
+                    .findById(UUID.fromString(configId));
+            found.ifPresent(present -> present.getOrganization().getName());
             return found;
         });
-        if (configuration == null) {
+        if (configuration.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
-        notificationTestService.sendTest(configuration);
+        notificationTestService.sendTest(configuration.get());
         return ResponseEntity.ok().build();
     }
 

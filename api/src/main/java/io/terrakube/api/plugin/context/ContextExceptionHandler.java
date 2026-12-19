@@ -9,21 +9,26 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.io.IOException;
 
 /**
  * Centralised exception mapping for the {@code /context/v1} surface, preserving the controlled
  * {@code 503 UNAVAILABLE} payload (with {@code Retry-After}) and {@code 400}/{@code 404}/{@code 409}
- * contracts expected by the executor, runners, and UI.
+ * contracts expected by the executor, runners, and UI. Spring MVC's own exceptions (a job id that
+ * is not a number, a missing body, a client that left a stream) keep their status through
+ * {@link ResponseEntityExceptionHandler} instead of being answered as a retryable 503.
  */
 @Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = ContextController.class)
-public class ContextExceptionHandler {
+public class ContextExceptionHandler extends ResponseEntityExceptionHandler {
 
     private final ContextProperties contextProperties;
 
@@ -50,7 +55,10 @@ public class ContextExceptionHandler {
     }
 
     @ExceptionHandler({IOException.class, RuntimeException.class})
-    public ResponseEntity<String> handleUnavailable(Exception e) {
+    public ResponseEntity<String> handleUnavailable(Exception e) throws Exception {
+        if (e instanceof AccessDeniedException || e instanceof AuthenticationException) {
+            throw e;
+        }
         log.warn("Controlled context failure: {}", e.getMessage());
         int retryAfter = contextProperties.getRetryAfterSeconds();
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

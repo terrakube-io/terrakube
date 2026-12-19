@@ -20,10 +20,16 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import java.util.Map;
 
 /**
  * Centralised RFC 9457 {@link ProblemDetail} exception handling for Terrakube's own UI/API
  * controllers, kept separate from Elide, TFE, OAuth2, and inbound webhook protocol surfaces.
+ * Spring MVC's own exceptions (a missing parameter, an unreadable body) keep their status through
+ * {@link ResponseEntityExceptionHandler} instead of reaching the catch-all. In the application
+ * {@link ProblemDetailsExceptionHandler} comes first and answers them the same way.
  */
 @Slf4j
 @Order(Ordered.LOWEST_PRECEDENCE - 20)
@@ -33,7 +39,7 @@ import org.springframework.web.client.HttpClientErrorException;
         NotificationTestController.class,
         MigrateController.class
 })
-public class TerrakubeApiExceptionHandler {
+public class TerrakubeApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final String RATE_LIMIT_MESSAGE =
             "Terraform Cloud API rate limit exceeded. Please wait a moment and try again.";
@@ -72,20 +78,21 @@ public class TerrakubeApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(problem);
     }
 
+    // The migration endpoint answers {"status": ..., "message": ...} on success and on failure alike.
+    // A ProblemDetail cannot carry it: its own "status" member is the HTTP status.
     @ExceptionHandler(MigrationValidationException.class)
-    public ResponseEntity<ProblemDetail> handleMigrationValidation(MigrationValidationException e) {
+    public ResponseEntity<Map<String, String>> handleMigrationValidation(MigrationValidationException e) {
         log.warn("Workspace migration rejected: {}", e.getMessage());
         String guidance = e.getStatus() == HttpStatus.CONFLICT
                 ? "Wait for active runs to finish and retry."
                 : "Resolve the issue and retry.";
-        String message = "Migration failed: " + e.getMessage() + ". " + guidance;
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.getStatus(), message);
-        problem.setTitle("Workspace migration rejected");
-        problem.setProperty("status", "error");
-        problem.setProperty("message", message);
-        return ResponseEntity.status(e.getStatus()).body(problem);
+        return ResponseEntity.status(e.getStatus())
+                .body(Map.of(
+                        "status", "error",
+                        "message", "Migration failed: " + e.getMessage() + ". " + guidance));
     }
 
+    // Repeats StorageExceptionHandler: the catch-all below would otherwise answer first, with a 500.
     @ExceptionHandler(StorageUnavailableException.class)
     public ResponseEntity<Void> handleStorageUnavailable(StorageUnavailableException e) {
         log.warn("Storage temporarily unavailable: {}", e.getMessage());

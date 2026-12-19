@@ -20,7 +20,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -58,7 +57,6 @@ class ContextSecurityTest {
                 readService,
                 new ContextWriteService(jobRepository, new ContextWriteLock(redisTemplate), readService, sanitizer, storageTypeService,
                         storageMetrics, new ObjectMapper()),
-                properties,
                 null,
                 jobLogAccessService,
                 null,

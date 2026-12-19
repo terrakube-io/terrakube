@@ -96,4 +96,26 @@ class WebHookControllerTest {
                 .andExpect(status().isInternalServerError())
                 .andExpect(content().string(""));
     }
+
+    @Test
+    void aRequestSpringMvcRefusesKeepsItsStatusAndHasNoBody() throws Exception {
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new WebHookExceptionHandler())
+                .build();
+        String webhookId = UUID.randomUUID().toString();
+
+        mockMvc.perform(post("/webhook/v2/{id}", webhookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("not json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(""));
+
+        mockMvc.perform(post("/webhook/v2/{id}", webhookId)
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("{}"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().string(""));
+
+        verifyNoInteractions(controller.repoWebhookService);
+    }
 }

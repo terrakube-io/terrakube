@@ -24,7 +24,7 @@ public class OAuthBrokerExceptionHandler {
     private final ConsentPageRenderer consentPageRenderer;
 
     @ExceptionHandler(BrokerBadRequestException.class)
-    public ResponseEntity<?> handleBadRequest(BrokerBadRequestException e, HttpServletRequest request) {
+    public ResponseEntity<Object> handleBadRequest(BrokerBadRequestException e, HttpServletRequest request) {
         if (isTokenEndpoint(request)) {
             return ResponseEntity.badRequest()
                     .contentType(MediaType.APPLICATION_JSON)
@@ -36,7 +36,7 @@ public class OAuthBrokerExceptionHandler {
     }
 
     @ExceptionHandler(BrokerUpstreamException.class)
-    public ResponseEntity<?> handleUpstream(BrokerUpstreamException e, HttpServletRequest request) {
+    public ResponseEntity<Object> handleUpstream(BrokerUpstreamException e, HttpServletRequest request) {
         if (isTokenEndpoint(request)) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .contentType(MediaType.APPLICATION_JSON)

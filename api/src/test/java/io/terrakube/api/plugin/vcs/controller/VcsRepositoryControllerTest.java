@@ -138,4 +138,14 @@ class VcsRepositoryControllerTest {
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("An unexpected error occurred"));
     }
+
+    @Test
+    void aRequestSpringMvcRefusesKeepsItsStatus() throws Exception {
+        mockMvc.perform(get("/vcs/v1/{vcsId}/repositories", vcsId).param("group", "group").param("page", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/vcs/v1/{vcsId}/repositories", vcsId))
+                .andExpect(status().isBadRequest());
+    }
 }

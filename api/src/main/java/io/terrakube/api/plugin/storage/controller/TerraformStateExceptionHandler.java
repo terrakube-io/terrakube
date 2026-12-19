@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.storage.controller;
 import io.terrakube.api.plugin.logs.StepLogUnavailableException;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.streaming.SseCapacityExceededException;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -15,15 +16,18 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
  * Centralised error handling for the Terraform state backend and step-output endpoints
- * ({@code /tfstate/v1/**}, {@code /tfoutput/v1/**}).
+ * ({@code /tfstate/v1/**}, {@code /tfoutput/v1/**}). Spring MVC's own exceptions (a missing
+ * parameter, a stream that timed out or whose client left) keep their status through
+ * {@link ResponseEntityExceptionHandler} instead of reaching the catch-all.
  */
 @Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = {TerraformStateController.class, TerraformOutputController.class})
-public class TerraformStateExceptionHandler {
+public class TerraformStateExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(TerraformStateController.PayloadTooLargeException.class)
     public ResponseEntity<Void> handlePayloadTooLarge(TerraformStateController.PayloadTooLargeException e) {
@@ -46,6 +50,7 @@ public class TerraformStateExceptionHandler {
                 .build();
     }
 
+    // Repeats StorageExceptionHandler: the catch-all below would otherwise answer first, with a 500.
     @ExceptionHandler(StorageUnavailableException.class)
     public ResponseEntity<Void> handleStorageUnavailable(StorageUnavailableException e) {
         log.warn("Storage temporarily unavailable: {}", e.getMessage());
@@ -55,7 +60,11 @@ public class TerraformStateExceptionHandler {
     }
 
     @ExceptionHandler(ResponseStatusException.class)
-    public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException e) {
+    public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException e, HttpServletRequest request) {
+        // An EventSource accepts text/event-stream only and reads nothing but the status.
+        if (request.getRequestURI().endsWith("/stream")) {
+            return ResponseEntity.status(e.getStatusCode()).build();
+        }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.getStatusCode(), e.getReason());
         return ResponseEntity.status(e.getStatusCode()).body(problem);
     }

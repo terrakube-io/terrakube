@@ -33,7 +33,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -93,7 +97,7 @@ class ContextControllerTest {
         ContextSanitizer sanitizer = new ContextSanitizer(new ObjectMapper());
         ContextWriteService writeService = new ContextWriteService(jobRepository, new ContextWriteLock(redisTemplate), readService,
                 sanitizer, storageTypeService, storageMetrics, new ObjectMapper());
-        return new ContextController(sanitizer, streamingService, readService, writeService, properties,
+        return new ContextController(sanitizer, streamingService, readService, writeService,
                 policyEvaluationService, jobLogAccessService, authenticatedUser(), new ObjectMapper(), planSummaryRecorder);
     }
 
@@ -239,7 +243,7 @@ class ContextControllerTest {
     @Test
     void patchForMissingJobReturnsNotFound() throws Exception {
         StorageTypeService storageTypeService = inMemoryStorage(null);
-        MockMvc mvc = mockMvc(controller(storageTypeService, Mockito.mock(JobRepository.class)));
+        MockMvc mvc = mockMvc(controller(storageTypeService, mock(JobRepository.class)));
 
         MvcResult res = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"set\":{\"a\":1}}")).andReturn();
@@ -827,5 +831,33 @@ class ContextControllerTest {
         JsonNode afterLegacyNullJson = new ObjectMapper().readTree(afterPatchLegacyNull.getBody());
         assertFalse(afterLegacyNullJson.has("infracost"));
         assertEquals(150.0, afterLegacyNullJson.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
+    }
+
+    @Test
+    void aRequestSpringMvcRefusesIsNotAnsweredAsARetryable503() throws Exception {
+        StorageTypeService storageTypeService = inMemoryStorage(null);
+        MockMvc mvc = mockMvc(controller(storageTypeService, mock(JobRepository.class)));
+
+        // A job id that is not a number.
+        MvcResult notANumber = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/context/v1/abc"))
+                .andReturn();
+        assertEquals(HttpStatus.BAD_REQUEST.value(), notANumber.getResponse().getStatus());
+        assertNull(notANumber.getResponse().getHeader("Retry-After"));
+
+        // No body.
+        MvcResult noBody = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON)).andReturn();
+        assertEquals(HttpStatus.BAD_REQUEST.value(), noBody.getResponse().getStatus());
+        Mockito.verifyNoInteractions(storageTypeService);
+    }
+
+    @Test
+    void aRefusedAccessIsLeftToSpringSecurity() {
+        ContextExceptionHandler handler = new ContextExceptionHandler(new ContextProperties());
+        org.springframework.security.access.AccessDeniedException denied =
+                new org.springframework.security.access.AccessDeniedException("denied");
+
+        assertSame(denied, assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> handler.handleUnavailable(denied)));
     }
 }

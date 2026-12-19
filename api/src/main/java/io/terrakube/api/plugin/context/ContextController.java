@@ -38,8 +38,6 @@ public class ContextController {
 
     private final ContextWriteService contextWriteService;
 
-    private final ContextProperties contextProperties;
-
     private final io.terrakube.api.plugin.policy.PolicyEvaluationService policyEvaluationService;
 
     private final JobLogAccessService jobLogAccessService;
@@ -56,7 +54,6 @@ public class ContextController {
             StreamingService streamingService,
             ContextReadService contextReadService,
             ContextWriteService contextWriteService,
-            ContextProperties contextProperties,
             io.terrakube.api.plugin.policy.PolicyEvaluationService policyEvaluationService,
             JobLogAccessService jobLogAccessService,
             AuthenticatedUser authenticatedUser,
@@ -66,7 +63,6 @@ public class ContextController {
         this.streamingService = streamingService;
         this.contextReadService = contextReadService;
         this.contextWriteService = contextWriteService;
-        this.contextProperties = contextProperties;
         this.policyEvaluationService = policyEvaluationService;
         this.jobLogAccessService = jobLogAccessService;
         this.authenticatedUser = authenticatedUser;

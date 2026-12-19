@@ -160,7 +160,7 @@ class TerraformStateControllerTest {
     }
 
     @Test
-    void updateHttpBackendState_RejectsPayloadExceedingLimitWith413_StreamedWithoutContentLength() throws IOException {
+    void updateHttpBackendState_RejectsPayloadExceedingLimitWith413_StreamedWithoutContentLength() {
         when(stateService.authorizeHttpBackendAccess(AUTH_HEADER, ORG_ID, WS_ID, true))
                 .thenReturn(StateService.HttpBackendAccessResult.allowed("100", "step-1"));
         ReflectionTestUtils.setField(controller, "maxStateSizeBytes", 50L);
