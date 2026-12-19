@@ -32,7 +32,11 @@ public class RunTriggerEventTransactions {
 
     @Transactional
     ClaimedEvent claim(UUID eventId) {
-        Date now = new Date();
+        // Whole seconds: recordResult below matches this value by equality, and SQL Server's
+        // datetime (1/300s) does not round-trip a sub-second tick back into the datetime2
+        // parameter (see ModuleRefreshTransactions.toSeconds).
+        long nowMillis = System.currentTimeMillis();
+        Date now = new Date(nowMillis - Math.floorMod(nowMillis, 1000L));
         // Atomic conditional UPDATE, not a lock: only one concurrent caller's UPDATE can match
         // id + status = PENDING, so only one ever sees rows == 1 and proceeds.
         int rows = runTriggerEventRepository.claimForProcessing(eventId, RunTriggerEventStatus.PENDING,

@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.invocation.InvocationOnMock;
 import org.quartz.ObjectAlreadyExistsException;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -55,6 +56,11 @@ class RunTriggerDispatchServiceTest {
     StepRepository stepRepository;
     WorkspaceRunTriggerRepository triggerRepository;
     HistoryRepository historyRepository;
+
+    // Returned by every baseline lookup; null stands for "no prior state". The arguments of the
+    // last one are recorded so a test can assert what the lookup was asked for.
+    History baselineHistory;
+    List<Object> baselineArguments;
     TclService tclService;
     RunTriggerJobWriter jobWriter;
     JobNotificationTrigger jobNotificationTrigger;
@@ -70,7 +76,7 @@ class RunTriggerDispatchServiceTest {
         jobRepository = mock(JobRepository.class);
         stepRepository = mock(StepRepository.class);
         triggerRepository = mock(WorkspaceRunTriggerRepository.class);
-        historyRepository = mock(HistoryRepository.class);
+        historyRepository = mock(HistoryRepository.class, this::answerHistory);
         tclService = mock(TclService.class);
         jobNotificationTrigger = mock(JobNotificationTrigger.class);
         scheduleJobService = mock(ScheduleJobService.class);
@@ -81,14 +87,11 @@ class RunTriggerDispatchServiceTest {
         Date now = new Date();
         Date earlier = new Date(now.getTime() - 60_000);
         History currentHistory = history(2, "md5-new", now, String.valueOf(COMPLETED_JOB_ID));
-        History baselineHistory = history(1, "md5-old", earlier, "899");
+        baselineHistory = history(1, "md5-old", earlier, "899");
 
         lenient().doReturn(Optional.of(currentHistory))
                 .when(historyRepository)
                 .findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(any(), eq(String.valueOf(COMPLETED_JOB_ID)));
-        lenient().doReturn(Optional.of(baselineHistory))
-                .when(historyRepository)
-                .findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(any(), any());
 
         // No prior attempt at this edge by default; individual tests override this to exercise
         // the idempotency path.
@@ -173,6 +176,15 @@ class RunTriggerDispatchServiceTest {
         history.setCreatedDate(createdDate);
         history.setJobReference(jobReference);
         return history;
+    }
+
+    /** Answers any baseline lookup, recording the arguments it was called with. */
+    private Object answerHistory(InvocationOnMock invocation) {
+        if (invocation.getMethod().getName().startsWith("findFirstByWorkspaceAndCreatedDate")) {
+            baselineArguments = List.of(invocation.getArguments());
+            return Optional.ofNullable(baselineHistory);
+        }
+        return invocation.getMethod().getReturnType() == Optional.class ? Optional.empty() : null;
     }
 
     // ---------------------------------------------------------------- qualification
@@ -274,14 +286,11 @@ class RunTriggerDispatchServiceTest {
         Date now = new Date();
         Date earlier = new Date(now.getTime() - 60_000);
         History currentHistory = history(1, "md5-same", now, String.valueOf(COMPLETED_JOB_ID));
-        History baselineHistory = history(1, "md5-same", earlier, "899");
+        baselineHistory = history(1, "md5-same", earlier, "899");
 
         doReturn(Optional.of(currentHistory))
                 .when(historyRepository)
                 .findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(any(), eq(String.valueOf(COMPLETED_JOB_ID)));
-        doReturn(Optional.of(baselineHistory))
-                .when(historyRepository)
-                .findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(any(), any());
 
         subject.dispatchFor(COMPLETED_JOB_ID);
 
@@ -300,9 +309,7 @@ class RunTriggerDispatchServiceTest {
         doReturn(Optional.of(currentHistory))
                 .when(historyRepository)
                 .findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(any(), eq(String.valueOf(COMPLETED_JOB_ID)));
-        doReturn(Optional.empty())
-                .when(historyRepository)
-                .findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(any(), any());
+        baselineHistory = null;
 
         subject.dispatchFor(COMPLETED_JOB_ID);
 
@@ -318,14 +325,11 @@ class RunTriggerDispatchServiceTest {
         Date now = new Date();
         Date earlier = new Date(now.getTime() - 60_000);
         History currentHistory = history(1, "0", now, String.valueOf(COMPLETED_JOB_ID));
-        History baselineHistory = history(1, "0", earlier, "899");
+        baselineHistory = history(1, "0", earlier, "899");
 
         doReturn(Optional.of(currentHistory))
                 .when(historyRepository)
                 .findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(any(), eq(String.valueOf(COMPLETED_JOB_ID)));
-        doReturn(Optional.of(baselineHistory))
-                .when(historyRepository)
-                .findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(any(), any());
 
         subject.dispatchFor(COMPLETED_JOB_ID);
 
@@ -352,7 +356,7 @@ class RunTriggerDispatchServiceTest {
     @Test
     void queuedJobsEvaluateAgainstCorrectBaseline() {
         // Job 900 was queued earlier, but executed at t2 (jobHistory.createdDate = t2).
-        // Baseline query must check < t2, properly evaluating against intervening state changes.
+        // Baseline query must check against t2, properly evaluating intervening state changes.
         Job completed = completedJob(0);
         stepsWithFlow(completed, FlowType.terraformApply, JobStatus.completed);
         triggersFromSource(trigger(workspace("consumer", "template-default"), null));
@@ -360,19 +364,36 @@ class RunTriggerDispatchServiceTest {
         Date t2 = new Date(200000);
         Date t1 = new Date(150000);
         History currentHistory = history(2, "md5-new", t2, String.valueOf(COMPLETED_JOB_ID));
-        History interveningHistory = history(1, "md5-old", t1, "899");
+        baselineHistory = history(1, "md5-old", t1, "899");
 
         doReturn(Optional.of(currentHistory))
                 .when(historyRepository)
                 .findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(any(), eq(String.valueOf(COMPLETED_JOB_ID)));
-        doReturn(Optional.of(interveningHistory))
-                .when(historyRepository)
-                .findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(any(), eq(t2));
 
         subject.dispatchFor(COMPLETED_JOB_ID);
 
-        verify(historyRepository).findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(any(), eq(t2));
+        assertThat(baselineArguments).contains(t2);
         verify(jobWriter).persist(any(), any(), any(), anyInt());
+    }
+
+    /**
+     * SQL Server's datetime is coarser than the datetime2 Hibernate binds, so created_date <
+     * :createdDate can match the row :createdDate was read from. The lookup excludes it by id.
+     */
+    @Test
+    void baselineLookupExcludesJobsOwnHistoryRow() {
+        Job completed = completedJob(0);
+        stepsWithFlow(completed, FlowType.terraformApply, JobStatus.completed);
+        triggersFromSource(trigger(workspace("consumer", "template-default"), null));
+
+        History currentHistory = history(2, "md5-new", new Date(200000), String.valueOf(COMPLETED_JOB_ID));
+        doReturn(Optional.of(currentHistory))
+                .when(historyRepository)
+                .findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(any(), eq(String.valueOf(COMPLETED_JOB_ID)));
+
+        subject.dispatchFor(COMPLETED_JOB_ID);
+
+        assertThat(baselineArguments).contains(currentHistory.getId());
     }
 
     // ---------------------------------------------------------------- bounds
