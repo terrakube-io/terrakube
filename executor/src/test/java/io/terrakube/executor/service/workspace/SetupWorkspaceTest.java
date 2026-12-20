@@ -11,7 +11,10 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -782,6 +785,63 @@ public class SetupWorkspaceTest {
             pins.putIfAbsent(host, key);
             return pins.get(host);
         }
+    }
+
+    // A git server that accepts the connection and never answers (a stalled network path) must fail the clone after
+    // the transport timeout, retried, instead of holding the executor until its watchdog restarts the pod.
+    @Test
+    public void failsAndRetriesACloneWhenTheServerStopsAnswering() throws Exception {
+        List<Socket> connections = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (ServerSocket silentServer = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            Thread acceptor = new Thread(() -> {
+                while (!silentServer.isClosed()) {
+                    try {
+                        connections.add(silentServer.accept());
+                    } catch (IOException closed) {
+                        return;
+                    }
+                }
+            });
+            acceptor.setDaemon(true);
+            acceptor.start();
+
+            TerraformJob job = baseGitJob();
+            job.setVcsType("GITHUB");
+            job.setConnectionType("OAUTH");
+            job.setAccessToken("token");
+            job.setBranch("main");
+            job.setSource("http://127.0.0.1:" + silentServer.getLocalPort() + "/org/repo.git");
+            SetupWorkspaceImpl setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false,
+                    new NoopTerraformExecutor(), "https://terrakube-api.example.com", terrakubeClient(null),
+                    new TarGzArchiver(), pinOnFirstUse(), 1);
+            setup.cloneRetryDelayMillis = 0;
+
+            long started = System.nanoTime();
+            WorkspaceException failure = Assertions.assertThrows(WorkspaceException.class,
+                    () -> setup.prepareWorkspace(job));
+            long seconds = java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
+
+            Assertions.assertInstanceOf(TransportException.class, failure.getCause());
+            Assertions.assertTrue(seconds < 30, "clone gave up after " + seconds + "s");
+            // One ls-remote probe, then one connection per clone attempt.
+            Assertions.assertEquals(1 + SetupWorkspaceImpl.CLONE_ATTEMPTS, connections.size());
+        } finally {
+            for (Socket connection : connections) {
+                connection.close();
+            }
+        }
+    }
+
+    @Test
+    public void retriesOnlyNetworkFailures() {
+        Assertions.assertTrue(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
+                new org.eclipse.jgit.errors.TransportException("Connection time out",
+                        new java.net.SocketTimeoutException("Read timed out")))));
+        Assertions.assertTrue(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
+                new java.net.ConnectException("Connection refused"))));
+        Assertions.assertFalse(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
+                new IOException("Server key did not validate"))));
+        Assertions.assertFalse(SetupWorkspaceImpl.isNetworkFailure(new TransportException("not authorized")));
     }
 
     private static VerifyingServerKeyDatabase pinOnFirstUse() {
