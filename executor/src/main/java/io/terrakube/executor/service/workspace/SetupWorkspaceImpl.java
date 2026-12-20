@@ -31,6 +31,7 @@ import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.TransportCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.errors.MissingObjectException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
@@ -64,6 +65,8 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
     public static final String SSH_DIRECTORY = "%s/.ssh";
     public static final String SSH_DIRECTORY_MODULE = "%s/.sshModule";
     private static final Pattern COMMIT_ID_PATTERN = Pattern.compile("^[a-fA-F0-9]{40}$");
+    static final int DEFAULT_GIT_TIMEOUT_SECONDS = 120;
+    static final int CLONE_ATTEMPTS = 3;
 
     WorkspaceSecurity workspaceSecurity;
     boolean enableRegistrySecurity;
@@ -73,12 +76,24 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
     TarGzArchiver tarGzArchiver;
     // Verifies the git server's host key on SSH clones (GHSA-rm8m-crfj-q73q).
     ServerKeyDatabase serverKeyDatabase;
+    // JGit waits forever on a silent connection by default, holding the executor until its watchdog restarts the pod.
+    int gitTimeoutSeconds;
+    long cloneRetryDelayMillis = 5_000;
 
+    public SetupWorkspaceImpl(WorkspaceSecurity workspaceSecurity, boolean enableRegistrySecurity,
+                              TerraformExecutor terraformExecutor, String apiUrl, TerrakubeClient terrakubeClient,
+                              TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase) {
+        this(workspaceSecurity, enableRegistrySecurity, terraformExecutor, apiUrl, terrakubeClient, tarGzArchiver,
+                serverKeyDatabase, DEFAULT_GIT_TIMEOUT_SECONDS);
+    }
+
+    @Autowired
     public SetupWorkspaceImpl(WorkspaceSecurity workspaceSecurity,
                               @Value("${io.terrakube.client.enableSecurity}") boolean enableRegistrySecurity,
                               TerraformExecutor terraformExecutor,
                               @Value("${io.terrakube.api.url}") String apiUrl, TerrakubeClient terrakubeClient,
-                              TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase) {
+                              TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase,
+                              @Value("${io.terrakube.executor.git.timeoutSeconds:" + DEFAULT_GIT_TIMEOUT_SECONDS + "}") int gitTimeoutSeconds) {
         this.workspaceSecurity = workspaceSecurity;
         this.enableRegistrySecurity = enableRegistrySecurity;
         this.terraformExecutor = terraformExecutor;
@@ -86,6 +101,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         this.terrakubeClient = terrakubeClient;
         this.tarGzArchiver = tarGzArchiver;
         this.serverKeyDatabase = Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
+        this.gitTimeoutSeconds = gitTimeoutSeconds;
     }
 
     @Override
@@ -229,23 +245,25 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                             throw new RuntimeException(e);
                         }
                     })
-                    .setCloneSubmodules(true);
+                    .setCloneSubmodules(true)
+                    .setTimeout(gitTimeoutSeconds);
 
             cloneCommand.setDepth(1);
             cloneCommand.setBranchesToClone(List.of(branchRef));
-            cloneCommand.call();
+            cloneWithRetry(cloneCommand, terraformJob.getSource());
         } else {
             CloneCommand cloneCommand = Git.cloneRepository()
                     .setURI(terraformJob.getSource())
                     .setDirectory(gitCloneFolder)
                     .setCredentialsProvider(credentialsProvider)
                     .setBranch(terraformJob.getBranch())
-                    .setCloneSubmodules(true);
+                    .setCloneSubmodules(true)
+                    .setTimeout(gitTimeoutSeconds);
 
             cloneCommand.setDepth(1);
             cloneCommand.setBranchesToClone(List.of(branchRef));
             try {
-                cloneCommand.call();
+                cloneWithRetry(cloneCommand, terraformJob.getSource());
             } catch (GitAPIException e) {
                 if ("GITHUB".equals(terraformJob.getVcsType())
                         && "STANDALONE".equals(terraformJob.getConnectionType())
@@ -322,8 +340,43 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                         terraformJob.getAccessToken());
     }
 
+    /**
+     * A network failure (a timeout, a refused or dropped connection) is often over by the next attempt, so the clone
+     * is tried again instead of failing the run. Other transport errors, such as a refused login or host key, are not.
+     * A failed clone removes what it wrote, so each attempt starts from an empty folder.
+     */
+    void cloneWithRetry(CloneCommand cloneCommand, String source) throws GitAPIException {
+        for (int attempt = 1; ; attempt++) {
+            try (Git ignored = cloneCommand.call()) {
+                return;
+            } catch (TransportException e) {
+                if (attempt >= CLONE_ATTEMPTS || !isNetworkFailure(e)) {
+                    throw e;
+                }
+                log.warn("Clone of {} failed (attempt {} of {}), retrying: {}", source, attempt, CLONE_ATTEMPTS,
+                        e.getMessage());
+                try {
+                    Thread.sleep(cloneRetryDelayMillis);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
+    static boolean isNetworkFailure(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof InterruptedIOException || cause instanceof SocketException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private <C extends TransportCommand<C, ?>> C configureTransport(C command,
             SshdSessionFactory sshSessionFactory, CredentialsProvider credentialsProvider) {
+        command.setTimeout(gitTimeoutSeconds);
         if (sshSessionFactory != null) {
             return command.setTransportConfigCallback(
                     transport -> ((SshTransport) transport).setSshSessionFactory(sshSessionFactory));
