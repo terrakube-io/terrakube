@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import axiosInstance, { axiosAuxiliary } from "../../../config/axiosConfig";
 import { apiUrl } from "@/config/apiUrls";
 import { hasBlockingPolicyViolations } from "../../Jobs/policyViolations";
+import { hasUnresolvedPolicyBlock, listRunPolicyEvaluations } from "../../Jobs/policyOverride";
 import {
   computePlanTotals,
   formatPlanSummary,
@@ -71,9 +72,19 @@ export const CurrentRunApproval = ({
     const config: AxiosRequestConfig = { signal: controller.signal, auxClass: "context" };
     axiosAuxiliary
       .get(`${apiUrl("")}/context/v1/${jobId}`, config)
-      .then((response) => {
+      .then(async (response) => {
         setPlanTotals(computePlanTotals(normalizeStructuredPlanOutput(response?.data?.planStructuredOutput)));
-        setPolicyCheck(hasBlockingPolicyViolations(response?.data?.policyEvaluation) ? "needs-review" : "clear");
+        const policyEvaluation = response?.data?.policyEvaluation;
+        if (!hasBlockingPolicyViolations(policyEvaluation)) {
+          setPolicyCheck("clear");
+          return;
+        }
+        // The context document never learns about an override; the stored evaluations do. A
+        // soft-mandatory violation that was already overridden no longer blocks approval, including at
+        // a later approval gate of a run whose policy gate was overridden.
+        const evaluations = await listRunPolicyEvaluations(organizationId, jobId, controller.signal);
+        if (controller.signal.aborted) return;
+        setPolicyCheck(hasUnresolvedPolicyBlock(evaluations) === false ? "clear" : "needs-review");
       })
       .catch((error) => {
         if (controller.signal.aborted || error?.name === "CanceledError") return;
@@ -86,7 +97,7 @@ export const CurrentRunApproval = ({
       controller.abort();
       if (retry) clearTimeout(retry);
     };
-  }, [jobId, canApprove, waiting, attempt]);
+  }, [jobId, organizationId, canApprove, waiting, attempt]);
 
   // The run moved on while the dialog was open (someone else approved, discarded or cancelled it).
   useEffect(() => {
