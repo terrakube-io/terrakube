@@ -20,6 +20,7 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding.Operation;
 import com.yahoo.elide.annotation.LifeCycleHookBinding.TransactionPhase;
 import com.yahoo.elide.core.security.ChangeSpec;
 
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.manage.OrganizationManageService;
 import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
 import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
@@ -35,9 +36,11 @@ class OrganizationManageHookTest {
     private final ScheduleWorkspaceMigrationService scheduleWorkspaceMigrationService = mock(
             ScheduleWorkspaceMigrationService.class);
     private final SoftDeleteService softDeleteService = mock(SoftDeleteService.class);
+    private final ExecutionModeGuard executionModeGuard = mock(ExecutionModeGuard.class);
     private final OrganizationManageHook hook = new OrganizationManageHook(
             mock(OrganizationManageService.class), softDeleteService, organizationRepository,
-            projectRepository, scheduleWorkspaceMigrationService, mock(WorkspaceMigrationPending.class));
+            projectRepository, scheduleWorkspaceMigrationService, mock(WorkspaceMigrationPending.class),
+            executionModeGuard);
 
     private static Organization organization(String name) {
         Organization organization = new Organization();
@@ -165,6 +168,7 @@ class OrganizationManageHookTest {
         assertThatCode(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, organization, null,
                 Optional.of(new ChangeSpec(null, "default_project_id", null, projectId.toString()))))
                 .doesNotThrowAnyException();
+        verify(executionModeGuard).lockOrganization(organization);
     }
 
     @Test

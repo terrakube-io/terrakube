@@ -1,5 +1,6 @@
 package io.terrakube.api.rs.hooks.organization;
 
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
 import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
 import io.terrakube.api.repository.ProjectRepository;
@@ -35,6 +36,8 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
     ScheduleWorkspaceMigrationService scheduleWorkspaceMigrationService;
 
     WorkspaceMigrationPending workspaceMigrationPending;
+
+    ExecutionModeGuard executionModeGuard;
 
     @Override
     public void execute(LifeCycleHookBinding.Operation operation, LifeCycleHookBinding.TransactionPhase transactionPhase, Organization organization, RequestScope requestScope, Optional<ChangeSpec> optional) {
@@ -73,6 +76,7 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                             } else if ("disabled".equals(fieldName) && organization.isDisabled()) {
                                 softDeleteService.disableOrganization(organization);
                             } else if ("default_project_id".equals(fieldName)) {
+                                executionModeGuard.lockOrganization(organization);
                                 validateDefaultProject(organization);
                                 workspaceMigrationPending.replace(organization);
                             }

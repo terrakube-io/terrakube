@@ -18,7 +18,9 @@ public class WorkspaceMigrationPending {
     @Transactional(propagation = Propagation.MANDATORY)
     public void replace(Organization organization) {
         String organizationId = organization.getId().toString();
-        jdbc.update("delete from workspace_project_migration where organization_id = ?", organizationId);
+        jdbc.update("delete from workspace_project_migration where organization_id = ? "
+                        + "or workspace_id in (select id from workspace where organization_id = ?)",
+                organizationId, organizationId);
         String projectId = organization.getDefault_project_id();
         if (projectId != null && !projectId.isBlank()) {
             jdbc.update("insert into workspace_project_migration (workspace_id, organization_id, project_id) "
@@ -51,5 +53,10 @@ public class WorkspaceMigrationPending {
     public void complete(UUID workspaceId, UUID organizationId, UUID projectId) {
         jdbc.update("delete from workspace_project_migration where workspace_id = ? and organization_id = ? "
                         + "and project_id = ?", workspaceId.toString(), organizationId.toString(), projectId.toString());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void clearWorkspace(UUID workspaceId) {
+        jdbc.update("delete from workspace_project_migration where workspace_id = ?", workspaceId.toString());
     }
 }

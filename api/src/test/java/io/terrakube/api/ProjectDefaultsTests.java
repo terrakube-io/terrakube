@@ -29,11 +29,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
+import io.terrakube.api.plugin.migrate.WorkspaceMigrationWriter;
 import io.terrakube.api.plugin.scheduler.workspace.MigrateWorkspaceProjectJob;
 import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
 import io.terrakube.api.plugin.scheduler.workspace.WorkspaceProjectAssignmentWriter;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.ExecutionMode;
@@ -55,6 +56,8 @@ class ProjectDefaultsTests extends ServerApplicationTests {
     private WorkspaceMigrationPending migrationPending;
     @Autowired
     private WorkspaceProjectAssignmentWriter assignmentWriter;
+    @Autowired
+    private WorkspaceMigrationWriter workspaceMigrationWriter;
     @Autowired
     private MigrateWorkspaceProjectJob migrationJob;
     @Autowired
@@ -339,6 +342,55 @@ class ProjectDefaultsTests extends ServerApplicationTests {
             scheduler.deleteJob(new JobKey("WorkspaceMigration_" + ORG + "_" + project.getId(), "WorkspaceMigrationGroup"));
             scheduler.deleteJob(staleJobKey);
             resumeScheduler();
+        }
+    }
+
+    @Test
+    void movingPendingWorkspaceClearsOldCandidateBeforeTargetDefaultSnapshot() {
+        UUID sourceId = UUID.fromString(ORG);
+        UUID targetId = UUID.fromString("f5365c9e-bc11-4781-b649-45a281ccdd4a");
+        Organization target = organizationRepository.findById(targetId).orElseThrow();
+        String previousTargetDefault = target.getDefault_project_id();
+
+        Project targetProject = new Project();
+        targetProject.setName("defaults-move-target-" + UUID.randomUUID());
+        targetProject.setOrganization(target);
+        targetProject.setDefaultExecutionMode("local");
+        targetProject.setDefaultTerraformVersion("1.9.8");
+        targetProject = projectRepository.save(targetProject);
+        extraProjectIds.add(targetProject.getId());
+
+        try {
+            Workspace workspace = createWithoutProject(true);
+            Project finalTargetProject = targetProject;
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Organization currentSource = organizationRepository.findById(sourceId).orElseThrow();
+                currentSource.setDefault_project_id(project.getId().toString());
+                organizationRepository.saveAndFlush(currentSource);
+                migrationPending.replace(currentSource);
+            });
+            assertThat(migrationPending.contains(workspace.getId(), sourceId, project.getId())).isTrue();
+
+            workspaceMigrationWriter.move(workspace.getId(), sourceId, targetId);
+
+            assertThat(migrationPending.contains(workspace.getId(), sourceId, project.getId())).isFalse();
+            jdbcTemplate.update("insert into workspace_project_migration (workspace_id, organization_id, project_id) "
+                            + "values (?, ?, ?)",
+                    workspace.getId().toString(), sourceId.toString(), project.getId().toString());
+
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                Organization currentTarget = organizationRepository.findById(targetId).orElseThrow();
+                currentTarget.setDefault_project_id(finalTargetProject.getId().toString());
+                organizationRepository.saveAndFlush(currentTarget);
+                migrationPending.replace(currentTarget);
+            });
+
+            assertThat(migrationPending.contains(workspace.getId(), sourceId, project.getId())).isFalse();
+            assertThat(migrationPending.contains(workspace.getId(), targetId, targetProject.getId())).isTrue();
+        } finally {
+            Organization currentTarget = organizationRepository.findById(targetId).orElseThrow();
+            currentTarget.setDefault_project_id(previousTargetDefault);
+            organizationRepository.saveAndFlush(currentTarget);
         }
     }
 
