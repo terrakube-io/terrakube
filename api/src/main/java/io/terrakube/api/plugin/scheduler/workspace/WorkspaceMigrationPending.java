@@ -59,4 +59,15 @@ public class WorkspaceMigrationPending {
     public void clearWorkspace(UUID workspaceId) {
         jdbc.update("delete from workspace_project_migration where workspace_id = ?", workspaceId.toString());
     }
+
+    @Transactional
+    public void clearMigration(UUID organizationId, UUID projectId) {
+        jdbc.update("delete from workspace_project_migration where organization_id = ? and project_id = ?",
+                organizationId.toString(), projectId.toString());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void clearOrganization(UUID organizationId) {
+        jdbc.update("delete from workspace_project_migration where organization_id = ?", organizationId.toString());
+    }
 }

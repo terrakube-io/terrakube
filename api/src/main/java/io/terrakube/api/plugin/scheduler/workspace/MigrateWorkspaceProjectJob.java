@@ -70,6 +70,7 @@ public class MigrateWorkspaceProjectJob implements Job {
 
             if (orgOpt.isEmpty() || projOpt.isEmpty()) {
                 log.warn("Organization {} or Project {} not found. Aborting workspace migration.", organizationIdStr, projectIdStr);
+                pending.clearMigration(orgId, projId);
                 return;
             }
 

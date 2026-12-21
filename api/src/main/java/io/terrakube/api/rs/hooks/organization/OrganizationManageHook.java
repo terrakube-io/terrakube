@@ -75,6 +75,7 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                                 validateOrganizationNameConflict(organization);
                             } else if ("disabled".equals(fieldName) && organization.isDisabled()) {
                                 softDeleteService.disableOrganization(organization);
+                                workspaceMigrationPending.clearOrganization(organization.getId());
                             } else if ("default_project_id".equals(fieldName)) {
                                 executionModeGuard.lockOrganization(organization);
                                 validateDefaultProject(organization);

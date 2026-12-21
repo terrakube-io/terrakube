@@ -293,6 +293,42 @@ class MigrateWorkspaceProjectJobTest {
         verify(pending, never()).workspaces(any(), any());
     }
 
+    @Test
+    void clearsPendingCandidatesWhenOrganizationIsMissing() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        JobDataMap data = new JobDataMap();
+        data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, organizationId.toString());
+        data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
+        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
+        when(context.getMergedJobDataMap()).thenReturn(data);
+        when(organizationRepository.findById(organizationId)).thenReturn(Optional.empty());
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(new Project()));
+
+        job.execute(context);
+
+        verify(pending).clearMigration(organizationId, projectId);
+        verify(pending, never()).workspaces(any(), any());
+    }
+
+    @Test
+    void clearsPendingCandidatesWhenProjectIsMissing() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        JobDataMap data = new JobDataMap();
+        data.put(MigrateWorkspaceProjectJob.ORGANIZATION_ID, organizationId.toString());
+        data.put(MigrateWorkspaceProjectJob.PROJECT_ID, projectId.toString());
+        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
+        when(context.getMergedJobDataMap()).thenReturn(data);
+        when(organizationRepository.findById(organizationId)).thenReturn(Optional.of(new Organization()));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.empty());
+
+        job.execute(context);
+
+        verify(pending).clearMigration(organizationId, projectId);
+        verify(pending, never()).workspaces(any(), any());
+    }
+
     private Workspace workspace() {
         Workspace workspace = new Workspace();
         workspace.setId(UUID.randomUUID());

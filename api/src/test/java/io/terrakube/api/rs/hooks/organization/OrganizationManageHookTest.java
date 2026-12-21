@@ -37,9 +37,10 @@ class OrganizationManageHookTest {
             ScheduleWorkspaceMigrationService.class);
     private final SoftDeleteService softDeleteService = mock(SoftDeleteService.class);
     private final ExecutionModeGuard executionModeGuard = mock(ExecutionModeGuard.class);
+    private final WorkspaceMigrationPending workspaceMigrationPending = mock(WorkspaceMigrationPending.class);
     private final OrganizationManageHook hook = new OrganizationManageHook(
             mock(OrganizationManageService.class), softDeleteService, organizationRepository,
-            projectRepository, scheduleWorkspaceMigrationService, mock(WorkspaceMigrationPending.class),
+            projectRepository, scheduleWorkspaceMigrationService, workspaceMigrationPending,
             executionModeGuard);
 
     private static Organization organization(String name) {
@@ -108,6 +109,7 @@ class OrganizationManageHookTest {
                 Optional.of(new ChangeSpec(null, "disabled", false, true)));
 
         verify(softDeleteService).disableOrganization(organization);
+        verify(workspaceMigrationPending).clearOrganization(organization.getId());
         verify(organizationRepository, never()).existsByNameIgnoreCaseAndIdNot(anyString(), any());
     }
 
