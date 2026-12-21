@@ -95,6 +95,10 @@ class ProjectDefaultsTests extends ServerApplicationTests {
         Organization organization = organizationRepository.findById(UUID.fromString(ORG)).orElseThrow();
         organization.setDefault_project_id(previousDefaultProjectId);
         organizationRepository.saveAndFlush(organization);
+        jdbcTemplate.update("delete from access where workspace_id in "
+                        + "(select id from workspace where project_id = ?)",
+                project.getId().toString());
+        jdbcTemplate.update("delete from workspace where project_id = ?", project.getId().toString());
         jdbcTemplate.update("delete from project where id = ?", project.getId().toString());
         for (UUID projectId : extraProjectIds) {
             jdbcTemplate.update("delete from project where id = ?", projectId.toString());
@@ -436,6 +440,70 @@ class ProjectDefaultsTests extends ServerApplicationTests {
                 .findFirst()
                 .orElseThrow();
         assertThat(created.getProject().getId()).isEqualTo(project.getId());
+    }
+
+    @Test
+    void atomicWorkspaceCreationUsesTheDefaultProjectUpdatedEarlierInTheRequest() throws Exception {
+        pauseScheduler();
+        try {
+            String name = "defaults-atomic-updated-" + UUID.randomUUID();
+            names.add(name);
+            String mediaType = "application/vnd.api+json;ext=\"https://jsonapi.org/ext/atomic\"";
+            String updateDefault = "{\"op\":\"update\",\"href\":\"/organization/" + ORG
+                    + "\",\"data\":{\"type\":\"organization\",\"id\":\"" + ORG
+                    + "\",\"attributes\":{\"default_project_id\":\"" + project.getId() + "\"}}}";
+            String body = "{\"atomic:operations\":[" + updateDefault + ","
+                    + atomicWorkspaceOperation(name, "\"terraformVersion\":\"1.0.0\"", "") + "]}";
+
+            given()
+                    .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS"),
+                            "Content-Type", mediaType, "Accept", mediaType)
+                    .body(body)
+                    .when()
+                    .post("/api/v1/operations")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(HttpStatus.OK.value());
+
+            Workspace created = workspaceRepository.findAll().stream()
+                    .filter(workspace -> name.equals(workspace.getName()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(created.getProject().getId()).isEqualTo(project.getId());
+        } finally {
+            JobKey jobKey = new JobKey("WorkspaceMigration_" + ORG + "_" + project.getId(),
+                    "WorkspaceMigrationGroup");
+            scheduler.deleteJob(jobKey);
+            jdbcTemplate.update("delete from workspace_project_migration where project_id = ?",
+                    project.getId().toString());
+            resumeScheduler();
+        }
+    }
+
+    @Test
+    void atomicDefaultProjectClearAllowsDeletingThatProjectInTheSameRequest() {
+        setOrganizationDefaultProject();
+        String mediaType = "application/vnd.api+json;ext=\"https://jsonapi.org/ext/atomic\"";
+        String clearDefault = "{\"op\":\"update\",\"href\":\"/organization/" + ORG
+                + "\",\"data\":{\"type\":\"organization\",\"id\":\"" + ORG
+                + "\",\"attributes\":{\"default_project_id\":null}}}";
+        String deleteProject = "{\"op\":\"remove\",\"ref\":{\"type\":\"project\",\"id\":\""
+                + project.getId() + "\"}}";
+        String body = "{\"atomic:operations\":[" + clearDefault + "," + deleteProject + "]}";
+
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN", "TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", mediaType, "Accept", mediaType)
+                .body(body)
+                .when()
+                .post("/api/v1/operations")
+                .then()
+                .log().ifValidationFails()
+                .statusCode(HttpStatus.OK.value());
+
+        assertThat(projectRepository.findById(project.getId())).isEmpty();
+        assertThat(organizationRepository.findById(UUID.fromString(ORG)).orElseThrow().getDefault_project_id())
+                .isNull();
     }
 
     @Test

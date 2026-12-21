@@ -12,6 +12,8 @@ import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.engine.spi.EntityEntry;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,7 +51,9 @@ public class WorkspaceProjectAssignmentWriter {
         Organization requestedOrganization = workspace.getOrganization();
         guard.lockOrganization(requestedOrganization);
         Organization organization = entityManager.find(Organization.class, requestedOrganization.getId());
-        entityManager.refresh(organization);
+        if (!hasUnflushedChanges(organization)) {
+            entityManager.refresh(organization);
+        }
         workspace.setOrganization(organization);
 
         String defaultProjectId = organization.getDefault_project_id();
@@ -64,6 +68,16 @@ public class WorkspaceProjectAssignmentWriter {
             throw new IllegalStateException("The organization's default project belongs to another organization");
         }
         workspace.setProject(project);
+    }
+
+    private boolean hasUnflushedChanges(Organization organization) {
+        SessionImplementor session = entityManager.unwrap(SessionImplementor.class);
+        EntityEntry entry = session.getPersistenceContextInternal().getEntry(organization);
+        if (entry == null || !entry.isExistsInDatabase() || entry.getLoadedState() == null) {
+            return true;
+        }
+        return entry.getPersister().findDirty(entry.getPersister().getPropertyValues(organization),
+                entry.getLoadedState(), organization, session) != null;
     }
 
     @Transactional

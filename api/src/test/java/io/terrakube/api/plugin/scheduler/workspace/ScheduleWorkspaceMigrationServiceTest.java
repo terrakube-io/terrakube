@@ -4,7 +4,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.quartz.JobDetail;
+import org.quartz.JobPersistenceException;
 import org.quartz.JobKey;
+import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
@@ -12,6 +14,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -93,5 +96,56 @@ class ScheduleWorkspaceMigrationServiceTest {
         when(pending.migrations()).thenReturn(List.of());
         service.recoverPendingMigrations();
         verify(scheduler, never()).scheduleJob(any(JobDetail.class), any(Trigger.class));
+    }
+
+    @Test
+    void coalescesWhenAnotherReplicaSchedulesTheSameJobFirst() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        JobKey jobKey = new JobKey("WorkspaceMigration_" + organizationId + "_" + projectId,
+                "WorkspaceMigrationGroup");
+        when(scheduler.checkExists(jobKey)).thenReturn(false);
+        doThrow(new ObjectAlreadyExistsException("already scheduled")).when(scheduler)
+                .scheduleJob(any(JobDetail.class), any(Trigger.class));
+
+        service.triggerWorkspaceMigration(organizationId.toString(), projectId.toString());
+
+        verify(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+    }
+
+    @Test
+    void coalescesAJobStoreDuplicateWhenTheConcurrentJobIsNowVisible() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        JobKey jobKey = new JobKey("WorkspaceMigration_" + organizationId + "_" + projectId,
+                "WorkspaceMigrationGroup");
+        when(scheduler.checkExists(jobKey)).thenReturn(false, true);
+        doThrow(new JobPersistenceException("duplicate job key")).when(scheduler)
+                .scheduleJob(any(JobDetail.class), any(Trigger.class));
+
+        service.triggerWorkspaceMigration(organizationId.toString(), projectId.toString());
+
+        verify(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
+        verify(scheduler, times(2)).checkExists(jobKey);
+    }
+
+    @Test
+    void canonicalizesUuidCaseBeforeCreatingTheQuartzJobKey() throws Exception {
+        UUID organizationId = UUID.fromString("abcdefab-cdef-abcd-efab-cdefabcdefab");
+        UUID projectId = UUID.fromString("fedcba98-7654-3210-fedc-ba9876543210");
+        JobKey canonicalKey = new JobKey("WorkspaceMigration_" + organizationId + "_" + projectId,
+                "WorkspaceMigrationGroup");
+        when(scheduler.checkExists(canonicalKey)).thenReturn(false);
+
+        service.triggerWorkspaceMigration(organizationId.toString().toUpperCase(Locale.ROOT),
+                projectId.toString().toUpperCase(Locale.ROOT));
+
+        ArgumentCaptor<JobDetail> jobCaptor = ArgumentCaptor.forClass(JobDetail.class);
+        verify(scheduler).scheduleJob(jobCaptor.capture(), any(Trigger.class));
+        assertThat(jobCaptor.getValue().getKey()).isEqualTo(canonicalKey);
+        assertThat(jobCaptor.getValue().getJobDataMap().getString(MigrateWorkspaceProjectJob.ORGANIZATION_ID))
+                .isEqualTo(organizationId.toString());
+        assertThat(jobCaptor.getValue().getJobDataMap().getString(MigrateWorkspaceProjectJob.PROJECT_ID))
+                .isEqualTo(projectId.toString());
     }
 }

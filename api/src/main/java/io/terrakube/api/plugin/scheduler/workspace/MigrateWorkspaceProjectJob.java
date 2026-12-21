@@ -15,7 +15,6 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -54,7 +53,6 @@ public class MigrateWorkspaceProjectJob implements Job {
     private WorkspaceProjectAssignmentWriter workspaceProjectAssignmentWriter;
 
     @Override
-    @Transactional
     public void execute(JobExecutionContext context) throws JobExecutionException {
         String organizationIdStr = context.getMergedJobDataMap().getString(ORGANIZATION_ID);
         String projectIdStr = context.getMergedJobDataMap().getString(PROJECT_ID);
