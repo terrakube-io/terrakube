@@ -69,6 +69,7 @@ public class Module extends GenericAuditFields {
     @Column(name = "download_quantity")
     private int downloadQuantity = 0;
 
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     private Organization organization;
 
