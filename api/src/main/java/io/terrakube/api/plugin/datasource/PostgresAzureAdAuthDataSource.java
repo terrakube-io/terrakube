@@ -41,23 +41,44 @@ public class PostgresAzureAdAuthDataSource extends PGSimpleDataSource {
 
     @Override
     public Connection getConnection(String user, String password) throws SQLException {
+        String token = getAccessToken();
         try {
-            return super.getConnection(user, getAccessToken(false));
+            return connect(user, token);
         } catch (SQLException e) {
             if (e.getSQLState() == null || !e.getSQLState().startsWith(INVALID_AUTHORIZATION_SQL_STATE_CLASS)) {
                 throw e;
             }
-            log.warn("PostgreSQL rejected the Microsoft Entra ID access token, requesting a new token and retrying: {}", e.getMessage());
-            return super.getConnection(user, getAccessToken(true));
+            log.warn("PostgreSQL rejected the Microsoft Entra ID access token, requesting a new token: {}", e.getMessage());
+            String refreshedToken = refreshAccessToken(token);
+            if (refreshedToken.equals(token)) {
+                // The credential handed back the token it had cached, so a second attempt would fail the same way.
+                throw e;
+            }
+            return connect(user, refreshedToken);
         }
     }
 
-    synchronized String getAccessToken(boolean forceRefresh) throws SQLException {
-        if (forceRefresh || accessToken == null || isExpiring(accessToken)) {
+    Connection connect(String user, String token) throws SQLException {
+        return super.getConnection(user, token);
+    }
+
+    synchronized String getAccessToken() throws SQLException {
+        if (accessToken == null || isExpiring(accessToken)) {
             accessToken = requestAccessToken();
             log.debug("Got a Microsoft Entra ID access token for PostgreSQL that expires at {}", accessToken.getExpiresAt());
         }
         return accessToken.getToken();
+    }
+
+    /**
+     * Drops the cached token if it is still the one PostgreSQL rejected and returns a current token. Connections that
+     * fail with the same token at the same time therefore request a single new token.
+     */
+    synchronized String refreshAccessToken(String rejectedToken) throws SQLException {
+        if (accessToken != null && accessToken.getToken().equals(rejectedToken)) {
+            accessToken = null;
+        }
+        return getAccessToken();
     }
 
     private boolean isExpiring(AccessToken token) {
@@ -83,8 +104,9 @@ public class PostgresAzureAdAuthDataSource extends PGSimpleDataSource {
     private static TokenCredential defaultAzureCredential(String azureClientId) {
         DefaultAzureCredentialBuilder builder = new DefaultAzureCredentialBuilder();
         if (azureClientId != null && !azureClientId.isBlank()) {
-            builder.managedIdentityClientId(azureClientId)
-                    .workloadIdentityClientId(azureClientId);
+            String clientId = azureClientId.trim();
+            builder.managedIdentityClientId(clientId)
+                    .workloadIdentityClientId(clientId);
         }
         return builder.build();
     }

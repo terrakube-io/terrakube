@@ -41,7 +41,7 @@ class PostgresAzureAdAuthDataSourceTest {
     void requestsTokensForTheAzurePostgresqlScope() throws SQLException {
         RecordingCredential credential = new RecordingCredential(token("token-1", Duration.ofHours(1)));
 
-        assertEquals("token-1", new PostgresAzureAdAuthDataSource(credential, CLOCK).getAccessToken(false));
+        assertEquals("token-1", new PostgresAzureAdAuthDataSource(credential, CLOCK).getAccessToken());
         assertEquals(List.of(List.of(PostgresAzureAdAuthDataSource.AZURE_POSTGRESQL_SCOPE)), credential.requestedScopes);
     }
 
@@ -53,23 +53,25 @@ class PostgresAzureAdAuthDataSourceTest {
         MutableClock clock = new MutableClock(NOW);
         PostgresAzureAdAuthDataSource dataSource = new PostgresAzureAdAuthDataSource(credential, clock);
 
-        assertEquals("token-1", dataSource.getAccessToken(false));
+        assertEquals("token-1", dataSource.getAccessToken());
         clock.now = NOW.plus(Duration.ofMinutes(54));
-        assertEquals("token-1", dataSource.getAccessToken(false));
+        assertEquals("token-1", dataSource.getAccessToken());
         clock.now = NOW.plus(Duration.ofHours(1)).minus(PostgresAzureAdAuthDataSource.TOKEN_REFRESH_MARGIN);
-        assertEquals("token-2", dataSource.getAccessToken(false));
+        assertEquals("token-2", dataSource.getAccessToken());
         assertEquals(2, credential.requestedScopes.size());
     }
 
     @Test
-    void forcedRefreshRequestsANewToken() throws SQLException {
+    void rejectedTokenIsReplacedOnlyOnce() throws SQLException {
         RecordingCredential credential = new RecordingCredential(
                 token("token-1", Duration.ofHours(1)),
                 token("token-2", Duration.ofHours(1)));
         PostgresAzureAdAuthDataSource dataSource = new PostgresAzureAdAuthDataSource(credential, CLOCK);
 
-        assertEquals("token-1", dataSource.getAccessToken(false));
-        assertEquals("token-2", dataSource.getAccessToken(true));
+        assertEquals("token-1", dataSource.getAccessToken());
+        assertEquals("token-2", dataSource.refreshAccessToken("token-1"));
+        assertEquals("token-2", dataSource.refreshAccessToken("token-1"));
+        assertEquals(2, credential.requestedScopes.size());
     }
 
     @Test
@@ -77,7 +79,7 @@ class PostgresAzureAdAuthDataSourceTest {
         TokenCredential credential = request -> Mono.error(new IllegalStateException("no managed identity endpoint"));
         PostgresAzureAdAuthDataSource dataSource = new PostgresAzureAdAuthDataSource(credential, CLOCK);
 
-        SQLException e = assertThrows(SQLException.class, () -> dataSource.getAccessToken(false));
+        SQLException e = assertThrows(SQLException.class, dataSource::getAccessToken);
         assertTrue(e.getMessage().contains("Microsoft Entra ID access token"), e.getMessage());
         assertTrue(e.getMessage().contains("no managed identity endpoint"), e.getMessage());
     }
@@ -86,7 +88,7 @@ class PostgresAzureAdAuthDataSourceTest {
     void missingTokenIsReportedAsSqlException() {
         PostgresAzureAdAuthDataSource dataSource = new PostgresAzureAdAuthDataSource(request -> Mono.empty(), CLOCK);
 
-        SQLException e = assertThrows(SQLException.class, () -> dataSource.getAccessToken(false));
+        SQLException e = assertThrows(SQLException.class, dataSource::getAccessToken);
         assertTrue(e.getMessage().contains("no token was returned"), e.getMessage());
     }
 
@@ -103,24 +105,40 @@ class PostgresAzureAdAuthDataSourceTest {
         RecordingCredential credential = new RecordingCredential(
                 token("revoked-token", Duration.ofHours(1)),
                 token(ENTRA_TOKEN, Duration.ofHours(1)));
+        CountingDataSource dataSource = dataSource(credential);
 
-        assertConnects(dataSource(credential));
+        assertConnects(dataSource);
         assertEquals(2, credential.requestedScopes.size());
+        assertEquals(2, dataSource.connectionAttempts);
+    }
+
+    @Test
+    void rejectedTokenIsNotRetriedWhenTheCredentialReturnsItAgain() {
+        RecordingCredential credential = new RecordingCredential(
+                token("revoked-token", Duration.ofHours(1)),
+                token("revoked-token", Duration.ofHours(1)));
+        CountingDataSource dataSource = dataSource(credential);
+
+        SQLException e = assertThrows(SQLException.class, dataSource::getConnection);
+        assertEquals("28P01", e.getSQLState());
+        assertEquals(2, credential.requestedScopes.size());
+        assertEquals(1, dataSource.connectionAttempts);
     }
 
     @Test
     void connectionFailuresUnrelatedToAuthenticationAreNotRetried() {
         RecordingCredential credential = new RecordingCredential(token(ENTRA_TOKEN, Duration.ofHours(1)));
-        PostgresAzureAdAuthDataSource dataSource = dataSource(credential);
+        CountingDataSource dataSource = dataSource(credential);
         dataSource.setDatabaseName("missing_database");
 
         SQLException e = assertThrows(SQLException.class, dataSource::getConnection);
         assertEquals("3D000", e.getSQLState());
         assertEquals(1, credential.requestedScopes.size());
+        assertEquals(1, dataSource.connectionAttempts);
     }
 
-    private static PostgresAzureAdAuthDataSource dataSource(TokenCredential credential) {
-        PostgresAzureAdAuthDataSource dataSource = new PostgresAzureAdAuthDataSource(credential, CLOCK);
+    private static CountingDataSource dataSource(TokenCredential credential) {
+        CountingDataSource dataSource = new CountingDataSource(credential);
         dataSource.setServerNames(new String[]{postgreSQLContainer.getHost()});
         dataSource.setPortNumbers(new int[]{postgreSQLContainer.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT)});
         dataSource.setDatabaseName(postgreSQLContainer.getDatabaseName());
@@ -153,6 +171,20 @@ class PostgresAzureAdAuthDataSourceTest {
         public Mono<AccessToken> getToken(TokenRequestContext request) {
             requestedScopes.add(List.copyOf(request.getScopes()));
             return Mono.just(tokens.next());
+        }
+    }
+
+    private static final class CountingDataSource extends PostgresAzureAdAuthDataSource {
+        private int connectionAttempts;
+
+        private CountingDataSource(TokenCredential credential) {
+            super(credential, CLOCK);
+        }
+
+        @Override
+        Connection connect(String user, String token) throws SQLException {
+            connectionAttempts++;
+            return super.connect(user, token);
         }
     }
 
