@@ -6,11 +6,14 @@ import type { AttributeModel, RelationshipModel, ResourceModel, TypeModel } from
 
 const attr = (name: string, extra: Partial<AttributeModel> = {}): AttributeModel => ({
   name,
-  tsType: "string",
+  type: { kind: "string" },
   nullable: true,
-  optional: true,
+  optional: false,
   ...extra,
 });
+
+const enumAttr = (field: string, name: string, values: string[]) =>
+  attr(field, { type: { kind: "enum", name, values } });
 
 const rel = (name: string, extra: Partial<RelationshipModel> = {}): RelationshipModel => ({
   name,
@@ -30,39 +33,60 @@ const type = (name: string, extra: Partial<TypeModel> = {}): TypeModel => ({
 
 const model = (types: TypeModel[]): ResourceModel => ({ types });
 
-test("renders a loosest-default attribute as optional and nullable", () => {
-  const source = emitResources(model([type("widget", { attributes: [attr("name")] })]), []);
-  assert.match(source, /    name\?: string \| null;/);
+test("binds the identifier and persisted scalars with only their enabled flags", () => {
+  const attributes = [
+    attr("name"),
+    attr("size", { type: { kind: "number" }, nullable: false, optional: false }),
+    attr("active", { type: { kind: "boolean" }, nullable: false, optional: true }),
+    attr("created", { type: { kind: "datetime", format: "seconds-utc" }, optional: false }),
+  ];
+  const source = emitResources(model([type("widget", { idType: "uuid", attributes })]), []);
+  assert.match(source, /export const API_SCHEMA = literal\(\{/);
+  assert.match(source, /bind: <T,>\(f: FieldBuilder<T>\) => \(\{/);
+  assert.match(source, /id: f\("id", "uuid"\),/);
+  assert.match(source, /name: f\("name", "string", "nullable"\),/);
+  assert.match(source, /size: f\("size", "number"\),/);
+  assert.match(source, /active: \["boolean", "optional"\],/);
+  assert.doesNotMatch(source, /f\("active"/);
+  assert.match(source, /created: f\("created", \{ datetime: "seconds-utc" \}, "nullable"\),/);
+  assert.match(source, /selectOnly: \{\s*active:/);
+  assert.ok(source.includes('"widget": ResourceAttributes<(typeof API_FIELDS)["widget"]>;'));
 });
 
-test("renders tightened facts", () => {
-  const source = emitResources(
-    model([type("widget", { attributes: [attr("size", { tsType: "number", nullable: false, optional: false })] })]),
-    []
-  );
-  assert.match(source, /    size: number;/);
+test("keeps computed, collection and unknown domains in selectOnly without binding paths", () => {
+  const attributes = [
+    attr("duration", { type: { kind: "number", format: "int64" }, computed: true }),
+    attr("ids", { type: { kind: "array", items: { kind: "string", format: "uuid" } } }),
+    attr("costs", { type: { kind: "map", values: { kind: "number", format: "decimal" } } }),
+    attr("payload", { type: { kind: "unknown" }, nullable: false, optional: false }),
+  ];
+  const source = emitResources(model([type("widget", { attributes })]), []);
+  assert.doesNotMatch(source, /f\("(?:duration|ids|costs|payload)"/);
+  assert.match(source, /selectOnly: \{\s*duration: \["int64", "nullable", "computed"\],/);
+  assert.match(source, /ids: \[\{ array: "uuid" \}, "nullable"\],/);
+  assert.match(source, /costs: \[\{ map: "decimal" \}, "nullable"\],/);
+  assert.match(source, /payload: \["unknown"\],/);
 });
 
-test("names an enum const and types the attribute with it", () => {
+test("exports a named enum once and references it in scalar and nested domains", () => {
+  const status = enumAttr("status", "WidgetStatus", ["pending", "failed"]);
+  const history = attr("history", { type: { kind: "map", values: { kind: "array", items: status.type } } });
   const source = emitResources(
-    model([
-      type("widget", { attributes: [attr("status", { enumName: "WidgetStatus", enumValues: ["pending", "failed"] })] }),
-    ]),
-    []
-  );
-  assert.match(source, /export const WidgetStatus = \{/);
-  assert.match(source, /  pending: "pending",/);
-  assert.match(source, /export type WidgetStatus = \(typeof WidgetStatus\)\[keyof typeof WidgetStatus\];/);
-  assert.match(source, /    status\?: WidgetStatus \| null;/);
-});
-
-test("one enum name used twice emits one const", () => {
-  const status = attr("status", { enumName: "WidgetStatus", enumValues: ["pending", "failed"] });
-  const source = emitResources(
-    model([type("widget", { attributes: [status] }), type("gadget", { attributes: [status] })]),
+    model([type("widget", { attributes: [status] }), type("gadget", { attributes: [history] })]),
     []
   );
   assert.equal(source.split("export const WidgetStatus").length, 2);
+  assert.match(source, /export const WidgetStatus = literal\(\{/);
+  assert.match(source, /  pending: "pending",/);
+  assert.match(source, /export type WidgetStatus = \(typeof WidgetStatus\)\[keyof typeof WidgetStatus\];/);
+  assert.match(source, /status: f\("status", \{ enum: WidgetStatus \}, "nullable"\),/);
+  assert.match(source, /history: \[\{ map: \{ array: \{ enum: WidgetStatus \} \} \}, "nullable"\],/);
+});
+
+test("an unnamed enum keeps its inline values", () => {
+  const status = attr("status", { type: { kind: "enum", values: ["in-progress", "done"] } });
+  const source = emitResources(model([type("widget", { attributes: [status] })]), []);
+  assert.match(source, /status: f\("status", \{ enum: \["in-progress",\s*"done"\] \}, "nullable"\),/);
 });
 
 test("one enum name with different values throws", () => {
@@ -70,8 +94,8 @@ test("one enum name with different values throws", () => {
     () =>
       emitResources(
         model([
-          type("widget", { attributes: [attr("status", { enumName: "Status", enumValues: ["pending", "failed"] })] }),
-          type("gadget", { attributes: [attr("state", { enumName: "Status", enumValues: ["on", "off"] })] }),
+          type("widget", { attributes: [enumAttr("status", "Status", ["pending", "failed"])] }),
+          type("gadget", { attributes: [enumAttr("state", "Status", ["on", "off"])] }),
         ]),
         []
       ),
@@ -80,22 +104,29 @@ test("one enum name with different values throws", () => {
 });
 
 test("an enum name that is not an identifier throws", () => {
+  const status = enumAttr("status", "Widget-Status", ["a"]);
   assert.throws(
-    () =>
-      emitResources(
-        model([type("widget", { attributes: [attr("status", { enumName: "Widget-Status", enumValues: ["a"] })] })]),
-        []
-      ),
+    () => emitResources(model([type("widget", { attributes: [status] })]), []),
     /enum name is not a TypeScript identifier: "Widget-Status"/
   );
 });
 
-test("an enum cannot shadow the generated field metadata export", () => {
-  const status = attr("status", { enumName: "API_FIELD_METADATA", enumValues: ["ON"] });
-  assert.throws(
-    () => emitResources(model([type("widget", { attributes: [status] })]), []),
-    /enum name conflicts with generated export: API_FIELD_METADATA/
-  );
+test("an enum cannot shadow generated exports, imports or local bindings", () => {
+  for (const name of [
+    "API_SCHEMA",
+    "API_FIELDS",
+    "ApiAttributes",
+    "ApiTypeName",
+    "FieldBuilder",
+    "ResourceAttributes",
+    "literal",
+    "f",
+  ]) {
+    const status = enumAttr("status", name, ["ON"]);
+    assert.throws(() => emitResources(model([type("widget", { attributes: [status] })]), []), {
+      message: `enum name conflicts with generated export: ${name}`,
+    });
+  }
 });
 
 test("quotes attribute and relationship names that are not identifiers", () => {
@@ -103,40 +134,33 @@ test("quotes attribute and relationship names that are not identifiers", () => {
     model([type("widget", { attributes: [attr("display-name")], relationships: [rel("owned-by")] })]),
     []
   );
-  assert.match(source, /    "display-name"\?: string \| null;/);
-  assert.match(source, /      "owned-by": \{ type:/);
+  assert.match(source, /"display-name": f\("display-name", "string", "nullable"\),/);
+  assert.match(source, /"owned-by": \{ type:/);
 });
 
 test("sorts types and enums by code unit, not locale", () => {
   const source = emitResources(
     model([
-      type("alpha", { attributes: [attr("kind", { enumName: "alphaKind", enumValues: ["a"] })] }),
-      type("Zulu", { attributes: [attr("kind", { enumName: "ZuluKind", enumValues: ["z"] })] }),
+      type("alpha", { attributes: [enumAttr("kind", "alphaKind", ["a"])] }),
+      type("Zulu", { attributes: [enumAttr("kind", "ZuluKind", ["z"])] }),
     ]),
     []
   );
-  assert.ok(source.indexOf('  "Zulu": {') < source.indexOf('  "alpha": {'));
-  assert.ok(source.indexOf("export const ZuluKind") < source.indexOf("export const alphaKind"));
+  assert.match(source, /"Zulu": \{.*"alpha": \{/s);
+  assert.match(source, /export const ZuluKind.*export const alphaKind/s);
 });
 
-test("closes ApiAttributes without a stray semicolon", () => {
-  const source = emitResources(model([type("widget")]), []);
-  assert.match(source, /\n}\n\n\/\*\* The runtime facts/);
-});
-
-test("API_SCHEMA carries root, attribute names and relationship facts", () => {
+test("API_SCHEMA carries root and relationship facts", () => {
   const source = emitResources(
     model([
       type("part", {
         root: false,
-        attributes: [attr("size", { tsType: "number" })],
         relationships: [rel("owner", { target: "widget", many: false, required: true })],
       }),
     ]),
     []
   );
   assert.match(source, /    root: false,/);
-  assert.match(source, /    attributes: \["size"\],/);
   assert.match(source, /      owner: \{ type: "widget", many: false, required: true \},/);
 });
 

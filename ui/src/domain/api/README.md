@@ -35,6 +35,18 @@ const rows = flattenList("workspace", WORKSPACE.selection, parseApiDocument(data
 4. `flattenList` / `flattenItem` (`flattenDocument.ts`) join `included` along the selection and lift attributes, so
    the runtime row matches the compile-time `Row` type.
 
+## Resource schema
+
+Run `yarn api-types:generate` from `ui/` after changing the API export. It reads `resource-model.json` once and
+writes both generated modules. `yarn api-types:paths` regenerates only the paths, from the same JSON.
+
+- `API_SCHEMA` holds roots and relationships. Following an include does not need the field builders.
+- `API_FIELDS` declares each field once. `bind` supplies the identifier and persisted scalars to a callback that
+  receives the wire name, domain and flags. Computed fields, collections, unknown values and optional fields
+  live in `selectOnly`. Optional fields can be read-restricted and may not be used in filters.
+- `ApiAttributes` derives the response types from both sets, excluding the top-level identifier. Optional means
+  the key may be absent; nullable means its value may be null. A numeric identifier still travels as a string.
+
 ## Files
 
 | File                 | Callers use                                                          | The rest exists for                                                   |

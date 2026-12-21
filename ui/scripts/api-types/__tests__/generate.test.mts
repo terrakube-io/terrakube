@@ -21,7 +21,9 @@ test("generate.mts writes apiResources.ts and apiPaths.ts as committed", () => {
   const dir = mkdtempSync(join(tmpdir(), "api-types-"));
   try {
     generateInto(dir);
-    assert.equal(readFileSync(join(dir, "apiResources.ts"), "utf8"), readFileSync(RESOURCES_FILE, "utf8"));
+    const resources = readFileSync(join(dir, "apiResources.ts"), "utf8");
+    assert.ok(resources.includes(`from "${importSpecifier(dir, API_DIR)}/resourceSchema";`));
+    assert.equal(resources.replace(IMPORT, ""), readFileSync(RESOURCES_FILE, "utf8").replace(IMPORT, ""));
     const written = readFileSync(join(dir, "apiPaths.ts"), "utf8");
     const committed = readFileSync(PATHS_FILE, "utf8");
     const committedImports = committed.match(IMPORT) ?? [];

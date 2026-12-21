@@ -24,7 +24,7 @@ Key module paths:
 - `src/components/`: Shared UI components (`display`, `feedback`, `forms`, `layout`, `modals`, `navigation`, `settings`)
 - `src/hooks/`: Custom hooks (including SSE/streaming hooks like `useEventStream` and `useStructuredOutputStream`)
 - `src/config/`, `src/context/`, `src/types/`: App configuration, auth/OIDC context, and shared TypeScript types
-- `src/domain/generated/`: Generated files, never hand-edited — `resource-model.json` (written by the API's `ResourceModelExportTest`), `apiResources.ts` (rendered from it; see section 5) and `apiPaths.ts` (rendered from `apiResources.ts`)
+- `src/domain/generated/`: Generated files, never hand-edited — `resource-model.json` (written by the API's `ResourceModelExportTest`), `apiResources.ts` and `apiPaths.ts` (both rendered from that JSON; see section 5)
 - `scripts/api-types/`: The `apiResources.ts` and `apiPaths.ts` generators and their tests, run directly by Node (`.mts`, type stripping), not by Vite or Jest
 
 ---
