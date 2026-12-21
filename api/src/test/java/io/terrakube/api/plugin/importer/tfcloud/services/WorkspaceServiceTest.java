@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.importer.tfcloud.services;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -35,6 +36,7 @@ import io.terrakube.api.repository.WorkspaceTagRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.collection.Reference;
+import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.parameters.Variable;
 import java.util.Collections;
@@ -55,6 +57,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
 class WorkspaceServiceTest {
@@ -641,5 +644,112 @@ class WorkspaceServiceTest {
         }
 
         verify(workspaceRepository, never()).save(any(Workspace.class));
+    }
+
+    @Test
+    void shouldRejectCrossOrganizationVcsDuringImportWithoutSaving() {
+        UUID orgAId = UUID.randomUUID();
+        UUID orgBId = UUID.randomUUID();
+        UUID vcsBId = UUID.randomUUID();
+
+        Organization orgA = new Organization();
+        orgA.setId(orgAId);
+        orgA.setName("org-a");
+
+        Organization orgB = new Organization();
+        orgB.setId(orgBId);
+        orgB.setName("org-b");
+
+        Vcs vcsB = new Vcs();
+        vcsB.setId(vcsBId);
+        vcsB.setOrganization(orgB);
+
+        WorkspaceImportRequest request = new WorkspaceImportRequest();
+        request.setId("ws-cross-vcs");
+        request.setOrganizationId(orgAId.toString());
+        request.setVcsId(vcsBId.toString());
+        request.setName("poc-vcs");
+        request.setTerraformVersion("1.9.5");
+
+        when(organizationRepository.findById(orgAId)).thenReturn(Optional.of(orgA));
+        when(vcsRepository.findById(vcsBId)).thenReturn(Optional.of(vcsB));
+
+        assertThatThrownBy(() -> workspaceService.importWorkspace("token", "https://app.terraform.io/api/v2", request))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verify(workspaceRepository, never()).save(any(Workspace.class));
+    }
+
+    @Test
+    void shouldRejectMissingVcsDuringImportWithoutSaving() {
+        UUID orgAId = UUID.randomUUID();
+        UUID missingVcsId = UUID.randomUUID();
+
+        Organization orgA = new Organization();
+        orgA.setId(orgAId);
+        orgA.setName("org-a");
+
+        WorkspaceImportRequest request = new WorkspaceImportRequest();
+        request.setId("ws-missing-vcs");
+        request.setOrganizationId(orgAId.toString());
+        request.setVcsId(missingVcsId.toString());
+        request.setName("poc-missing-vcs");
+        request.setTerraformVersion("1.9.5");
+
+        when(organizationRepository.findById(orgAId)).thenReturn(Optional.of(orgA));
+        when(vcsRepository.findById(missingVcsId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> workspaceService.importWorkspace("token", "https://app.terraform.io/api/v2", request))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verify(workspaceRepository, never()).save(any(Workspace.class));
+    }
+
+    @Test
+    void shouldBindSameOrganizationVcsDuringImport() {
+        WorkspaceService serviceSpy = spy(workspaceService);
+
+        UUID orgAId = UUID.randomUUID();
+        UUID vcsAId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+
+        Organization orgA = new Organization();
+        orgA.setId(orgAId);
+        orgA.setName("org-a");
+
+        Vcs vcsA = new Vcs();
+        vcsA.setId(vcsAId);
+        vcsA.setOrganization(orgA);
+
+        WorkspaceImportRequest request = new WorkspaceImportRequest();
+        request.setId("ws-same-vcs");
+        request.setOrganizationId(orgAId.toString());
+        request.setVcsId(vcsAId.toString());
+        request.setName("valid-vcs-ws");
+        request.setTerraformVersion("1.9.5");
+        request.setSource("https://github.com/example/repo.git");
+
+        when(organizationRepository.findById(orgAId)).thenReturn(Optional.of(orgA));
+        when(vcsRepository.findById(vcsAId)).thenReturn(Optional.of(vcsA));
+        when(workspaceRepository.save(any(Workspace.class))).thenAnswer(invocation -> {
+            Workspace workspace = invocation.getArgument(0);
+            workspace.setId(workspaceId);
+            return workspace;
+        });
+
+        doReturn(Collections.emptyList()).when(serviceSpy).getVariables(anyString(), anyString(), anyString());
+        doReturn(Collections.emptyList()).when(serviceSpy).getTags(anyString(), anyString(), anyString());
+        doReturn(null).when(serviceSpy).getCurrentState(anyString(), anyString(), anyString());
+
+        String result = serviceSpy.importWorkspace("token", "https://app.terraform.io/api/v2", request);
+
+        assertThat(result).contains("Workspace created successfully.");
+        ArgumentCaptor<Workspace> workspaceCaptor = ArgumentCaptor.forClass(Workspace.class);
+        verify(workspaceRepository).save(workspaceCaptor.capture());
+        assertThat(workspaceCaptor.getValue().getOrganization()).isSameAs(orgA);
+        assertThat(workspaceCaptor.getValue().getVcs()).isSameAs(vcsA);
+        assertThat(workspaceCaptor.getValue().getBranch()).isEqualTo("main");
     }
 }
