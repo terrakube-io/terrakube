@@ -79,11 +79,12 @@ const readScalar = (path: string, input: unknown): IdentifierTypeJson => {
   return unsupported(path, input);
 };
 
-// Named enums become exported bindings in a strict-mode module, not just property keys.
+// Named enums must be valid as both strict-mode module bindings and TypeScript type aliases (TS2457).
 const reservedBindings = new Set(
   `arguments await break case catch class const continue debugger default delete do else enum eval export extends false
    finally for function if implements import in instanceof interface let new null package private protected public return
-   static super switch this throw true try typeof var void while with yield`.split(/\s+/)
+   static super switch this throw true try typeof var void while with yield
+   any bigint boolean never number object string symbol undefined unknown`.split(/\s+/)
 );
 
 const readEnum = (path: string, { name, values }: Record<string, unknown>): TypeDescriptorJson => {
@@ -101,7 +102,10 @@ const readEnum = (path: string, { name, values }: Record<string, unknown>): Type
       return unsupported(memberPath, value);
     }
 
-    checkName(value, `Enum ${memberPath} ${JSON.stringify(value)}`);
+    if (name !== undefined) {
+      checkName(value, `Enum ${memberPath} ${JSON.stringify(value)}`);
+    }
+
     seen.add(value);
     return value;
   });

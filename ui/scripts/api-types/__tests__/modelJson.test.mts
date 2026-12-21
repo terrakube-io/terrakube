@@ -163,6 +163,37 @@ test("readModel rejects malformed enum names and values at the nested path", () 
   }
 });
 
+test("readModel rejects reserved TypeScript aliases even for nested named enums", () => {
+  const reserved = [
+    "any",
+    "unknown",
+    "never",
+    "number",
+    "bigint",
+    "boolean",
+    "string",
+    "symbol",
+    "void",
+    "object",
+    "undefined",
+  ];
+
+  for (const name of reserved) {
+    const type = { kind: "array", items: { kind: "enum", name, values: ["ON"] } };
+    assert.throws(() => readWidgetType(type), {
+      message: `Unsupported widget.value.type.items.name: "${name}"`,
+    });
+  }
+});
+
+test("readModel accepts __proto__ once as an unnamed enum value", () => {
+  const type = { kind: "enum", values: ["ON", "__proto__"] };
+  assert.deepEqual(readWidgetType(type), type);
+  assert.throws(() => readWidgetType({ ...type, values: ["__proto__", "__proto__"] }), {
+    message: 'Unsupported widget.value.type.values[1]: "__proto__"',
+  });
+});
+
 test("readModel refuses __proto__ as an enum name or member key", () => {
   assert.throws(
     () => readWidgetType({ kind: "enum", name: "__proto__", values: [] }),
