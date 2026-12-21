@@ -30,7 +30,7 @@ const workspace = (source: string, relationships: Record<string, unknown> = {}) 
       iacType: "terraform",
       terraformVersion: "1.9.0",
       restrictApplyToConfiguredBranch: false,
-      prPlanChangesOnly: false,
+      prPlanChangesOnly: true,
       requireApproveToApply: false,
     },
     relationships: {
@@ -659,14 +659,16 @@ describe("WorkspaceGeneral pull request plans", () => {
     (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0].data.attributes;
   const name = /Show only resource changes/;
 
-  it("opts in to showing only resource changes in pull request plans", async () => {
-    renderGeneral(workspace(REPO));
+  it.each([true, false])("saves the opposite of the current filter setting (%s)", async (enabled) => {
+    const data = workspace(REPO);
+    data.attributes.prPlanChangesOnly = enabled;
+    renderGeneral(data);
     const checkbox = await screen.findByRole("checkbox", { name });
-    expect(checkbox).not.toBeChecked();
+    expect(checkbox).toHaveProperty("checked", enabled);
     fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
-    expect(savedAttributes().prPlanChangesOnly).toBe(true);
+    expect(savedAttributes().prPlanChangesOnly).toBe(!enabled);
   });
 
   it.each(["CLI-driven workspace", "legacy API"])("hides and omits the setting for a %s", async (scenario) => {

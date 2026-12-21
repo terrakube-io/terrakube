@@ -285,7 +285,7 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
             branch: workspaceData.attributes?.branch,
             defaultTemplate: workspaceData.attributes?.defaultTemplate,
             restrictApplyToConfiguredBranch: workspaceData.attributes?.restrictApplyToConfiguredBranch ?? false,
-            prPlanChangesOnly: workspaceData.attributes?.prPlanChangesOnly ?? false,
+            prPlanChangesOnly: workspaceData.attributes?.prPlanChangesOnly ?? true,
             requireApproveToApply: workspaceData.attributes?.requireApproveToApply ?? false,
             executorAgent: workspaceData.attributes?.inheritAgent
               ? "inherit"

@@ -652,7 +652,6 @@ public class PrCommentServiceTest {
     @Test
     void planChangesOnlyFiltersBeforeLimitingRowsAndKeepsFullPlan() throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
-        job.getWorkspace().setPrPlanChangesOnly(true);
         stubStepOutput("data.aws_region.current will be read\nPlan: 2 to add, 1 to change, 2 to destroy.");
         List<Map<String, Object>> changes = new ArrayList<>();
         for (int i = 0; i < 60; i++) {
@@ -691,7 +690,6 @@ public class PrCommentServiceTest {
     @Test
     void planChangesOnlyCountsOnlyOmittedChangesPastTheRowLimit() throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
-        job.getWorkspace().setPrPlanChangesOnly(true);
         stubStepOutput("Plan: 0 to add, 52 to change, 0 to destroy.");
         List<Map<String, Object>> changes = new ArrayList<>();
         for (int i = 0; i < 52; i++) {
@@ -715,7 +713,7 @@ public class PrCommentServiceTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void defaultPlanAndApplyCountReadsButNotNoOpsInOverflow(boolean apply) throws Exception {
+    void optedOutPlanAndApplyCountReadsButNotNoOpsInOverflow(boolean apply) throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
         // Enable the plan filter only for the apply case to verify it has no effect there.
         job.getWorkspace().setPrPlanChangesOnly(apply);
@@ -744,8 +742,9 @@ public class PrCommentServiceTest {
     }
 
     @Test
-    public void postPlanResultRendersStructuredChangesTable() throws Exception {
+    public void postPlanResultIncludesDataSourcesWhenOptedOut() throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        job.getWorkspace().setPrPlanChangesOnly(false);
         stubStepOutput("Plan: 2 to add, 0 to change, 1 to destroy.");
 
         Map<String, Object> createChange = Map.of("address", "aws_instance.example", "action", "create");
