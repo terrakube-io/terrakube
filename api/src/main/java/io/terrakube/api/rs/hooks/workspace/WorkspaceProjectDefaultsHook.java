@@ -26,7 +26,8 @@ public class WorkspaceProjectDefaultsHook implements LifeCycleHook<Workspace> {
     public void execute(LifeCycleHookBinding.Operation operation,
             LifeCycleHookBinding.TransactionPhase transactionPhase, Workspace workspace, RequestScope requestScope,
             Optional<ChangeSpec> changeSpec) {
-        if (workspace.getProject() == null && !hasProjectRelationship(requestScope)) {
+        if (workspace.getProject() == null && !hasProjectRelationship(requestScope)
+                && workspace.getOrganization() != null && workspace.getOrganization().getId() != null) {
             projectAssignmentWriter.applyOrganizationDefaultProject(workspace);
         }
         if (workspace.getProject() == null) {
