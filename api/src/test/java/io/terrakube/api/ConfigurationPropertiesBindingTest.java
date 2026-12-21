@@ -101,6 +101,14 @@ class ConfigurationPropertiesBindingTest {
     }
 
     @Test
+    void webhookInsecureSslDefaultsToVerifiedTls() {
+        runner.run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(ctx.getBean(WebhookProperties.class).getInsecureSsl()).isEqualTo("0");
+        });
+    }
+
+    @Test
     void bindsNotificationProperties() {
         runner.withPropertyValues(
                         "io.terrakube.notification.recoverableStatusGraceSeconds=60",
