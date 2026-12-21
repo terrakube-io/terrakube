@@ -50,6 +50,12 @@ import { RunDiagnostics } from "./RunDiagnostics";
 import { collectRunDiagnostics } from "./collectDiagnostics";
 import { apiUrl } from "@/config/apiUrls";
 import { hasBlockingPolicyViolations } from "./policyViolations";
+import {
+  StoredPolicyEvaluation,
+  hasUnresolvedPolicyBlock,
+  isContextEvaluationOverridden,
+  listRunPolicyEvaluations,
+} from "./policyOverride";
 import { extractInfracostFromContext, infracostFingerprint } from "./infracostContext";
 import { parseClosedByTerrakube } from "./closedByTerrakube";
 import { shouldStepBeCollapsible, shouldStepBeExpandedByDefault } from "./stepExpansion";
@@ -181,8 +187,22 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   const [terraformOutputs, setTerraformOutputs] = useState<StructuredOutputsByStep>({});
   const [jobDiagnostics, setJobDiagnostics] = useState<JobDiagnosticsByStep>({});
   const [policyEvaluation, setPolicyEvaluation] = useState<PolicyEvaluationContext | undefined>(undefined);
+  // The API's stored evaluations of this run, which carry the override the context document never
+  // learns about. Undefined until they have been read successfully.
+  const [storedPolicyEvaluations, setStoredPolicyEvaluations] = useState<StoredPolicyEvaluation[] | undefined>(
+    undefined
+  );
   const [infracost, setInfracost] = useState<InfracostContext | undefined>(undefined);
-  const hasPolicyBlockingViolations = useMemo(() => hasBlockingPolicyViolations(policyEvaluation), [policyEvaluation]);
+  const policyOverridden = useMemo(
+    () => isContextEvaluationOverridden(storedPolicyEvaluations, policyEvaluation),
+    [storedPolicyEvaluations, policyEvaluation]
+  );
+  const hasPolicyBlockingViolations = useMemo(() => {
+    // The API's approval guard decides from the stored evaluations; agree with it whenever they
+    // could be read, and fall back to the context alone when they could not.
+    const storedBlock = hasUnresolvedPolicyBlock(storedPolicyEvaluations);
+    return storedBlock ?? hasBlockingPolicyViolations(policyEvaluation);
+  }, [storedPolicyEvaluations, policyEvaluation]);
   const [contextAvailability, setContextAvailability] = useState<ContextAvailability>("pending");
   // Sticky: once a persisted context has been seen, a later transient 503 does not un-see it.
   const [contextEverPersisted, setContextEverPersisted] = useState(false);
@@ -203,6 +223,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   const { getSignal: getStepDeliverySignal, abort: abortStepDeliveryRequests } = useAbortController();
   const jobRequestRef = useRef(0);
   const contextRequestRef = useRef(0);
+  const policyEvaluationRequestRef = useRef(0);
   const stepDeliveryRequestRef = useRef(0);
   const pollRequestRef = useRef(0);
 
@@ -685,8 +706,19 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
       }));
       setTerraformOutputs(normalizeStructuredOutputs(response?.data?.terraformOutputs));
       setJobDiagnostics((previous) => ({ ...previous, ...normalizeJobDiagnostics(response?.data?.jobDiagnostics) }));
-      if (response?.data?.policyEvaluation) {
-        setPolicyEvaluation(response.data.policyEvaluation);
+      const contextPolicyEvaluation = response?.data?.policyEvaluation as PolicyEvaluationContext | undefined;
+      if (contextPolicyEvaluation) {
+        setPolicyEvaluation(contextPolicyEvaluation);
+        if (hasBlockingPolicyViolations(contextPolicyEvaluation)) {
+          // An override is recorded on the stored evaluation, not in this context document; read it
+          // so an overridden run stops offering the override at every later approval gate.
+          const policyRequestId = ++policyEvaluationRequestRef.current;
+          void listRunPolicyEvaluations(organizationId ?? "", jobId, signal).then((evaluations) => {
+            if (evaluations && policyRequestId === policyEvaluationRequestRef.current) {
+              setStoredPolicyEvaluations(evaluations);
+            }
+          });
+        }
       }
       const rawData = response?.data as Record<string, unknown> | undefined;
       lastContextDataRef.current = rawData;
@@ -704,7 +736,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
       const httpStatus = (error as { response?: { status?: number } })?.response?.status;
       setContextAvailability(httpStatus != null && httpStatus >= 500 ? "unavailable" : "pending");
     }
-  }, [getContextSignal, jobId]);
+  }, [getContextSignal, jobId, organizationId]);
 
   const refreshJobDetails = useCallback(async () => {
     const requestId = ++pollRequestRef.current;
@@ -722,6 +754,8 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     setRecoveryGaveUp(false);
     lastContextDataRef.current = undefined;
     setInfracost(undefined);
+    policyEvaluationRequestRef.current += 1;
+    setStoredPolicyEvaluations(undefined);
 
     if (!jobId) {
       setLoading(false);
@@ -914,9 +948,11 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     ? null
     : (policyEvaluation.hardMandatoryViolations ?? 0) > 0
       ? { color: "error", text: "Failed" }
-      : (policyEvaluation.softMandatoryViolations ?? 0) > 0
-        ? { color: "warning", text: "Action required" }
-        : { color: "success", text: "Compliant" };
+      : policyOverridden
+        ? { color: "warning", text: "Overridden" }
+        : (policyEvaluation.softMandatoryViolations ?? 0) > 0
+          ? { color: "warning", text: "Action required" }
+          : { color: "success", text: "Compliant" };
 
   const renderActionBar = () => {
     const status = job?.data?.attributes.status;
@@ -1179,6 +1215,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
                   status={attributes.status}
                   approvalTeam={attributes.approvalTeam}
                   canApprove={canApprove}
+                  overridden={policyOverridden}
                   onOverrideSuccess={() => {
                     void refreshJobDetails();
                   }}
