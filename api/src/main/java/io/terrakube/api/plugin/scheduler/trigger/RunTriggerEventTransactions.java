@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.repository.RunTriggerEventRepository;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEvent;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEventStatus;
@@ -34,9 +35,8 @@ public class RunTriggerEventTransactions {
     ClaimedEvent claim(UUID eventId) {
         // Whole seconds: recordResult below matches this value by equality, and SQL Server's
         // datetime (1/300s) does not round-trip a sub-second tick back into the datetime2
-        // parameter (see ModuleRefreshTransactions.toSeconds).
-        long nowMillis = System.currentTimeMillis();
-        Date now = new Date(nowMillis - Math.floorMod(nowMillis, 1000L));
+        // parameter.
+        Date now = ModuleRefreshTransactions.toSeconds(System.currentTimeMillis());
         // Atomic conditional UPDATE, not a lock: only one concurrent caller's UPDATE can match
         // id + status = PENDING, so only one ever sees rows == 1 and proceeds.
         int rows = runTriggerEventRepository.claimForProcessing(eventId, RunTriggerEventStatus.PENDING,

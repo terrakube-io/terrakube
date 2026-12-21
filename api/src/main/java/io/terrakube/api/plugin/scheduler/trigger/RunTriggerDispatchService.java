@@ -199,7 +199,7 @@ public class RunTriggerDispatchService {
         // The job's own history row is excluded by id: on SQL Server a datetime tick reads back
         // rounded up, so created_date < :createdDate can match the row it was read from.
         Optional<History> baseline = historyRepository
-                .findFirstByWorkspaceAndCreatedDateLessThanEqualAndIdNotOrderByCreatedDateDesc(
+                .findFirstByWorkspaceAndCreatedDateLessThanEqualAndIdNotOrderByCreatedDateDescIdDesc(
                         job.getWorkspace(), jobHistory.get().getCreatedDate(), jobHistory.get().getId());
 
         if (baseline.isEmpty()) {
