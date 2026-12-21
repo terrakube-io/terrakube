@@ -15,7 +15,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -26,6 +30,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class TerraformOutputControllerTest {
@@ -97,7 +105,7 @@ class TerraformOutputControllerTest {
 
     @Test
     void stepLogUnavailableMapsToControlled503WithRetryHint() {
-        ResponseEntity<?> response = controller.onStepLogUnavailable(
+        ResponseEntity<?> response = new TerraformStateExceptionHandler().handleStepLogUnavailable(
                 new StepLogUnavailableException("step log read failed", new RuntimeException("S3 timeout")));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
@@ -229,7 +237,7 @@ class TerraformOutputControllerTest {
 
     @Test
     void sseCapacityExceededMapsTo503WithRetryAfter() {
-        ResponseEntity<Void> response = controller.onSseCapacityExceeded();
+        ResponseEntity<Void> response = new TerraformStateExceptionHandler().handleSseCapacityExceeded();
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertEquals("5", response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
@@ -244,5 +252,38 @@ class TerraformOutputControllerTest {
 
         org.mockito.Mockito.verify(broadcasterRegistry).subscribe("j", "s",
                 org.springframework.data.redis.connection.stream.RecordId.of("0-0"));
+    }
+
+    private MockMvc mockMvc() {
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new TerraformStateExceptionHandler())
+                .build();
+    }
+
+    @Test
+    void aRefusedStreamAnswersWithTheStatusAndNoBody() throws Exception {
+        when(jobLogAccessService.checkAccess(any(), eq("o"), eq("j"), eq("s")))
+                .thenReturn(JobLogAccessService.LogAccessResult.FORBIDDEN);
+
+        mockMvc().perform(get("/tfoutput/v1/organization/o/job/j/step/s/stream").accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void aStreamThatTimesOutIsNotAnUnexpectedFailure() throws Exception {
+        when(broadcasterRegistry.subscribe(eq("j"), eq("s"), any())).thenThrow(new AsyncRequestTimeoutException());
+
+        mockMvc().perform(get("/tfoutput/v1/organization/o/job/j/step/s/stream").accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void anUnexpectedFailureIsAnswered500() throws Exception {
+        when(streamingService.getCurrentLogs("s", "")).thenThrow(new IllegalStateException("boom"));
+
+        mockMvc().perform(get("/tfoutput/v1/organization/o/job/j/step/s"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.detail").value("State operation failed"));
     }
 }
