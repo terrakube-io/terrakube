@@ -14,6 +14,7 @@ import {
   getDocsUrl,
   getSecretIdName,
   getVcsTypeExtended,
+  usesAccessToken,
   usesFixedUrls,
   usesOAuthFlow,
   validatePrivateKeyFormat,
@@ -35,6 +36,7 @@ type EditVcsForm = {
   clientId: string;
   clientSecret: string;
   privateKey: string;
+  accessToken: string;
 };
 
 export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
@@ -65,6 +67,7 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
           clientId: attrs.clientId,
           clientSecret: "",
           privateKey: "",
+          accessToken: "",
         });
       })
       .catch((err) => {
@@ -74,14 +77,18 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
   }, [vcsId]);
 
   const fixedUrls = usesFixedUrls(vcsTypeExtended);
+  const accessToken = usesAccessToken(vcsType, connectionType);
 
   const onFinish = async (values: EditVcsForm) => {
     const attributes: Record<string, unknown> = {
       name: values.name,
       endpoint: fixedUrls ? undefined : values.endpoint,
       apiUrl: fixedUrls ? undefined : values.apiUrl,
-      clientId: values.clientId,
+      clientId: accessToken ? undefined : values.clientId,
     };
+    if (accessToken && values.accessToken) {
+      attributes.accessToken = values.accessToken;
+    }
     if (connectionType === VcsConnectionType.OAUTH && values.clientSecret) {
       attributes.clientSecret = values.clientSecret;
     }
@@ -136,7 +143,10 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
         <Form.Item
           name="clientId"
           label={getClientIdName(vcsTypeExtended, connectionType)}
-          rules={[{ required: true, message: `${getClientIdName(vcsTypeExtended, connectionType)} is required` }]}
+          hidden={accessToken}
+          rules={[
+            { required: !accessToken, message: `${getClientIdName(vcsTypeExtended, connectionType)} is required` },
+          ]}
         >
           <Input className="resource-mono" />
         </Form.Item>
@@ -165,9 +175,17 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
           <Input.Password className="resource-mono" autoComplete="new-password" />
         </Form.Item>
         <Form.Item
+          name="accessToken"
+          label="Access token"
+          hidden={!accessToken}
+          extra="Leave blank to keep the current token."
+        >
+          <Input.Password className="resource-mono" autoComplete="new-password" />
+        </Form.Item>
+        <Form.Item
           name="privateKey"
           label={getSecretIdName(vcsTypeExtended, connectionType)}
-          hidden={connectionType === VcsConnectionType.OAUTH}
+          hidden={connectionType === VcsConnectionType.OAUTH || accessToken}
           extra="Leave blank to keep the current private key."
           rules={[{ validator: validatePrivateKeyFormat }]}
         >
