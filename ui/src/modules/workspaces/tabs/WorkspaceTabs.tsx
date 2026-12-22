@@ -13,7 +13,7 @@ import ErrorBoundary from "@/components/feedback/ErrorBoundary/ErrorBoundary";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import { pageKey } from "@/domain/Home/pageKey";
 import { WorkspaceTabContext } from "./WorkspaceTabContext";
-import { initialWorkspaceTabs, writeWorkspaceTabs, type StoredTabs } from "./workspaceTabsStore";
+import { initialWorkspaceTabs, openWorkspaceTab, writeWorkspaceTabs, type StoredTabs } from "./workspaceTabsStore";
 import "./WorkspaceTabs.css";
 
 type Props = {
@@ -121,7 +121,11 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
 
   const open = () => {
     const key = crypto.randomUUID();
-    show(key, [...state.tabs, { key, path: basePath }]);
+    const tabs = openWorkspaceTab(state.tabs, { key, path: basePath }, state.activeKey);
+    setManageStates((current) =>
+      Object.fromEntries(Object.entries(current).filter(([tabKey]) => tabs.some((tab) => tab.key === tabKey)))
+    );
+    show(key, tabs);
   };
 
   const close = (tabKey: string) => {
