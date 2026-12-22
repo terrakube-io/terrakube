@@ -24,7 +24,7 @@
 		<commons-io.version>2.22.0</commons-io.version>
 		<commons-codec>1.23.0</commons-codec>
 		<azure-storage-blob.version>12.33.2</azure-storage-blob.version>
-		<jgit.version>7.8.1.202611041320-r</jgit.version>
+		<jgit.version>8.0.0.202612020050-r</jgit.version>
 		<bouncy.castle>1.87</bouncy.castle>
 		<lombok.version>1.18.48</lombok.version>
 		<groovy.version>6.0.1</groovy.version>
