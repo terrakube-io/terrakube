@@ -218,6 +218,7 @@ public class ScheduleJobTest {
                 gitHubWebhookService,
                 null,
                 prCommentService,
+                new PrJobCompletion(prCommentService, workspaceRepository),
                 globalVarRepository,
                 variableRepository,
                 workspaceVariableValidationService,
@@ -2071,6 +2072,7 @@ public class ScheduleJobTest {
         doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
         doReturn(null).when(stepRepository).save(any());
         doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        doReturn(1).when(workspaceRepository).releasePrApplyLock(any(), any(), anyInt(), anyInt(), any());
         doNothing().when(prCommentService).postApplyResult(any());
         doNothing().when(prCommentService).acknowledgeCompletion(any());
 
@@ -2143,6 +2145,19 @@ public class ScheduleJobTest {
         flow.setTeam("TERRAKUBE_ADMIN");
         flow.setOnReject(List.of(onRejectCommand));
         return flow;
+    }
+
+    @Test
+    public void rejectedPlanNeverLoadsOrDispatchesRejectionCommands() throws Exception {
+        Job job = job(JobStatus.rejected);
+        job.setPlanApprovalPending(true);
+        stubRejectedTeardown(job);
+
+        Assertions.assertTrue(subject().runExecution(job));
+
+        verify(tclService, never()).getNextFlow(job);
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+        Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
     }
 
     @Test
@@ -2363,5 +2378,334 @@ public class ScheduleJobTest {
 
         // Must execute once and bail out without recursing into executorService.execute a second time.
         verify(executorService, times(1)).execute(any(), eq(stepId.toString()), any());
+    }
+
+    @Test
+    void evenAutoApplyCannotStartUntilThePinnedPlanIsApproved() throws Exception {
+        Job job = job(JobStatus.pending);
+        job.setAutoApply(true);
+        job.getWorkspace().setRequireApproveToPlan(true);
+        job.getWorkspace().getVcs().setVcsType(VcsType.GITHUB);
+        job.setOverrideBranch("feature");
+        String sha = "a".repeat(40);
+        doReturn(1).when(workspaceRepository).advancePlanRequest(any(), anyInt());
+        doReturn(Optional.empty(), Optional.of(sha)).when(gitHubWebhookService).branchHead(any(), any(), any());
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(job).when(jobRepository).save(any());
+
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
+        subject().runExecution(job);
+        Assertions.assertNotNull(job.getDispatchNextRetryAt());
+        Assertions.assertEquals(1, job.getDispatchFailureCount());
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+        job.setDispatchNextRetryAt(null);
+        subject().runExecution(job);
+        Assertions.assertEquals(0, job.getDispatchFailureCount());
+        Assertions.assertEquals(JobStatus.waitingApproval, job.getStatus());
+        Assertions.assertEquals(sha, job.getCommitId());
+        Assertions.assertTrue(job.isPlanApprovalPending());
+        verify(tclService, never()).getNextFlow(any());
+        verify(prCommentService).postPlanAwaitingApproval(job);
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+
+        job.setStatus(JobStatus.approved);
+        job.setPlanApprovedCommit(sha);
+        Flow plan = new Flow();
+        plan.setType(FlowType.terraformPlan.name());
+        doReturn(plan).when(tclService).getNextFlow(any());
+        doNothing().when(executorService).execute(any(), any(), any());
+        subject().runExecution(job);
+        verify(executorService).execute(job, stepId.toString(), plan);
+        Assertions.assertFalse(job.isPlanApprovalPending());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "new-head", "closed", "unavailable", "changed-commit", "remote-content", "override-source", "queued", "exhausted"
+    })
+    void onlyDispatchesAnEligiblePlanAfterVerifyingItsRevision(String reason) throws Exception {
+        Job job = job(JobStatus.approved);
+        job.getWorkspace().setRequireApproveToPlan(true);
+        job.setPrNumber(9);
+        job.setCommitId("a".repeat(40));
+        job.setPlanApprovedCommit(job.getCommitId());
+        job.setPlanApprovalPending(true);
+        switch (reason) {
+            case "queued" -> {
+                doReturn(false).when(jobRepository).isJobNextInDispatchOrder(anyInt(), anyBoolean());
+                doReturn(false).when(executorService).isEphemeralCandidate(any(), any());
+            }
+            case "changed-commit" -> job.setCommitId("b".repeat(40));
+            case "remote-content" -> job.getWorkspace().setBranch("remote-content");
+            case "override-source" -> job.setOverrideSource("https://example.org/other.git");
+            case "unavailable", "exhausted" -> doReturn(Optional.empty()).when(gitLabWebhookService)
+                    .getMergeRequestHead(job.getWorkspace(), 9);
+            case "new-head", "closed" -> {
+                Workspace workspace = job.getWorkspace();
+                workspace.getVcs().setVcsType(VcsType.GITHUB);
+                var head = new io.terrakube.api.plugin.vcs.PullRequestApproval(false, "",
+                        reason.equals("new-head") ? "b".repeat(40) : job.getCommitId(),
+                        reason.equals("closed") ? "CLOSED" : "OPEN");
+                doReturn(Optional.of(head)).when(gitHubWebhookService)
+                        .getPullRequestApproval(workspace.getVcs(), workspace.getSource(), 9);
+            }
+        }
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any());
+        Flow plan = new Flow();
+        plan.setType(FlowType.terraformPlan.name());
+        doReturn(plan).when(tclService).getNextFlow(any());
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(job).when(jobRepository).save(any());
+        if (reason.equals("exhausted")) {
+            job.setDispatchFailureCount(dispatchRetryProperties.getMaxAttempts() - 1);
+        }
+        if (reason.equals("queued")) {
+            subject().runExecution(job);
+            verify(gitLabWebhookService, never()).getMergeRequestHead(any(), anyInt());
+            verify(executorService, never()).execute(any(), any(), any());
+            Assertions.assertEquals(JobStatus.pending, job.getStatus());
+            return;
+        }
+        if (reason.equals("unavailable")) {
+            subject().runExecution(job);
+            Assertions.assertEquals(JobStatus.pending, job.getStatus());
+            Assertions.assertNotNull(job.getDispatchNextRetryAt());
+            org.mockito.Mockito.verifyNoInteractions(executorService);
+            job.setDispatchNextRetryAt(null);
+            var head = new io.terrakube.api.plugin.vcs.PullRequestApproval(false, "", job.getCommitId(), "opened");
+            doReturn(Optional.of(head)).when(gitLabWebhookService).getMergeRequestHead(job.getWorkspace(), 9);
+            doNothing().when(executorService).execute(any(), any(), any());
+            subject().runExecution(job);
+            verify(executorService).execute(job, stepId.toString(), plan);
+            Assertions.assertEquals(0, job.getDispatchFailureCount());
+            Assertions.assertNull(job.getDispatchFirstFailureAt());
+            return;
+        }
+        doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
+        doReturn(job.getStep().get(0)).when(stepRepository).getReferenceById(stepId);
+        doReturn(job.getStep().get(0)).when(stepRepository).save(any());
+        if (job.getWorkspace().getVcs().getVcsType() == VcsType.GITHUB) {
+            doNothing().when(gitHubWebhookService).sendCommitStatus(any(), any(), any());
+        } else {
+            doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        }
+        doNothing().when(prCommentService).acknowledgeCompletion(job);
+        doNothing().when(prCommentService).postPlanResult(job);
+
+        subject().runExecution(job);
+        Assertions.assertEquals(JobStatus.failed, job.getStatus());
+        if (reason.equals("exhausted")) {
+            Assertions.assertTrue(job.getOutput().contains("Could not verify the current pull request head"));
+            Assertions.assertEquals("Pull request head verification failed", job.getStep().get(0).getName());
+        }
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    @Test
+    void mergedPullRequestIsRetiredEvenWithoutANewerJob() {
+        Job job = job(JobStatus.waitingApproval);
+        job.setPrNumber(9);
+        job.setCommitId("a".repeat(40));
+        job.setPlanApprovalPending(true);
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(), anyList(), anyInt());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        var head = new io.terrakube.api.plugin.vcs.PullRequestApproval(false, "", job.getCommitId(), "merged");
+        doReturn(Optional.of(head)).when(gitLabWebhookService).getMergeRequestHead(job.getWorkspace(), 9);
+        doReturn(1).when(jobRepository).cancelStalePlanRequest(eq(job.getId()), eq(job.getCommitId()), any(), any());
+        doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
+        doReturn(job.getStep().get(0)).when(stepRepository).save(any());
+        doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        doNothing().when(prCommentService).acknowledgeCompletion(job);
+        doNothing().when(prCommentService).postPlanResult(job);
+        subject().runExecution(job);
+        Assertions.assertEquals(JobStatus.cancelled, job.getStatus());
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    @Test
+    void newerScheduledRequestRetiresOlderReviewEvenWithSameRevision() {
+        Job job = job(JobStatus.waitingApproval);
+        job.setVia("Schedule");
+        job.setCommitId("a".repeat(40));
+        job.setPlanApprovalPending(true);
+        job.getWorkspace().setLatestPlanRequestId(job.getId() + 1);
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        job.getWorkspace().setLocked(true);
+        doReturn(1).when(jobRepository).cancelStalePlanRequest(eq(job.getId()), eq(job.getCommitId()), any(), any());
+        doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
+        doReturn(job.getStep().get(0)).when(stepRepository).save(any());
+        lenient().doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        subject().runExecution(job);
+        Assertions.assertEquals(JobStatus.cancelled, job.getStatus());
+        Assertions.assertTrue(job.getOutput().contains("superseded"));
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    @Test
+    void expiredApplyCompletesThePrAndUnlocks() {
+        Job job = job(JobStatus.running);
+        job.setCreatedDate(DateUtils.addHours(new Date(), -7));
+        job.setAutoApply(true);
+        job.setPrNumber(4);
+        String lock = WebhookService.buildPrApplyLockDescription(4);
+        job.getWorkspace().setLocked(true);
+        job.getWorkspace().setLockDescription(lock);
+        doReturn(job).when(jobRepository).save(any());
+        doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
+        doReturn(null).when(stepRepository).save(any());
+        doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        doNothing().when(prCommentService).acknowledgeCompletion(job);
+        doNothing().when(prCommentService).postExpiredApplyResult(eq(job), anyString());
+        doReturn(1).when(workspaceRepository).releasePrApplyLock(any(), any(), anyInt(), anyInt(), any());
+
+        Assertions.assertTrue(subject().runExecution(job));
+        verify(prCommentService).postExpiredApplyResult(eq(job), anyString());
+        verify(workspaceRepository).releasePrApplyLock(any(), eq(lock), eq(job.getId()), eq(4), any());
+        Assertions.assertFalse(job.getWorkspace().isLocked());
+    }
+
+    @Test
+    void planOnlyRunAdvancesOnlyItsOwnReviewSlot() {
+        Job job = job(JobStatus.pending);
+        job.setTcl(java.util.Base64.getEncoder().encodeToString(
+                "flow:\n  - type: terraformPlan".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        doReturn(1).when(workspaceRepository).advancePlanOnlyRequest(any(), anyInt());
+        requestReview(job);
+        verify(workspaceRepository).advancePlanOnlyRequest(any(), eq(job.getId()));
+        verify(workspaceRepository, never()).advancePlanRequest(any(), anyInt());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = VcsType.class, names = {"GITHUB", "GITLAB"})
+    void policyReviewKeepsTheProducerCommitWithoutLookingUpTheBranch(VcsType provider) {
+        Job job = job(JobStatus.pending);
+        job.getWorkspace().getVcs().setVcsType(provider);
+        job.setPolicyEvaluationOnly(true);
+        requestReview(job);
+        verify(gitHubWebhookService, never()).branchHead(any(), any(), any());
+        verify(workspaceRepository, never()).advancePlanRequest(any(), anyInt());
+    }
+
+    private void requestReview(Job job) {
+        job.getWorkspace().setRequireApproveToPlan(true);
+        job.setCommitId("b".repeat(40));
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(job).when(jobRepository).save(any());
+        subject().runExecution(job);
+        Assertions.assertEquals(JobStatus.waitingApproval, job.getStatus());
+        Assertions.assertEquals("b".repeat(40), job.getCommitId());
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    private Job lockedPrApply(JobStatus status) {
+        Job job = job(status);
+        job.setPrNumber(12);
+        job.setAutoApply(true);
+        job.getWorkspace().setLocked(true);
+        job.getWorkspace().setLockDescription(WebhookService.buildPrApplyLockDescription(12));
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(), anyList(), anyInt());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        lenient().doReturn(job).when(jobRepository).save(any());
+        lenient().doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
+        lenient().doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
+        lenient().doReturn(null).when(stepRepository).save(any());
+        lenient().doNothing().when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        return job;
+    }
+
+    private void assertFailedApplyFinalized(Job job) {
+        String lock = job.getWorkspace().getLockDescription();
+        doNothing().when(prCommentService).acknowledgeCompletion(job);
+        doNothing().when(prCommentService).postApplyResult(job);
+        doReturn(1).when(workspaceRepository).releasePrApplyLock(any(), any(), anyInt(), anyInt(), any());
+        Assertions.assertTrue(subject().runExecution(job));
+        Assertions.assertEquals(JobStatus.failed, job.getStatus());
+        verify(prCommentService).postApplyResult(job);
+        verify(workspaceRepository).releasePrApplyLock(any(), eq(lock), eq(job.getId()), eq(12), any());
+        Assertions.assertFalse(job.getWorkspace().isLocked());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = JobStatus.class, names = {"pending", "approved"})
+    void failedTemplateLoadFinishesPrApply(JobStatus status) {
+        Job job = lockedPrApply(status);
+        doAnswer(invocation -> {
+            job.setStatus(JobStatus.failed);
+            return job;
+        }).when(tclService).initJobConfiguration(job);
+        assertFailedApplyFinalized(job);
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"pending", "template approval", "plan approval"})
+    void incompleteVariablesFinishPrApply(String phase) {
+        Job job = lockedPrApply(phase.equals("pending") ? JobStatus.pending : JobStatus.approved);
+        if (phase.equals("plan approval")) {
+            job.getWorkspace().setRequireApproveToPlan(true);
+            job.setPlanApprovalPending(true);
+            job.setCommitId("a".repeat(40));
+            job.setPlanApprovedCommit(job.getCommitId());
+            job.setPrCommentInterim(true);
+            job.setPrCommentId("12345");
+        }
+        doReturn(job).when(tclService).initJobConfiguration(job);
+        doThrow(new IncompleteVariableException("missing variable"))
+                .when(workspaceVariableValidationService).validateWorkspaceVariables(any());
+        doReturn("Missing variable").when(workspaceVariableValidationService)
+                .buildIncompleteVariableMessage(any(Workspace.class));
+        doReturn(job.getStep().get(0)).when(stepRepository).getReferenceById(any());
+        assertFailedApplyFinalized(job);
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    private Job prApplyWithFlow(FlowType type) {
+        Job job = lockedPrApply(JobStatus.pending);
+        doReturn(job).when(tclService).initJobConfiguration(job);
+        Flow flow = new Flow();
+        flow.setType(type.name());
+        doReturn(flow).when(tclService).getNextFlow(job);
+        return job;
+    }
+
+    @Test
+    void yamlErrorFinishesPrApply() {
+        assertFailedApplyFinalized(prApplyWithFlow(FlowType.yamlError));
+        org.mockito.Mockito.verifyNoInteractions(executorService);
+    }
+
+    @Test
+    void terminalDispatchFailureFinishesPrApply() throws Exception {
+        Job job = prApplyWithFlow(FlowType.terraformPlan);
+        doThrow(new ExecutionException(new Exception("submission failed")))
+                .when(executorService).execute(any(), any(), any());
+        assertFailedApplyFinalized(job);
+    }
+
+    @Test
+    void retryableDispatchFailureKeepsPrApplyLockAndComment() throws Exception {
+        Job job = prApplyWithFlow(FlowType.terraformPlan);
+        doThrow(new DispatchRetryableException("retry later", null, null))
+                .when(executorService).execute(any(), any(), any());
+        Assertions.assertFalse(subject().runExecution(job));
+        verify(prCommentService, never()).postApplyResult(any());
+        verify(workspaceRepository, never()).releasePrApplyLock(any(), any(), anyInt(), anyInt(), any());
+        Assertions.assertTrue(job.getWorkspace().isLocked());
     }
 }

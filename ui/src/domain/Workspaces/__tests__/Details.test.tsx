@@ -111,7 +111,7 @@ describe("WorkspaceDetails", () => {
     "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
     "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
     "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
-    "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +
+    "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply,requireApproveToPlan," +
     "restrictApplyToConfiguredBranch,sharedIds,source,terraformVersion,updatedBy,updatedDate,access,agent,history,job," +
     "notificationConfiguration,organization,project,reference,runTriggers,schedule,sourceRunTriggers,ssh,variable," +
     "vcs,webhook,workspaceTag";
@@ -121,7 +121,7 @@ describe("WorkspaceDetails", () => {
   const OVERVIEW_URL =
     `organization/org-1/workspace/ws-1?include=job,history,vcs,organization,project${BASE_FIELDS}` +
     "&fields[job]=status,via,comments,createdBy,createdDate,updatedDate,commitId,templateReference,approvedBy," +
-    "approvedAt,approvalTeam,prCommentError,prNumber,planAdd,planChange,planDestroy,driftResult";
+    "approvedAt,approvalTeam,planApprovalPending,prCommentError,prNumber,planAdd,planChange,planDestroy,driftResult";
   const VARIABLES_URL =
     `organization/org-1/workspace/ws-1?include=variable,reference,history,vcs,organization,project${BASE_FIELDS}` +
     "&fields[variable]=key,value,category,hcl,sensitive,incomplete,description&fields[reference]=";
@@ -329,7 +329,14 @@ describe("WorkspaceDetails", () => {
   });
 
   const renderOverviewWithRuns = async (
-    runs: Array<{ id: string; status: string; planAdd?: number; planChange?: number; planDestroy?: number }>,
+    runs: Array<{
+      id: string;
+      status: string;
+      planApprovalPending?: boolean;
+      planAdd?: number;
+      planChange?: number;
+      planDestroy?: number;
+    }>,
     workspaceAttributes: Record<string, unknown> = {},
     project?: { id: string; name: string }
   ) => {
@@ -364,6 +371,7 @@ describe("WorkspaceDetails", () => {
                 type: "job",
                 attributes: {
                   status: run.status,
+                  planApprovalPending: run.planApprovalPending,
                   createdBy: "someone",
                   createdDate: "2026-10-19T10:00:00Z",
                   updatedDate: "2026-10-19T10:05:00Z",
@@ -391,6 +399,13 @@ describe("WorkspaceDetails", () => {
       </MemoryRouter>
     );
   };
+
+  it("directs pre-plan review to the full commit on the run page", async () => {
+    await renderOverviewWithRuns([{ id: "2", status: "waitingApproval", planApprovalPending: true }]);
+    const review = await screen.findByRole("link", { name: "Review commit before planning" });
+    expect(review).toHaveAttribute("href", "/organizations/org-1/workspaces/ws-1/runs/2");
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
 
   it("keeps the run waiting for approval in the card when newer runs queue behind it", async () => {
     await renderOverviewWithRuns([

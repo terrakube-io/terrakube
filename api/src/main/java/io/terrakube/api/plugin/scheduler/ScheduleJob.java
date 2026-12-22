@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.rs.vcs.VcsType;
+import io.terrakube.api.plugin.execution.WorkspaceBranches;
+import io.terrakube.api.plugin.vcs.PullRequestApproval;
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryCalculator;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryDecision;
@@ -124,6 +127,7 @@ public class ScheduleJob implements org.quartz.Job {
     GitHubWebhookService gitHubWebhookService;
     AzDevOpsWebhookService azDevOpsWebhookService;
     PrCommentService prCommentService;
+    PrJobCompletion prJobCompletion;
     GlobalVarRepository globalVarRepository;
     VariableRepository variableRepository;
     WorkspaceVariableValidationService workspaceVariableValidationService;
@@ -254,8 +258,12 @@ public class ScheduleJob implements org.quartz.Job {
                 expiry.applyTo(job);
                 jobRepository.save(job);
                 // Steps first: the failure summary in the notification is read from the step that failed.
-                updateJobStepsWithStatus(job.getId(), expiry.finalStatus());
-                jobStatusChangeService.afterStatusChanged(job);
+                try {
+                    updateJobStepsWithStatus(job.getId(), expiry.finalStatus());
+                    jobStatusChangeService.afterStatusChanged(job);
+                } finally {
+                    prJobCompletion.complete(job, expiry.reason());
+                }
                 log.warn("Deleting Job Context {} from Quartz", PREFIX_JOB_CONTEXT + job.getId());
                 updateJobStatusOnVcs(job, expiry.finalStatus());
             } catch (Exception e) {
@@ -277,10 +285,15 @@ public class ScheduleJob implements org.quartz.Job {
             return true;
         }
 
-        // The apply job created for a "terrakube apply" PR comment locks the workspace itself
-        // (see WebhookService.handlePrCommentCommand) to keep other jobs out while it runs. Without
-        // isOwnPrApplyLock() exempting that same job, this guard would block it from ever progressing,
-        // so the workspace would stay locked forever since only postPrCommentIfNeeded() unlocks it.
+        // Retire superseded reviews even while another job holds the workspace lock.
+        if (job.getStatus() == JobStatus.waitingApproval && job.isPlanApprovalPending()
+                && isWorkspacePlanRequest(job) && superseded(job)) {
+            boolean retired = retirePlanRequest(job, "A newer workspace plan request superseded this run.");
+            if (retired && refreshWorkspace) updateWorkspaceStatus(job);
+            return retired;
+        }
+
+        // A PR apply can run while it holds the workspace lock.
         if (job.getWorkspace().isLocked() && !isOwnPrApplyLock(job)) {
             // debug, not warn: this repeats every 30s per job for as long as the lock is held and the job
             // no longer holds up the FIFO queue; terrakube.scheduler.executor.queue.locked.skipped counts it.
@@ -325,6 +338,11 @@ public class ScheduleJob implements org.quartz.Job {
                 case approved:
                     deschedule = executeApprovedJobs(job);
                     break;
+                case waitingApproval:
+                    if (job.isPlanApprovalPending() && job.getPrNumber() != null && job.getPrNumber() > 0) {
+                        deschedule = closeStalePlanRequest(job);
+                    }
+                    break;
                 case running:
                     log.info("Job {} running", job.getId());
                     break;
@@ -332,19 +350,19 @@ public class ScheduleJob implements org.quartz.Job {
                     deschedule = true;
                     updateJobStepsWithStatus(job.getId(), JobStatus.notExecuted);
                     updateJobStatusOnVcs(job, JobStatus.completed);
-                    postPrCommentIfNeeded(job);
+                    prJobCompletion.complete(job);
                     deleteOldJobs(job);
                     break;
                 case cancelled:
                 case failed:
                 case rejected:
-                    if (job.getStatus().equals(JobStatus.rejected)) {
+                    if (job.getStatus().equals(JobStatus.rejected) && !needsPlanApproval(job)) {
                         executeOnRejectCommands(job);
                     }
                     log.info("Deleting Failed/Cancelled/Rejected Job Context {} from Quartz", PREFIX_JOB_CONTEXT + job.getId());
                     updateJobStepsWithStatus(job.getId(), JobStatus.failed);
                     updateJobStatusOnVcs(job, JobStatus.failed);
-                    postPrCommentIfNeeded(job);
+                    prJobCompletion.complete(job);
                     deschedule = true;
                     deleteOldJobs(job);
                     break;
@@ -428,15 +446,142 @@ public class ScheduleJob implements org.quartz.Job {
         workspaceJobStatusService.refresh(job);
     }
 
+    private boolean needsPlanApproval(Job job) {
+        return job.isPlanApprovalPending()
+                || (job.getWorkspace().isRequireApproveToPlan() && job.getPlanApprovedCommit() == null);
+    }
+
+    // A merge or close need not enqueue another job. Throttle background checks across
+    // replicas. This key is never consulted for the mandatory check before dispatch.
+    private boolean closeStalePlanRequest(Job job) {
+        boolean due = Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(
+                "plan-review-check:" + job.getId(), "1", Duration.ofMinutes(15)));
+        if (!due || currentHead(job) != Revision.STALE) return false;
+        return retirePlanRequest(job, "The pull request closed or its head changed before plan approval.");
+    }
+
+    private boolean superseded(Job job) {
+        Integer latest = TclService.isPlanOnlyRequest(job) ? job.getWorkspace().getLatestPlanOnlyRequestId()
+                : job.getWorkspace().getLatestPlanRequestId();
+        return latest != null && latest > job.getId();
+    }
+
+    private boolean isWorkspacePlanRequest(Job job) {
+        return !job.isPolicyEvaluationOnly() && (job.getPrNumber() == null || job.getPrNumber() == 0);
+    }
+
+    private boolean retirePlanRequest(Job job, String reason) {
+        if (jobRepository.cancelStalePlanRequest(job.getId(), job.getCommitId(), reason, new Date()) != 1) {
+            return false;
+        }
+        job.setStatus(JobStatus.cancelled);
+        job.setOutput(reason);
+        updateJobStepsWithStatus(job.getId(), JobStatus.cancelled);
+        jobNotificationTrigger.notifyStatusChanged(job);
+        updateJobStatusOnVcs(job, JobStatus.cancelled);
+        prJobCompletion.complete(job);
+        return true;
+    }
+
+    private enum Revision { CURRENT, STALE, UNAVAILABLE }
+
+    private Revision currentHead(Job job) {
+        if (job.getPrNumber() == null || job.getPrNumber() == 0) return Revision.CURRENT;
+        Workspace workspace = job.getWorkspace();
+        var vcs = workspace.getVcs();
+        if (vcs == null || vcs.getVcsType() == null) return Revision.STALE;
+        Optional<PullRequestApproval> head;
+        switch (vcs.getVcsType()) {
+            case GITHUB -> head = gitHubWebhookService.getPullRequestApproval(vcs, workspace.getSource(), job.getPrNumber());
+            case GITLAB -> head = gitLabWebhookService.getMergeRequestHead(workspace, job.getPrNumber());
+            default -> { return Revision.STALE; }
+        }
+        if (head.isEmpty()) return Revision.UNAVAILABLE;
+        PullRequestApproval pr = head.get();
+        if (pr.state() == null || pr.state().isBlank()) return Revision.UNAVAILABLE;
+        if (!pr.open()) return Revision.STALE;
+        if (pr.headSha() == null || pr.headSha().isBlank()) return Revision.UNAVAILABLE;
+        return pr.headSha().equalsIgnoreCase(job.getCommitId()) ? Revision.CURRENT : Revision.STALE;
+    }
+
+    private boolean retryHeadLookup(Job job, String stepId) {
+        boolean branch = job.getPrNumber() == null || job.getPrNumber() == 0;
+        String head = branch ? "branch" : "pull request";
+        String message = "Could not verify the current " + head + " head. No executor was contacted for this step.";
+        if (scheduleRetry(job, stepId, message, null)) return false;
+        failJobBeforeDispatch(job, message, branch ? "Branch head verification failed" : "Pull request head verification failed");
+        return true;
+    }
+
+    private boolean failPlanApproval(Job job) {
+        failJobBeforeDispatch(job, "Cannot verify the reviewed revision. Start a new run for the current commit.",
+                "Plan approval failed");
+        return true;
+    }
+
+    private String planBranch(Job job) {
+        String branch = job.getOverrideBranch();
+        if (branch == null || branch.isBlank()) branch = WorkspaceBranches.firstBranch(job.getWorkspace().getBranch());
+        return WorkspaceBranches.shortName(branch);
+    }
+
+    private boolean hasGitSource(Job job) {
+        return !WorkspaceBranches.REMOTE_CONTENT.equals(planBranch(job)) && job.getOverrideSource() == null;
+    }
+
+    private Revision approvedRevision(Job job) {
+        if (needsPlanApproval(job)) return Revision.STALE;
+        if (job.getPlanApprovedCommit() == null) return Revision.CURRENT;
+        if (!job.getPlanApprovedCommit().equals(job.getCommitId()) || !hasGitSource(job)) return Revision.STALE;
+        return currentHead(job);
+    }
+
+    private boolean requestPlanApproval(Job job) {
+        if (isDispatchDeferred(job)) return false;
+        if (!hasGitSource(job)) return failPlanApproval(job);
+        Workspace workspace = job.getWorkspace();
+        if ((job.getCommitId() == null || job.getCommitId().isBlank())
+                && (job.getPrNumber() == null || job.getPrNumber() == 0)
+                && !job.isPolicyEvaluationOnly()
+                && workspace.getVcs() != null && workspace.getVcs().getVcsType() == VcsType.GITHUB) {
+            job.setCommitId(gitHubWebhookService.branchHead(workspace.getVcs(), workspace.getSource(),
+                    planBranch(job)).orElse(null));
+            if (job.getCommitId() == null) return retryHeadLookup(job, tclService.getCurrentStepId(job));
+        }
+        if (job.getCommitId() == null || !job.getCommitId().matches("[a-fA-F0-9]{40}")) {
+            return failPlanApproval(job);
+        }
+        Revision revision = currentHead(job);
+        if (revision == Revision.STALE) return failPlanApproval(job);
+        if (revision == Revision.UNAVAILABLE) return retryHeadLookup(job, tclService.getCurrentStepId(job));
+        // A scheduled run replaces the pending request even if the commit is the same.
+        if (isWorkspacePlanRequest(job)) {
+            if (TclService.isPlanOnlyRequest(job)) {
+                workspaceRepository.advancePlanOnlyRequest(workspace.getId(), job.getId());
+            } else {
+                workspaceRepository.advancePlanRequest(workspace.getId(), job.getId());
+            }
+        }
+        // A transient lookup before review must not consume the retry budget after hours of waiting.
+        job.setDispatchFailureCount(0);
+        job.setDispatchFirstFailureAt(null);
+        job.setDispatchNextRetryAt(null);
+        job.setDispatchLastError(null);
+        job.setPlanApprovalPending(true);
+        job.setStatus(JobStatus.waitingApproval);
+        jobRepository.save(job);
+        jobNotificationTrigger.notifyStatusChanged(job);
+        prCommentService.postPlanAwaitingApproval(job);
+        return false;
+    }
+
     // Returns whether the job's Quartz trigger should be descheduled. False keeps it alive so
     // the existing 30s retrigger (JOB_CONTEXT_INTERVAL) retries once an executor is free, instead
     // of failing the job just because the whole pool was busy at this particular attempt.
     private boolean executePendingJob(Job job) {
         job = tclService.initJobConfiguration(job);
-        if (job.getStatus().equals(JobStatus.failed)) {
-            workspaceJobStatusService.refresh(job);
-            return true;
-        }
+        if (templateLoadFailed(job)) return true;
+        if (needsPlanApproval(job)) return requestPlanApproval(job);
         if (failJobIfWorkspaceVariablesAreIncomplete(job)) {
             return true;
         }
@@ -523,6 +668,7 @@ public class ScheduleJob implements org.quartz.Job {
         } else {
             return reconcileOutOfSteps(job);
         }
+        if (job.getStatus() == JobStatus.failed) prJobCompletion.complete(job);
         return true;
     }
 
@@ -594,7 +740,7 @@ public class ScheduleJob implements org.quartz.Job {
         } else {
             updateJobStatusOnVcs(job, JobStatus.failed);
         }
-        postPrCommentIfNeeded(job);
+        prJobCompletion.complete(job);
         deleteOldJobs(job);
     }
 
@@ -624,6 +770,10 @@ public class ScheduleJob implements org.quartz.Job {
                     job.getId(), stepId);
             poolBypass = true;
         }
+        // Only query the VCS once this step is eligible for dispatch, including after backoff.
+        Revision revision = approvedRevision(job);
+        if (revision == Revision.STALE) return failPlanApproval(job);
+        if (revision == Revision.UNAVAILABLE) return retryHeadLookup(job, stepId);
         try {
             if (poolBypass) {
                 executorService.execute(job, stepId, flow, () -> isNextInDispatchOrder(job, stepId));
@@ -728,9 +878,11 @@ public class ScheduleJob implements org.quartz.Job {
             return reconcileProgressedDispatch(job, stepId, true).orElse(true);
         }
         job.setStatus(JobStatus.queue);
-        // Dispatch finally succeeded - the update above also cleared stale backoff bookkeeping
-        // (attempt count and first-failure-at are left as a historical record of how many attempts
-        // it took) so run details don't keep showing an old error once the job is actually running.
+        // Match the database update so each approved step gets its own retry budget.
+        if (job.getPlanApprovedCommit() != null) {
+            job.setDispatchFailureCount(0);
+            job.setDispatchFirstFailureAt(null);
+        }
         job.setDispatchNextRetryAt(null);
         job.setDispatchLastError(null);
         job.setUpdatedDate(now);
@@ -746,28 +898,32 @@ public class ScheduleJob implements org.quartz.Job {
     // ExecutorUnavailableException's handling above - plain executor-capacity exhaustion must
     // stay an unbounded wait, not consume this budget.
     private boolean onDispatchFailedRetryable(Job job, String stepId, DispatchRetryableException e) {
-        if (!dispatchRetryProperties.isEnabled()) {
-            return errorJobAtStep(job, stepId, e);
-        }
+        if (scheduleRetry(job, stepId, e.getMessage(), e.getRetryAfter())) return false;
+        return errorJobAtStep(job, stepId, e);
+    }
+
+    // The caller reports the failure if no retry is scheduled.
+    private boolean scheduleRetry(Job job, String stepId, String message, Duration retryAfter) {
+        if (!dispatchRetryProperties.isEnabled()) return false;
         Date now = new Date();
-        DispatchRetryDecision decision = dispatchRetryCalculator.decide(job, now, e.getRetryAfter());
+        DispatchRetryDecision decision = dispatchRetryCalculator.decide(job, now, retryAfter);
         dispatchRetryMetrics.failureClassified("retryable");
         if (decision.exhausted()) {
             dispatchRetryMetrics.budgetExhausted();
             log.warn("Job {} Step {} exhausted its dispatch-retry budget ({} attempts), failing: {}", job.getId(),
-                    stepId, decision.newFailureCount(), e.getMessage());
-            return errorJobAtStep(job, stepId, e);
+                    stepId, decision.newFailureCount(), message);
+            return false;
         }
         job.setDispatchFailureCount(decision.newFailureCount());
         job.setDispatchFirstFailureAt(decision.firstFailureAt());
         job.setDispatchLastAttemptAt(now);
         job.setDispatchNextRetryAt(decision.nextRetryAt());
-        job.setDispatchLastError(e.getMessage());
+        job.setDispatchLastError(message);
         jobRepository.save(job);
         dispatchRetryMetrics.retryScheduled();
         log.warn("Job {} Step {} dispatch failed (attempt {}), will retry at {}: {}", job.getId(), stepId,
-                decision.newFailureCount(), decision.nextRetryAt(), e.getMessage());
-        return false;
+                decision.newFailureCount(), decision.nextRetryAt(), message);
+        return true;
     }
 
     // Fails closed like isNextInDispatchOrder: when the variables cannot be read the job waits its turn.
@@ -826,6 +982,7 @@ public class ScheduleJob implements org.quartz.Job {
         }
         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
         updateJobStatusOnVcs(job, JobStatus.unknown);
+        prJobCompletion.complete(job);
         return true;
     }
 
@@ -848,7 +1005,16 @@ public class ScheduleJob implements org.quartz.Job {
 
     // Returns whether the job's Quartz trigger should be descheduled; see executePendingJob.
     private boolean executeApprovedJobs(Job job) {
+        if (needsPlanApproval(job)) {
+            if (job.getPlanApprovedCommit() == null) return requestPlanApproval(job);
+            // Resume the original flow from its first step, including any template approval.
+            job.setPlanApprovalPending(false);
+            job.setStatus(JobStatus.pending);
+            jobRepository.save(job);
+            return executePendingJob(job);
+        }
         job = tclService.initJobConfiguration(job);
+        if (templateLoadFailed(job)) return true;
         if (failJobIfWorkspaceVariablesAreIncomplete(job)) {
             return true;
         }
@@ -881,6 +1047,7 @@ public class ScheduleJob implements org.quartz.Job {
                 // step failed in the same transaction - so a later firing finds no pending step,
                 // getNextFlow returns null, and the hook cannot be dispatched twice.
                 String stepId = tclService.getCurrentStepId(job);
+                if (approvedRevision(job) != Revision.CURRENT) return;
                 flow.setCommands(flow.getOnReject());
                 log.info("Executing onReject commands for job {} step {}", job.getId(), stepId);
                 executorService.execute(job, stepId, flow);
@@ -900,6 +1067,13 @@ public class ScheduleJob implements org.quartz.Job {
         }
     }
 
+    private boolean templateLoadFailed(Job job) {
+        if (job.getStatus() != JobStatus.failed) return false;
+        prJobCompletion.complete(job);
+        workspaceJobStatusService.refresh(job);
+        return true;
+    }
+
     private boolean failJobIfWorkspaceVariablesAreIncomplete(Job job) {
         try {
             workspaceVariableValidationService.validateWorkspaceVariables(job.getWorkspace());
@@ -907,17 +1081,17 @@ public class ScheduleJob implements org.quartz.Job {
         } catch (InvalidVariableCategoryException exception) {
             String failureMessage = workspaceVariableValidationService.buildInvalidCategoryMessage(job.getWorkspace());
             log.warn("Failing job {} because of variables with no category", job.getId(), exception);
-            failJobWithVariableValidationError(job, failureMessage, WorkspaceVariableValidationService.INVALID_CATEGORY_STEP_NAME);
+            failJobBeforeDispatch(job, failureMessage, WorkspaceVariableValidationService.INVALID_CATEGORY_STEP_NAME);
             return true;
         } catch (IncompleteVariableException exception) {
             String failureMessage = workspaceVariableValidationService.buildIncompleteVariableMessage(job.getWorkspace());
             log.warn("Failing job {} because of incomplete variables", job.getId(), exception);
-            failJobWithVariableValidationError(job, failureMessage, WorkspaceVariableValidationService.INCOMPLETE_VARIABLE_STEP_NAME);
+            failJobBeforeDispatch(job, failureMessage, WorkspaceVariableValidationService.INCOMPLETE_VARIABLE_STEP_NAME);
             return true;
         }
     }
 
-    private void failJobWithVariableValidationError(Job job, String failureMessage, String stepName) {
+    private void failJobBeforeDispatch(Job job, String failureMessage, String stepName) {
         job.setStatus(JobStatus.failed);
         job.setOutput(failureMessage);
         jobRepository.save(job);
@@ -934,6 +1108,7 @@ public class ScheduleJob implements org.quartz.Job {
 
         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
         updateJobStatusOnVcs(job, JobStatus.failed);
+        prJobCompletion.complete(job);
     }
 
     /**
@@ -944,30 +1119,6 @@ public class ScheduleJob implements org.quartz.Job {
     private boolean isOwnPrApplyLock(Job job) {
         return job.isAutoApply() && job.getPrNumber() != null
                 && WebhookService.buildPrApplyLockDescription(job.getPrNumber()).equals(job.getWorkspace().getLockDescription());
-    }
-
-    private void postPrCommentIfNeeded(Job job) {
-        if (job.getPrNumber() == null || job.getPrNumber() == 0) return;
-
-        try {
-            prCommentService.acknowledgeCompletion(job);
-            // job.isAutoApply() marks the job created by the "terrakube apply" PR comment
-            // specifically (see WebhookService.handlePrCommentCommand); tclService.isTemplatePlanOnly()
-            // reflects the *template's* nature and can misclassify this job if the workspace's
-            // default template isn't recognized as a full apply template.
-            if (job.isAutoApply()) {
-                prCommentService.postApplyResult(job);
-                Workspace workspace = job.getWorkspace();
-                workspace.setLocked(false);
-                workspace.setLockDescription(null);
-                workspaceRepository.updateLockState(workspace.getId(), false, null);
-                log.info("Unlocked workspace {} after PR #{} apply completed", workspace.getName(), job.getPrNumber());
-            } else {
-                prCommentService.postPlanResult(job);
-            }
-        } catch (Exception e) {
-            log.error("Error posting PR comment for job {}: {}", job.getId(), e.getMessage());
-        }
     }
 
     void updateJobStatusOnVcs(Job job, JobStatus jobStatus) {

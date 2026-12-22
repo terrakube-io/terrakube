@@ -1397,4 +1397,102 @@ public class PrCommentServiceTest {
 
         verify(spied, never()).sendPolicyCommitStatus(any());
     }
+
+    @Test
+    void requestsApprovalForTheExactRevisionBeforeThereIsAPlan() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.waitingApproval);
+        job.setPlanApprovalPending(true);
+        job.setCommitId("b".repeat(40));
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+        subject.postPlanAwaitingApproval(job);
+        ArgumentCaptor<String> markdown = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).postPrComment(eq(job), markdown.capture());
+        assertTrue(markdown.getValue().contains(job.getCommitId()));
+        assertTrue(markdown.getValue().contains(job.getWorkspace().getName()));
+        assertTrue(markdown.getValue().contains("Approve or reject"));
+        assertTrue(job.isPrCommentInterim());
+    }
+
+    @Test
+    void completedPreapprovedPlanRestoresApplyHint() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        job.setPlanApprovedCommit("a".repeat(40));
+        job.setPrApplyEnabled(true);
+        job.setPrCommentId("12345");
+        job.setPrCommentInterim(true);
+        stubStepOutput("Plan: 1 to add, 0 to change, 0 to destroy.");
+        doReturn(true).when(gitHubWebhookService).updatePrComment(any(), any(), any());
+        subject.postPlanResult(job);
+        ArgumentCaptor<String> markdown = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).updatePrComment(eq(job), eq("12345"), markdown.capture());
+        assertTrue(markdown.getValue().contains("`terrakube apply`"));
+        assertFalse(markdown.getValue().contains("approved and finished"));
+    }
+
+    @Test
+    void rejectedPlanRequestIsNotAPlanFailure() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.rejected);
+        job.setPlanApprovalPending(true);
+        job.setCommitId("a".repeat(40));
+        job.setPrCommentId("12345");
+        job.setPrCommentInterim(true);
+        doReturn(true).when(gitHubWebhookService).updatePrComment(any(), any(), any());
+        subject.postPlanResult(job);
+        ArgumentCaptor<String> markdown = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).updatePrComment(eq(job), eq("12345"), markdown.capture());
+        assertTrue(markdown.getValue().contains("plan request rejected"));
+        assertFalse(markdown.getValue().contains("Plan failed"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = JobStatus.class, names = {"rejected", "cancelled"})
+    void declinedApplyRequestUpdatesTheNoticeWithoutClaimingExecution(JobStatus status) {
+        Job job = createJob(VcsType.GITHUB, 5, status);
+        job.setAutoApply(true);
+        job.setPlanApprovalPending(true);
+        job.setCommitId("a".repeat(40));
+        job.setPrCommentId("12345");
+        job.setPrCommentInterim(true);
+        doReturn(true).when(gitHubWebhookService).updatePrComment(any(), any(), any());
+        subject.postApplyResult(job);
+        ArgumentCaptor<String> markdown = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).updatePrComment(eq(job), eq("12345"), markdown.capture());
+        assertTrue(markdown.getValue().contains("apply request " + status));
+        assertTrue(markdown.getValue().contains("No apply ran."));
+        assertFalse(markdown.getValue().contains("Apply failed"));
+        assertFalse(job.isPrCommentInterim());
+    }
+
+    @Test
+    void expiredApplyUpdatesTheInterimNoticeWithTheTimeoutReason() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.failed);
+        job.setAutoApply(true);
+        job.setPrCommentId("12345");
+        job.setPrCommentInterim(true);
+        doReturn(true).when(gitHubWebhookService).updatePrComment(any(), any(), any());
+        subject.postExpiredApplyResult(job, "The run did not finish within 6 hours");
+        ArgumentCaptor<String> markdown = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).updatePrComment(eq(job), eq("12345"), markdown.capture());
+        assertTrue(markdown.getValue().contains("apply expired"));
+        assertTrue(markdown.getValue().contains("within 6 hours"));
+        assertFalse(job.isPrCommentInterim());
+    }
+
+    @Test
+    void failedSetupReplacesPlanApprovalNoticeWithoutStepOutput() {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.failed);
+        job.setAutoApply(true);
+        job.setPlanApprovedCommit("a".repeat(40));
+        job.setPrCommentId("12345");
+        job.setPrCommentInterim(true);
+        doReturn(java.util.List.of()).when(stepRepository).findByJobId(job.getId());
+        doReturn(true).when(gitHubWebhookService).updatePrComment(any(), any(), any());
+
+        subject.postApplyResult(job);
+
+        ArgumentCaptor<String> markdown = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).updatePrComment(eq(job), eq("12345"), markdown.capture());
+        assertTrue(markdown.getValue().contains("Apply failed"));
+        assertFalse(job.isPrCommentInterim());
+    }
 }

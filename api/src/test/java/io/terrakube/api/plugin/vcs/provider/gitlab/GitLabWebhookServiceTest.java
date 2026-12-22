@@ -485,6 +485,15 @@ public class GitLabWebhookServiceTest {
         static final String AFTER_PUSH = "2026-12-06T11:00:00.000Z";
 
         /** The head, and the merge request version GitLab created for it when it was pushed. */
+        @org.junit.jupiter.api.Test
+        void readsHeadWithoutApprovalHistory() {
+            stubHead("abc123");
+            var head = subject.getMergeRequestHead(workspace, 12).orElseThrow();
+            org.junit.jupiter.api.Assertions.assertEquals("abc123", head.headSha());
+            org.junit.jupiter.api.Assertions.assertTrue(head.open());
+            org.junit.jupiter.api.Assertions.assertEquals(1, wireMockServer.getAllServeEvents().size());
+        }
+
         private void stubHead(String sha) {
             wireMockServer.stubFor(get(urlEqualTo(MR)).willReturn(aResponse().withStatus(200)
                     .withHeader("Content-Type", "application/json").withBody("{\"iid\":12,\"sha\":\"" + sha + "\",\"state\":\"opened\",\"author\":{\"id\":7}}")));

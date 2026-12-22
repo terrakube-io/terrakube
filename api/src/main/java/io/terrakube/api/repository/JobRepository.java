@@ -68,6 +68,13 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     // Status sets for JPQL FIFO dispatch-ordering queries below, matching the lists
     // ScheduleJob.runExecution uses in Java.
     String ACTIVE_JOB_STATUSES = "io.terrakube.api.rs.job.JobStatus.pending, io.terrakube.api.rs.job.JobStatus.approved";
+    // A plan request has not entered execution. A template approval (or a plan already
+    // approved but not yet picked up by Quartz) still serializes the workspace.
+    String WAITING = "io.terrakube.api.rs.job.JobStatus.waitingApproval";
+    String HOLDS_PLACE = "(j.status <> " + WAITING + " OR j.planApprovalPending = false)";
+    String BLOCKER_HOLDS_PLACE = "(blocker.status <> " + WAITING + " OR blocker.planApprovalPending = false)";
+    String EARLIER_HOLDS_PLACE = "(earlier.status <> " + WAITING + " OR earlier.planApprovalPending = false)";
+    String PREV_HOLDS_PLACE = "(prev.status <> " + WAITING + " OR prev.planApprovalPending = false)";
     String TERMINAL_JOB_STATUSES = "io.terrakube.api.rs.job.JobStatus.failed, io.terrakube.api.rs.job.JobStatus.completed, io.terrakube.api.rs.job.JobStatus.rejected, io.terrakube.api.rs.job.JobStatus.cancelled, io.terrakube.api.rs.job.JobStatus.noChanges";
 
     // A job in a locked workspace cannot be dispatched (ScheduleJob.doRunExecution returns early), so
@@ -184,10 +191,21 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
 
     Optional<List<Job>> findAllByWorkspaceAndStatusNotInOrderByIdAsc(Workspace workspace, List<JobStatus> status);
     List<Job> findAllByWorkspaceAndStatusInOrderByIdDesc(Workspace workspace, List<JobStatus> jobStatuses);
-    Optional<List<Job>> findByWorkspaceAndStatusNotInAndIdLessThan(Workspace workspace, List<JobStatus> jobStatuses, int jobId);
+    @Query("select j from job j where j.workspace = :workspace and j.id < :jobId "
+            + "and j.status not in :statuses and " + HOLDS_PLACE)
+    Optional<List<Job>> findByWorkspaceAndStatusNotInAndIdLessThan(@Param("workspace") Workspace workspace,
+            @Param("statuses") List<JobStatus> jobStatuses, @Param("jobId") int jobId);
+
+    @Query("select count(j) from job j where j.workspace = :workspace and j.id <> :jobId "
+            + "and (:allJobs = true or j.id > :jobId) and j.status in :statuses and " + HOLDS_PLACE)
+    long countConflictingRuns(@Param("workspace") Workspace workspace, @Param("jobId") int jobId,
+            @Param("allJobs") boolean allJobs, @Param("statuses") Collection<JobStatus> statuses);
     Optional<List<Job>> findByWorkspaceAndStatusInAndIdLessThanOrderByIdDesc(Workspace workspace, List<JobStatus> jobStatuses, int jobId);
 
     Optional<List<Job>> findByWorkspaceAndStatusInAndIdLessThan(Workspace workspace, List<JobStatus> jobStatuses, int jobId);
+
+    Optional<Job> findFirstByWorkspaceAndStatusAndPolicyEvaluationOnlyFalseOrderByIdDesc(
+            Workspace workspace, JobStatus status);
 
     Optional<Job> findFirstByWorkspaceAndStatusInOrderByIdDesc(Workspace workspace, List<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceAndStatusInOrderByIdAsc(Workspace workspace, List<JobStatus> jobStatuses);
@@ -203,6 +221,9 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
      */
     Optional<Job> findFirstByWorkspaceAndPrNumberAndIdNotAndAutoApplyFalseAndPrCommentIdIsNotNullOrderByIdDesc(
             Workspace workspace, Integer prNumber, int id);
+
+    boolean existsByWorkspaceAndPrNumberAndIdGreaterThanAndCommitIdNot(
+            Workspace workspace, Integer prNumber, int id, String commitId);
 
     boolean existsByWorkspaceAndPrNumberAndIdGreaterThanAndPrCommentId(
             Workspace workspace, Integer prNumber, int id, String prCommentId);
@@ -234,6 +255,21 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     @Query("update job j set j.status = :newStatus where j.id = :jobId and j.status in :currentStatuses")
     int updateStatusByIdAndStatusIn(@Param("newStatus") JobStatus newStatus, @Param("jobId") int jobId, @Param("currentStatuses") List<JobStatus> currentStatuses);
 
+    // A waiting Git review leaves drift evaluation eligible, but don't enqueue a duplicate
+    // evaluation if the existing evaluation itself still needs approval.
+    @Query("select j.id from job j where j.workspace.id = :workspaceId and j.status not in ("
+            + TERMINAL_JOB_STATUSES + ") and (" + HOLDS_PLACE + " or j.policyEvaluationOnly = true)")
+    List<Integer> findPolicyDriftBlockers(@Param("workspaceId") UUID workspaceId);
+
+    // Cancel only if the same revision still needs review.
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update job j set j.status = io.terrakube.api.rs.job.JobStatus.cancelled, "
+            + "j.output = :reason, j.updatedDate = :now where j.id = :id and j.commitId = :sha "
+            + "and j.planApprovalPending = true and j.status = " + WAITING)
+    int cancelStalePlanRequest(@Param("id") int id, @Param("sha") String sha,
+            @Param("reason") String reason, @Param("now") Date now);
+
     // Records that the scheduler handed the step to an executor, only while the job is still pending/approved
     // and the step itself is still pending, in one statement: a job cancelled while being dispatched stays
     // cancelled, a job already running stays running, and a step that already finished and returned the job
@@ -241,6 +277,8 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update job j set j.status = io.terrakube.api.rs.job.JobStatus.queue, j.dispatchNextRetryAt = null, "
+            + "j.dispatchFailureCount = case when j.planApprovedCommit is null then j.dispatchFailureCount else 0 end, "
+            + "j.dispatchFirstFailureAt = case when j.planApprovedCommit is null then j.dispatchFirstFailureAt else null end, "
             + "j.dispatchLastError = null, j.updatedDate = :now where j.id = :jobId "
             + "and j.status in (io.terrakube.api.rs.job.JobStatus.pending, io.terrakube.api.rs.job.JobStatus.approved) "
             + "and exists (select 1 from step s where s.id = :stepId and s.job.id = :jobId and s.status = io.terrakube.api.rs.job.JobStatus.pending)")
@@ -331,6 +369,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.id < earlier.id" +
             "        AND blocker.deleted = false" +
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "        AND " + BLOCKER_HOLDS_PLACE +
             "    )" +
             ") THEN true ELSE false END")
     boolean isJobNextInDispatchOrder(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
@@ -355,6 +394,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "       AND earlier.id < j.id" +
             "       AND earlier.deleted = false" +
             "       AND earlier.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND " + EARLIER_HOLDS_PLACE +
             "   )")
     Integer findNextDispatchableJobId();
 
@@ -394,6 +434,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.id < earlier.id" +
             "        AND blocker.deleted = false" +
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "        AND " + BLOCKER_HOLDS_PLACE +
             "    )" +
             ") THEN true ELSE false END")
     boolean isJobNextInDispatchOrderExecutable(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
@@ -417,6 +458,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "       AND earlier.id < j.id" +
             "       AND earlier.deleted = false" +
             "       AND earlier.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND " + EARLIER_HOLDS_PLACE +
             "       AND ( earlier.status NOT IN (" + ACTIVE_JOB_STATUSES + ")" +
             "             OR NOT EXISTS (SELECT 1 FROM step s2 WHERE s2.job = earlier)" +
             "             OR EXISTS (SELECT 1 FROM step s2 WHERE s2.job = earlier AND s2.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
@@ -464,6 +506,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "        AND blocker.id < earlier.id" +
             "        AND blocker.deleted = false" +
             "        AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "        AND " + BLOCKER_HOLDS_PLACE +
             "    )" +
             ") THEN true ELSE false END")
     boolean isJobNextInDispatchOrderExecutableNotDeferred(@Param("candidateJobId") int candidateJobId, @Param("perTarget") boolean perTarget);
@@ -488,6 +531,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "       AND earlier.id < j.id" +
             "       AND earlier.deleted = false" +
             "       AND earlier.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND " + EARLIER_HOLDS_PLACE +
             "       AND ( earlier.status NOT IN (" + ACTIVE_JOB_STATUSES + ")" +
             "             OR NOT EXISTS (SELECT 1 FROM step s2 WHERE s2.job = earlier)" +
             "             OR EXISTS (SELECT 1 FROM step s2 WHERE s2.job = earlier AND s2.status = io.terrakube.api.rs.job.JobStatus.pending) )" +
@@ -530,6 +574,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "       AND blocker.id < j.id" +
             "       AND blocker.deleted = false" +
             "       AND blocker.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND " + BLOCKER_HOLDS_PLACE +
             "   )";
     String JOB_EXECUTABLE = " ( NOT EXISTS (SELECT 1 FROM step s WHERE s.job = j)" +
             "   OR EXISTS (SELECT 1 FROM step s WHERE s.job = j AND s.status = io.terrakube.api.rs.job.JobStatus.pending) )";
@@ -549,6 +594,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "       AND prev.id < j.id" +
             "       AND prev.deleted = false" +
             "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND " + PREV_HOLDS_PLACE +
             "   )" +
             "   AND NOT EXISTS (" +
             "     SELECT 1 FROM job prev" +
@@ -556,6 +602,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             "       AND prev.id < j.id" +
             "       AND prev.deleted = false" +
             "       AND prev.status NOT IN (" + TERMINAL_JOB_STATUSES + ")" +
+            "       AND " + PREV_HOLDS_PLACE +
             "       AND ( prev.status NOT IN (" + ACTIVE_JOB_STATUSES + ")" +
             "             OR NOT EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev)" +
             "             OR EXISTS (SELECT 1 FROM step s2 WHERE s2.job = prev AND s2.status = io.terrakube.api.rs.job.JobStatus.pending) )" +

@@ -1288,6 +1288,31 @@
           "optional": false
         },
         {
+          "name": "planApprovalPending",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "planApprovedAt",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "planApprovedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "planChange",
           "type": {
             "kind": "number",
@@ -5575,6 +5600,14 @@
         },
         {
           "name": "requireApproveToApply",
+          "type": {
+            "kind": "boolean"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "requireApproveToPlan",
           "type": {
             "kind": "boolean"
           },

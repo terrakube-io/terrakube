@@ -183,6 +183,8 @@ export type JobAttributes = {
   status: JobStatus;
   via: JobVia;
   output: string;
+  planApprovalPending?: boolean;
+  planApprovedBy?: string | null;
   approvalTeam: string;
   approvedBy?: string | null;
   approvedAt?: string | null;
@@ -232,6 +234,7 @@ export type FlatJob = {
   createdBy: string;
   approvedBy?: string | null;
   approvedAt?: string | null;
+  planApprovalPending?: boolean;
   approvalTeam?: string | null;
   via?: JobVia;
   prNumber?: number;
@@ -683,6 +686,7 @@ export type WorkspaceAttributes = {
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;
   requireApproveToApply?: boolean;
+  requireApproveToPlan?: boolean;
 } & AuditFieldBase;
 
 export type Webhook = {

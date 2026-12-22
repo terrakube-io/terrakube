@@ -175,7 +175,7 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
                     }
 
                     // Skip workspace if it currently has active/running jobs
-                    List<Integer> activeWorkspaceJobs = jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString());
+                    List<Integer> activeWorkspaceJobs = jobRepository.findPolicyDriftBlockers(workspace.getId());
                     if (activeWorkspaceJobs != null && !activeWorkspaceJobs.isEmpty()) {
                         log.debug("Skipping drift evaluation for workspace {} as it already has active jobs: {}",
                                 workspace.getName(), activeWorkspaceJobs);
@@ -193,11 +193,9 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
                         }
                     }
 
-                    Optional<Job> lastCompletedJob = jobRepository.findFirstByWorkspaceAndStatusInOrderByIdDesc(
-                            workspace, List.of(JobStatus.completed)
-                    );
-                    if (lastCompletedJob.isEmpty() || lastCompletedJob.get().getTerraformPlan() == null || lastCompletedJob.get().getTerraformPlan().isBlank()) {
-                        log.info("Skipping drift evaluation for workspace {} as it has no completed run with a terraform plan", workspace.getName());
+                    Optional<Job> lastCompletedJob = PolicyDriftDispatchTransactions.planSource(jobRepository, workspace);
+                    if (lastCompletedJob.isEmpty()) {
+                        log.info("Skipping drift evaluation for workspace {} because the saved plan or required commit is missing", workspace.getName());
                         continue;
                     }
 
@@ -215,7 +213,7 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
                         log.info("Skipping scheduled policy evaluation for empty workspace {} after destroy", workspace.getId());
                         continue;
                     }
-                    policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace, lastCompletedJob.get().getTerraformPlan());
+                    policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace, lastCompletedJob.get());
                     dispatchedJobs++;
                     activeDriftJobs++;
                 }
@@ -268,11 +266,11 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
         return policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace);
     }
 
-    public Job dispatchDriftEvaluationJob(Workspace workspace, String terraformPlan) {
-        return policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace, terraformPlan);
+    public Job dispatchDriftEvaluationJob(Workspace workspace, Job source) {
+        return policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace, source);
     }
 
-    public Job dispatchPolicyEvaluationJob(Workspace workspace, String terraformPlan, String username, String via) {
-        return policyDriftDispatchTransactions.dispatchPolicyEvaluationJob(workspace, terraformPlan, username, via);
+    public Job dispatchPolicyEvaluationJob(Workspace workspace, Job source, String username, String via) {
+        return policyDriftDispatchTransactions.dispatchPolicyEvaluationJob(workspace, source, username, via);
     }
 }

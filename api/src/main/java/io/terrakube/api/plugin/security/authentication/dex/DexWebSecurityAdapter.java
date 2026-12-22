@@ -6,7 +6,7 @@ import io.terrakube.api.plugin.token.login.TerraformLoginProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.token.TokenProperties;
 import io.terrakube.api.repository.FederatedRepository;
-
+import io.terrakube.api.rs.hooks.job.JobApprovalHook;
 import io.terrakube.api.repository.StepRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -188,7 +188,8 @@ public class DexWebSecurityAdapter {
                                 Arrays.asList("Access-Control-Allow-Headers", "Access-Control-Allow-Origin",
                                                 "Access-Control-Request-Method", "Access-Control-Request-Headers",
                                                 "Origin", "Cache-Control",
-                                                "Content-Type", "Accept", "Authorization", "X-TFC-Token", "X-TFC-Url"));
+                                                "Content-Type", "Accept", "Authorization", "X-TFC-Token", "X-TFC-Url",
+                                                JobApprovalHook.PLAN_DECISION_HEADER));
                 configuration.setAllowedMethods(Arrays.asList("DELETE", "GET", "POST", "PATCH", "PUT", "OPTIONS"));
                 // The UI reads this header to tell that a step log is only the part that was saved,
                 // and X-Server-Time for announcement schedule windows.

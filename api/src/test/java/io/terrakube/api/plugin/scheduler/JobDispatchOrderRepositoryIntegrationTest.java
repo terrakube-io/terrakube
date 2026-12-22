@@ -1008,4 +1008,81 @@ class JobDispatchOrderRepositoryIntegrationTest {
         assertThat(jobRepository.isJobNextInDispatchOrderExecutable(behindSpent.getId(), true)).isFalse();
         assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).containsExactly(head.getId());
     }
+
+    @Test
+    void onlyUnreviewedPlanRequestsYieldTheirWorkspacePlace() {
+        Workspace workspace = newWorkspace();
+        Job request = newJob(workspace, JobStatus.waitingApproval);
+        request.setPlanApprovalPending(true);
+        jobRepository.saveAndFlush(request);
+        Job apply = newJob(workspace, JobStatus.pending);
+        newStep(apply, 100, JobStatus.pending);
+        Job other = newJob(newWorkspace(), JobStatus.pending);
+        newStep(other, 100, JobStatus.pending);
+
+        assertThat(jobRepository.findByWorkspaceAndStatusNotInAndIdLessThan(workspace,
+                java.util.List.of(JobStatus.completed), apply.getId()).orElseThrow()).isEmpty();
+        assertThat(jobRepository.findNextDispatchableJobId()).isEqualTo(apply.getId());
+        assertThat(jobRepository.findNextDispatchableExecutableJobId()).isEqualTo(apply.getId());
+        assertThat(jobRepository.findNextDispatchableExecutableNotDeferredJobId()).isEqualTo(apply.getId());
+        assertThat(jobRepository.isJobNextInDispatchOrder(other.getId())).isFalse();
+        assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(other.getId(), false)).isFalse();
+
+        request.setPlanApprovalPending(false);
+        jobRepository.saveAndFlush(request);
+        assertThat(jobRepository.findNextDispatchableExecutableNotDeferredJobId()).isEqualTo(other.getId());
+        assertThat(jobRepository.findByWorkspaceAndStatusNotInAndIdLessThan(workspace,
+                java.util.List.of(JobStatus.completed), apply.getId()).orElseThrow()).containsExactly(request);
+    }
+
+    @Test
+    void successfulGatedDispatchClearsRetryHistoryInTheDatabase() {
+        Job job = newJob(newWorkspace(), JobStatus.pending);
+        Step step = newStep(job, 100, JobStatus.pending);
+        job.setPlanApprovedCommit("a".repeat(40));
+        job.setDispatchFailureCount(2);
+        job.setDispatchFirstFailureAt(new Date(System.currentTimeMillis() - 7200000L));
+        jobRepository.saveAndFlush(job);
+        assertThat(jobRepository.markDispatched(job.getId(), step.getId(), new Date())).isOne();
+        Job dispatched = jobRepository.findById(job.getId()).orElseThrow();
+        assertThat(dispatched.getDispatchFirstFailureAt()).isNull();
+        assertThat(dispatched.getDispatchFailureCount()).isZero();
+    }
+
+    @Test
+    void staleCleanupOnlyCancelsTheOutstandingPlanDecision() {
+        Job request = newJob(newWorkspace(), JobStatus.waitingApproval);
+        request.setPlanApprovalPending(true);
+        request.setCommitId("a".repeat(40));
+        jobRepository.saveAndFlush(request);
+        int id = request.getId();
+        assertThat(jobRepository.cancelStalePlanRequest(id, "b".repeat(40), "closed", new Date())).isZero();
+        assertThat(jobRepository.cancelStalePlanRequest(id, request.getCommitId(), "closed", new Date())).isOne();
+        assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.cancelled);
+
+        Job approved = newJob(newWorkspace(), JobStatus.approved);
+        approved.setPlanApprovalPending(true);
+        approved.setCommitId("a".repeat(40));
+        jobRepository.saveAndFlush(approved);
+        assertThat(jobRepository.cancelStalePlanRequest(approved.getId(), approved.getCommitId(),
+                "closed", new Date())).isZero();
+    }
+
+    @Test
+    void gitReviewDoesNotBlockPolicyDriftButAnOutstandingEvaluationDoes() {
+        Workspace workspace = newWorkspace();
+        Job review = newJob(workspace, JobStatus.waitingApproval);
+        review.setPlanApprovalPending(true);
+        jobRepository.saveAndFlush(review);
+        assertThat(jobRepository.findPolicyDriftBlockers(workspace.getId())).isEmpty();
+        Job evaluation = newJob(workspace, JobStatus.waitingApproval);
+        evaluation.setPolicyEvaluationOnly(true);
+        evaluation.setPlanApprovalPending(true);
+        jobRepository.saveAndFlush(evaluation);
+        assertThat(jobRepository.findPolicyDriftBlockers(workspace.getId())).containsExactly(evaluation.getId());
+        review.setPlanApprovalPending(false);
+        jobRepository.saveAndFlush(review);
+        assertThat(jobRepository.findPolicyDriftBlockers(workspace.getId()))
+                .containsExactlyInAnyOrder(review.getId(), evaluation.getId());
+    }
 }
