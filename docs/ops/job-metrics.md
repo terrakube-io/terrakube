@@ -71,7 +71,10 @@ topk by (cluster, namespace) (1,
 on each API replica. Outcomes are `completed`, `noChanges`, `failed`,
 `cancelled` and `rejected`. Triggers use persisted JobVia names such as
 `Github`, `CLI` and `Schedule`, with `unknown` for unrecognized values.
-Creating an already completed state-upload record does not emit a transition.
+The outcome label reflects the stored status. A Terraform plan with no
+changes currently finishes as `completed` with `planChanges=false`. Only an
+actual transition to `noChanges` increments that label. Creating an already
+completed state-upload record does not emit a transition.
 
 Apply `increase` to each counter before aggregating replicas so resets are
 handled independently. Include labels that identify a single deployment.

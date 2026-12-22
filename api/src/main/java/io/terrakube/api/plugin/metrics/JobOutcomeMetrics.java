@@ -23,11 +23,12 @@ public class JobOutcomeMetrics {
 
     public JobOutcomeMetrics(MeterRegistry registry) {
         this.registry = registry;
-        // Establish a zero baseline even before the first event on this replica.
+        // The OpenTelemetry agent exports counters only after an add, even for zero.
+        // Seed each series so Prometheus can see the first transition after its baseline scrape.
         for (JobStatus status : JobStatus.values()) {
             if (status.isTerminal()) {
-                TRIGGERS.forEach(trigger -> counter(trigger, status));
-                counter(UNKNOWN, status);
+                TRIGGERS.forEach(trigger -> counter(trigger, status).increment(0));
+                counter(UNKNOWN, status).increment(0);
             }
         }
     }
