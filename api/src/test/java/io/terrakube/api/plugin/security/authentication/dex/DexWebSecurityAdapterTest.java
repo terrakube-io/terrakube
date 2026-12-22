@@ -2,18 +2,35 @@ package io.terrakube.api.plugin.security.authentication.dex;
 
 import io.terrakube.api.plugin.announcement.ServerTimeResponseFilter;
 import io.terrakube.api.plugin.logs.StepLogResponses;
+import io.terrakube.api.plugin.logs.StepLogService;
+import io.terrakube.api.plugin.security.job.JobLogAccessService;
+import io.terrakube.api.plugin.storage.controller.TerraformOutputController;
+import io.terrakube.api.plugin.streaming.JobLogBroadcasterRegistry;
+import io.terrakube.api.plugin.streaming.StreamingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.DefaultCorsProcessor;
+import org.springframework.web.filter.CorsFilter;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class DexWebSecurityAdapterTest {
 
@@ -71,8 +88,9 @@ class DexWebSecurityAdapterTest {
         request.addHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        corsProcessor.processRequest(source.getCorsConfiguration(request), request, response);
+        boolean isValid = corsProcessor.processRequest(source.getCorsConfiguration(request), request, response);
 
+        assertThat(isValid).isTrue();
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isEqualTo(ALLOWED_ORIGIN);
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS)).isEqualTo("true");
@@ -88,8 +106,9 @@ class DexWebSecurityAdapterTest {
         request.addHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization, range");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        corsProcessor.processRequest(source.getCorsConfiguration(request), request, response);
+        boolean isValid = corsProcessor.processRequest(source.getCorsConfiguration(request), request, response);
 
+        assertThat(isValid).isTrue();
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isEqualTo(ALLOWED_ORIGIN);
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS)).isEqualTo("true");
@@ -130,5 +149,66 @@ class DexWebSecurityAdapterTest {
         assertThat(proceed).isFalse();
         assertThat(response.getStatus()).isEqualTo(403);
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isNull();
+    }
+
+    @Test
+    void crossOriginHeadRequestThroughCorsFilterReturnsContentLengthAndCorsHeaders() throws Exception {
+        StepLogService stepLogService = mock(StepLogService.class);
+        StreamingService streamingService = mock(StreamingService.class);
+        JobLogBroadcasterRegistry broadcasterRegistry = mock(JobLogBroadcasterRegistry.class);
+        JobLogAccessService jobLogAccessService = mock(JobLogAccessService.class);
+        when(jobLogAccessService.checkAccess(any(), any(), any(), any()))
+                .thenReturn(JobLogAccessService.LogAccessResult.ALLOWED);
+        when(streamingService.getCurrentLogs("step-1", "")).thenReturn("");
+        when(stepLogService.resolve("org-1", "1", "step-1"))
+                .thenReturn(StepLogService.StepLog.cached("0123456789".getBytes()));
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(
+                        new TerraformOutputController(stepLogService, streamingService, broadcasterRegistry, jobLogAccessService))
+                .addFilters(new CorsFilter(adapter.corsConfigurationSource(ALLOWED_ORIGIN)))
+                .build();
+
+        mockMvc.perform(head(TFOUTPUT_PATH)
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_LENGTH, "10"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+    }
+
+    @Test
+    void crossOriginIncompleteRangeGetThroughCorsFilterExposesContentRangeAndIncompleteHeader() throws Exception {
+        StepLogService stepLogService = mock(StepLogService.class);
+        StreamingService streamingService = mock(StreamingService.class);
+        JobLogBroadcasterRegistry broadcasterRegistry = mock(JobLogBroadcasterRegistry.class);
+        JobLogAccessService jobLogAccessService = mock(JobLogAccessService.class);
+        when(jobLogAccessService.checkAccess(any(), any(), any(), any()))
+                .thenReturn(JobLogAccessService.LogAccessResult.ALLOWED);
+        when(streamingService.getCurrentLogs("step-1", "")).thenReturn("");
+        when(stepLogService.resolve("org-1", "1", "step-1"))
+                .thenReturn(StepLogService.StepLog.incompleteCached("0123456789".getBytes()));
+
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(
+                        new TerraformOutputController(stepLogService, streamingService, broadcasterRegistry, jobLogAccessService))
+                .addFilters(new CorsFilter(adapter.corsConfigurationSource(ALLOWED_ORIGIN)))
+                .build();
+
+        MvcResult result = mockMvc.perform(get(TFOUTPUT_PATH)
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(HttpHeaders.RANGE, "bytes=-3"))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string(HttpHeaders.CONTENT_RANGE, "bytes 7-9/10"))
+                .andExpect(header().string(StepLogResponses.INCOMPLETE_HEADER, "true"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"))
+                .andExpect(content().string("789"))
+                .andReturn();
+
+        String exposedHeaders = String.join(",",
+                result.getResponse().getHeaders(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS));
+        assertThat(exposedHeaders)
+                .contains(HttpHeaders.CONTENT_RANGE)
+                .contains(StepLogResponses.INCOMPLETE_HEADER)
+                .contains(ServerTimeResponseFilter.SERVER_TIME_HEADER);
     }
 }
