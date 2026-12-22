@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.token.dynamic;
 
 import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.crypto.impl.BaseJWSProvider;
@@ -63,7 +64,7 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
     }
 
     AwsKmsDynamicCredentialSigner(String keyArn, KmsClient kmsClient, LongSupplier nanoTime) {
-        super(Set.of(ALGORITHM));
+        super(Set.of(JWSAlgorithm.RS512));
         this.keyArn = keyArn;
         this.kmsClient = kmsClient;
         this.nanoTime = nanoTime;
@@ -157,7 +158,7 @@ public class AwsKmsDynamicCredentialSigner extends BaseJWSProvider implements Dy
 
     @Override
     public Base64URL sign(JWSHeader header, byte[] signingInput) throws JOSEException {
-        if (!ALGORITHM.equals(header.getAlgorithm())) {
+        if (!JWSAlgorithm.RS512.equals(header.getAlgorithm())) {
             throw new JOSEException("The AWS KMS signer only supports RS512");
         }
         // Never issue credentials unless their verification key can be published.
