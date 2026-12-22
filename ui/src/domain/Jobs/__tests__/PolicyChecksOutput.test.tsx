@@ -157,6 +157,36 @@ describe("PolicyChecksOutput", () => {
     document.body.removeChild(dummyElement);
   });
 
+  it("deep-links to a for_each resource whose address contains quotes", () => {
+    const address = 'module.example.google_project_iam_member.secret_accessor["app-a"]';
+    const evaluation: PolicyEvaluationContext = {
+      jobId: "123",
+      passedRules: 0,
+      warningRules: 0,
+      softMandatoryViolations: 0,
+      hardMandatoryViolations: 1,
+      results: [
+        {
+          policySetName: "iam-baseline",
+          enforcementLevel: "hard-mandatory",
+          violations: [{ ruleId: "no_secret_accessor", address, message: "Secret accessor granted" }],
+        },
+      ],
+    };
+    const scrollMock = jest.fn();
+    const planRow = document.createElement("div");
+    planRow.setAttribute("data-resource-address", address);
+    planRow.scrollIntoView = scrollMock;
+    document.body.appendChild(planRow);
+
+    render(<PolicyChecksOutput policyEvaluation={evaluation} jobId="123" />);
+
+    expect(() => fireEvent.click(screen.getByTestId("deep-link-no_secret_accessor"))).not.toThrow();
+    expect(scrollMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
+
+    document.body.removeChild(planRow);
+  });
+
   it("opens override drawer and submits justification", async () => {
     const onOverrideSuccess = jest.fn();
     render(
