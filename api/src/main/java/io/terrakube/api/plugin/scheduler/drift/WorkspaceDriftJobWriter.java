@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import io.terrakube.api.plugin.policy.PolicyResolutionService;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.repository.JobRepository;
@@ -51,6 +52,7 @@ public class WorkspaceDriftJobWriter {
             + "    step: 100\n"
             + "  - type: \"terraformApply\"\n"
             + "    name: \"Drift Remediation Apply\"\n"
+            + "    requireSavedPlan: true\n"
             + "    step: 200\n";
 
     private final JobCreationWriter jobCreationWriter;
@@ -59,20 +61,7 @@ public class WorkspaceDriftJobWriter {
     private final TemplateRepository templateRepository;
     private final int remediateCooldownHours;
 
-    public WorkspaceDriftJobWriter(
-            JobCreationWriter jobCreationWriter,
-            WorkspaceRepository workspaceRepository,
-            JobRepository jobRepository) {
-        this(jobCreationWriter, workspaceRepository, jobRepository, null, 12);
-    }
-
-    public WorkspaceDriftJobWriter(
-            JobCreationWriter jobCreationWriter,
-            WorkspaceRepository workspaceRepository,
-            JobRepository jobRepository,
-            int remediateCooldownHours) {
-        this(jobCreationWriter, workspaceRepository, jobRepository, null, remediateCooldownHours);
-    }
+    private final PolicyResolutionService policyResolutionService;
 
     @Autowired
     public WorkspaceDriftJobWriter(
@@ -80,11 +69,13 @@ public class WorkspaceDriftJobWriter {
             WorkspaceRepository workspaceRepository,
             JobRepository jobRepository,
             TemplateRepository templateRepository,
+            PolicyResolutionService policyResolutionService,
             @Value("${io.terrakube.workspace.drift.remediateCooldownHours:12}") int remediateCooldownHours) {
         this.jobCreationWriter = jobCreationWriter;
         this.workspaceRepository = workspaceRepository;
         this.jobRepository = jobRepository;
         this.templateRepository = templateRepository;
+        this.policyResolutionService = policyResolutionService;
         this.remediateCooldownHours = remediateCooldownHours;
     }
 
@@ -156,23 +147,25 @@ public class WorkspaceDriftJobWriter {
 
         Optional<Template> defaultTemplate = resolveOrgDefaultTemplate(locked);
         Job job;
-        if (locked.isRequireApproveToApply()) {
-            if (defaultTemplate.isEmpty() || !TclService.hasApprovalTeamBeforeApply(defaultTemplate.get().getTcl())) {
-                log.warn("Skipping drift auto-remediation for workspace {} (requireApproveToApply is enabled without a default template containing an approval team)",
-                        locked.getName());
+        if (defaultTemplate.isPresent()) {
+            String tcl = defaultTemplate.get().getTcl();
+            if (!TclService.isValidAutoRemediateFlow(tcl, locked.isRequireApproveToApply())) {
+                log.warn("Unsafe drift remediation template for workspace {}", locked.getId());
                 return Optional.empty();
             }
+            // Pin the validated definition. A later template edit must not change this run.
             job = buildBaseJob(locked, null, "serviceAccount", JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
-            job.setTemplateReference(defaultTemplate.get().getId().toString());
-        } else if (defaultTemplate.isPresent()
-                && defaultTemplate.get().getTcl() != null
-                && !defaultTemplate.get().getTcl().isBlank()
-                && !TclService.isDriftCheckFlow(defaultTemplate.get().getTcl())) {
-            job = buildBaseJob(locked, null, "serviceAccount", JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
-            job.setTemplateReference(defaultTemplate.get().getId().toString());
+            job.setTcl(tcl);
         } else {
-            job = buildBaseJob(locked, REMEDIATE_APPLY_TCL, "serviceAccount",
-                    JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
+            probe.setWorkspace(locked);
+            probe.setOrganization(locked.getOrganization());
+            if (locked.isRequireApproveToApply()
+                    || (locked.getDefaultTemplate() != null && !locked.getDefaultTemplate().isBlank())
+                    || !policyResolutionService.resolvePoliciesForJob(probe).isEmpty()) {
+                log.warn("Drift remediation requires a valid configured template for workspace {}", locked.getId());
+                return Optional.empty();
+            }
+            job = probe;
         }
         job.setTriggeredByJobId(triggerJobId);
         Job saved = jobCreationWriter.create(job);

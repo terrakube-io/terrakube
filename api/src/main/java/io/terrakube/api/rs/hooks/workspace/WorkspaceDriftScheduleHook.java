@@ -1,5 +1,7 @@
 package io.terrakube.api.rs.hooks.workspace;
 
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.RequestAttributes;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
@@ -37,6 +39,15 @@ public class WorkspaceDriftScheduleHook implements LifeCycleHook<Workspace> {
             return;
         }
         if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
+            // Elide invokes the field hook once per changed schedule attribute in a PATCH.
+            RequestAttributes request = RequestContextHolder.getRequestAttributes();
+            if (request != null && operation == LifeCycleHookBinding.Operation.UPDATE && workspace.getId() != null) {
+                String key = WorkspaceDriftScheduleHook.class.getName() + "." + workspace.getId();
+                if (request.getAttribute(key, RequestAttributes.SCOPE_REQUEST) != null) {
+                    return;
+                }
+                request.setAttribute(key, Boolean.TRUE, RequestAttributes.SCOPE_REQUEST);
+            }
             syncDriftSchedule(operation, workspace, changeSpec);
         }
     }

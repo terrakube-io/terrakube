@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyContext;
+import io.terrakube.api.plugin.policy.PolicyResolutionService;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.TemplateRepository;
@@ -35,6 +38,7 @@ class WorkspaceDriftJobWriterTest {
     private TemplateRepository templateRepository;
     private WorkspaceDriftJobWriter writer;
     private Workspace workspace;
+    private final PolicyResolutionService policies = Mockito.mock(PolicyResolutionService.class);
 
     @BeforeEach
     void setUp() {
@@ -43,7 +47,7 @@ class WorkspaceDriftJobWriterTest {
         jobRepository = Mockito.mock(JobRepository.class);
         templateRepository = Mockito.mock(TemplateRepository.class);
         writer = new WorkspaceDriftJobWriter(
-                jobCreationWriter, workspaceRepository, jobRepository, templateRepository, 12);
+                jobCreationWriter, workspaceRepository, jobRepository, templateRepository, policies, 12);
 
         Organization org = new Organization();
         org.setId(UUID.randomUUID());
@@ -132,8 +136,8 @@ class WorkspaceDriftJobWriterTest {
         Job withApproval = approvalCaptor.getValue();
         assertThat(withApproval.getVia()).isEqualTo(JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
         assertThat(withApproval.getTriggeredByJobId()).isEqualTo(44);
-        assertThat(withApproval.getTemplateReference()).isEqualTo(templateId.toString());
-        assertThat(withApproval.getTcl()).isNull();
+        assertThat(withApproval.getTemplateReference()).isNull();
+        assertThat(withApproval.getTcl()).isEqualTo(approvedTemplate.getTcl());
 
         Mockito.reset(jobCreationWriter);
         when(jobCreationWriter.create(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -144,6 +148,29 @@ class WorkspaceDriftJobWriterTest {
         ArgumentCaptor<Job> applyCaptor = ArgumentCaptor.forClass(Job.class);
         verify(jobCreationWriter).create(applyCaptor.capture());
         String applyTcl = new String(Base64.getDecoder().decode(applyCaptor.getValue().getTcl()), StandardCharsets.UTF_8);
-        assertThat(applyTcl).contains("terraformPlan", "terraformApply").doesNotContain("approval");
+        assertThat(applyTcl).contains("terraformPlan", "terraformApply", "requireSavedPlan: true").doesNotContain("approval");
+    }
+
+    @Test
+    void policyProtectedWorkspaceCannotFallBackToAnUnattendedApply() {
+        when(policies.resolvePoliciesForJob(any())).thenReturn(List.of(PolicyContext.builder().enforcementLevel("hard_mandatory").build()));
+        assertThat(writer.persistAutoRemediateJob(workspace, 42)).isEmpty();
+        verify(jobCreationWriter, never()).create(any());
+    }
+
+    @Test
+    void rejectsUnsafeOrIncompleteTemplates() {
+        for (String steps : List.of("terraformDestroy", "terraformPlanDestroy,terraformApply", "terraformApply",
+                "terraformPlan,disableWorkspace", "terraformPlan,customScripts,terraformApply",
+                "terraformPlan,policyEvaluation", "terraformPlan,terraformApply,terraformDestroy")) {
+            StringBuilder yaml = new StringBuilder("flow:\n");
+            int step = 0;
+            for (String type : steps.split(",")) {
+                yaml.append("  - type: ").append(type).append("\n    step: ").append(++step).append("\n");
+            }
+            String tcl = Base64.getEncoder().encodeToString(yaml.toString().getBytes(StandardCharsets.UTF_8));
+            assertThat(TclService.isValidAutoRemediateFlow(tcl, false)).as(steps).isFalse();
+        }
+        assertThat(TclService.isValidAutoRemediateFlow("malformed!", false)).isFalse();
     }
 }

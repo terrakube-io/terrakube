@@ -23,11 +23,8 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Collection;
 import java.util.Date;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -41,7 +38,6 @@ import java.util.UUID;
 public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
 
     private static final String FOLLOW_UP_TRIGGER_PREFIX = "TerrakubeV2_WorkspaceDriftEvaluation_FollowUp";
-    private static final UUID SENTINEL_UUID = new UUID(0L, 0L);
 
     private final WorkspaceRepository workspaceRepository;
     private final JobRepository jobRepository;
@@ -99,22 +95,23 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
             int dispatchedJobs = 0;
             boolean hitLimit = false;
             Page<Workspace> workspacePage;
-            Set<UUID> seenIds = new LinkedHashSet<>();
+            UUID lastId = null;
+            Date lastChecked = null;
 
             Date cooldownCutoff = cooldownHours > 0
                     ? Date.from(Instant.now().minus(cooldownHours, ChronoUnit.HOURS))
                     : Date.from(Instant.now().plus(1, ChronoUnit.DAYS));
 
             do {
-                Collection<UUID> excludedIds = seenIds.isEmpty() ? List.of(SENTINEL_UUID) : seenIds;
                 workspacePage = workspaceRepository.findEligibleNightlyDriftCandidates(
-                        cooldownCutoff, excludedIds, PageRequest.of(0, batchSize));
+                        cooldownCutoff, lastId, lastChecked, PageRequest.of(0, batchSize));
                 batchesScanned++;
                 if (workspacePage.isEmpty()) {
                     break;
                 }
                 for (Workspace workspace : workspacePage.getContent()) {
-                    seenIds.add(workspace.getId());
+                    lastId = workspace.getId();
+                    lastChecked = workspace.getDriftLastChecked();
                     if (maxJobsPerRun > 0 && dispatchedJobs >= maxJobsPerRun) {
                         log.info("Reached maximum workspace drift jobs limit ({}) for this run; scheduling follow-up",
                                 maxJobsPerRun);

@@ -122,6 +122,8 @@ class WorkspaceDriftAccessServiceTest {
         access.setName("WS_MANAGERS");
         workspace.setAccess(List.of(access));
         when(rbacService.canManageWorkspace(access)).thenReturn(true);
+        assertThat(service.hasDriftCheckPermission(user, orgId.toString(), wsId.toString())).isFalse();
+        when(rbacService.canPlanJob(access)).thenReturn(true);
 
         assertThat(service.hasDriftManagePermission(user, orgId.toString(), wsId.toString())).isTrue();
         assertThat(service.hasDriftCheckPermission(user, orgId.toString(), wsId.toString())).isTrue();

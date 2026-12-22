@@ -129,6 +129,7 @@ public class Workspace extends GenericAuditFields {
     private String sharedIds;
 
     @Column(name = "default_template")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     private String defaultTemplate;
 
     /**
@@ -143,6 +144,7 @@ public class Workspace extends GenericAuditFields {
     // Opt-in: starting an apply that has no approval step in front of it needs the right to approve.
     @UpdatePermission(expression = "user is a superuser OR team manage workspace")
     @Column(name = "require_approve_to_apply", nullable = false)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     private boolean requireApproveToApply = false;
 
     @Column(name = "lock_description")
@@ -243,6 +245,7 @@ public class Workspace extends GenericAuditFields {
     @CreatePermission(expression = "user is a superuser OR team manage workspace")
     @UpdatePermission(expression = "user is a superuser OR team manage workspace")
     @Column(name = "drift_auto_remediate", nullable = false)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceDriftConfigValidationHook.class)
     private boolean driftAutoRemediate = false;
 
     // Runtime drift counters and auto-pause state; managed only by DriftCheckService / WorkspaceRepository.

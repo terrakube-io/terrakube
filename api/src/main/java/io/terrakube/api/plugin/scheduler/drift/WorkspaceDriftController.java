@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.drift;
 
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -102,7 +103,9 @@ public class WorkspaceDriftController {
                     .body(Map.of("message", "Workspace already has an active job in progress"));
         }
 
-        String username = authentication != null ? authentication.getName() : "UI";
+        String username = authentication instanceof JwtAuthenticationToken jwt
+                ? jwt.getToken().getClaimAsString("email") : authentication != null ? authentication.getName() : "UI";
+        if (username == null || username.isBlank()) username = "UI";
         Optional<Job> job = workspaceDriftDispatchService.dispatchDriftCheck(workspace, username);
         if (job.isEmpty()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)

@@ -95,7 +95,8 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
         }
         if (workspace.isDriftDetectionEnabled()
                 && workspace.isDriftAutoRemediate()
-                && workspace.isRequireApproveToApply()) {
+                && (workspace.isRequireApproveToApply() || (workspace.getDefaultTemplate() != null
+                        && !workspace.getDefaultTemplate().isBlank()))) {
             validateApprovalTemplate(workspace);
         }
     }
@@ -107,7 +108,7 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
                     "driftAutoRemediate with requireApproveToApply requires a defaultTemplate containing an approval step with a team");
         }
         if (templateRepository == null) {
-            return;
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(), "Cannot validate remediation template");
         }
         UUID templateId;
         try {
@@ -120,7 +121,7 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
                 .filter(t -> workspace.getOrganization() == null
                         || (t.getOrganization() != null
                                 && workspace.getOrganization().getId().equals(t.getOrganization().getId())));
-        if (template.isEmpty() || !TclService.hasApprovalTeamBeforeApply(template.get().getTcl())) {
+        if (template.isEmpty() || !TclService.isValidAutoRemediateFlow(template.get().getTcl(), workspace.isRequireApproveToApply())) {
             throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                     "driftAutoRemediate with requireApproveToApply requires a defaultTemplate containing an approval step with a team");
         }

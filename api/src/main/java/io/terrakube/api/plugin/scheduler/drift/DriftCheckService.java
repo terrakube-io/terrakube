@@ -82,7 +82,7 @@ public class DriftCheckService {
         boolean isWorkspaceRemediate = JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia());
         if (isWorkspaceRemediate) {
             Workspace workspace = job.getWorkspace();
-            if (workspace != null) {
+            if (workspace != null && jobRepository.markDriftResultIfUnset(jobId, CLEAN) == 1) {
                 int recorded = workspaceRepository.updateDrift(workspace.getId(), CLEAN, null, new Date(),
                         job.getId(), 0, 0, 0);
                 if (recorded > 0) {

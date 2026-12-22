@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
+import io.terrakube.api.rs.job.JobVia;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.security.NoSuchAlgorithmException;
@@ -234,7 +236,9 @@ public class ExecutorService {
         executorContext.setMultiStepJob(stepRepository.countByJobId(job.getId()) > 1);
         executorContext.setType(flow.getType());
         executorContext.setIgnoreError(flow.isIgnoreError());
-        executorContext.setRequireSavedPlan(flow.isRequireSavedPlan());
+        executorContext.setRequireSavedPlan(flow.isRequireSavedPlan()
+                || (JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())
+                        && "terraformApply".equals(flow.getType())));
         executorContext.setTerraformVersion(terraformVersionFor(job));
         if (job.getOverrideSource() == null) {
             executorContext.setSource(job.getWorkspace().getSource());
@@ -304,7 +308,10 @@ public class ExecutorService {
                 .setFolder(job.getWorkspace().getFolder() != null ? job.getWorkspace().getFolder().split(",")[0] : "/");
         executorContext.setRefresh(job.isRefresh());
         executorContext.setRefreshOnly(job.isRefreshOnly());
-        if (policyResolutionService != null) {
+        // An observation has no apply to block or approve. Remediation always evaluates policies.
+        boolean observation = JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())
+                && TclService.isDriftCheckFlow(job.getTcl());
+        if (policyResolutionService != null && !observation) {
             executorContext.setPolicyList(policyResolutionService.resolvePoliciesForJob(job));
             executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
         }

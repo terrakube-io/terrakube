@@ -65,7 +65,7 @@ public class WorkspaceDriftAccessService {
             Authentication authentication,
             String organizationId,
             String workspaceId,
-            boolean allowPlanJob) {
+            boolean check) {
         if (!(authentication instanceof JwtAuthenticationToken principalJwt)) {
             return false;
         }
@@ -104,10 +104,12 @@ public class WorkspaceDriftAccessService {
             return true;
         }
 
-        boolean effectiveAllowPlanJob = allowPlanJob && !workspace.isDriftAutoRemediate();
+        boolean unattended = workspace.isDriftAutoRemediate() && !workspace.isRequireApproveToApply();
         List<Team> teams = teamRepository.findAllByOrganizationIdAndNameIn(orgUuid, groups);
         for (Team team : teams) {
-            if (rbacService.canManageWorkspace(team) || (effectiveAllowPlanJob && rbacService.canPlanJob(team))) {
+            if (check ? rbacService.canPlanJob(team)
+                        && (!unattended || rbacService.canApproveJob(team))
+                        : rbacService.canManageWorkspace(team)) {
                 return true;
             }
         }
@@ -115,8 +117,9 @@ public class WorkspaceDriftAccessService {
         if (workspace.getAccess() != null) {
             for (Access access : workspace.getAccess()) {
                 if (groups.contains(access.getName())
-                        && (rbacService.canManageWorkspace(access)
-                                || (effectiveAllowPlanJob && rbacService.canPlanJob(access)))) {
+                        && (check ? rbacService.canPlanJob(access)
+                        && (!unattended || rbacService.canApproveJob(access))
+                        : rbacService.canManageWorkspace(access))) {
                     return true;
                 }
             }
@@ -125,8 +128,9 @@ public class WorkspaceDriftAccessService {
         if (workspace.getProject() != null && workspace.getProject().getProjectAccess() != null) {
             for (ProjectAccess pa : workspace.getProject().getProjectAccess()) {
                 if (groups.contains(pa.getName())
-                        && (rbacService.canManageWorkspace(pa)
-                                || (effectiveAllowPlanJob && rbacService.canPlanJob(pa)))) {
+                        && (check ? rbacService.canPlanJob(pa)
+                        && (!unattended || rbacService.canApproveJob(pa))
+                        : rbacService.canManageWorkspace(pa))) {
                     return true;
                 }
             }

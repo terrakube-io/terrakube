@@ -496,45 +496,41 @@ public class TclService {
         return false;
     }
 
-    /**
-     * Returns whether {@code tcl} contains an {@code approval} step with a non-blank {@code team} prior to every
-     * {@code terraformApply} / {@code terraformDestroy} step (and has at least one apply or destroy step).
-     */
-    public static boolean hasApprovalTeamBeforeApply(String tcl) {
-        if (tcl == null || tcl.isBlank()) {
-            return false;
-        }
+    /** Only a fresh plan, optional policy/team gates and one apply may run unattended. */
+    public static boolean isValidAutoRemediateFlow(String tcl, boolean requireApprovalTeam) {
         try {
-            FlowConfig flowConfig = parseFlowConfig(tcl);
-            if (flowConfig == null || flowConfig.getFlow() == null) {
-                return false;
-            }
-            List<Flow> ordered = flowConfig.getFlow().stream()
-                    .sorted(Comparator.comparingInt(Flow::getStep))
-                    .toList();
-            boolean hasApplyOrDestroy = false;
-            boolean hasTeamApproval = false;
-            for (Flow flow : ordered) {
-                String type = flow.getType();
-                if (type == null) {
+            List<Flow> steps = parseFlowConfig(tcl).getFlow().stream()
+                    .sorted(Comparator.comparingInt(Flow::getStep)).toList();
+            boolean planned = false;
+            boolean approved = false;
+            int previous = Integer.MIN_VALUE;
+            for (Flow flow : steps) {
+                if (flow.getStep() <= previous || flow.isIgnoreError()) {
                     return false;
                 }
-                if (type.equals(FlowType.approval.toString())) {
-                    if (flow.getTeam() != null && !flow.getTeam().isBlank()) {
-                        hasTeamApproval = true;
+                previous = flow.getStep();
+                switch (FlowType.valueOf(flow.getType())) {
+                    case terraformPlan -> {
+                        if (planned) return false;
+                        planned = true;
                     }
-                } else if (type.equals(FlowType.terraformApply.toString())
-                        || type.equals(FlowType.terraformDestroy.toString())) {
-                    if (!hasTeamApproval) {
-                        return false;
+                    case policyEvaluation -> {
+                        if (!planned || approved) return false;
                     }
-                    hasApplyOrDestroy = true;
+                    case approval -> {
+                        if (!planned || flow.getTeam() == null || flow.getTeam().isBlank()) return false;
+                        approved = true;
+                    }
+                    case terraformApply -> {
+                        return planned && (!requireApprovalTeam || approved) && flow == steps.getLast();
+                    }
+                    default -> { return false; }
                 }
             }
-            return hasApplyOrDestroy && hasTeamApproval;
-        } catch (Exception e) {
-            return false;
+        } catch (RuntimeException ignored) {
+            // A malformed template must never authorize an unattended job.
         }
+        return false;
     }
 
     /** The steps of a template by step number, or null when the template cannot be read. */

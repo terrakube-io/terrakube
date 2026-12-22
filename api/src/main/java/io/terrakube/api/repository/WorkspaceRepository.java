@@ -114,13 +114,17 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     /**
      * Returns a page of eligible workspaces opted into nightly batch drift detection ordered oldest-checked first.
      */
-    @Query("select w from workspace w left join fetch w.organization left join fetch w.project "
+    @Query("select w from workspace w left join fetch w.organization o left join fetch w.project p "
             + "where w.driftDetectionEnabled = true "
             + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
             + "and w.driftAutoPaused = false and w.deleted = false and w.locked = false "
             + "and (w.lastJobStatus is null or w.lastJobStatus <> io.terrakube.api.rs.job.JobStatus.NeverExecuted) "
             + "and (w.driftLastChecked is null or w.driftLastChecked < :cooldownCutoff) "
-            + "and w.id not in :excludedIds "
+            + "and ((w.inheritExecutionMode = false and (w.executionMode is null or w.executionMode <> io.terrakube.api.rs.ExecutionMode.local)) "
+            + "or (w.inheritExecutionMode = true and (p.defaultExecutionMode <> 'local' or "
+            + "(p.defaultExecutionMode is null and (o.executionMode is null or o.executionMode <> io.terrakube.api.rs.ExecutionMode.local))))) "
+            + "and (:lastId is null or (:lastChecked is null and (w.driftLastChecked is not null or w.id > :lastId)) "
+            + "or w.driftLastChecked > :lastChecked or (w.driftLastChecked = :lastChecked and w.id > :lastId)) "
             + "and not exists (select 1 from job j where j.workspace = w and j.status not in ("
             + "io.terrakube.api.rs.job.JobStatus.failed, "
             + "io.terrakube.api.rs.job.JobStatus.completed, "
@@ -137,7 +141,8 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
             + "order by w.driftLastChecked asc nulls first, w.id asc")
     Page<Workspace> findEligibleNightlyDriftCandidates(
             @Param("cooldownCutoff") Date cooldownCutoff,
-            @Param("excludedIds") Collection<UUID> excludedIds,
+            @Param("lastId") UUID lastId,
+            @Param("lastChecked") Date lastChecked,
             Pageable pageable);
 
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */

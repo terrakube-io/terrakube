@@ -98,7 +98,7 @@ class WorkspaceDriftEvaluationJobTest {
         Job createdJob = new Job();
         createdJob.setId(1);
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(0L);
-        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(), any(Pageable.class)))
+        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(), any(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(eligible, locked, local, inheritedLocal, neverExecuted, recentCheck),
                         PageRequest.of(0, 50), 6));
         when(dispatchService.dispatchDriftCheck(eligible, "serviceAccount")).thenReturn(Optional.of(createdJob));
@@ -132,7 +132,7 @@ class WorkspaceDriftEvaluationJobTest {
 
         job.execute(context);
 
-        verify(workspaceRepository, never()).findEligibleNightlyDriftCandidates(any(Date.class), any(), any());
+        verify(workspaceRepository, never()).findEligibleNightlyDriftCandidates(any(Date.class), any(), any(), any());
         verify(dispatchService, never()).dispatchDriftCheck(any(), any());
         verify(scheduler).scheduleJob(any(Trigger.class));
     }
@@ -156,7 +156,7 @@ class WorkspaceDriftEvaluationJobTest {
         Mockito.<List<? extends Trigger>>when(scheduler.getTriggersOfJob(jobDetail.getKey())).thenReturn(List.of());
 
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(0L);
-        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(), any(Pageable.class)))
+        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(), any(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(ws1, ws2)));
         when(dispatchService.dispatchDriftCheck(ws1, "serviceAccount")).thenReturn(Optional.of(created));
 
@@ -168,7 +168,7 @@ class WorkspaceDriftEvaluationJobTest {
     }
 
     @Test
-    void requeriesPageZeroWithExclusionsAndContinuesWhenOneWorkspaceThrows() throws Exception {
+    void advancesCursorAndContinuesWhenOneWorkspaceThrows() throws Exception {
         WorkspaceDriftEvaluationJob paged = new WorkspaceDriftEvaluationJob(
                 workspaceRepository, jobRepository, dispatchService, 1, 100, 5, 2, 12);
 
@@ -178,7 +178,7 @@ class WorkspaceDriftEvaluationJobTest {
         created2.setId(9);
 
         when(jobRepository.countByViaAndStatusIn(eq(JobVia.WORKSPACE_DRIFT.getValue()), any())).thenReturn(0L);
-        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(), eq(PageRequest.of(0, 1))))
+        when(workspaceRepository.findEligibleNightlyDriftCandidates(any(Date.class), any(), any(), eq(PageRequest.of(0, 1))))
                 .thenReturn(new PageImpl<>(List.of(ws1), PageRequest.of(0, 1), 2))
                 .thenReturn(new PageImpl<>(List.of(ws2), PageRequest.of(0, 1), 1));
         when(dispatchService.dispatchDriftCheck(ws1, "serviceAccount"))
@@ -189,8 +189,10 @@ class WorkspaceDriftEvaluationJobTest {
         paged.execute(Mockito.mock(JobExecutionContext.class));
 
         verify(workspaceRepository, times(2))
-                .findEligibleNightlyDriftCandidates(any(Date.class), any(), eq(PageRequest.of(0, 1)));
+                .findEligibleNightlyDriftCandidates(any(Date.class), any(), any(), eq(PageRequest.of(0, 1)));
         verify(dispatchService).dispatchDriftCheck(ws1, "serviceAccount");
+        verify(workspaceRepository).findEligibleNightlyDriftCandidates(
+                any(Date.class), eq(ws1.getId()), eq(ws1.getDriftLastChecked()), eq(PageRequest.of(0, 1)));
         verify(dispatchService).dispatchDriftCheck(ws2, "serviceAccount");
     }
 }

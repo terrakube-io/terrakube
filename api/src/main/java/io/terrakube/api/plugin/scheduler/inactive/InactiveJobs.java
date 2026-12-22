@@ -151,6 +151,8 @@ public class InactiveJobs implements org.quartz.Job {
     private boolean isManualOrScheduledJob(Job job) {
         return JobVia.CLI.getValue().equals(job.getVia())
                 || JobVia.UI.getValue().equals(job.getVia())
-                || JobVia.SCHEDULE.getValue().equals(job.getVia());
+                || JobVia.SCHEDULE.getValue().equals(job.getVia())
+                || JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())
+                || JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia());
     }
 }

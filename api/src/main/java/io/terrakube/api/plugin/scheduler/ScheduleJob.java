@@ -981,7 +981,9 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
     void updateJobStatusOnVcs(Job job, JobStatus jobStatus) {
-        if (job.getVia().equals(JobVia.UI.getValue()) || job.getVia().equals(JobVia.CLI.getValue()) || job.getVia().equals(JobVia.SCHEDULE.getValue())) {
+        if (job.getVia().equals(JobVia.UI.getValue()) || job.getVia().equals(JobVia.CLI.getValue()) || job.getVia().equals(JobVia.SCHEDULE.getValue())
+                || JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())
+                || JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())) {
             return;
         }
 
