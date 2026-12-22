@@ -2,11 +2,9 @@ package io.terrakube.api.plugin.scheduler.workspace;
 
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.ProjectRepository;
-import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.project.Project;
-import io.terrakube.api.rs.workspace.Workspace;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.core5.http.HttpStatus;
 import org.quartz.DisallowConcurrentExecution;
@@ -17,16 +15,17 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -42,7 +41,7 @@ public class MigrateWorkspaceProjectJob implements Job {
     private static final long MAX_RETRY_SECONDS = 900;
 
     @Autowired
-    private WorkspaceRepository workspaceRepository;
+    private WorkspaceMigrationPending pending;
 
     @Autowired
     private ProjectRepository projectRepository;
@@ -54,7 +53,6 @@ public class MigrateWorkspaceProjectJob implements Job {
     private WorkspaceProjectAssignmentWriter workspaceProjectAssignmentWriter;
 
     @Override
-    @Transactional
     public void execute(JobExecutionContext context) throws JobExecutionException {
         String organizationIdStr = context.getMergedJobDataMap().getString(ORGANIZATION_ID);
         String projectIdStr = context.getMergedJobDataMap().getString(PROJECT_ID);
@@ -70,6 +68,7 @@ public class MigrateWorkspaceProjectJob implements Job {
 
             if (orgOpt.isEmpty() || projOpt.isEmpty()) {
                 log.warn("Organization {} or Project {} not found. Aborting workspace migration.", organizationIdStr, projectIdStr);
+                pending.clearMigration(orgId, projId);
                 return;
             }
 
@@ -82,26 +81,31 @@ public class MigrateWorkspaceProjectJob implements Job {
                 if (context.getMergedJobDataMap().containsKey(RETRY_DELAY_SECONDS)) {
                     throw new IllegalStateException("Workspace migration retry has no deferred workspace list");
                 }
-                for (Workspace workspace : workspaceRepository.findAllByOrganization(organization)) {
-                    Project current = workspace.getProject();
-                    if (current == null || !projId.equals(current.getId())) {
-                        candidates.put(workspace.getId(), current == null ? null : current.getId());
-                    }
+                for (UUID workspaceId : pending.workspaces(orgId, projId)) {
+                    candidates.put(workspaceId, null);
                 }
             } else {
+                Set<UUID> stillPending = new HashSet<>(pending.workspaces(orgId, projId));
                 for (String entry : deferredData.split(",")) {
                     String[] ids = entry.split(":", -1);
                     if (ids.length != 2) {
                         throw new IllegalStateException("Invalid deferred workspace entry");
                     }
-                    candidates.put(UUID.fromString(ids[0]), ids[1].isEmpty() ? null : UUID.fromString(ids[1]));
+                    UUID workspaceId = UUID.fromString(ids[0]);
+                    if (stillPending.contains(workspaceId)) {
+                        candidates.put(workspaceId, ids[1].isEmpty() ? null : UUID.fromString(ids[1]));
+                    }
+                }
+                // A default can change away and back while this project's retry is waiting.
+                for (UUID workspaceId : stillPending) {
+                    candidates.putIfAbsent(workspaceId, null);
                 }
             }
             int assignedCount = 0;
             List<String> deferred = new ArrayList<>();
             for (Map.Entry<UUID, UUID> candidate : candidates.entrySet()) {
                 try {
-                    if (workspaceProjectAssignmentWriter.assignIfUnchanged(
+                    if (workspaceProjectAssignmentWriter.assignPendingIfUnchanged(
                             candidate.getKey(), organization, project, candidate.getValue())) {
                         assignedCount++;
                         log.info("Workspace {} updated to project {}", candidate.getKey(), project.getId());

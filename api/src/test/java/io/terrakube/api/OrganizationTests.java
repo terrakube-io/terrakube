@@ -1,6 +1,7 @@
 package io.terrakube.api;
 
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.UUID;
 
@@ -21,6 +23,10 @@ class OrganizationTests extends ServerApplicationTests {
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private io.terrakube.api.repository.ProjectRepository projectRepository;
 
     @BeforeEach
     public void setup() {
@@ -119,6 +125,10 @@ class OrganizationTests extends ServerApplicationTests {
         organization.setName("disable-" + UUID.randomUUID().toString().substring(0, 8));
         organization.setDescription("Disabled with a workspace");
         organization = organizationRepository.save(organization);
+        Project project = new Project();
+        project.setName("disable-" + UUID.randomUUID().toString().substring(0, 8));
+        project.setOrganization(organization);
+        project = projectRepository.save(project);
 
         Workspace workspace = new Workspace();
         workspace.setName("disable-" + UUID.randomUUID().toString().substring(0, 8));
@@ -128,6 +138,11 @@ class OrganizationTests extends ServerApplicationTests {
         workspace.setTerraformVersion("1.0");
         workspace.setOrganization(organization);
         workspace = workspaceRepository.save(workspace);
+        jdbcTemplate.update("insert into workspace_project_migration (workspace_id, organization_id, project_id) "
+                        + "values (?, ?, ?)",
+                workspace.getId().toString(), organization.getId().toString(), project.getId().toString());
+        UUID organizationId = organization.getId();
+        UUID projectId = project.getId();
 
         try {
             given()
@@ -159,8 +174,13 @@ class OrganizationTests extends ServerApplicationTests {
             } finally {
                 entityManager.close();
             }
+            Integer pendingMigrations = jdbcTemplate.queryForObject(
+                    "select count(*) from workspace_project_migration where organization_id = ?",
+                    Integer.class, organizationId.toString());
+            assertThat(pendingMigrations).isZero();
         } finally {
-            deleteOrganizationWithWorkspaces(organization.getId());
+            jdbcTemplate.update("delete from project where id = ?", projectId.toString());
+            deleteOrganizationWithWorkspaces(organizationId);
         }
     }
 

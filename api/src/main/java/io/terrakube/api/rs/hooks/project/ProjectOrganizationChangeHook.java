@@ -21,6 +21,7 @@ import java.util.Optional;
 public class ProjectOrganizationChangeHook implements LifeCycleHook<Project> {
     private final ExecutionModeGuard guard;
     private final WorkspaceRepository workspaces;
+    private final ProjectDefaultReferenceGuard defaultReferenceGuard;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Project project, RequestScope scope,
@@ -30,6 +31,7 @@ public class ProjectOrganizationChangeHook implements LifeCycleHook<Project> {
             throw new IllegalArgumentException("The original and destination organizations are required");
         }
         guard.lockOrganizations(source, project.getOrganization());
+        defaultReferenceGuard.checkLocked(project, source);
         if (workspaces.countLiveByProject(project.getId().toString()) != 0) {
             throw new WorkspaceManagementException(HttpStatus.SC_CONFLICT,
                     "A project with workspaces cannot be moved to another organization");
