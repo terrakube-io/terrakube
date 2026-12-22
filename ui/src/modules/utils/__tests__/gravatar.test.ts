@@ -96,5 +96,21 @@ describe("gravatar utils", () => {
         expect(digestSpy).not.toHaveBeenCalled();
       }
     );
+
+    it("returns undefined when crypto.subtle is unavailable", async () => {
+      const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+      Object.defineProperty(globalThis, "crypto", {
+        value: { subtle: undefined },
+        configurable: true,
+      });
+
+      try {
+        await expect(getGravatarUrl("user@example.com")).resolves.toBeUndefined();
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(globalThis, "crypto", originalDescriptor);
+        }
+      }
+    });
   });
 });

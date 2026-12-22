@@ -16,6 +16,9 @@ export async function getGravatarUrl(email: string): Promise<string | undefined>
   if (!normalized) {
     return undefined;
   }
+  if (typeof crypto === "undefined" || !crypto.subtle) {
+    return undefined;
+  }
   const data = new TextEncoder().encode(normalized);
   const hashBuffer = await crypto.subtle.digest("SHA-256", data);
   const hash = Array.from(new Uint8Array(hashBuffer))
