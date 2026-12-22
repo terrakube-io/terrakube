@@ -52,6 +52,14 @@ describe("gravatar utils", () => {
         expect(isGravatarEnabled()).toBe(false);
       }
     );
+
+    it("handles unquoted boolean false and true in window._env_ without throwing", () => {
+      (window._env_ as Record<string, unknown>).REACT_APP_ENABLE_GRAVATAR = false;
+      expect(isGravatarEnabled()).toBe(false);
+
+      (window._env_ as Record<string, unknown>).REACT_APP_ENABLE_GRAVATAR = true;
+      expect(isGravatarEnabled()).toBe(true);
+    });
   });
 
   describe("getGravatarUrl", () => {

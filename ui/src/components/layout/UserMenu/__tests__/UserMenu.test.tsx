@@ -1,7 +1,8 @@
 import { webcrypto } from "node:crypto";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import getUserFromStorage from "@/config/authUser";
+import * as gravatarModule from "@/modules/utils/gravatar";
 import { UserMenu } from "../UserMenu";
 
 jest.mock("@/config/authConfig", () => ({
@@ -37,6 +38,7 @@ describe("UserMenu Gravatar integration", () => {
 
   afterEach(() => {
     window._env_ = originalEnv;
+    jest.restoreAllMocks();
     jest.clearAllMocks();
   });
 
@@ -58,6 +60,8 @@ describe("UserMenu Gravatar integration", () => {
 
   it("does not render a Gravatar image when REACT_APP_ENABLE_GRAVATAR is 'false'", async () => {
     window._env_.REACT_APP_ENABLE_GRAVATAR = "false";
+    const gravatarSpy = jest.spyOn(gravatarModule, "default");
+    const digestSpy = jest.spyOn(crypto.subtle, "digest");
 
     const { container } = render(
       <MemoryRouter>
@@ -66,8 +70,14 @@ describe("UserMenu Gravatar integration", () => {
     );
 
     await waitFor(() => {
-      expect(container.querySelector(".user-menu-avatar")).toBeInTheDocument();
+      expect(gravatarSpy).toHaveBeenCalledWith("user@example.com");
     });
+    await act(async () => {
+      await gravatarSpy.mock.results[0].value;
+    });
+
+    expect(digestSpy).not.toHaveBeenCalled();
+    expect(container.querySelector(".user-menu-avatar")).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
   });
 });

@@ -1,5 +1,9 @@
 export function isGravatarEnabled(): boolean {
-  return window._env_?.REACT_APP_ENABLE_GRAVATAR?.trim().toLowerCase() !== "false";
+  const value: unknown = window._env_?.REACT_APP_ENABLE_GRAVATAR;
+  if (typeof value === "boolean") {
+    return value;
+  }
+  return typeof value !== "string" || value.trim().toLowerCase() !== "false";
 }
 
 // Gravatar's current API accepts a SHA256 hash of the (trimmed, lowercased) email
