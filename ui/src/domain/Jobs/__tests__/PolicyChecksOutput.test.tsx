@@ -606,7 +606,7 @@ describe("PolicyChecksOutput", () => {
 
     expect(screen.getByText("Create exemption", { selector: ".ant-modal-title" })).toBeInTheDocument();
     await waitFor(() => {
-      expect(getMock).toHaveBeenCalledWith("organization/org-123/project");
+      expect(getMock).toHaveBeenCalledWith("organization/org-123/policySet");
       expect(document.querySelector(".ant-select-loading")).not.toBeInTheDocument();
     });
 

@@ -203,7 +203,7 @@ describe("PolicyExemptionModal", () => {
 
   const waitForRefsLoaded = () =>
     waitFor(() => {
-      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/project");
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/policySet");
       expect(document.querySelector(".ant-select-loading")).not.toBeInTheDocument();
     });
 
@@ -437,6 +437,9 @@ describe("PolicyExemptionModal", () => {
     await waitForRefsLoaded();
 
     const neverExpiresSwitch = screen.getByRole("switch", { name: "Never expires" });
+
+    // First pick a non-default 30-day expiry so toggling OFF must actively restore 90 days
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
 
     // Toggle ON -> clears expiresAt and hides date picker
     fireEvent.click(neverExpiresSwitch);
