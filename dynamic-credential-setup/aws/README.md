@@ -14,7 +14,7 @@ DynamicCredentialKmsKeyArn=arn:aws:kms:us-east-1:123456789012:key/12345678-1234-
 DynamicCredentialId=workload-2026-12
 ```
 
-Use the key ARN, not an alias. The API uses the AWS SDK default credential chain and the region in the ARN. Give only the API's AWS identity `kms:Sign` and `kms:GetPublicKey` on this key, with corresponding access in the key policy. Executors do not need these permissions; no PEM files are needed in KMS mode. The API still issues RS512 workload identity tokens for all configured providers, and publishes the matching KMS public key in JWKS.
+Use the key ARN, not an alias. The API uses the AWS SDK default credential chain and the region in the ARN. Give only the API's AWS identity `kms:Sign` and `kms:GetPublicKey` on this key, with corresponding access in the key policy. Executors do not need these permissions; no PEM files are needed in KMS mode. The API still issues RS512 workload identity tokens for all configured providers (`DynamicCredentialAlgorithm` must stay `RS512`), and publishes the matching KMS public key in JWKS.
 
 All API replicas must use the same key and `DynamicCredentialId` (the JWT key ID). Only one key is published at a time. For a cutover from PEM or a KMS key replacement, use a new key ID and coordinate the rollout with in-flight token expiry and verifier JWKS caches.
 
