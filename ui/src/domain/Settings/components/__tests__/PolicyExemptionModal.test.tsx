@@ -201,6 +201,12 @@ describe("PolicyExemptionModal", () => {
     expect(onSuccessMock).toHaveBeenCalled();
   });
 
+  const waitForRefsLoaded = () =>
+    waitFor(() => {
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/project");
+      expect(document.querySelector(".ant-select-loading")).not.toBeInTheDocument();
+    });
+
   it("preserves user edits and Never expires toggle across parent re-renders with new prop references", async () => {
     const onCancel = jest.fn();
     const onSuccess = jest.fn();
@@ -220,6 +226,8 @@ describe("PolicyExemptionModal", () => {
         onSuccess={onSuccess}
       />
     );
+
+    await waitForRefsLoaded();
 
     const ticketInput = screen.getByPlaceholderText("SEC-8842");
     const justificationInput = screen.getByPlaceholderText("Why this rule does not apply here");
@@ -257,7 +265,7 @@ describe("PolicyExemptionModal", () => {
     expect(screen.queryByText("Expires on")).not.toBeInTheDocument();
   });
 
-  it("re-initializes form to defaults when closed and re-opened", () => {
+  it("re-initializes form to defaults when closed and re-opened", async () => {
     const onCancel = jest.fn();
     const onSuccess = jest.fn();
 
@@ -275,6 +283,8 @@ describe("PolicyExemptionModal", () => {
         onSuccess={onSuccess}
       />
     );
+
+    await waitForRefsLoaded();
 
     fireEvent.change(screen.getByPlaceholderText("SEC-8842"), { target: { value: "SEC-555" } });
     fireEvent.change(screen.getByPlaceholderText("Why this rule does not apply here"), {
@@ -315,6 +325,8 @@ describe("PolicyExemptionModal", () => {
       />
     );
 
+    await waitForRefsLoaded();
+
     expect(screen.getByPlaceholderText("SEC-8842")).toHaveValue("");
     expect(screen.getByPlaceholderText("Why this rule does not apply here")).toHaveValue("Default justification");
     expect(screen.getByRole("switch", { name: "Never expires" })).toHaveAttribute("aria-checked", "false");
@@ -342,6 +354,8 @@ describe("PolicyExemptionModal", () => {
         onSuccess={onSuccess}
       />
     );
+
+    await waitForRefsLoaded();
 
     expect(screen.getByDisplayValue("SEC-111")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Never expires" })).toHaveAttribute("aria-checked", "false");
@@ -420,6 +434,8 @@ describe("PolicyExemptionModal", () => {
       />
     );
 
+    await waitForRefsLoaded();
+
     const neverExpiresSwitch = screen.getByRole("switch", { name: "Never expires" });
 
     // Toggle ON -> clears expiresAt and hides date picker
@@ -449,5 +465,56 @@ describe("PolicyExemptionModal", () => {
     expect(daysUntilExpiry).toBeGreaterThan(89);
     expect(daysUntilExpiry).toBeLessThan(91);
     expect(onSuccessMock).toHaveBeenCalled();
+  });
+
+  it("re-initializes form when switching mode from create to edit while visible", async () => {
+    const onCancel = jest.fn();
+    const onSuccess = jest.fn();
+
+    const { rerender } = render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        initialData={{
+          policySetId: "ps-1",
+          ruleId: "rule_create",
+        }}
+        onCancel={onCancel}
+        onSuccess={onSuccess}
+      />
+    );
+
+    await waitForRefsLoaded();
+
+    fireEvent.change(screen.getByPlaceholderText("SEC-8842"), { target: { value: "SEC-DRAFT" } });
+    expect(screen.getByDisplayValue("SEC-DRAFT")).toBeInTheDocument();
+
+    rerender(
+      <PolicyExemptionModal
+        visible={true}
+        mode="edit"
+        organizationId="org-1"
+        initialData={{
+          id: "ex-9",
+          policySetId: "ps-1",
+          ruleId: "rule_edit",
+          ticketReference: "SEC-900",
+          justification: "Existing exemption",
+          expiresAt: null,
+        }}
+        onCancel={onCancel}
+        onSuccess={onSuccess}
+      />
+    );
+
+    expect(screen.getByText("Edit exemption", { selector: ".ant-modal-title" })).toBeInTheDocument();
+    expect(screen.getByDisplayValue("rule_edit")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("SEC-900")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Existing exemption")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Never expires" })).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => {
+      expect(screen.queryByText("Expires on")).not.toBeInTheDocument();
+    });
   });
 });

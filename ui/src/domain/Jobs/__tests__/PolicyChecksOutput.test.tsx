@@ -12,6 +12,7 @@ window._env_ = {
   REACT_APP_REGISTRY_URI: "http://localhost:8080/registry",
 };
 
+const getMock = jest.fn();
 const postMock = jest.fn();
 const patchMock = jest.fn();
 
@@ -20,7 +21,7 @@ jest.mock("../../../config/axiosConfig", () => ({
   default: {
     post: (...args: unknown[]) => postMock(...args),
     patch: (...args: unknown[]) => patchMock(...args),
-    get: jest.fn().mockResolvedValue({ data: { data: [] } }),
+    get: (...args: unknown[]) => getMock(...args),
   },
   axiosRegistry: {
     get: jest.fn().mockResolvedValue({ data: { data: [{ id: "polchk-1" }] } }),
@@ -88,6 +89,7 @@ describe("PolicyChecksOutput", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    getMock.mockResolvedValue({ data: { data: [] } });
     postMock.mockResolvedValue({ data: { success: true } });
     patchMock.mockResolvedValue({ data: { success: true } });
   });
@@ -581,5 +583,56 @@ describe("PolicyChecksOutput", () => {
 
     fireEvent.change(searchInput, { target: { value: "nonexistent" } });
     expect(screen.getByText("No policy results match your filter.")).toBeInTheDocument();
+  });
+
+  it("preserves exemption modal edits and Never expires toggle across polling rerenders", async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/teams/permissions/organization/")) {
+        return Promise.resolve({ data: { managePolicies: true } });
+      }
+      return Promise.resolve({ data: { data: [] } });
+    });
+
+    const { rerender } = render(
+      <PolicyChecksOutput policyEvaluation={sampleEvaluation} jobId="123" organizationId="org-123" workspaceId="ws-1" />
+    );
+
+    const addExemptionBtn = screen.getByTestId("add-exemption-no_public_ssh");
+    await waitFor(() => {
+      expect(addExemptionBtn).toBeEnabled();
+    });
+
+    fireEvent.click(addExemptionBtn);
+
+    expect(screen.getByText("Create exemption", { selector: ".ant-modal-title" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith("organization/org-123/project");
+      expect(document.querySelector(".ant-select-loading")).not.toBeInTheDocument();
+    });
+
+    const ticketInput = screen.getByPlaceholderText("SEC-8842");
+    const neverExpiresSwitch = screen.getByRole("switch", { name: "Never expires" });
+
+    fireEvent.change(ticketInput, { target: { value: "SEC-7777" } });
+    fireEvent.click(neverExpiresSwitch);
+
+    expect(neverExpiresSwitch).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => {
+      expect(screen.queryByText("Expires on")).not.toBeInTheDocument();
+    });
+
+    // Simulate Run Details polling passing a fresh policyEvaluation object reference
+    const polledEvaluation: PolicyEvaluationContext = {
+      ...sampleEvaluation,
+      results: sampleEvaluation.results?.map((result) => ({ ...result })),
+    };
+
+    rerender(
+      <PolicyChecksOutput policyEvaluation={polledEvaluation} jobId="123" organizationId="org-123" workspaceId="ws-1" />
+    );
+
+    expect(screen.getByDisplayValue("SEC-7777")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Never expires" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText("Expires on")).not.toBeInTheDocument();
   });
 });
