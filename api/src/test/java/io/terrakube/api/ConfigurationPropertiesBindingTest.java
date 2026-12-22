@@ -8,10 +8,13 @@ import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsProperties;
 import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.common.ssh.SshHostKeyProperties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Configuration;
 
 import java.util.Arrays;
@@ -106,6 +109,31 @@ class ConfigurationPropertiesBindingTest {
             assertThat(ctx).hasNotFailed();
             assertThat(ctx.getBean(WebhookProperties.class).getInsecureSsl()).isEqualTo("0");
         });
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void webhookInsecureSslOneWarnsAtStartup(CapturedOutput output) {
+        runner.withPropertyValues("io.terrakube.webhook.insecure-ssl=1")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx.getBean(WebhookProperties.class).getInsecureSsl()).isEqualTo("1");
+                });
+        assertThat(output).contains("io.terrakube.webhook.insecure-ssl=1");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void webhookInsecureSslZeroDoesNotWarnAtStartup(CapturedOutput output) {
+        runner.run(ctx -> assertThat(ctx).hasNotFailed());
+        assertThat(output).doesNotContain("io.terrakube.webhook.insecure-ssl=1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2", "true", ""})
+    void startupFailsWhenWebhookInsecureSslIsNotZeroOrOne(String value) {
+        runner.withPropertyValues("io.terrakube.webhook.insecure-ssl=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
     }
 
     @Test
