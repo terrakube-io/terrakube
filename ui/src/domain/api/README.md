@@ -19,8 +19,10 @@ const { data } = await axiosInstance.get<unknown>(`workspace?${query}`);
 const rows = flattenList("workspace", WORKSPACE.selection, parseApiDocument(data));
 ```
 
-- `fields.<type>(...)` takes field names and nested relationship selections, or a fragment from `fields` for a
-  relationship. Selecting a relationship includes it; `ids` asks for its linkage only, and `undefined`
+- `fields.<type>(...)` accepts any attribute, including optional and computed fields. Filter paths accept only
+  IDs and unrestricted persisted scalar attributes.
+- For relationships, pass a nested selection or a fragment from `fields`. Selecting a relationship includes it;
+  `ids` asks for its linkage only, and `undefined`
   (`{ vcs: show ? ["name"] : undefined }`) leaves it out, which makes it optional on the row. A type whose selection
   ends up empty is sent as an empty `fields[type]=`, and Elide answers with ids only: `{ vcs: [] }` reads whether
   each row has a VCS, and leaving out every entry of the primary type yields `{ id }` rows.
