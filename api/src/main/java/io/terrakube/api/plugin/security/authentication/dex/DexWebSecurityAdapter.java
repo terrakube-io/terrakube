@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
 import org.springframework.security.config.Customizer;
@@ -166,7 +167,7 @@ public class DexWebSecurityAdapter {
                                 Arrays.asList("Access-Control-Allow-Headers", "Access-Control-Allow-Origin",
                                                 "Access-Control-Request-Method", "Access-Control-Request-Headers",
                                                 "Origin", "Cache-Control",
-                                                "Content-Type", "Accept", "Authorization", "Range",
+                                                "Content-Type", "Accept", "Authorization", HttpHeaders.RANGE,
                                                 "X-TFC-Token", "X-TFC-Url"));
                 configuration.setAllowedMethods(
                                 Arrays.asList("DELETE", "GET", "HEAD", "POST", "PATCH", "PUT", "OPTIONS"));
@@ -175,7 +176,7 @@ public class DexWebSecurityAdapter {
                 configuration.setExposedHeaders(List.of(
                                 StepLogResponses.INCOMPLETE_HEADER,
                                 ServerTimeResponseFilter.SERVER_TIME_HEADER,
-                                "Content-Range"));
+                                HttpHeaders.CONTENT_RANGE));
                 UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
                 source.registerCorsConfiguration("/**", configuration);
                 return source;
