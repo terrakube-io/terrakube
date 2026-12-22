@@ -6,7 +6,7 @@ import { usePolling } from "@/hooks";
 import { message } from "antd";
 
 jest.mock("react-router-dom", () => ({
-  useParams: () => ({ id: "org-2" }),
+  useParams: () => ({ orgid: "org-2" }),
   Link: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
   useHref: (to: string) => to,
   useNavigate: () => jest.fn(),
