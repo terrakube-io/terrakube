@@ -15,7 +15,7 @@
     <description>Code shared by the Terrakube API, executor and registry</description>
     <properties>
         <java.version>25</java.version>
-        <aws-sdk.version>2.60.1</aws-sdk.version>
+        <aws-sdk.version>2.61.0</aws-sdk.version>
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
