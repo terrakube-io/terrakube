@@ -30,6 +30,7 @@ const workspace = (source: string, relationships: Record<string, unknown> = {}) 
       iacType: "terraform",
       terraformVersion: "1.9.0",
       restrictApplyToConfiguredBranch: false,
+      prPlanChangesOnly: true,
       requireApproveToApply: false,
     },
     relationships: {
@@ -650,6 +651,36 @@ describe("WorkspaceGeneral branch restriction", () => {
 
     await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
     expect(savedAttributes()).not.toHaveProperty("restrictApplyToConfiguredBranch");
+  });
+});
+
+describe("WorkspaceGeneral pull request plans", () => {
+  const savedAttributes = () =>
+    (axiosInstance.post as jest.Mock).mock.calls[0][1]["atomic:operations"][0].data.attributes;
+  const name = /Show only resource changes/;
+
+  it.each([true, false])("saves the opposite of the current filter setting (%s)", async (enabled) => {
+    const data = workspace(REPO);
+    data.attributes.prPlanChangesOnly = enabled;
+    renderGeneral(data);
+    const checkbox = await screen.findByRole("checkbox", { name });
+    expect(checkbox).toHaveProperty("checked", enabled);
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
+    expect(savedAttributes().prPlanChangesOnly).toBe(!enabled);
+  });
+
+  it.each(["CLI-driven workspace", "legacy API"])("hides and omits the setting for a %s", async (scenario) => {
+    const data = workspace(scenario === "CLI-driven workspace" ? "empty" : REPO);
+    if (scenario === "legacy API") delete data.attributes.prPlanChangesOnly;
+    renderGeneral(data);
+
+    await screen.findByLabelText("VCS provider");
+    expect(screen.queryByRole("checkbox", { name })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalled());
+    expect(savedAttributes()).not.toHaveProperty("prPlanChangesOnly");
   });
 });
 

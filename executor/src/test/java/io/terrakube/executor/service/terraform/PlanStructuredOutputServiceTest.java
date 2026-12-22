@@ -288,6 +288,16 @@ class PlanStructuredOutputServiceTest {
     }
 
     @Test
+    void identifiesResourcesRemovedFromStateWithoutDestroyingThem() throws Exception {
+        String json = """
+                {"resource_changes":[{"address":"aws_instance.old","type":"aws_instance",
+                  "name":"old","change":{"actions":["forget"],"before":{"id":"i-123"},"after":null}}]}
+                """;
+
+        assertEquals("forget", subject().buildChangesFromPlanJson(json).get(0).get("action"));
+    }
+
+    @Test
     void surfacesOutputOnlyChangesWhenNoResourceChangesExist() throws Exception {
         String json = """
                 {

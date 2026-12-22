@@ -50,6 +50,7 @@ import java.util.stream.Collectors;
 public class PrCommentService {
 
     private static final int MAX_COMMENT_LENGTH = 60000;
+    private static final Set<String> PLAN_CHANGE_ACTIONS = Set.of("create", "update", "delete", "replace", "import", "forget");
     private static final int MAX_TABLE_ROWS = 50;
     private static final Set<VcsType> PR_COMMENT_SUPPORTED_VCS = EnumSet.of(VcsType.GITHUB, VcsType.GITLAB, VcsType.BITBUCKET);
     private static final Pattern RUN_SUMMARY_PATTERN = Pattern.compile(
@@ -608,25 +609,33 @@ public class PrCommentService {
             StringBuilder table = new StringBuilder();
             table.append("| | Resource | Action |\n");
             table.append("|---|---|---|\n");
-            int shown = 0;
+            boolean changesOnly = !apply && job.getWorkspace().isPrPlanChangesOnly();
+            int visible = 0;
             for (Map<String, Object> change : changes) {
                 String action = String.valueOf(change.getOrDefault("action", "unknown"));
-                if ("no-op".equals(action)) {
+                // Older executors streamed "remove" or labelled a saved plan's forget action unknown.
+                if (!apply && ("remove".equals(action)
+                        || ("unknown".equals(action) && List.of("forget").equals(change.get("actions"))))) {
+                    action = "forget";
+                }
+                if ("no-op".equals(action) || (changesOnly
+                        && (Boolean.TRUE.equals(change.get("isOutputChange")) || !PLAN_CHANGE_ACTIONS.contains(action)))) {
                     continue;
                 }
-                if (shown >= MAX_TABLE_ROWS) {
-                    table.append("| | _").append(changes.size() - shown).append(" more resources - see full output below_ | |\n");
-                    break;
+                if (++visible > MAX_TABLE_ROWS) {
+                    continue;
                 }
 
                 Object addressRaw = change.get("address");
                 String address = addressRaw == null ? "?" : String.valueOf(addressRaw);
                 table.append("| ").append(actionIcon(action)).append(" | `").append(escapeTableCell(address)).append("` | ")
                         .append(action).append(" |\n");
-                shown++;
+            }
+            if (visible > MAX_TABLE_ROWS) {
+                table.append("| | _").append(visible - MAX_TABLE_ROWS).append(" more resources - see full output below_ | |\n");
             }
 
-            return shown == 0 ? Optional.empty() : Optional.of(table.toString());
+            return visible == 0 ? Optional.empty() : Optional.of(table.toString());
         } catch (Exception e) {
             log.warn("Unable to render structured changes table for job {}: {}", job.getId(), e.getMessage());
             return Optional.empty();
@@ -640,6 +649,7 @@ public class PrCommentService {
             case "update" -> "🔵";
             case "replace" -> "🟠";
             case "import" -> "⬇️";
+            case "forget" -> "⬆️";
             default -> "⚪";
         };
     }

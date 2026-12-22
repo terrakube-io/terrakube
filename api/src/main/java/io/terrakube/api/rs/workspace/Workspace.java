@@ -141,6 +141,9 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "require_approve_to_apply", nullable = false)
     private boolean requireApproveToApply = false;
 
+    @Column(name = "pr_plan_changes_only", nullable = false)
+    private boolean prPlanChangesOnly = true;
+
     @Column(name = "lock_description")
     private String lockDescription;
 

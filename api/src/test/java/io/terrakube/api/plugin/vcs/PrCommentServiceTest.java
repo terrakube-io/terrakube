@@ -15,6 +15,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
@@ -648,15 +650,109 @@ public class PrCommentServiceTest {
     }
 
     @Test
-    public void postPlanResultRendersStructuredChangesTable() throws Exception {
+    void planChangesOnlyFiltersBeforeLimitingRowsAndKeepsFullPlan() throws Exception {
         Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        stubStepOutput("data.aws_region.current will be read\nPlan: 2 to add, 1 to change, 2 to destroy.");
+        List<Map<String, Object>> changes = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            changes.add(Map.of("address", "module.app.data.aws_region.region" + i, "action", "unknown"));
+        }
+        for (String action : List.of("read", "no-op", "import", "forget", "create", "update", "delete", "replace")) {
+            changes.add(Map.of("address", "resource." + action, "action", action));
+        }
+        changes.add(Map.of("address", "resource.streamed", "action", "remove"));
+        changes.add(Map.of("address", "resource.legacy", "action", "unknown", "actions", List.of("forget")));
+        changes.add(Map.of("address", "output.example", "action", "update", "isOutputChange", true));
+        doReturn(objectMapper.writeValueAsString(Map.of("planStructuredOutput", Map.of("step", changes))))
+                .when(storageTypeService).getContext(job.getId());
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> comment = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).postPrComment(eq(job), comment.capture());
+        String markdown = comment.getValue();
+        for (String action : List.of("create", "update", "delete", "replace")) {
+            assertTrue(markdown.contains("`resource." + action + "`"));
+        }
+        assertFalse(markdown.contains("module.app.data"));
+        assertFalse(markdown.contains("resource.read"));
+        assertTrue(markdown.contains("`resource.import` | import |"));
+        assertTrue(markdown.contains("| ⬆️ | `resource.forget` | forget |"));
+        assertTrue(markdown.contains("| ⬆️ | `resource.streamed` | forget |"));
+        assertTrue(markdown.contains("`resource.legacy` | forget |"));
+        assertFalse(markdown.contains("output.example"));
+        assertFalse(markdown.contains("resource.no-op"));
+        assertFalse(markdown.contains("more resources"));
+        assertTrue(markdown.contains("data.aws_region.current will be read"));
+    }
+
+    @Test
+    void planChangesOnlyCountsOnlyOmittedChangesPastTheRowLimit() throws Exception {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        stubStepOutput("Plan: 0 to add, 52 to change, 0 to destroy.");
+        List<Map<String, Object>> changes = new ArrayList<>();
+        for (int i = 0; i < 52; i++) {
+            changes.add(Map.of("address", "aws_instance.example[" + i + "]", "action", "update"));
+            changes.add(Map.of("address", "data.aws_region.region" + i, "action", "read"));
+            changes.add(Map.of("address", "output.example" + i, "action", "create", "isOutputChange", true));
+        }
+        doReturn(objectMapper.writeValueAsString(Map.of("planStructuredOutput", Map.of("step", changes))))
+                .when(storageTypeService).getContext(job.getId());
+        doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+
+        subject.postPlanResult(job);
+
+        ArgumentCaptor<String> comment = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).postPrComment(eq(job), comment.capture());
+        String markdown = comment.getValue();
+        assertTrue(markdown.contains("`aws_instance.example[49]`"));
+        assertFalse(markdown.contains("`aws_instance.example[50]`"));
+        assertTrue(markdown.contains("_2 more resources"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void optedOutPlanAndApplyCountReadsButNotNoOpsInOverflow(boolean apply) throws Exception {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        // Enable the plan filter only for the apply case to verify it has no effect there.
+        job.getWorkspace().setPrPlanChangesOnly(apply);
+        stubStepOutput(apply ? "Apply complete! Resources: 51 added, 0 changed, 0 destroyed."
+                : "Plan: 51 to add, 0 to change, 0 to destroy.");
+        List<Map<String, String>> changes = new ArrayList<>();
+        changes.add(Map.of("address", "data.aws_region.current", "action", "read"));
+        for (int i = 0; i < 51; i++) {
+            changes.add(Map.of("address", "aws_instance.example[" + i + "]", "action", "create"));
+        }
+        changes.add(Map.of("address", "aws_instance.unchanged", "action", "no-op"));
+        String key = apply ? "applyStructuredOutput" : "planStructuredOutput";
+        doReturn(objectMapper.writeValueAsString(Map.of(key, Map.of("step", changes))))
+                .when(storageTypeService).getContext(job.getId());
+        if (apply) {
+            subject.postApplyResult(job);
+        } else {
+            doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
+            subject.postPlanResult(job);
+        }
+
+        ArgumentCaptor<String> comment = ArgumentCaptor.forClass(String.class);
+        verify(gitHubWebhookService).postPrComment(eq(job), comment.capture());
+        assertTrue(comment.getValue().contains("`data.aws_region.current`"));
+        assertTrue(comment.getValue().contains("_2 more resources"));
+    }
+
+    @Test
+    public void postPlanResultIncludesDataSourcesWhenOptedOut() throws Exception {
+        Job job = createJob(VcsType.GITHUB, 5, JobStatus.completed);
+        job.getWorkspace().setPrPlanChangesOnly(false);
         stubStepOutput("Plan: 2 to add, 0 to change, 1 to destroy.");
 
         Map<String, Object> createChange = Map.of("address", "aws_instance.example", "action", "create");
         Map<String, Object> deleteChange = Map.of("address", "aws_instance.old", "action", "delete");
         Map<String, Object> noOpChange = Map.of("address", "aws_instance.unchanged", "action", "no-op");
         String contextJson = objectMapper.writeValueAsString(Map.of(
-                "planStructuredOutput", Map.of("step-1", List.of(createChange, deleteChange, noOpChange))));
+                "planStructuredOutput", Map.of("step-1", List.of(createChange, deleteChange, noOpChange,
+                        Map.of("address", "data.aws_region.current", "action", "unknown")))));
         doReturn(contextJson).when(storageTypeService).getContext(job.getId());
 
         doReturn("12345").when(gitHubWebhookService).postPrComment(any(), any());
@@ -671,6 +767,7 @@ public class PrCommentServiceTest {
         assertTrue(markdown.contains("`aws_instance.example`"));
         assertTrue(markdown.contains("`aws_instance.old`"));
         assertFalse(markdown.contains("aws_instance.unchanged"));
+        assertTrue(markdown.contains("`data.aws_region.current`"));
     }
 
     @Test
