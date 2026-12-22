@@ -99,15 +99,17 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     }
 
     private Run run(String via, Template template) {
-        Organization organization = organizationRepository.findById(UUID.fromString(ORGANIZATION_ID)).orElseThrow();
-        Workspace workspace = workspaceRepository.findById(UUID.fromString(WORKSPACE_ID)).orElseThrow();
+        return run(via, template, workspace());
+    }
+
+    private Run run(String via, Template template, Workspace workspace) {
         Job job = new Job();
         job.setStatus(JobStatus.running);
         job.setVia(via);
         job.setTemplateReference(template.getId().toString());
         // What the run executes is the flow stored on it when it started, not the template as it is later.
         job.setTcl(template.getTcl());
-        job.setOrganization(organization);
+        job.setOrganization(workspace.getOrganization());
         job.setWorkspace(workspace);
         job = jobRepository.saveAndFlush(job);
         Step step = new Step();
@@ -435,19 +437,29 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
 
     @Test
     void autoRemediationCreatesQuartzJobContextWhenDispatchedFromAfterCommit() throws Exception {
-        jdbcTemplate.update(
-                "update workspace set drift_detection_enabled = true, drift_auto_remediate = true, "
-                        + "drift_auto_paused = false, locked = false, execution_mode = 'remote' where id = ?",
-                WORKSPACE_ID);
+        // The dispatcher skips workspaces with active jobs, including jobs left by other test classes.
+        Workspace ws = new Workspace();
+        ws.setName("drift-remediation-" + UUID.randomUUID());
+        ws.setSource("https://github.com/acme/repo.git");
+        ws.setBranch("main");
+        ws.setTerraformVersion("1.9.0");
+        ws.setExecutionMode(ExecutionMode.remote);
+        ws.setInheritExecutionMode(false);
+        ws.setOrganization(organizationRepository.findById(UUID.fromString(ORGANIZATION_ID)).orElseThrow());
+        ws.setDriftDetectionEnabled(true);
+        ws.setDriftAutoRemediate(true);
+        ws.setDefaultTemplate(planAndApply.getId().toString());
+        ws = workspaceRepository.saveAndFlush(ws);
+        Run driftRun = null;
         Integer remediationJobId = null;
         try {
-            Run driftRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+            driftRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly, ws);
             executorSendsTheFinalPlan(driftRun, ONE_CHANGE);
             finishes(driftRun, JobStatus.completed);
 
             Job remediation = jobRepository
                     .findFirstByWorkspaceAndViaAndTriggeredByJobIdIsNotNullOrderByIdDesc(
-                            workspace(), JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue())
+                            ws, JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue())
                     .orElse(null);
             assertThat(remediation).isNotNull();
             assertThat(remediation.getTriggeredByJobId()).isEqualTo(driftRun.job().getId());
@@ -460,9 +472,11 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
                 scheduler.deleteJob(new JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + remediationJobId));
                 jdbcTemplate.update("delete from job where id = ?", remediationJobId);
             }
-            jdbcTemplate.update(
-                    "update workspace set drift_detection_enabled = false, drift_auto_remediate = false where id = ?",
-                    WORKSPACE_ID);
+            if (driftRun != null) {
+                stepRepository.deleteById(driftRun.stepId());
+                jobRepository.deleteById(driftRun.job().getId());
+            }
+            workspaceRepository.deleteById(ws.getId());
         }
     }
 

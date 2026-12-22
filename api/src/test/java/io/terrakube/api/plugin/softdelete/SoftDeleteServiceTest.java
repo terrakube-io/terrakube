@@ -143,7 +143,7 @@ class SoftDeleteServiceTest {
         workspace.setSchedule(List.of());
         org.quartz.Scheduler mockScheduler = mock(org.quartz.Scheduler.class);
         SoftDeleteService serviceWithScheduler = new SoftDeleteService(scheduleJobService, null, null,
-                jobRepository, mockScheduler, jobStatusChangeService, announcementRepository, webhookRepository,
+                jobRepository, outcomes, mockScheduler, jobStatusChangeService, announcementRepository, webhookRepository,
                 repoWebhookSyncScheduler);
 
         serviceWithScheduler.disableWorkspaceSchedules(workspace);
