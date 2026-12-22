@@ -1744,6 +1744,148 @@ class RemoteTfeServiceTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+            "false, '', https://localhost",
+            "true, '', ''",
+            "true, /api, /api"
+    })
+    void currentStateDownloadUrlHonorsRelativeStateDownloadUrls(
+            boolean relativeStateDownloadUrls, String apiPathPrefix, String expectedUrlPrefix) throws Exception {
+        RemoteTfeService service = remoteTfeService();
+        ReflectionTestUtils.setField(service, "apiPathPrefix", apiPathPrefix);
+        if (relativeStateDownloadUrls) {
+            ReflectionTestUtils.setField(service, "relativeStateDownloadUrls", true);
+        }
+
+        Organization org = organization("sample-org");
+        org.setId(UUID.fromString("11111111-1111-1111-1111-111111111111"));
+        Team adminTeam = team("admins");
+        org.setTeam(List.of(adminTeam));
+        Workspace workspace = workspace("app", org);
+        workspace.setId(UUID.fromString("22222222-2222-2222-2222-222222222222"));
+        when(workspaceRepository.findById(workspace.getId())).thenReturn(Optional.of(workspace));
+        when(workspaceRepository.getReferenceById(workspace.getId())).thenReturn(workspace);
+        when(storageTypeService.getCurrentTerraformState(org.getId().toString(), workspace.getId().toString()))
+                .thenReturn("{\"serial\":7,\"terraform_version\":\"1.12.5\"}".getBytes(StandardCharsets.UTF_8));
+
+        JwtAuthenticationToken user = currentUser();
+        when(teamTokenService.getCurrentGroups(user)).thenReturn(List.of("admins"));
+        when(rbacService.canManageState(adminTeam)).thenReturn(true);
+
+        StateData result = service.getCurrentWorkspaceState(workspace.getId().toString(), user);
+
+        assertNotNull(result);
+        String expectedUrl = expectedUrlPrefix + "/tfstate/v1/organization/" + org.getId()
+                + "/workspace/" + workspace.getId() + "/state/terraform.tfstate";
+        assertEquals(expectedUrl, result.getData().getAttributes().get("hosted-state-download-url"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "false, '', https://localhost",
+            "true, '', ''",
+            "true, /api, /api"
+    })
+    void historyStateDownloadUrlsHonorRelativeStateDownloadUrls(
+            boolean relativeStateDownloadUrls, String apiPathPrefix, String expectedUrlPrefix) {
+        RemoteTfeService service = remoteTfeService();
+        ReflectionTestUtils.setField(service, "apiPathPrefix", apiPathPrefix);
+        if (relativeStateDownloadUrls) {
+            ReflectionTestUtils.setField(service, "relativeStateDownloadUrls", true);
+        }
+
+        Organization org = organization("sample-org");
+        org.setId(UUID.fromString("11111111-1111-1111-1111-111111111111"));
+        Team adminTeam = team("admins");
+        org.setTeam(List.of(adminTeam));
+        Workspace workspace = workspace("app", org);
+        workspace.setId(UUID.fromString("22222222-2222-2222-2222-222222222222"));
+        UUID historyId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+        History history = new History();
+        history.setId(historyId);
+        history.setWorkspace(workspace);
+        when(historyRepository.findById(historyId)).thenReturn(Optional.of(history));
+        when(archiveRepository.findByHistoryAndType(history,
+                io.terrakube.api.rs.workspace.history.archive.ArchiveType.RAW)).thenReturn(Optional.empty());
+        when(archiveRepository.findByHistoryAndType(history,
+                io.terrakube.api.rs.workspace.history.archive.ArchiveType.JSON)).thenReturn(Optional.empty());
+
+        JwtAuthenticationToken user = currentUser();
+        when(teamTokenService.getCurrentGroups(user)).thenReturn(List.of("admins"));
+        when(rbacService.canManageState(adminTeam)).thenReturn(true);
+
+        StateData result = service.getWorkspaceState(historyId.toString(), user);
+
+        assertNotNull(result);
+        String statePath = "/tfstate/v1/organization/" + org.getId()
+                + "/workspace/" + workspace.getId() + "/state/terraform.tfstate";
+        String jsonStatePath = "/tfstate/v1/organization/" + org.getId()
+                + "/workspace/" + workspace.getId() + "/state/" + historyId + ".json";
+        assertEquals(expectedUrlPrefix + statePath,
+                result.getData().getAttributes().get("hosted-state-download-url"));
+        assertEquals(expectedUrlPrefix + jsonStatePath,
+                result.getData().getAttributes().get("hosted-json-state-download-url"));
+    }
+
+    @Test
+    void hostedStateUploadUrlsUseLoopbackBaseFromConfiguredHeader() {
+        RemoteTfeService service = remoteTfeService();
+        ReflectionTestUtils.setField(service, "cliBaseUrlHeader", "X-Terrakube-Cli-Base-Url");
+
+        Organization sampleOrg = organization("sample-org");
+        sampleOrg.setId(UUID.fromString("11111111-1111-1111-1111-111111111111"));
+        Team adminTeam = team("admins");
+        sampleOrg.setTeam(List.of(adminTeam));
+        Workspace workspace = workspace("app", sampleOrg);
+        workspace.setId(UUID.fromString("22222222-2222-2222-2222-222222222222"));
+        UUID historyId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+        History history = new History();
+        history.setId(historyId);
+        history.setWorkspace(workspace);
+        when(historyRepository.findById(historyId)).thenReturn(Optional.of(history));
+
+        io.terrakube.api.rs.workspace.history.archive.Archive rawArchive =
+                new io.terrakube.api.rs.workspace.history.archive.Archive();
+        rawArchive.setId(UUID.fromString("44444444-4444-4444-4444-444444444444"));
+        io.terrakube.api.rs.workspace.history.archive.Archive jsonArchive =
+                new io.terrakube.api.rs.workspace.history.archive.Archive();
+        jsonArchive.setId(UUID.fromString("55555555-5555-5555-5555-555555555555"));
+        when(archiveRepository.findByHistoryAndType(history,
+                io.terrakube.api.rs.workspace.history.archive.ArchiveType.RAW)).thenReturn(Optional.of(rawArchive));
+        when(archiveRepository.findByHistoryAndType(history,
+                io.terrakube.api.rs.workspace.history.archive.ArchiveType.JSON)).thenReturn(Optional.of(jsonArchive));
+
+        JwtAuthenticationToken user = currentUser();
+        when(teamTokenService.getCurrentGroups(user)).thenReturn(List.of("admins"));
+        when(rbacService.canManageState(adminTeam)).thenReturn(true);
+
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-Terrakube-Cli-Base-Url", "http://127.0.0.1:3796/api");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            StateData result = service.getWorkspaceState(historyId.toString(), user);
+
+            assertNotNull(result);
+            assertEquals("http://127.0.0.1:3796/api/tfstate/v1/archive/44444444-4444-4444-4444-444444444444/terraform.tfstate",
+                    result.getData().getAttributes().get("hosted-state-upload-url"));
+            assertEquals("http://127.0.0.1:3796/api/tfstate/v1/archive/55555555-5555-5555-5555-555555555555/terraform.json.tfstate",
+                    result.getData().getAttributes().get("hosted-json-state-upload-url"));
+
+            org.springframework.mock.web.MockHttpServletRequest requestWithoutHeader =
+                    new org.springframework.mock.web.MockHttpServletRequest();
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(requestWithoutHeader));
+            StateData resultWithoutHeader = service.getWorkspaceState(historyId.toString(), user);
+            assertTrue(resultWithoutHeader.getData().getAttributes().get("hosted-state-upload-url").toString()
+                    .startsWith("https://localhost/tfstate/v1/archive/"));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"NeverExecuted", "failed", "completed"})
     void localStateUploadUpdatesWorkspaceStatusAndDate(JobStatus previousStatus) {
         Workspace workspace = workspace("local-ws", organization("sample-org"));
@@ -3129,11 +3271,11 @@ class RemoteTfeServiceTest {
 
         Job job = new Job();
         job.setId(555);
-        Organization org = organization("sample-org");
+        Organization organization = organization("sample-org");
         Team adminTeam = team("admins");
-        org.setTeam(List.of(adminTeam));
-        Workspace ws = workspace("sample-ws", org);
-        job.setOrganization(org);
+        organization.setTeam(List.of(adminTeam));
+        Workspace ws = workspace("sample-ws", organization);
+        job.setOrganization(organization);
         job.setWorkspace(ws);
         job.setStatus(JobStatus.completed);
 
@@ -3148,7 +3290,7 @@ class RemoteTfeServiceTest {
         JwtAuthenticationToken token = currentUser();
         when(teamTokenService.getCurrentGroups(token)).thenReturn(List.of("admins"));
         when(rbacService.canManageWorkspace(Mockito.any(Team.class))).thenReturn(true);
-        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(org);
+        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(organization);
 
         var plan = service.getPlan(555, token);
         assertNotNull(plan);
@@ -3158,6 +3300,70 @@ class RemoteTfeServiceTest {
         when(encryptionService.encrypt("555")).thenReturn("encrypted-token-no-expiry");
         var legacyPlan = service.getPlan(555, token);
         assertTrue(legacyPlan.getData().getAttributes().get("log-read-url").toString().contains("encrypted-token-no-expiry"));
+    }
+
+    @Test
+    void logReadUrlUsesLoopbackBaseFromConfiguredHeader() {
+        RemoteTfeService service = remoteTfeService();
+        service.setLogReadUrlExpiryMinutes(0);
+        ReflectionTestUtils.setField(service, "cliBaseUrlHeader", "X-Terrakube-Cli-Base-Url");
+
+        Job job = new Job();
+        job.setId(556);
+        Organization sampleOrg = organization("sample-org");
+        Team adminTeam = team("admins");
+        sampleOrg.setTeam(List.of(adminTeam));
+        Workspace ws = workspace("sample-ws", sampleOrg);
+        job.setOrganization(sampleOrg);
+        job.setWorkspace(ws);
+        job.setStatus(JobStatus.completed);
+
+        when(jobRepository.findById(556)).thenReturn(Optional.of(job));
+        when(encryptionService.encrypt("556")).thenReturn("deterministic-encrypted-token");
+
+        JwtAuthenticationToken token = currentUser();
+        when(teamTokenService.getCurrentGroups(token)).thenReturn(List.of("admins"));
+        when(rbacService.canManageWorkspace(Mockito.any(Team.class))).thenReturn(true);
+        when(organizationRepository.getOrganizationByName("sample-org")).thenReturn(sampleOrg);
+
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            request.addHeader("X-Terrakube-Cli-Base-Url", "http://127.0.0.1:3796/api/");
+            assertEquals("http://127.0.0.1:3796/api/remote/tfe/v2/plans/logs/deterministic-encrypted-token",
+                    service.getPlan(556, token).getData().getAttributes().get("log-read-url"));
+
+            org.springframework.mock.web.MockHttpServletRequest evil = new org.springframework.mock.web.MockHttpServletRequest();
+            evil.addHeader("X-Terrakube-Cli-Base-Url", "https://attacker.example/api");
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(evil));
+            assertEquals("https://localhost/remote/tfe/v2/plans/logs/deterministic-encrypted-token",
+                    service.getPlan(556, token).getData().getAttributes().get("log-read-url"));
+
+            ReflectionTestUtils.setField(service, "cliBaseUrlHeader", "");
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
+            assertEquals("https://localhost/remote/tfe/v2/plans/logs/deterministic-encrypted-token",
+                    service.getPlan(556, token).getData().getAttributes().get("log-read-url"));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "http://127.0.0.1:3791/api, http://127.0.0.1:3791/api",
+            "http://localhost:8080/, http://localhost:8080",
+            "https://[::1]:9000/api, https://[::1]:9000/api",
+            "https://terrakube.example.com/api, ''",
+            "http://127.0.0.1.attacker.example/api, ''",
+            "ftp://127.0.0.1/api, ''",
+            "http://user@127.0.0.1/api, ''",
+            "http://127.0.0.1/api?x=1, ''"
+    })
+    void loopbackBaseUrlAcceptsOnlyLoopbackHttp(String header, String expected) {
+        assertEquals(expected, RemoteTfeService.loopbackBaseUrl(header).orElse(""));
     }
 
     @Test

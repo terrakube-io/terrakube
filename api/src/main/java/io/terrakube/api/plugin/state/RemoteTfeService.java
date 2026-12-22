@@ -100,6 +100,10 @@ import org.springframework.http.HttpStatus;
 import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
+import java.net.URI;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.concurrent.TimeUnit;
 
@@ -159,6 +163,16 @@ public class RemoteTfeService {
     // Relative links are resolved by the CLI against the host it called: /api on a single-domain host.
     @Value("#{@publicUrls.apiPathPrefix()}")
     private String apiPathPrefix = "";
+
+    // Terraform resolves state download URLs against its discovered API endpoint.
+    @Value("${io.terrakube.tfe.relative-state-download-urls:false}")
+    private boolean relativeStateDownloadUrls = false;
+
+    // Name of a request header carrying the base URL of the client's local authenticating proxy
+    // (set by the client's local authenticating proxy). Upload and log links must be absolute for go-tfe, so they use it.
+    // Empty disables it.
+    @Value("${io.terrakube.tfe.cli-base-url-header:}")
+    private String cliBaseUrlHeader = "";
 
     // Uploads are spooled to disk (#3852), so cap their size to keep a client from filling it.
     @Value("${io.terrakube.configuration.max-size-bytes:1073741824}")
@@ -325,6 +339,42 @@ public class RemoteTfeService {
         this.jobNotificationTrigger = jobNotificationTrigger;
         this.projectDefaultTagService = projectDefaultTagService;
         this.objectMapper = objectMapper;
+    }
+
+    private String cliApiBaseUrl() {
+        if (cliBaseUrlHeader == null || cliBaseUrlHeader.isBlank()) {
+            return apiBaseUrl;
+        }
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (!(attributes instanceof ServletRequestAttributes servletAttributes)) {
+            return apiBaseUrl;
+        }
+        String value = servletAttributes.getRequest().getHeader(cliBaseUrlHeader);
+        return loopbackBaseUrl(value).orElse(apiBaseUrl);
+    }
+
+    // Only a loopback http(s) base is accepted, so a forged header can't send tickets or log capabilities elsewhere.
+    static Optional<String> loopbackBaseUrl(String value) {
+        if (value == null || value.isBlank()) {
+            return Optional.empty();
+        }
+        URI uri;
+        try {
+            uri = URI.create(value.trim());
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        String host = uri.getHost();
+        boolean httpScheme = "http".equals(uri.getScheme()) || "https".equals(uri.getScheme());
+        boolean loopback = "127.0.0.1".equals(host) || "localhost".equals(host) || "[::1]".equals(host) || "::1".equals(host);
+        if (!httpScheme || !loopback || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return Optional.empty();
+        }
+        String base = value.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return Optional.of(base);
     }
 
     // The executor daemon is not an identity of its own here. Its token names one job and reaches the
@@ -1753,12 +1803,12 @@ public class RemoteTfeService {
 
             responseAttributes.put("hosted-state-download-url", String
                     .format("%s/tfstate/v1/organization/%s/workspace/%s/state/terraform.tfstate",
-                            apiBaseUrl,
+                            (relativeStateDownloadUrls ? apiPathPrefix : apiBaseUrl),
                             history.getWorkspace().getOrganization().getId().toString(),
                             history.getWorkspace().getId()));
             responseAttributes.put("hosted-json-state-download-url", String
                     .format("%s/tfstate/v1/organization/%s/workspace/%s/state/%s.json",
-                            apiBaseUrl,
+                            (relativeStateDownloadUrls ? apiPathPrefix : apiBaseUrl),
                             history.getWorkspace().getOrganization().getId().toString(),
                             history.getWorkspace().getId(),
                             history.getId().toString()));
@@ -1776,13 +1826,13 @@ public class RemoteTfeService {
             if (archiveRawState.isPresent())
                 responseAttributes.put("hosted-state-upload-url", String
                         .format("%s/tfstate/v1/archive/%s/terraform.tfstate",
-                                apiBaseUrl,
+                                cliApiBaseUrl(),
                                 archiveRawState.get().getId()));
 
             if (archiveJsonState.isPresent())
                 responseAttributes.put("hosted-json-state-upload-url", String
                         .format("%s/tfstate/v1/archive/%s/terraform.json.tfstate",
-                                apiBaseUrl,
+                                cliApiBaseUrl(),
                                 archiveJsonState.get().getId()));
 
             response.getData().setAttributes(responseAttributes);
@@ -1844,7 +1894,7 @@ public class RemoteTfeService {
             responseAttributes.put("vcs-commit-sha", null);
             responseAttributes.put("hosted-state-download-url", String
                     .format("%s/tfstate/v1/organization/%s/workspace/%s/state/terraform.tfstate",
-                            apiBaseUrl,
+                            (relativeStateDownloadUrls ? apiPathPrefix : apiBaseUrl),
                             workspace.getOrganization().getId().toString(),
                             workspace.getId().toString()));
 
@@ -1899,7 +1949,7 @@ public class RemoteTfeService {
         }
         String ticket = uploadTicketService.generateTicket(content.getId().toString());
         String uploadUrl = String.format("%s/remote/tfe/v2/configuration-versions/%s?ticket=%s",
-                apiBaseUrl, content.getId().toString(), ticket);
+                cliApiBaseUrl(), content.getId().toString(), ticket);
         configurationData.getData().getAttributes().put("upload-url", uploadUrl);
         log.debug("upload-url generated for content {}", content.getId());
         return configurationData;
@@ -2685,7 +2735,7 @@ public class RemoteTfeService {
         planRunModel.getAttributes().put("status", planStatus);
         String encryptedPlanId = buildLogCapabilityToken(planId);
         planRunModel.getAttributes().put("log-read-url",
-                String.format("%s/remote/tfe/v2/plans/logs/%s", apiBaseUrl, encryptedPlanId));
+                String.format("%s/remote/tfe/v2/plans/logs/%s", cliApiBaseUrl(), encryptedPlanId));
         plansData.setData(planRunModel);
         return plansData;
     }
@@ -2743,7 +2793,7 @@ public class RemoteTfeService {
         applyModel.getAttributes().put("status", applyStatus);
         String encryptedPlanId = buildLogCapabilityToken(planId);
         applyModel.getAttributes().put("log-read-url",
-                String.format("%s/remote/tfe/v2/applies/logs/%s", apiBaseUrl, encryptedPlanId));
+                String.format("%s/remote/tfe/v2/applies/logs/%s", cliApiBaseUrl(), encryptedPlanId));
 
         applyRunData.setData(applyModel);
         return applyRunData;
