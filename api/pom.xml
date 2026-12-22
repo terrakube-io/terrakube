@@ -22,7 +22,7 @@
         <mssql-jdbc.version>13.6.3.jre11</mssql-jdbc.version>
         <msal4j.version>1.26.1</msal4j.version>
         <lombok.version>1.18.48</lombok.version>
-        <semver4j.version>6.1.0</semver4j.version>
+        <semver4j.version>6.2.0</semver4j.version>
         <wiremock.version>4.4.3</wiremock.version>
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
@@ -30,8 +30,8 @@
         <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
-        <aws-sdk.version>2.60.1</aws-sdk.version>
-        <gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
+        <aws-sdk.version>2.61.0</aws-sdk.version>
+        <gcp-libraries-bom.version>26.96.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
         <commons-text.version>1.15.0</commons-text.version>
         <commons-collections4.version>4.6.0</commons-collections4.version>
@@ -397,7 +397,7 @@
         <dependency>
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>
-            <version>10.11</version>
+            <version>10.11.1</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
