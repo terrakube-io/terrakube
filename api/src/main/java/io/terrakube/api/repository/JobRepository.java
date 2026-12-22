@@ -25,6 +25,42 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface JobRepository extends JpaRepository<Job, Integer> {
+    interface StatusSummary {
+        JobStatus getStatus();
+        long getTotal();
+        Date getOldestUpdate();
+    }
+
+    @Query("""
+            select j.status as status, count(j) as total, min(j.updatedDate) as oldestUpdate
+              from job j join j.workspace w
+             where j.deleted = false and w.deleted = false
+             group by j.status
+            """)
+    List<StatusSummary> summarizeRetainedJobs();
+
+    interface ActionRun {
+        int getRunId();
+        UUID getWorkspaceId();
+        String getWorkspaceName();
+        JobStatus getStatus();
+        String getVia();
+        Date getLastUpdate();
+    }
+
+    // Select the latest retained run, not the latest failure. A newer pending run clears a failure.
+    @Query("""
+            select j.id as runId, w.id as workspaceId, w.name as workspaceName,
+                   j.status as status, j.via as via, j.updatedDate as lastUpdate
+              from job j join j.workspace w
+             where j.deleted = false and w.deleted = false
+               and (j.status = io.terrakube.api.rs.job.JobStatus.waitingApproval
+                    or (j.status = io.terrakube.api.rs.job.JobStatus.failed and not exists (
+                        select newer.id from job newer
+                         where newer.workspace = w and newer.deleted = false and newer.id > j.id)))
+            """)
+    List<ActionRun> findActionRuns();
+
 
     @Query("""
             select w.iacType, coalesce(j.resolvedTerraformVersion, w.terraformVersion),
@@ -227,7 +263,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     int clearPlanArtifactsLocation(@Param("jobId") int jobId);
 
     @Modifying(flushAutomatically = true)
-    @Query("update job j set j.status = :status where j.id = :jobId")
+    @Query("update job j set j.status = :status where j.id = :jobId and j.status <> :status")
     int updateStatusById(@Param("status") JobStatus status, @Param("jobId") int jobId);
 
     @Modifying(flushAutomatically = true)

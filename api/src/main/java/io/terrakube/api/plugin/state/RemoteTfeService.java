@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -201,6 +202,9 @@ public class RemoteTfeService {
 
     @Autowired
     private JobStatusChangeService jobStatusChangeService;
+
+    @Autowired
+    private JobOutcomeMetrics outcomes;
 
     @Autowired
     private JobApprovalService jobApprovalService;
@@ -2649,8 +2653,10 @@ public class RemoteTfeService {
         }
 
         try {
+            JobStatus before = job.getStatus();
             job.setStatus(JobStatus.cancelled);
             job = jobRepository.save(job);
+            outcomes.afterWrite(job, before);
             jobNotificationTrigger.notifyStatusChanged(job);
             scheduleJobService.deleteJobContext(job.getId());
         } catch (ParseException | SchedulerException e) {

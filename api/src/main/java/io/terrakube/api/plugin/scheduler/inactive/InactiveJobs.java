@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.inactive;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.scheduler.ExecutionLease;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
@@ -42,6 +43,7 @@ public class InactiveJobs implements org.quartz.Job {
 
     private final GitLabWebhookService gitLabWebhookService;
     private final JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
     private final RedisTemplate<String, Object> redisTemplate;
     private final GitHubWebhookService gitHubWebhookService;
     private final AzDevOpsWebhookService azDevOpsWebhookService;
@@ -86,8 +88,10 @@ public class InactiveJobs implements org.quartz.Job {
     }
 
     private void closeExpiredJob(Job job, InactiveJobsProperties.Expiry expiry, JobExecutionContext jobExecutionContext) throws Exception {
+        JobStatus before = job.getStatus();
         expiry.applyTo(job);
         jobRepository.save(job);
+        outcomes.afterWrite(job, before);
         redisTemplate.delete(String.valueOf(job.getId()));
         // Steps first: the failure summary in the notification is read from the step that failed.
         failPendingSteps(job, expiry.finalStatus());

@@ -65,6 +65,7 @@
                         </bindings>
                         <env>
                             <BP_OPENTELEMETRY_ENABLED>true</BP_OPENTELEMETRY_ENABLED>
+                            <BPE_DEFAULT_OTEL_INSTRUMENTATION_MICROMETER_ENABLED>true</BPE_DEFAULT_OTEL_INSTRUMENTATION_MICROMETER_ENABLED>
                             <BP_JVM_VERSION>25</BP_JVM_VERSION>
                             <!-- Paketo otherwise calculates -XX:MaxDirectMemorySize=10M, too small for Netty 4.2 (see docs/ops/jvm-direct-memory.md).
                                  Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->

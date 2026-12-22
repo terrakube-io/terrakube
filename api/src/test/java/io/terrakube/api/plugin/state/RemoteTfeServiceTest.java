@@ -3464,6 +3464,8 @@ class RemoteTfeServiceTest {
     @EnumSource(value = JobStatus.class, names = {"pending", "queue", "running", "waitingApproval", "approved"})
     void activeRunsCanBeDiscardedByAnApprover(JobStatus activeStatus) {
         RemoteTfeService service = spy(remoteTfeService());
+        var outcomes = Mockito.mock(io.terrakube.api.plugin.metrics.JobOutcomeMetrics.class);
+        ReflectionTestUtils.setField(service, "outcomes", outcomes);
         Job job = jobWaitingAtTheApprovalStep(activeStatus);
         job.setId(4414);
         when(jobRepository.getReferenceById(4414)).thenReturn(job);
@@ -3475,6 +3477,7 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.cancelled, job.getStatus());
         verify(jobRepository).save(job);
+        verify(outcomes).afterWrite(job, activeStatus);
         verify(jobNotificationTrigger).notifyStatusChanged(job);
     }
 

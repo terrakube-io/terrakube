@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.*;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
@@ -41,6 +42,7 @@ public class TclService {
     private static final String IMPORT_DIRECTORY = "%s/.terraform-spring-boot/importCommands/%s";
 
     JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
     StepRepository stepRepository;
     TemplateRepository templateRepository;
     VcsRepository vcsRepository;
@@ -62,8 +64,11 @@ public class TclService {
                 String tcl = getTemplateTcl(job.getTemplateReference(), job);
                 if (tcl == null) {
                     log.error("Template {} not found or does not belong to job organization for job {}", job.getTemplateReference(), job.getId());
+                    JobStatus before = job.getStatus();
                     job.setStatus(JobStatus.failed);
-                    return jobRepository.save(job);
+                    Job saved = jobRepository.save(job);
+                    outcomes.afterWrite(job, before);
+                    return saved;
                 }
                 job.setTcl(tcl);
                 jobRepository.save(job);
