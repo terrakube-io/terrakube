@@ -4,6 +4,7 @@ import { createMemoryRouter, Outlet, RouterProvider, useLocation, useParams, typ
 import { workspacePage, workspaceTabsPage } from "@/domain/Home/pageKey";
 import WorkspaceTabs from "../WorkspaceTabs";
 import { useWorkspaceTab } from "../WorkspaceTabContext";
+import { MAX_WORKSPACE_TABS } from "../workspaceTabsStore";
 
 // jsdom has no fetch Request, which the data router builds on every navigation. These routes have no
 // loaders, so the router only reads the URL and the abort signal.
@@ -200,6 +201,22 @@ describe("WorkspaceTabs", () => {
     await back();
     expect(await within(visible()).findByText("workspace list")).toBeInTheDocument();
     expect(tabNames()).toEqual(["workspace ws-a", "Workspaces"]);
+  });
+
+  it("closes the oldest tab, but not the one being left, when a new tab would pass the cap", async () => {
+    const tabs = Array.from({ length: MAX_WORKSPACE_TABS }, (_, i) => ({
+      key: `t${i}`,
+      path: `${list}/ws-${i}`,
+      title: `workspace ws-${i}`,
+    }));
+    sessionStorage.setItem("terrakube.workspaceTabs.org-1", JSON.stringify({ tabs, activeKey: "t0" }));
+    setup(`${list}/ws-0`);
+    await within(visible()).findByText(`overview ${list}/ws-0`);
+
+    fireEvent.click(screen.getByRole("button", { name: /add tab/i }));
+
+    expect(await within(visible()).findByText("workspace list")).toBeInTheDocument();
+    expect(tabNames()).toEqual(["workspace ws-0", ...tabs.slice(2).map((item) => item.title), "Workspaces"]);
   });
 
   it("keeps a restored tab's name while its page is still loading", async () => {

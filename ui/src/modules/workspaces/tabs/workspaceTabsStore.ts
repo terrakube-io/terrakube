@@ -3,7 +3,23 @@
 export type StoredTab = { key: string; path: string; title?: string };
 export type StoredTabs = { tabs: StoredTab[]; activeKey: string };
 
+/** At most this many tabs stay open: each one keeps its page mounted, and a workspace page polls its runs. */
+export const MAX_WORKSPACE_TABS = 10;
+
 const keyFor = (organizationId: string) => `terrakube.workspaceTabs.${organizationId}`;
+
+/**
+ * `tabs` with `tab` opened at the end. Past the cap the oldest tabs close, except `keepKey`, the tab the person
+ * is leaving for the new one.
+ */
+export function openWorkspaceTab(tabs: StoredTab[], tab: StoredTab, keepKey: string): StoredTab[] {
+  const open = [...tabs, tab];
+  while (open.length > MAX_WORKSPACE_TABS) {
+    const oldest = open.findIndex((item) => item.key !== keepKey);
+    open.splice(oldest, 1);
+  }
+  return open;
+}
 
 export function readWorkspaceTabs(organizationId: string): StoredTabs | null {
   try {
