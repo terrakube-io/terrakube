@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.terrakube.api.plugin.logs.LogsService;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.streaming.StreamingService;
@@ -98,11 +99,13 @@ class ContextControllerTest {
         ContextWriteService writeService = new ContextWriteService(jobRepository, new ContextWriteLock(redisTemplate), readService,
                 sanitizer, storageTypeService, storageMetrics, new ObjectMapper());
         return new ContextController(sanitizer, streamingService, readService, writeService,
-                policyEvaluationService, jobLogAccessService, authenticatedUser(), new ObjectMapper(), planSummaryRecorder);
+                policyEvaluationService, jobLogAccessService, authenticatedUser(), new ObjectMapper(), planSummaryRecorder, logsService);
     }
 
     // Null unless a test sets it, which is how the controller is built without a recorder.
     private PlanSummaryRecorder planSummaryRecorder;
+
+    private LogsService logsService = Mockito.mock(LogsService.class);
 
     /** A storage mock whose reads return the last saved context, so successive writes build on each other. */
     private StorageTypeService inMemoryStorage(String initialContext) {
@@ -831,6 +834,66 @@ class ContextControllerTest {
         JsonNode afterLegacyNullJson = new ObjectMapper().readTree(afterPatchLegacyNull.getBody());
         assertFalse(afterLegacyNullJson.has("infracost"));
         assertEquals(150.0, afterLegacyNullJson.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
+    }
+
+    @Test
+    void patchPublishesLiveContextUpdateWhenStructuredOutputIsApplied() throws IOException {
+        StorageTypeService storageTypeService = inMemoryStorage("{}");
+        JobRepository jobRepository = runningJob();
+        logsService = Mockito.mock(LogsService.class);
+        ContextController controller = controller(storageTypeService, jobRepository);
+
+        ResponseEntity<String> response = controller.patchContext(1,
+                "{\"revision\":10,\"set\":{\"planStructuredOutput/s1\":[{\"address\":\"null_resource.a\"}],\"jobDiagnostics/s1\":[]}}");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        verify(logsService).publishContextUpdate(Mockito.eq(1), Mockito.eq("s1"),
+                Mockito.argThat(json -> json.contains("\"phase\":\"plan\"")
+                        && json.contains("\"null_resource.a\"")
+                        && json.contains("\"jobDiagnostics\"")));
+    }
+
+    @Test
+    void patchSucceedsEvenWhenLiveContextPublicationFails() throws IOException {
+        StorageTypeService storageTypeService = inMemoryStorage("{}");
+        JobRepository jobRepository = runningJob();
+        logsService = Mockito.mock(LogsService.class);
+        Mockito.doThrow(new RuntimeException("redis down"))
+                .when(logsService).publishContextUpdate(Mockito.anyInt(), Mockito.anyString(), Mockito.anyString());
+        ContextController controller = controller(storageTypeService, jobRepository);
+
+        ResponseEntity<String> response = controller.patchContext(1,
+                "{\"revision\":10,\"set\":{\"applyStructuredOutput/s1\":[]}}");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("{\"applied\":1,\"skipped\":0}", response.getBody());
+    }
+
+    @Test
+    void patchSanitizesSensitiveValuesInPublishedLiveContextUpdateAndPreservesExistingChangesOnDiagnosticsPatch()
+            throws IOException {
+        StorageTypeService storageTypeService = inMemoryStorage("{}");
+        JobRepository jobRepository = runningJob();
+        logsService = Mockito.mock(LogsService.class);
+        ContextController controller = controller(storageTypeService, jobRepository);
+
+        controller.patchContext(1,
+                "{\"revision\":10,\"set\":{\"planStructuredOutput/s1\":[{\"address\":\"aws_db.main\","
+                        + "\"after\":{\"password\":\"super-secret\"},\"afterSensitive\":{\"password\":true}}]}}");
+
+        verify(logsService).publishContextUpdate(Mockito.eq(1), Mockito.eq("s1"),
+                Mockito.argThat(json -> !json.contains("super-secret")
+                        && json.contains("\"password\":null")
+                        && json.contains("\"phase\":\"plan\"")));
+
+        Mockito.reset(logsService);
+        controller.patchContext(1,
+                "{\"revision\":11,\"set\":{\"jobDiagnostics/s1\":[{\"severity\":\"warning\",\"summary\":\"warn\"}]}}");
+
+        verify(logsService).publishContextUpdate(Mockito.eq(1), Mockito.eq("s1"),
+                Mockito.argThat(json -> json.contains("aws_db.main")
+                        && !json.contains("super-secret")
+                        && json.contains("\"summary\":\"warn\"")));
     }
 
     @Test

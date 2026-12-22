@@ -32,6 +32,7 @@ import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.scheduler.ExecutionLease;
 import io.terrakube.api.plugin.scheduler.ExecutionLeaseContext;
+import io.terrakube.api.plugin.security.token.InternalTokenMintingService;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
 import io.terrakube.api.plugin.token.dynamic.TfcAwsCredentials;
@@ -85,6 +86,12 @@ public class ExecutorService {
 
     @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
     boolean scopeToSingleRepo = true;
+
+    @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}")
+    boolean bootstrapAuthEnabled;
+
+    @Autowired(required = false)
+    InternalTokenMintingService internalTokenMintingService;
 
     @Autowired
     private JobVariablesService jobVariablesService;
@@ -302,6 +309,8 @@ public class ExecutorService {
             executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
+        executorContext.setUseApiStorageStreaming(
+                "true".equalsIgnoreCase(environmentVariables.get("TERRAKUBE_STORAGE_API_STREAMING")));
         sendClaimed(job, stepId, executorContext, persistentPoolAdmission);
     }
 

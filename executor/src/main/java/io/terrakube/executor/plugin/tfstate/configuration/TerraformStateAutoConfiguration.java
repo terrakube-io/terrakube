@@ -9,6 +9,7 @@ import io.terrakube.executor.plugin.tfstate.TerraformOutputPathService;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService;
 import io.terrakube.executor.plugin.tfstate.TerraformStatePathService;
+import io.terrakube.executor.plugin.tfstate.api.ApiTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateImpl;
@@ -18,8 +19,11 @@ import io.terrakube.executor.plugin.tfstate.gcp.GcpTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.gcp.GcpTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.http.HttpTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.local.LocalTerraformStateImpl;
-import lombok.AllArgsConstructor;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
+import io.terrakube.executor.service.workspace.security.ExecutorTokenManager;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -40,7 +44,6 @@ import java.net.URI;
 import java.util.function.Supplier;
 
 @Slf4j
-@AllArgsConstructor
 @Configuration
 @EnableConfigurationProperties({
         TerraformStateProperties.class,
@@ -50,6 +53,31 @@ import java.util.function.Supplier;
 })
 @ConditionalOnMissingBean(TerraformState.class)
 public class TerraformStateAutoConfiguration {
+
+    private ExecutorTokenManager executorTokenManager;
+    private ApiBinaryCacheClient apiBinaryCacheClient;
+    private String apiClientUrl = "";
+    private boolean bootstrapAuthEnabled = false;
+
+    @Autowired(required = false)
+    void setExecutorTokenManager(ExecutorTokenManager executorTokenManager) {
+        this.executorTokenManager = executorTokenManager;
+    }
+
+    @Autowired(required = false)
+    void setApiBinaryCacheClient(ApiBinaryCacheClient apiBinaryCacheClient) {
+        this.apiBinaryCacheClient = apiBinaryCacheClient;
+    }
+
+    @Value("${io.terrakube.client.url:}")
+    void setApiClientUrl(String apiClientUrl) {
+        this.apiClientUrl = apiClientUrl != null ? apiClientUrl : "";
+    }
+
+    @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}")
+    void setBootstrapAuthEnabled(boolean bootstrapAuthEnabled) {
+        this.bootstrapAuthEnabled = bootstrapAuthEnabled;
+    }
 
     @Bean
     public TerraformState terraformState(
@@ -185,6 +213,26 @@ public class TerraformStateAutoConfiguration {
                             .terraformStatePathService(terraformStatePathService)
                             .workspaceSecurity(workspaceSecurity)
                             .delegate(localDelegate)
+                            .tokenTtlMinutes(terraformStateProperties != null ? terraformStateProperties.getHttpTokenTtlMinutes() : 360)
+                            .build();
+                    break;
+                case ApiTerraformStateImpl:
+                    TerraformState apiDelegate = ApiTerraformStateImpl.builder()
+                            .terrakubeClient(terrakubeClient)
+                            .terraformStatePathService(terraformStatePathService)
+                            .terraformOutputPathService(terraformOutputPathService)
+                            .terraformStateMetadataService(terraformStateMetadataService)
+                            .storageRetryMetrics(storageRetryMetrics)
+                            .workspaceSecurity(workspaceSecurity)
+                            .executorTokenManager(executorTokenManager)
+                            .bootstrapAuthEnabled(bootstrapAuthEnabled)
+                            .apiBinaryCacheClient(apiBinaryCacheClient)
+                            .apiBaseUrl(apiClientUrl != null ? apiClientUrl : "")
+                            .build();
+                    terraformState = HttpTerraformStateImpl.builder()
+                            .terraformStatePathService(terraformStatePathService)
+                            .workspaceSecurity(workspaceSecurity)
+                            .delegate(apiDelegate)
                             .tokenTtlMinutes(terraformStateProperties != null ? terraformStateProperties.getHttpTokenTtlMinutes() : 360)
                             .build();
                     break;

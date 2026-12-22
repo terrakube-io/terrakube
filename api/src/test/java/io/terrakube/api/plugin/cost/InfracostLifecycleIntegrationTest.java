@@ -164,7 +164,7 @@ class InfracostLifecycleIntegrationTest {
                 storageTypeService, storageMetrics, objectMapper);
         ContextController contextController = new ContextController(
                 sanitizer, mock(StreamingService.class), readService, writeService,
-                null, accessService, mock(AuthenticatedUser.class), objectMapper, null);
+                null, accessService, mock(AuthenticatedUser.class), objectMapper, null, mock(io.terrakube.api.plugin.logs.LogsService.class));
 
         // Executor persists step-scoped infracostSteps/<planStepId> via PATCH
         String patchPayload = """

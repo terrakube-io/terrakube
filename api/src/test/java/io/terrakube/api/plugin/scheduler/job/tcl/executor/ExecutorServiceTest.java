@@ -1580,4 +1580,38 @@ class ExecutorServiceTest {
         assertThat(withScriptCaptor.getValue().getEnvironmentVariables())
                 .containsEntry("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "ghs_ext_scoped");
     }
+
+    @Test
+    void bootstrapAuthAttachesMintedTokensAndApiStorageStreamingFlag() throws Exception {
+        String secret = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("0123456789abcdef0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var mintingService = new io.terrakube.api.plugin.security.token.InternalTokenMintingService(secret, 5, 360);
+        executorService.bootstrapAuthEnabled = true;
+        executorService.internalTokenMintingService = mintingService;
+
+        Organization org = new Organization();
+        org.setId(UUID.randomUUID());
+        org.setName("acme");
+        workspace.setId(UUID.randomUUID());
+        workspace.setOrganization(org);
+        workspace.setBranch("main");
+        job.setOrganization(org);
+
+        Variable streamingVar = new Variable();
+        streamingVar.setCategory(Category.ENV);
+        streamingVar.setKey("TERRAKUBE_STORAGE_API_STREAMING");
+        streamingVar.setValue("true");
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(streamingVar)));
+
+        executorService.execute(job, "step-uuid-1", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        ExecutorContext sent = captor.getValue();
+        assertThat(sent.isUseApiStorageStreaming()).isTrue();
+        // Tokens are minted fresh at claim time inside ExecutorClaimController.claim(), not at dispatch time
+        assertThat(sent.getWorkspaceToken()).isNull();
+        assertThat(sent.getExecutorServiceToken()).isNull();
+        assertThat(sent.getExecutorServiceTokenExpiresAtEpochSeconds()).isNull();
+    }
 }

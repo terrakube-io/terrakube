@@ -1,8 +1,12 @@
 package io.terrakube.api.plugin.storage;
 
+import io.terrakube.api.plugin.storage.model.PresignedUrl;
+
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 public interface StorageTypeService {
 
@@ -25,6 +29,27 @@ public interface StorageTypeService {
     default InputStream openStepOutputPart(String organizationId, String jobId, String stepId,
                                            String partName, long offset, long length) throws java.io.IOException {
         throw new UnsupportedOperationException("This storage backend does not keep output parts");
+    }
+
+    default Optional<PresignedUrl> signPlan(String org, String ws, String job, String step, boolean json, Duration ttl) {
+        return Optional.empty();
+    }
+
+    default Optional<InputStream> openPlan(String org, String ws, String job, String step, boolean json) throws java.io.IOException {
+        return Optional.empty();
+    }
+
+    static boolean identical(java.nio.file.Path file, java.util.function.Supplier<Optional<InputStream>> existing) {
+        try (InputStream prior = existing.get().orElseThrow(); InputStream staged = java.nio.file.Files.newInputStream(file)) {
+            byte[] a = new byte[65536], b = new byte[65536];
+            int count;
+            while ((count = staged.readNBytes(a, 0, a.length)) > 0) {
+                if (prior.readNBytes(b, 0, count) != count || !java.util.Arrays.equals(a, 0, count, b, 0, count)) return false;
+            }
+            return prior.read() == -1;
+        } catch (java.io.IOException | StorageUnavailableException | java.util.NoSuchElementException error) {
+            return false;
+        }
     }
 
     byte[] getTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId);
@@ -54,6 +79,26 @@ public interface StorageTypeService {
     }
 
     void uploadState(String organizationId, String workspaceId, String terraformState, String historyId);
+
+    /**
+     * Stores an immutable historical Terraform JSON state snapshot ({@code state/<historyId>.json})
+     * from a spooled file without touching live {@code terraform.tfstate}. Throws
+     * {@link StateHistoryAlreadyExistsException} if the snapshot already exists.
+     */
+    default void saveTerraformStateJsonHistory(
+            String organizationId, String workspaceId, String historyId, Path file, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support streaming state JSON history");
+    }
+
+    /**
+     * Stores an immutable historical raw Terraform state snapshot ({@code state/<historyId>.raw.json})
+     * from a spooled file without overwriting live {@code terraform.tfstate}. Throws
+     * {@link StateHistoryAlreadyExistsException} if the snapshot already exists.
+     */
+    default void saveRawStateHistory(
+            String organizationId, String workspaceId, String historyId, Path file, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support streaming raw state history");
+    }
 
     String saveContext(int jobId, String jobContext);
 
@@ -168,5 +213,119 @@ public interface StorageTypeService {
      */
     default boolean hasSpooledContextPatch(String organizationId, String jobId, String stepId, String phase) {
         return false;
+    }
+
+    static String formatOutputPartName(int partNumber) {
+        if (partNumber < 1) {
+            throw new IllegalArgumentException("partNumber must be >= 1: " + partNumber);
+        }
+        return String.format("%06d.part", partNumber);
+    }
+
+    default void saveTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId,
+                                   InputStream content, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support saving plans via API");
+    }
+
+    default void saveTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId,
+                                       InputStream content, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support saving plan JSON via API");
+    }
+
+    default byte[] getTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId) {
+        throw new UnsupportedOperationException("This storage backend does not support reading plan JSON via API");
+    }
+
+    default void saveStepOutput(String organizationId, String jobId, String stepId,
+                                InputStream content, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support saving step output via API");
+    }
+
+    default void saveStepOutputPart(String organizationId, String jobId, String stepId, int partNumber,
+                                    InputStream content, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support saving step output parts via API");
+    }
+
+    default void deleteStepOutputPart(String organizationId, String jobId, String stepId, int partNumber) {
+        throw new UnsupportedOperationException("This storage backend does not support deleting step output parts via API");
+    }
+
+    default void deleteStepOutputParts(String organizationId, String jobId, String stepId) {
+        throw new UnsupportedOperationException("This storage backend does not support deleting step output parts via API");
+    }
+
+    default Optional<PresignedUrl> generateArtifactUploadUrl(String organizationId, String workspaceId,
+                                                             int jobId, Duration ttl) {
+        return Optional.empty();
+    }
+
+    default Optional<PresignedUrl> generateArtifactUploadUrl(String organizationId, String workspaceId,
+                                                             int jobId, String stepId, Duration ttl) {
+        return generateArtifactUploadUrl(organizationId, workspaceId, jobId, ttl);
+    }
+
+    default Optional<PresignedUrl> generateArtifactDownloadUrl(String organizationId, String workspaceId,
+                                                               int jobId, Duration ttl) {
+        return Optional.empty();
+    }
+
+    default Optional<PresignedUrl> generateArtifactDownloadUrl(String organizationId, String workspaceId,
+                                                               int jobId, String stepId, Duration ttl) {
+        return generateArtifactDownloadUrl(organizationId, workspaceId, jobId, ttl);
+    }
+
+    default void saveJobArtifactsStream(String organizationId, String workspaceId, int jobId,
+                                        InputStream content, long contentLength) {
+        throw new UnsupportedOperationException("This storage backend does not support saving artifact streams via API");
+    }
+
+    default void saveJobArtifactsStream(String organizationId, String workspaceId, int jobId, String stepId,
+                                        InputStream content, long contentLength) {
+        saveJobArtifactsStream(organizationId, workspaceId, jobId, content, contentLength);
+    }
+
+    default Optional<InputStream> openJobArtifactsStream(String organizationId, String workspaceId, int jobId) {
+        return Optional.empty();
+    }
+
+    default Optional<InputStream> openJobArtifactsStream(String organizationId, String workspaceId,
+                                                           int jobId, String stepId) {
+        return openJobArtifactsStream(organizationId, workspaceId, jobId);
+    }
+
+    /** Keys relative to tfbinary/, including sidecars. Only used during the initial inventory. */
+    default void inventoryBinaries(java.util.function.Consumer<String> accept) {
+        throw new UnsupportedOperationException("Storage does not support binary inventory");
+    }
+
+    /** Empty only on confirmed absence. Transient errors must propagate. */
+    default Optional<String> binaryIdentity(String key) {
+        throw new UnsupportedOperationException("Storage does not support metadata checks");
+    }
+
+    default InputStream pinnedBinary(String key, String identity) throws java.io.IOException {
+        throw new UnsupportedOperationException("Conditional read unavailable");
+    }
+
+    default boolean supportsPinnedBinary() { return false; }
+
+    default boolean cachedBinaryExists(String tool, String version, String os, String arch) {
+        return false;
+    }
+
+    default void saveCachedBinary(String tool, String version, String os, String arch, Path file, String sha256) {
+        throw new UnsupportedOperationException("This storage backend does not support saving cached binaries via API");
+    }
+
+    default Optional<String> getCachedBinaryChecksum(String tool, String version, String os, String arch) {
+        return Optional.empty();
+    }
+
+    default Optional<PresignedUrl> generateBinaryDownloadUrl(String tool, String version, String os, String arch, Duration ttl) {
+        return Optional.empty();
+    }
+
+    default Optional<InputStream> openCachedBinaryStream(String tool, String version, String os, String arch) {
+        return Optional.empty();
     }
 }

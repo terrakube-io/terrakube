@@ -102,6 +102,8 @@ public class HttpTerraformStateImpl implements TerraformState {
         if (workspaceSecurity == null) {
             return "";
         }
+        String state = workspaceSecurity.stateToken(workspaceId, jobId, stepId);
+        if (state != null) return state;
         String token = workspaceSecurity.generateAccessToken(tokenTtlMinutes, organizationId, workspaceId, jobId, stepId);
         return token != null ? token : "";
     }

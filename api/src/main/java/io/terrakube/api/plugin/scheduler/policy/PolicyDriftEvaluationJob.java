@@ -42,6 +42,7 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
     private final ScheduleJobService scheduleJobService;
     private final PolicyResolutionService policyResolutionService;
     private final PolicyDriftDispatchTransactions policyDriftDispatchTransactions;
+    @Autowired DestroyedWorkspaceCheck destroyedWorkspaceCheck;
     private final int batchSize;
     private final int maxJobsPerRun;
     private final int maxActiveJobs;
@@ -210,6 +211,10 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
                         continue;
                     }
 
+                    if (destroyedWorkspaceCheck.isEmptyAfterDestroy(workspace, lastCompletedJob.get())) {
+                        log.info("Skipping scheduled policy evaluation for empty workspace {} after destroy", workspace.getId());
+                        continue;
+                    }
                     policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace, lastCompletedJob.get().getTerraformPlan());
                     dispatchedJobs++;
                     activeDriftJobs++;

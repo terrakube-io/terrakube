@@ -17,6 +17,7 @@ public class ContextSanitizer {
 
     private static final String CONTEXT_PLAN_KEY = "planStructuredOutput";
     private static final String CONTEXT_APPLY_KEY = "applyStructuredOutput";
+    private static final String CONTEXT_CHANGES_KEY = "changes";
     private static final String CONTEXT_OUTPUTS_KEY = "terraformOutputs";
 
     private final ObjectMapper objectMapper;
@@ -26,6 +27,7 @@ public class ContextSanitizer {
         if (rootNode instanceof ObjectNode rootObject) {
             sanitizeStructuredChanges(rootObject, CONTEXT_PLAN_KEY);
             sanitizeStructuredChanges(rootObject, CONTEXT_APPLY_KEY);
+            sanitizeStructuredChanges(rootObject, CONTEXT_CHANGES_KEY);
             sanitizeTerraformOutputs(rootObject);
         }
 

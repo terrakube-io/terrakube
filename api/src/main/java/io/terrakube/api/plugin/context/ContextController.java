@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import io.terrakube.api.plugin.logs.LogsService;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.plugin.streaming.StreamingService;
 
@@ -48,6 +49,8 @@ public class ContextController {
 
     private final PlanSummaryRecorder planSummaryRecorder;
 
+    private final LogsService logsService;
+
     @Autowired
     public ContextController(
             ContextSanitizer contextSanitizer,
@@ -58,7 +61,8 @@ public class ContextController {
             JobLogAccessService jobLogAccessService,
             AuthenticatedUser authenticatedUser,
             ObjectMapper objectMapper,
-            PlanSummaryRecorder planSummaryRecorder) {
+            PlanSummaryRecorder planSummaryRecorder,
+            LogsService logsService) {
         this.contextSanitizer = contextSanitizer;
         this.streamingService = streamingService;
         this.contextReadService = contextReadService;
@@ -68,6 +72,7 @@ public class ContextController {
         this.authenticatedUser = authenticatedUser;
         this.objectMapper = objectMapper;
         this.planSummaryRecorder = planSummaryRecorder;
+        this.logsService = logsService;
     }
 
     static final class InvalidContextPayloadException extends RuntimeException {
@@ -168,7 +173,68 @@ public class ContextController {
                 log.warn("Could not record the plan summary of job {}: {}", jobId, e.getMessage());
             }
         }
+        publishLiveContextUpdate(jobId, result);
         return new ResponseEntity<>("{\"applied\":" + result.applied().size() + ",\"skipped\":" + result.skipped() + "}", HttpStatus.OK);
+    }
+
+    private void publishLiveContextUpdate(int jobId, ContextWriteService.PatchResult result) {
+        if (result.applied().isEmpty()
+                || (result.document() == null && (result.context() == null || result.context().isBlank()))) {
+            return;
+        }
+        String stepId = null;
+        String phase = null;
+        for (String appliedKey : result.applied()) {
+            if (appliedKey.startsWith("planStructuredOutput/")) {
+                stepId = appliedKey.substring("planStructuredOutput/".length());
+                phase = "plan";
+            } else if (appliedKey.startsWith("applyStructuredOutput/")) {
+                stepId = appliedKey.substring("applyStructuredOutput/".length());
+                phase = "apply";
+            } else if (appliedKey.startsWith("jobDiagnostics/") && stepId == null) {
+                stepId = appliedKey.substring("jobDiagnostics/".length());
+            }
+        }
+        if (stepId == null || stepId.isBlank()) {
+            return;
+        }
+        try {
+            JsonNode mergedContext = result.document() != null
+                    ? result.document()
+                    : objectMapper.readTree(result.context());
+            if (phase == null) {
+                String statusPhase = mergedContext.path("structuredOutputStatus").path("phase").asText("");
+                if ("plan".equals(statusPhase) || "apply".equals(statusPhase)) {
+                    phase = statusPhase;
+                } else if (mergedContext.path("applyStructuredOutput").has(stepId)) {
+                    phase = "apply";
+                } else if (mergedContext.path("planStructuredOutput").has(stepId)) {
+                    phase = "plan";
+                } else {
+                    phase = "apply";
+                }
+            }
+            String structuredGroupKey = "plan".equals(phase) ? "planStructuredOutput" : "applyStructuredOutput";
+            JsonNode changesNode = mergedContext.path(structuredGroupKey).path(stepId);
+            JsonNode diagnosticsNode = mergedContext.path("jobDiagnostics").path(stepId);
+
+            ObjectNode payload = objectMapper.createObjectNode();
+            payload.put("phase", phase);
+            if (!changesNode.isMissingNode() && !changesNode.isNull()) {
+                ObjectNode changesMap = payload.putObject("changes");
+                changesMap.set(stepId, changesNode);
+            }
+            if (!diagnosticsNode.isMissingNode() && !diagnosticsNode.isNull()) {
+                ObjectNode diagnosticsMap = payload.putObject("jobDiagnostics");
+                diagnosticsMap.set(stepId, diagnosticsNode);
+            }
+
+            String sanitizedPayload = contextSanitizer.sanitize(objectMapper.writeValueAsString(payload));
+            logsService.publishContextUpdate(jobId, stepId, sanitizedPayload);
+        } catch (java.io.IOException | RuntimeException e) {
+            // Best-effort: live SSE publication must never fail a successful context write.
+            log.warn("Could not publish live context SSE update for job {} step {}: {}", jobId, stepId, e.getMessage());
+        }
     }
 
     // What the executor records about a run: the result of its policy checks, which decides whether the run

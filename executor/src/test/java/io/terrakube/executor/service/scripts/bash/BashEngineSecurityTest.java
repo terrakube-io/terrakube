@@ -111,4 +111,25 @@ class BashEngineSecurityTest {
         assertNotNull(outputRef.get());
         assertTrue(outputRef.get().contains("EXT_TOKEN_STRIPPED"));
     }
+
+    @Test
+    void customScriptReceivesOneTemporaryRegistryConfig() throws Exception {
+        TerraformJob job = createTestJob();
+        job.setType("customScripts");
+        var file = java.nio.file.Files.createTempFile(tempDir.toPath(), "registry", ".tfrc");
+        when(workspaceSecurity.initCredentials(job)).thenReturn(file);
+        var output = new AtomicReference<String>();
+        assertTrue(bashEngine.execute(job, "test -f \"$TF_CLI_CONFIG_FILE\" && echo config-found", tempDir, output::set));
+        assertTrue(output.get().contains("config-found"));
+        org.mockito.Mockito.verify(workspaceSecurity).initCredentials(job);
+        assertTrue(java.nio.file.Files.notExists(file));
+    }
+
+    @Test
+    void rejectionHookDoesNotRequestRegistryCredentials() throws Exception {
+        TerraformJob job = createTestJob();
+        job.setType("approval");
+        assertTrue(bashEngine.execute(job, "test -z \"${TF_CLI_CONFIG_FILE:-}\"", tempDir, ignored -> {}));
+        org.mockito.Mockito.verify(workspaceSecurity, org.mockito.Mockito.never()).initCredentials(job);
+    }
 }

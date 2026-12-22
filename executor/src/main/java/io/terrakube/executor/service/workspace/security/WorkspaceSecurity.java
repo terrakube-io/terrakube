@@ -31,6 +31,22 @@ public interface WorkspaceSecurity {
      */
     String generateServiceToken(int minutes, String organizationId, String jobId, String stepId);
 
+    /** Temporary registry configuration for one managed init or custom script. Legacy workers use the existing CLI file. */
+    default java.nio.file.Path initCredentials(io.terrakube.executor.service.mode.TerraformJob job)
+            throws java.io.IOException {
+        return null;
+    }
+
+    /** API-only configuration for remote state reads during a managed command. */
+    default java.nio.file.Path remoteStateCredentials(io.terrakube.executor.service.mode.TerraformJob job)
+            throws java.io.IOException {
+        return null;
+    }
+
+    default String stateToken(String workspaceId, String jobId, String stepId) {
+        return null;
+    }
+
     default void cleanTerraformCredentials() {
     }
 }

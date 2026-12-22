@@ -8,6 +8,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.storage.model.ByteRange;
+import io.terrakube.api.plugin.storage.model.PresignedUrl;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.ResponseInputStream;
@@ -15,14 +16,25 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.*;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -519,5 +531,237 @@ class AwsStorageTypeServiceImplTest {
                 request.bucket().equals(bucketName)
                         && request.key().equals("tfstate/org1/ws1/terraform.tfstate")
         ));
+    }
+
+    @Test
+    void savesAndReadsPlanPlanJsonStepOutputAndParts() {
+        byte[] plan = "plan".getBytes(StandardCharsets.UTF_8);
+        byte[] json = "{\"v\":1}".getBytes(StandardCharsets.UTF_8);
+        awsStorageTypeService.saveTerraformPlan("org1", "ws1", "10", "step1", new ByteArrayInputStream(plan), plan.length);
+        awsStorageTypeService.saveTerraformPlanJson("org1", "ws1", "10", "step1", new ByteArrayInputStream(json), json.length);
+        awsStorageTypeService.saveStepOutput("org1", "10", "step1", new ByteArrayInputStream("out".getBytes(StandardCharsets.UTF_8)), 3);
+        awsStorageTypeService.saveStepOutputPart("org1", "10", "step1", 2, new ByteArrayInputStream("part".getBytes(StandardCharsets.UTF_8)), 4);
+
+        verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                "tfstate/org1/ws1/10/step1/terraformLibrary.tfPlan".equals(r.key())), any(RequestBody.class));
+        verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                "tfstate/org1/ws1/10/step1/terraformLibrary.tfPlan.json".equals(r.key())), any(RequestBody.class));
+        verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                "tfoutput/org1/10/step1.tfoutput".equals(r.key())), any(RequestBody.class));
+        verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                "tfoutput/org1/10/step1.parts/000002.part".equals(r.key())), any(RequestBody.class));
+
+        ResponseBytes<GetObjectResponse> jsonResp = mock(ResponseBytes.class);
+        when(jsonResp.asByteArray()).thenReturn(json);
+        when(s3Client.getObject(argThat((GetObjectRequest r) -> r != null
+                && "tfstate/org1/ws1/10/step1/terraformLibrary.tfPlan.json".equals(r.key())), any(ResponseTransformer.class)))
+                .thenReturn(jsonResp);
+        assertArrayEquals(json, awsStorageTypeService.getTerraformPlanJson("org1", "ws1", "10", "step1"));
+
+        awsStorageTypeService.deleteStepOutputPart("org1", "10", "step1", 2);
+        verify(s3Client).deleteObject(argThat((DeleteObjectRequest r) ->
+                "tfoutput/org1/10/step1.parts/000002.part".equals(r.key())));
+
+        when(s3Client.listObjectsV2(argThat((ListObjectsV2Request r) -> r != null
+                && "tfoutput/org1/10/step1.parts/".equals(r.prefix()))))
+                .thenReturn(page(false, null, "tfoutput/org1/10/step1.parts/000001.part"));
+        when(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
+        awsStorageTypeService.deleteStepOutputParts("org1", "10", "step1");
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest r) ->
+                deletesExactly(r, "tfoutput/org1/10/step1.parts/000001.part")));
+    }
+
+    @Test
+    void generatesPresignedUrlsAndHandlesStreamingArtifacts() throws Exception {
+        // Without presigner -> Optional.empty()
+        assertTrue(awsStorageTypeService.generateArtifactUploadUrl("org1", "ws1", 12, Duration.ofMinutes(15)).isEmpty());
+        assertTrue(awsStorageTypeService.generateArtifactDownloadUrl("org1", "ws1", 12, Duration.ofMinutes(15)).isEmpty());
+
+        S3Presigner presigner = mock(S3Presigner.class);
+        AwsStorageTypeServiceImpl withPresigner = AwsStorageTypeServiceImpl.builder()
+                .s3client(s3Client)
+                .s3Presigner(presigner)
+                .bucketName(bucketName)
+                .storageRetryMetrics(new io.terrakube.api.plugin.storage.StorageRetryMetrics(
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
+                .build();
+
+        PresignedPutObjectRequest putPresigned = mock(PresignedPutObjectRequest.class);
+        when(putPresigned.url()).thenReturn(URI.create("https://s3.example.com/upload?sig=1").toURL());
+        when(putPresigned.signedHeaders()).thenReturn(Map.of(
+                "Host", List.of("s3.example.com"),
+                "Content-Type", List.of("application/gzip")));
+        when(putPresigned.expiration()).thenReturn(Instant.ofEpochSecond(1_800_000_000L));
+        when(presigner.presignPutObject(any(PutObjectPresignRequest.class))).thenReturn(putPresigned);
+
+        Optional<PresignedUrl> uploadUrl = withPresigner.generateArtifactUploadUrl("org1", "ws1", 12, Duration.ofMinutes(15));
+        assertTrue(uploadUrl.isPresent());
+        assertEquals("PUT", uploadUrl.get().method());
+        assertFalse(uploadUrl.get().headers().containsKey("Host"));
+        assertEquals("application/gzip", uploadUrl.get().headers().get("Content-Type"));
+
+        PresignedGetObjectRequest getPresigned = mock(PresignedGetObjectRequest.class);
+        when(getPresigned.url()).thenReturn(URI.create("https://s3.example.com/download?sig=2").toURL());
+        when(getPresigned.signedHeaders()).thenReturn(Map.of("Host", List.of("s3.example.com")));
+        when(getPresigned.expiration()).thenReturn(Instant.ofEpochSecond(1_800_000_000L));
+        when(presigner.presignGetObject(any(GetObjectPresignRequest.class))).thenReturn(getPresigned);
+
+        Optional<PresignedUrl> downloadUrl = withPresigner.generateArtifactDownloadUrl("org1", "ws1", 12, Duration.ofMinutes(15));
+        assertTrue(downloadUrl.isPresent());
+        assertEquals("GET", downloadUrl.get().method());
+
+        byte[] bundle = "tarball".getBytes(StandardCharsets.UTF_8);
+        withPresigner.saveJobArtifactsStream("org1", "ws1", 12, new ByteArrayInputStream(bundle), bundle.length);
+        verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                "plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz".equals(r.key())), any(RequestBody.class));
+
+        ResponseInputStream<GetObjectResponse> stream = new ResponseInputStream<>(
+                GetObjectResponse.builder().contentLength((long) bundle.length).build(),
+                new ByteArrayInputStream(bundle));
+        when(s3Client.getObject(argThat((GetObjectRequest r) -> r != null
+                && "plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz".equals(r.key())), any(ResponseTransformer.class)))
+                .thenReturn(stream);
+        try (InputStream in = withPresigner.openJobArtifactsStream("org1", "ws1", 12).orElseThrow()) {
+            assertArrayEquals(bundle, in.readAllBytes());
+        }
+
+        when(s3Client.getObject(argThat((GetObjectRequest r) -> r != null
+                && "plan-artifacts/org1/ws1/99/plan-artifacts.tar.gz".equals(r.key())), any(ResponseTransformer.class)))
+                .thenThrow(NoSuchKeyException.builder().build());
+        assertTrue(withPresigner.openJobArtifactsStream("org1", "ws1", 99).isEmpty());
+    }
+
+    @Test
+    void usesStepScopedArtifactKeysWithLegacyFallbackAndExtendedTimeouts() throws Exception {
+        S3Presigner presigner = mock(S3Presigner.class);
+        AwsStorageTypeServiceImpl withPresigner = AwsStorageTypeServiceImpl.builder()
+                .s3client(s3Client)
+                .s3Presigner(presigner)
+                .bucketName(bucketName)
+                .storageRetryMetrics(new io.terrakube.api.plugin.storage.StorageRetryMetrics(
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
+                .build();
+
+        PresignedPutObjectRequest putPresigned = mock(PresignedPutObjectRequest.class);
+        when(putPresigned.url()).thenReturn(URI.create("https://s3.example.com/upload-step?sig=1").toURL());
+        when(putPresigned.signedHeaders()).thenReturn(Map.of("Content-Type", List.of("application/gzip")));
+        when(putPresigned.expiration()).thenReturn(Instant.ofEpochSecond(1_800_000_000L));
+        when(presigner.presignPutObject(argThat((PutObjectPresignRequest req) -> req != null
+                && "plan-artifacts/org1/ws1/12/step-1/plan-artifacts.tar.gz".equals(req.putObjectRequest().key()))))
+                .thenReturn(putPresigned);
+
+        Optional<PresignedUrl> uploadUrl = withPresigner.generateArtifactUploadUrl(
+                "org1", "ws1", 12, "step-1", Duration.ofMinutes(15));
+        assertTrue(uploadUrl.isPresent());
+        assertEquals("https://s3.example.com/upload-step?sig=1", uploadUrl.get().url());
+
+        // Stream upload sets >= 60s per-request override timeout instead of default short S3 timeout
+        byte[] bundle = "tarball".getBytes(StandardCharsets.UTF_8);
+        withPresigner.saveJobArtifactsStream("org1", "ws1", 12, "step-1", new ByteArrayInputStream(bundle), bundle.length);
+        verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                "plan-artifacts/org1/ws1/12/step-1/plan-artifacts.tar.gz".equals(r.key())
+                        && r.overrideConfiguration().isPresent()
+                        && r.overrideConfiguration().get().apiCallTimeout().orElseThrow().getSeconds() >= 60),
+                any(RequestBody.class));
+
+        // 6-segment miss falls back to 5-segment legacy key and sets 10-minute stream read timeout
+        ResponseInputStream<GetObjectResponse> legacyStream = new ResponseInputStream<>(
+                GetObjectResponse.builder().contentLength((long) bundle.length).build(),
+                new ByteArrayInputStream(bundle));
+        when(s3Client.getObject(argThat((GetObjectRequest r) -> r != null
+                && "plan-artifacts/org1/ws1/12/step-1/plan-artifacts.tar.gz".equals(r.key())
+                && r.overrideConfiguration().isPresent()
+                && r.overrideConfiguration().get().apiCallTimeout().orElseThrow().equals(Duration.ofMinutes(10))),
+                any(ResponseTransformer.class)))
+                .thenThrow(NoSuchKeyException.builder().build());
+        when(s3Client.getObject(argThat((GetObjectRequest r) -> r != null
+                && "plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz".equals(r.key())),
+                any(ResponseTransformer.class)))
+                .thenReturn(legacyStream);
+
+        try (InputStream in = withPresigner.openJobArtifactsStream("org1", "ws1", 12, "step-1").orElseThrow()) {
+            assertArrayEquals(bundle, in.readAllBytes());
+        }
+    }
+
+    @Test
+    void cachesVerifiesAndServesBinariesReadOnly() throws Exception {
+        S3Presigner presigner = mock(S3Presigner.class);
+        AwsStorageTypeServiceImpl withPresigner = AwsStorageTypeServiceImpl.builder()
+                .s3client(s3Client)
+                .s3Presigner(presigner)
+                .bucketName(bucketName)
+                .storageRetryMetrics(new io.terrakube.api.plugin.storage.StorageRetryMetrics(
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
+                .build();
+
+        java.nio.file.Path binFile = java.nio.file.Files.createTempFile("tf-bin-", ".tmp");
+        try {
+            java.nio.file.Files.writeString(binFile, "binary-data");
+            withPresigner.saveCachedBinary("terraform", "1.9.5", "linux", "amd64", binFile, "abc123");
+            verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                    "tfbinary/terraform/1.9.5/linux_amd64/terraform".equals(r.key())
+                            && r.overrideConfiguration().isPresent()
+                            && r.overrideConfiguration().get().apiCallTimeout().orElseThrow().getSeconds() >= 60),
+                    any(RequestBody.class));
+            verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                    "tfbinary/terraform/1.9.5/linux_amd64/terraform.sha256".equals(r.key())), any(RequestBody.class));
+        } finally {
+            java.nio.file.Files.deleteIfExists(binFile);
+        }
+
+        when(s3Client.headObject(argThat((HeadObjectRequest r) -> r != null
+                && "tfbinary/terraform/1.9.5/linux_amd64/terraform".equals(r.key()))))
+                .thenReturn(HeadObjectResponse.builder().build());
+        when(s3Client.headObject(argThat((HeadObjectRequest r) -> r != null
+                && "tfbinary/terraform/1.9.5/linux_amd64/terraform.sha256".equals(r.key()))))
+                .thenReturn(HeadObjectResponse.builder().build());
+        assertTrue(withPresigner.cachedBinaryExists("terraform", "1.9.5", "linux", "amd64"));
+
+        ResponseBytes<GetObjectResponse> sumResp = mock(ResponseBytes.class);
+        when(sumResp.asByteArray()).thenReturn("abc123\n".getBytes(StandardCharsets.UTF_8));
+        when(s3Client.getObject(argThat((GetObjectRequest r) -> r != null
+                && "tfbinary/terraform/1.9.5/linux_amd64/terraform.sha256".equals(r.key())), any(ResponseTransformer.class)))
+                .thenReturn(sumResp);
+        assertEquals(Optional.of("abc123"), withPresigner.getCachedBinaryChecksum("terraform", "1.9.5", "linux", "amd64"));
+
+        PresignedGetObjectRequest getPresigned = mock(PresignedGetObjectRequest.class);
+        when(getPresigned.url()).thenReturn(URI.create("https://s3.example.com/bin?sig=1").toURL());
+        when(getPresigned.signedHeaders()).thenReturn(Map.of());
+        when(getPresigned.expiration()).thenReturn(Instant.ofEpochSecond(1_800_000_000L));
+        when(presigner.presignGetObject(any(GetObjectPresignRequest.class))).thenReturn(getPresigned);
+        assertEquals("https://s3.example.com/bin?sig=1",
+                withPresigner.generateBinaryDownloadUrl("terraform", "1.9.5", "linux", "amd64", Duration.ofMinutes(15))
+                        .orElseThrow().url());
+    }
+
+    @Test
+    void writesWriteOnceStateHistoryWithoutTouchingLiveStateAndThrowsConflictOnDuplicate() throws Exception {
+        java.nio.file.Path stateFile = java.nio.file.Files.createTempFile("aws-state-", ".json");
+        try {
+            java.nio.file.Files.writeString(stateFile, "{\"version\":4}");
+            awsStorageTypeService.saveTerraformStateJsonHistory("org1", "ws1", "hist-1", stateFile, 13L);
+            awsStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-1", stateFile, 13L);
+
+            verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                    "tfstate/org1/ws1/state/hist-1.json".equals(r.key())
+                            && "*".equals(r.ifNoneMatch())
+                            && r.overrideConfiguration().isPresent()), any(RequestBody.class));
+            verify(s3Client).putObject(argThat((PutObjectRequest r) ->
+                    "tfstate/org1/ws1/state/hist-1.raw.json".equals(r.key())
+                            && "*".equals(r.ifNoneMatch())), any(RequestBody.class));
+            verify(s3Client, never()).putObject(argThat((PutObjectRequest r) ->
+                    r != null && "tfstate/org1/ws1/terraform.tfstate".equals(r.key())), any(RequestBody.class));
+
+            when(s3Client.putObject(argThat((PutObjectRequest r) ->
+                    r != null && "tfstate/org1/ws1/state/hist-dup.raw.json".equals(r.key())), any(RequestBody.class)))
+                    .thenThrow(S3Exception.builder().statusCode(412).message("Precondition Failed").build());
+            assertThrows(io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException.class,
+                    () -> awsStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-dup", stateFile, 13L));
+            verify(s3Client, times(1)).putObject(argThat((PutObjectRequest r) ->
+                    r != null && "tfstate/org1/ws1/state/hist-dup.raw.json".equals(r.key())), any(RequestBody.class));
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+        }
     }
 }

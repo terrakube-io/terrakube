@@ -245,6 +245,32 @@ class StorageClientResilienceTest {
                 () -> StorageTypeAutoConfiguration.awsRegion(null, failingRegion));
     }
 
+    @Test
+    void realAwsPresignerUsesVirtualHostedStyleWhenEndpointIsUnset() {
+        StorageTypeProperties storageProps = new StorageTypeProperties();
+        storageProps.setType(StorageTypeEnum.AWS);
+        AwsStorageTypeProperties awsProps = new AwsStorageTypeProperties();
+        awsProps.setRegion("us-east-1");
+        awsProps.setBucketName("virtual-hosted-bucket");
+        awsProps.setAccessKey("AKIAIOSFODNN7EXAMPLE");
+        awsProps.setSecretKey("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY");
+        awsProps.setPathStyleAccessEnabled(true); // ignored for real AWS S3 presigner when endpoint is unset
+
+        StorageTypeService service = new StorageTypeAutoConfiguration().terraformOutput(
+                mock(StreamingService.class),
+                storageProps,
+                new AzureStorageTypeProperties(),
+                awsProps,
+                new GcpStorageTypeProperties(),
+                new StorageRetryMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
+
+        AwsStorageTypeServiceImpl awsService = assertInstanceOf(AwsStorageTypeServiceImpl.class, service);
+        var url = awsService.generateArtifactUploadUrl("org1", "ws1", 42, "step1", Duration.ofMinutes(5))
+                .orElseThrow().url();
+        assertTrue(url.startsWith("https://virtual-hosted-bucket.s3."),
+                "Expected virtual-hosted URL for real AWS S3, got: " + url);
+    }
+
     private static AwsStorageTypeProperties s3CompatibleProps() {
         AwsStorageTypeProperties props = new AwsStorageTypeProperties();
         props.setEndpoint("http://localhost:9000");

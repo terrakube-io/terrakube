@@ -11,9 +11,10 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  *
  * <p>Declares {@code taskScheduler} from Spring Boot's auto-configured builder so adding dedicated
  * {@link ThreadPoolTaskScheduler} beans does not suppress {@code @Scheduled} scheduling for
- * {@code JobExecutionWatchdog} and {@code LogsServiceApi}. None of the {@link ThreadPoolTaskExecutor}
- * beans here is marked {@code @Primary}, preserving {@link SpringAsyncAutoConfiguration}'s single-thread
- * {@code @Async} executor for job execution.
+ * {@code LogsServiceApi}. Keeps {@code watchdogTaskScheduler} isolated from the default
+ * {@code taskScheduler} so slow log-batch flushes cannot starve heartbeats. None of the executor or
+ * scheduler beans here is marked {@code @Primary}, preserving {@link SpringAsyncAutoConfiguration}'s
+ * single-thread {@code @Async} executor ({@code terrakube-executor-job-*}) for job execution.
  */
 @Configuration
 public class ExecutorThreadPoolConfiguration {
@@ -21,6 +22,11 @@ public class ExecutorThreadPoolConfiguration {
     @Bean(name = "taskScheduler")
     public ThreadPoolTaskScheduler taskScheduler(ThreadPoolTaskSchedulerBuilder builder) {
         return builder.build();
+    }
+
+    @Bean(name = "watchdogTaskScheduler")
+    public ThreadPoolTaskScheduler watchdogTaskScheduler() {
+        return createWatchdogTaskScheduler();
     }
 
     @Bean(name = "structuredOutputPersistenceExecutor")
@@ -49,6 +55,15 @@ public class ExecutorThreadPoolConfiguration {
     @Bean(name = "processLauncherExecutor")
     public ThreadPoolTaskExecutor processLauncherExecutor() {
         return createProcessLauncherExecutor();
+    }
+
+    public static ThreadPoolTaskScheduler createWatchdogTaskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("job-watchdog-");
+        scheduler.setDaemon(true);
+        scheduler.initialize();
+        return scheduler;
     }
 
     public static ThreadPoolTaskExecutor createStructuredOutputPersistenceExecutor() {

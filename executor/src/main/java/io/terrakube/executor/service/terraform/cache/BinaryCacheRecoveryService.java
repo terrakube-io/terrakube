@@ -2,6 +2,7 @@ package io.terrakube.executor.service.terraform.cache;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +12,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -36,6 +38,7 @@ public class BinaryCacheRecoveryService {
     private final TerraformState terraformState;
     private final MeterRegistry meterRegistry;
     private final BinaryArchiveLocator locator;
+    private ApiBinaryCacheClient apiBinaryCacheClient;
 
     // Never evicted - the number of distinct product/version pairs one pod ever sees is small.
     private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
@@ -51,6 +54,15 @@ public class BinaryCacheRecoveryService {
         this.terraformState = terraformState;
         this.meterRegistry = meterRegistry;
         this.locator = locator;
+    }
+
+    @Autowired(required = false)
+    public void setApiBinaryCacheClient(ApiBinaryCacheClient apiBinaryCacheClient) {
+        this.apiBinaryCacheClient = apiBinaryCacheClient;
+    }
+
+    public boolean isApiBinaryCacheEnabled() {
+        return apiBinaryCacheClient != null && apiBinaryCacheClient.isEnabled();
     }
 
     /**
@@ -89,6 +101,29 @@ public class BinaryCacheRecoveryService {
         if (binaryFile.exists()) {
             recordInvalid(product, InvalidArchiveReason.INCOMPLETE_BINARY);
             deleteVersionDirectory(archive, product, resolvedVersion, InvalidArchiveReason.INCOMPLETE_BINARY, "binary");
+        }
+
+        // API binary cache must fail closed on integrity or download errors instead of falling back
+        // to an unverified direct archive download.
+        if (isApiBinaryCacheEnabled()) {
+            boolean restored;
+            try {
+                restored = apiBinaryCacheClient.downloadVerifiedBinary(
+                        product, resolvedVersion, BinaryArchiveLocator.os(), BinaryArchiveLocator.arch(),
+                        binaryFile, Instant.now().plusSeconds(180)).isPresent();
+            } catch (Exception e) {
+                recordRecoveryResult(product, "api-cache-failed");
+                throw new BinaryCacheRecoveryException(
+                        "API binary cache failed for " + product + " " + resolvedVersion + ": " + e.getMessage(), e);
+            }
+            if (restored && isValidExecutable(binaryFile)) {
+                recordValidated(product, resolvedVersion, "s3");
+                return new Resolution(binaryFile, true, "s3");
+            }
+            deleteVersionDirectory(archive, product, resolvedVersion, null, "API-restored binary");
+            recordRecoveryResult(product, "api-cache-failed");
+            throw new BinaryCacheRecoveryException(
+                    "API binary cache did not provide a valid executable for " + product + " " + resolvedVersion);
         }
 
         // Try S3, then trust it only once the restored file passes the same check.

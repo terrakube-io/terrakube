@@ -210,6 +210,10 @@ public class Job extends GenericAuditFields {
     @Column(name = "terraform_plan")
     private String terraformPlan;
 
+    @Exclude
+    @Column(name = "evaluation_source_step", updatable = false)
+    private String evaluationSourceStep;
+
     // Where the executor stored the files a plan step produced for its apply step, and their
     // sha256. Written by the executor only: the apply step reads the location from here, so a user
     // who could set it could point an apply at another job's bundle.

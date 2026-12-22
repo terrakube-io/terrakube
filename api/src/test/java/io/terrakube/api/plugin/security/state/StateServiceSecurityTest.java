@@ -758,4 +758,27 @@ class StateServiceSecurityTest {
         assertEquals(StateService.HttpBackendAccessDecision.FORBIDDEN,
                 stateService.authorizeHttpBackendAccess(header, orgId.toString(), wsId.toString(), true).decision());
     }
+
+    @Test
+    void remoteReaderCannotManageEvenOwnStateAndMustHaveSharingForDownloads() {
+        JwtAuthenticationToken jwt = mock(JwtAuthenticationToken.class);
+        when(jwt.getTokenAttributes()).thenReturn(Map.of("iss", "TerrakubeInternal",
+                "organizationId", orgId.toString(), "workspaceId", wsId.toString(),
+                "executorPurpose", "remote-state-read"));
+        assertTrue(stateService.hasReadStatePermission(jwt, orgId.toString(), wsId.toString()));
+        assertFalse(stateService.hasManageStatePermission(jwt, orgId.toString(), wsId.toString()));
+        UUID targetId = UUID.randomUUID();
+        Workspace target = new Workspace();
+        target.setGlobalRemoteState(false);
+        Organization org = new Organization();
+        org.setId(orgId);
+        target.setOrganization(org);
+        when(workspaceRepository.findById(targetId)).thenReturn(Optional.of(target));
+        assertFalse(stateService.hasReadStatePermission(jwt, orgId.toString(), targetId.toString()));
+        target.setSharedIds(wsId.toString());
+        assertTrue(stateService.hasReadStatePermission(jwt, orgId.toString(), targetId.toString()));
+        assertFalse(stateService.hasManageStatePermission(jwt, orgId.toString(), targetId.toString()));
+        org.setId(UUID.randomUUID());
+        assertFalse(stateService.hasReadStatePermission(jwt, orgId.toString(), targetId.toString()));
+    }
 }

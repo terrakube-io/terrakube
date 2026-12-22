@@ -82,7 +82,9 @@ class ExecutorSecretEnvironmentPostProcessorTest {
 
         // 4. Verify Spring Boot @ConfigurationProperties binding works seamlessly
         environment.getPropertySources().addLast(
-                new MapPropertySource("redisEndpoint", Map.of("io.terrakube.executor.redis.port", "6379")));
+                new MapPropertySource("redisEndpoint", Map.of(
+                        "io.terrakube.executor.redis.hostname", "localhost",
+                        "io.terrakube.executor.redis.port", "6379")));
         new RedisEnvironmentPostProcessor(Supplier::get).postProcessEnvironment(environment, new SpringApplication());
         DataRedisProperties redisProperties = Binder.get(environment)
                 .bind("spring.data.redis", DataRedisProperties.class)

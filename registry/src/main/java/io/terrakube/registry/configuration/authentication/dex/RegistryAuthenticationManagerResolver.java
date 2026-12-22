@@ -457,7 +457,15 @@ public class RegistryAuthenticationManagerResolver implements AuthenticationMana
         byte[] secretBytes = Decoders.BASE64URL.decode(tokenSecret);
         SecretKey jwtTokenKey = Keys.hmacShaKeyFor(secretBytes);
         MacAlgorithm macAlgorithm = getMacAlgorithm(secretBytes.length);
-        return NimbusJwtDecoder.withSecretKey(jwtTokenKey).macAlgorithm(macAlgorithm).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtTokenKey).macAlgorithm(macAlgorithm).build();
+        if (!jwtInternal.equals(issuerType)) return decoder;
+        return raw -> {
+            Jwt jwt = decoder.decode(raw);
+            if (jwt.hasClaim("executorPurpose") && !"registry".equals(jwt.getClaimAsString("executorPurpose"))) {
+                throw new org.springframework.security.oauth2.jwt.BadJwtException("Credential is not intended for registry");
+            }
+            return jwt;
+        };
     }
 
     private MacAlgorithm getMacAlgorithm(int keyLengthBytes) {

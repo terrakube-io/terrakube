@@ -2,10 +2,10 @@ package io.terrakube.api.plugin.security.authentication.dex;
 
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
+
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -16,10 +16,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
-@RequiredArgsConstructor
 public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
 
     private final StepRepository stepRepository;
+
+    public ActiveStepTokenValidator(StepRepository stepRepository) {
+        this.stepRepository = stepRepository;
+    }
+
 
     @Override
     public OAuth2TokenValidatorResult validate(Jwt token) {
@@ -49,6 +53,17 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
                 return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Step not found for runner token", null));
             }
 
+            if (token.hasClaim("executorPurpose")) {
+                var job = stepOptional.get().getJob();
+                if (job == null || job.getWorkspace() == null || job.getOrganization() == null
+                        || !job.getWorkspace().getId().toString().equals(token.getClaimAsString("workspaceId"))
+                        || !job.getOrganization().getId().toString().equals(token.getClaimAsString("organizationId"))
+                        || job.getStatus() == null
+                        || !io.terrakube.api.plugin.security.token.ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus())
+                        || !String.valueOf(job.getId()).equals(token.getClaimAsString("jobId"))) {
+                    return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
+                }
+            }
             JobStatus status = stepOptional.get().getStatus();
             if (isTerminalStatus(status)) {
                 log.warn("WORKSPACE_EXECUTOR token rejected: step {} is in terminal status {}", stepUuid, status);
@@ -61,6 +76,16 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
             log.error("Failed to verify step lifecycle for runner token {}: {}", stepUuid, e.getMessage(), e);
             return OAuth2TokenValidatorResult.failure(new OAuth2Error("server_error", "Failed to verify step status", null));
         }
+    }
+
+    public static boolean isAllowedExecutorServiceJobStatus(JobStatus status) {
+        if (status == null) {
+            return false;
+        }
+        return switch (status) {
+            case pending, approved, queue, running, rejected -> true;
+            default -> false;
+        };
     }
 
     public static String extractStepId(Jwt token) {

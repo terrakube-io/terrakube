@@ -11,6 +11,7 @@ public class ExecutorFlagsProperties {
 
     private boolean ephemeral;
     private String ephemeralJobData;
+    private String bootstrapToken;
     private String batchJobFile;
     private boolean disableAcknowledge;
 

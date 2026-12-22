@@ -26,6 +26,19 @@ import java.util.UUID;
 
 public interface JobRepository extends JpaRepository<Job, Integer> {
 
+    @Query("""
+            select w.iacType, coalesce(j.resolvedTerraformVersion, w.terraformVersion),
+                   max(j.updatedDate), count(distinct w.id)
+              from job j join j.workspace w join j.step s
+             where j.updatedDate >= :cutoff and w.deleted = false
+               and (s.executionDurationMs is not null or s.status in
+                    (io.terrakube.api.rs.job.JobStatus.completed, io.terrakube.api.rs.job.JobStatus.noChanges))
+             group by w.iacType, coalesce(j.resolvedTerraformVersion, w.terraformVersion)
+             order by max(j.updatedDate) desc, count(distinct w.id) desc, w.iacType,
+                      coalesce(j.resolvedTerraformVersion, w.terraformVersion)
+            """)
+    List<Object[]> recentBinaries(@Param("cutoff") Date cutoff, Pageable page);
+
     /** Records what the plan of a run adds, changes and destroys, without writing back the rest of the run. */
     @Transactional
     @Modifying

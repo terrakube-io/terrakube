@@ -507,4 +507,53 @@ class ExecutorJobImplTest {
         assertFalse(job.getEnvironmentVariables().containsKey("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"),
                 "TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN must be scrubbed from job environment variables");
     }
+
+    @Test
+    void flushesLogsBeforeClearingTokenManagerInFinallyOnScriptExecution() throws Exception {
+        io.terrakube.executor.service.logs.ProcessLogs logsService =
+                Mockito.mock(io.terrakube.executor.service.logs.ProcessLogs.class);
+        io.terrakube.executor.service.workspace.security.ExecutorTokenManager tokenManager =
+                Mockito.mock(io.terrakube.executor.service.workspace.security.ExecutorTokenManager.class);
+
+        ExecutorJobImpl subject = new ExecutorJobImpl(setupWorkspace, terraformExecutor, updateJobStatus,
+                executorFlagsProperties, shutdownService, scriptEngineService, eventPublisher,
+                jobExecutionWatchdog, executorCapacityGate, redisTemplate, null, logsService);
+        subject.setExecutorTokenManager(tokenManager);
+
+        TerraformJob job = createJob("customScripts");
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+        when(scriptEngineService.execute(eq(job), any(), eq(workDir), any())).thenReturn(true);
+
+        subject.createJob(job);
+
+        InOrder inOrder = inOrder(logsService, jobExecutionWatchdog, tokenManager);
+        inOrder.verify(logsService).flush();
+        inOrder.verify(jobExecutionWatchdog).markFree();
+        inOrder.verify(tokenManager).clear();
+    }
+
+    @Test
+    void marksWatchdogFreeBeforeClearingTokenManagerInFinally() throws Exception {
+        io.terrakube.executor.service.workspace.security.ExecutorTokenManager tokenManager =
+                Mockito.mock(io.terrakube.executor.service.workspace.security.ExecutorTokenManager.class);
+
+        ExecutorJobImpl subject = subject(eventPublisher);
+        subject.setExecutorTokenManager(tokenManager);
+
+        TerraformJob job = createJob("terraformPlan");
+        File workDir = tempDir.toFile();
+        when(setupWorkspace.prepareWorkspace(job)).thenReturn(workDir);
+        ExecutorJobResult result = new ExecutorJobResult();
+        result.setSuccessfulExecution(true);
+        when(terraformExecutor.plan(eq(job), eq(workDir), eq(false))).thenReturn(result);
+
+        subject.createJob(job);
+
+        InOrder inOrder = inOrder(jobExecutionWatchdog, tokenManager, executorCapacityGate);
+        inOrder.verify(jobExecutionWatchdog).markBusy(job);
+        inOrder.verify(jobExecutionWatchdog).markFree();
+        inOrder.verify(tokenManager).clear();
+        inOrder.verify(executorCapacityGate).release();
+    }
 }

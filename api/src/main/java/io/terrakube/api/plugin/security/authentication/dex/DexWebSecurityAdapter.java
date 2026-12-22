@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.token.login.TerraformLoginProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.token.TokenProperties;
 import io.terrakube.api.repository.FederatedRepository;
+
 import io.terrakube.api.repository.StepRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +20,12 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -37,6 +43,19 @@ import java.util.stream.Stream;
 @EnableWebSecurity
 @EnableMethodSecurity(prePostEnabled = true, securedEnabled = true, jsr250Enabled = true)
 public class DexWebSecurityAdapter {
+        // Scope the authenticated runner before the general authenticated() rule.
+        private static final RequestMatcher REMOTE_STATE_READS = new OrRequestMatcher(
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/ping"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/organizations/*/entitlement-set"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/organizations/*/workspaces/*"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/workspaces/*/current-state-version"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/tfstate/v1/organization/*/workspace/*/state/terraform.tfstate"));
+
+        private static boolean outsideRemoteStateScope(HttpServletRequest request) {
+                return SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt
+                        && "remote-state-read".equals(jwt.getTokenAttributes().get("executorPurpose"))
+                        && !REMOTE_STATE_READS.matches(request);
+        }
 
         @Bean
         @Order(0)
@@ -81,15 +100,17 @@ public class DexWebSecurityAdapter {
                                                ObjectMapper objectMapper,
                                                PatRepository patRepository,
                                                TeamTokenRepository teamTokenRepository, FederatedRepository federatedRepository,
-                                               @Autowired(required = false) StepRepository stepRepository) throws Exception {
+                                               StepRepository stepRepository) throws Exception {
                 http.cors(Customizer.withDefaults())
                                 .csrf(crsf -> crsf.ignoringRequestMatchers("/remote/tfe/v2/configuration-versions/*",
                                                 "/tfstate/v1/archive/*/terraform.tfstate",
                                                 "/tfstate/v1/archive/*/terraform.json.tfstate",
                                                 "/tfstate/v1/organization/*/workspace/*/backend/terraform.tfstate",
+                                                "/api/v1/internal/executor/claim",
                                                 "/webhook/v1/**", "/webhook/v2/**"))
                                 .authorizeHttpRequests(authz -> {
                                         authz
+                                                        .requestMatchers(DexWebSecurityAdapter::outsideRemoteStateScope).denyAll()
                                                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                                                         .requestMatchers("/actuator/**").permitAll()
                                                         .requestMatchers("/error").permitAll()
@@ -122,6 +143,7 @@ public class DexWebSecurityAdapter {
                                         .requestMatchers("/tofu/index.json").permitAll()
                                         .requestMatchers("/terraform/index.json").permitAll()
                                         .requestMatchers(HttpMethod.GET, "/public/v1/announcements").permitAll()
+                                        .requestMatchers(HttpMethod.POST, "/api/v1/internal/executor/claim").permitAll()
                                         .anyRequest().authenticated();
                                 })
                                 .oauth2ResourceServer(oauth2 -> {

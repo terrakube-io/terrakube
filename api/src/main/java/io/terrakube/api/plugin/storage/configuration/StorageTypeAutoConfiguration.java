@@ -33,6 +33,7 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import java.net.URI;
 import java.time.Duration;
@@ -139,24 +140,41 @@ public class StorageTypeAutoConfiguration {
                 break;
             case AWS:
                 S3Client s3client;
+                S3Presigner s3Presigner;
                 ClientOverrideConfiguration s3Override = storageClientOverride(awsStorageTypeProperties);
+                AwsCredentialsProvider awsCredentials = awsCredentialsProvider(
+                        awsStorageTypeProperties, () -> DefaultCredentialsProvider.builder().build());
                 if (awsStorageTypeProperties.getEndpoint() != null && !awsStorageTypeProperties.getEndpoint().isBlank()) {
                     log.info("Creating AWS S3 client with custom endpoint {}", awsStorageTypeProperties.getEndpoint().trim());
                     s3client = s3CompatibleClient(awsStorageTypeProperties, s3Override);
+                    String signingRegion = awsStorageTypeProperties.getEndpointRegion() != null && !awsStorageTypeProperties.getEndpointRegion().isBlank()
+                            ? awsStorageTypeProperties.getEndpointRegion()
+                            : awsStorageTypeProperties.getRegion();
+                    Region presignerRegion = awsRegion(signingRegion, () -> DefaultAwsRegionProviderChain.builder().build().getRegion());
+                    s3Presigner = S3Presigner.builder()
+                            .region(presignerRegion)
+                            .credentialsProvider(awsCredentials)
+                            .endpointOverride(URI.create(awsStorageTypeProperties.getEndpoint().trim()))
+                            .serviceConfiguration(s3ServiceConfiguration(awsStorageTypeProperties))
+                            .build();
                 } else {
                     Region region = awsRegion(
                             awsStorageTypeProperties.getRegion(),
                             () -> DefaultAwsRegionProviderChain.builder().build().getRegion());
                     s3client = S3Client.builder()
                             .region(region)
-                            .credentialsProvider(awsCredentialsProvider(
-                                    awsStorageTypeProperties, () -> DefaultCredentialsProvider.builder().build()))
+                            .credentialsProvider(awsCredentials)
                             .overrideConfiguration(s3Override)
+                            .build();
+                    s3Presigner = S3Presigner.builder()
+                            .region(region)
+                            .credentialsProvider(awsCredentials)
                             .build();
                 }
 
                 storageTypeService = AwsStorageTypeServiceImpl.builder()
                         .s3client(s3client)
+                        .s3Presigner(s3Presigner)
                         .bucketName(awsStorageTypeProperties.getBucketName())
                         .storageRetryMetrics(storageRetryMetrics)
                         .build();

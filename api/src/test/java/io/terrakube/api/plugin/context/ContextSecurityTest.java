@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.context;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.terrakube.api.plugin.logs.LogsService;
 import io.terrakube.api.plugin.security.job.JobLogAccessService;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.streaming.StreamingService;
@@ -41,6 +42,7 @@ class ContextSecurityTest {
     @Mock Authentication authentication;
     @Mock RedisTemplate<String, Object> redisTemplate;
     @Mock ValueOperations<String, Object> valueOperations;
+    @Mock LogsService logsService;
 
     private ContextController controller;
 
@@ -61,7 +63,8 @@ class ContextSecurityTest {
                 jobLogAccessService,
                 null,
                 new ObjectMapper(),
-                null);
+                null,
+                logsService);
     }
 
     @Test

@@ -3477,4 +3477,37 @@ class RemoteTfeServiceTest {
         verify(jobRepository).save(job);
         verify(jobNotificationTrigger).notifyStatusChanged(job);
     }
+
+    @Test
+    void remoteReaderNeedsMatchingOrganizationAndSharingAtLookupAndVersionRead() throws Exception {
+        var service = remoteTfeService();
+        var org = organization("sample");
+        var producer = workspace("producer", org);
+        producer.setGlobalRemoteState(false);
+        String consumer = UUID.randomUUID().toString();
+        when(organizationRepository.getOrganizationByName("sample")).thenReturn(org);
+        when(organizationRepository.getOrganizationByName("other")).thenReturn(organization("other"));
+        when(workspaceRepository.getByOrganizationNameAndName("sample", "producer")).thenReturn(producer);
+        when(workspaceRepository.findById(producer.getId())).thenReturn(Optional.of(producer));
+        var reader = new JwtAuthenticationToken(Jwt.withTokenValue("token").header("alg", "none")
+                .claim("iss", "TerrakubeInternal").claim("workspaceId", consumer)
+                .claim("executorPurpose", "remote-state-read").claim("organizationId", org.getId().toString()).build());
+        assertNotNull(service.getOrgEntitlementSet("sample", reader));
+        assertNull(service.getOrgEntitlementSet("other", reader));
+        assertThrows(AccessDeniedException.class, () -> service.getWorkspace("sample", "producer", Map.of(), reader));
+        producer.setSharedIds(consumer);
+        var result = service.getWorkspace("sample", "producer", Map.of(), reader);
+        assertEquals(producer.getId().toString(), result.getData().getId());
+        String id = producer.getId().toString();
+        when(storageTypeService.getCurrentTerraformState(org.getId().toString(), id))
+                .thenReturn("{\"version\":4,\"terraform_version\":\"1.6.0\",\"serial\":7}".getBytes(StandardCharsets.UTF_8));
+        var state = service.getCurrentWorkspaceState(id, reader);
+        assertTrue(state.getData().getAttributes().get("hosted-state-download-url").toString()
+                .endsWith("/workspace/" + id + "/state/terraform.tfstate"));
+        producer.setSharedIds(null);
+        assertThrows(AccessDeniedException.class, () -> service.getCurrentWorkspaceState(id, reader));
+        producer.setSharedIds(consumer);
+        producer.setOrganization(organization("other"));
+        assertThrows(AccessDeniedException.class, () -> service.authorizeStateRead(producer, reader));
+    }
 }

@@ -2551,4 +2551,38 @@ class TerraformExecutorServiceImplTest {
         assertEquals("secret-extension-token",
                 terraformJob.getEnvironmentVariables().get("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN"));
     }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void scopesRemoteStateConfigToPlanOrApply(boolean plan) throws Exception {
+        var subject = spy(subject());
+        var job = createJob();
+        var security = Mockito.mock(io.terrakube.executor.service.workspace.security.WorkspaceSecurity.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(subject, "workspaceSecurity", security);
+        Path config = Files.createTempFile(tempDir, "state", ".tfrc");
+        when(security.remoteStateCredentials(job)).thenReturn(config);
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        TerraformClient client = Mockito.mock(TerraformClient.class);
+        var captured = new java.util.concurrent.atomic.AtomicReference<TerraformProcessData>();
+        org.mockito.stubbing.Answer<Object> check = invocation -> {
+            TerraformProcessData data = invocation.getArgument(0);
+            captured.set(data);
+            assertEquals(config.toString(), data.getTerraformEnvironmentVariables().get("TF_CLI_CONFIG_FILE"));
+            assertTrue(Files.exists(config));
+            return CompletableFuture.failedFuture(new java.io.IOException("test command failed"));
+        };
+        if (plan) {
+            when(client.planDetailExitCode(any(), any(), any())).thenAnswer(check);
+            doReturn(client).when(subject).buildJsonEnabledPlanClient();
+            subject.plan(job, tempDir.toFile(), false);
+        } else {
+            when(client.apply(any(), any(), any())).thenAnswer(check);
+            doReturn(client).when(subject).buildJsonEnabledApplyClient();
+            subject.apply(job, tempDir.toFile());
+        }
+        assertNotNull(captured.get());
+        assertNull(captured.get().getTerraformEnvironmentVariables().get("TF_CLI_CONFIG_FILE"));
+        assertFalse(Files.exists(config));
+    }
 }
