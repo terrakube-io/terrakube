@@ -106,6 +106,28 @@ export const PolicyChecksOutput: React.FC<Props> = ({
   const [exemptionModalVisible, setExemptionModalVisible] = useState(false);
   const [selectedExemptionRule, setSelectedExemptionRule] = useState<FlattenedRule | null>(null);
 
+  const exemptionLockedScope = useMemo(
+    () => (workspaceId ? { scopeType: "WORKSPACE" as const, workspaceId } : undefined),
+    [workspaceId]
+  );
+
+  const exemptionInitialData = useMemo(
+    () =>
+      selectedExemptionRule
+        ? {
+            policySetId: selectedExemptionRule.policySetId,
+            ruleId: selectedExemptionRule.ruleId,
+            scopeType: (workspaceId ? "WORKSPACE" : "ORGANIZATION") as "WORKSPACE" | "ORGANIZATION",
+            workspaceId,
+            justification:
+              selectedExemptionRule.address && selectedExemptionRule.address !== "-"
+                ? `Exemption approved for resource ${selectedExemptionRule.address}`
+                : "",
+          }
+        : undefined,
+    [selectedExemptionRule, workspaceId]
+  );
+
   const handleOpenExemptionModal = (rule: FlattenedRule) => {
     setSelectedExemptionRule(rule);
     setExemptionModalVisible(true);
@@ -815,28 +837,8 @@ export const PolicyChecksOutput: React.FC<Props> = ({
           visible={exemptionModalVisible}
           mode="create"
           organizationId={effectiveOrgId}
-          lockedScope={
-            workspaceId
-              ? {
-                  scopeType: "WORKSPACE",
-                  workspaceId: workspaceId,
-                }
-              : undefined
-          }
-          initialData={
-            selectedExemptionRule
-              ? {
-                  policySetId: selectedExemptionRule.policySetId,
-                  ruleId: selectedExemptionRule.ruleId,
-                  scopeType: workspaceId ? "WORKSPACE" : "ORGANIZATION",
-                  workspaceId: workspaceId,
-                  justification:
-                    selectedExemptionRule.address && selectedExemptionRule.address !== "-"
-                      ? `Exemption approved for resource ${selectedExemptionRule.address}`
-                      : "",
-                }
-              : undefined
-          }
+          lockedScope={exemptionLockedScope}
+          initialData={exemptionInitialData}
           onCancel={() => setExemptionModalVisible(false)}
           onSuccess={handleExemptionSuccess}
         />
