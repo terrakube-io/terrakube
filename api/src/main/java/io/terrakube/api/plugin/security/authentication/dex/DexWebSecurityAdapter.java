@@ -166,13 +166,16 @@ public class DexWebSecurityAdapter {
                                 Arrays.asList("Access-Control-Allow-Headers", "Access-Control-Allow-Origin",
                                                 "Access-Control-Request-Method", "Access-Control-Request-Headers",
                                                 "Origin", "Cache-Control",
-                                                "Content-Type", "Accept", "Authorization", "X-TFC-Token", "X-TFC-Url"));
-                configuration.setAllowedMethods(Arrays.asList("DELETE", "GET", "POST", "PATCH", "PUT", "OPTIONS"));
+                                                "Content-Type", "Accept", "Authorization", "Range",
+                                                "X-TFC-Token", "X-TFC-Url"));
+                configuration.setAllowedMethods(
+                                Arrays.asList("DELETE", "GET", "HEAD", "POST", "PATCH", "PUT", "OPTIONS"));
                 // The UI reads this header to tell that a step log is only the part that was saved,
-                // and X-Server-Time for announcement schedule windows.
+                // Content-Range for partial step-log tail fetches, and X-Server-Time for announcement schedule windows.
                 configuration.setExposedHeaders(List.of(
                                 StepLogResponses.INCOMPLETE_HEADER,
-                                ServerTimeResponseFilter.SERVER_TIME_HEADER));
+                                ServerTimeResponseFilter.SERVER_TIME_HEADER,
+                                "Content-Range"));
                 UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
                 source.registerCorsConfiguration("/**", configuration);
                 return source;
