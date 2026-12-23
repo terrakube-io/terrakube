@@ -1,0 +1,13 @@
+# Replace cluster and namespace with labels that identify one Terrakube deployment.
+groups:
+  - name: terrakube-job-outcomes
+    interval: 1m
+    rules:
+      - record: terrakube_admin_recent_job_outcomes
+        expr: sum by (cluster, namespace, trigger, outcome) (increase(terrakube_job_outcomes_total[1h]))
+        labels:
+          window: 1h
+      - record: terrakube_admin_recent_job_outcomes
+        expr: sum by (cluster, namespace, trigger, outcome) (increase(terrakube_job_outcomes_total[24h]))
+        labels:
+          window: 24h

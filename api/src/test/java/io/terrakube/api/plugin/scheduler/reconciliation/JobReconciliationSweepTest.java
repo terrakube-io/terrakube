@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.reconciliation;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import java.util.Optional;
 import io.terrakube.api.helpers.FailUnkownMethod;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
@@ -97,7 +98,7 @@ class JobReconciliationSweepTest {
     }
 
     private JobReconciliationSweep subject() {
-        return new JobReconciliationSweep(jobRepository, stepRepository, workspaceRepository, scheduler,
+        return new JobReconciliationSweep(jobRepository, mock(JobOutcomeMetrics.class), stepRepository, workspaceRepository, scheduler,
                 scheduleJobService, redisTemplate, properties, reconciliationService, metrics, jobStatusChangeService, 300L, storageTypeService, spoolRecoveryService);
     }
 
@@ -357,7 +358,7 @@ class JobReconciliationSweepTest {
     @Test
     void respectsCustomConfiguredHeartbeatGracePeriod() throws Exception {
         JobReconciliationSweep customSweep = new JobReconciliationSweep(
-                jobRepository, stepRepository, workspaceRepository, scheduler, scheduleJobService, redisTemplate,
+                jobRepository, mock(JobOutcomeMetrics.class), stepRepository, workspaceRepository, scheduler, scheduleJobService, redisTemplate,
                 properties, reconciliationService, metrics, jobStatusChangeService, 600L, storageTypeService, spoolRecoveryService);
 
         Job running = job(30, JobStatus.running);
@@ -597,7 +598,7 @@ class JobReconciliationSweepTest {
         doReturn(true).when(spoolRecoveryService).recoverStep(any(Step.class));
 
         JobReconciliationSweep sweepWithSpool = new JobReconciliationSweep(
-                jobRepository, stepRepository, workspaceRepository, scheduler,
+                jobRepository, mock(JobOutcomeMetrics.class), stepRepository, workspaceRepository, scheduler,
                 scheduleJobService, redisTemplate, properties, reconciliationService, metrics,
                 jobStatusChangeService, 300L, storageTypeService, spoolRecoveryService);
 
@@ -636,7 +637,7 @@ class JobReconciliationSweepTest {
         doReturn(reconResult).when(reconciliationService).reconcile(eq(55), anyBoolean());
 
         JobReconciliationSweep sweepWithSpool = new JobReconciliationSweep(
-                jobRepository, stepRepository, workspaceRepository, scheduler,
+                jobRepository, mock(JobOutcomeMetrics.class), stepRepository, workspaceRepository, scheduler,
                 scheduleJobService, redisTemplate, properties, reconciliationService, metrics,
                 jobStatusChangeService, 300L, storageTypeService, spoolRecoveryService);
 

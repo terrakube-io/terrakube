@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.execution.WorkspaceBranchPolicy;
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
+
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.security.audit.JobApprovalService;
 import io.terrakube.api.plugin.state.model.apply.ApplyRunModel;
@@ -72,6 +75,7 @@ import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
 import io.terrakube.api.rs.workspace.history.History;
 import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -111,12 +115,14 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RemoteTfeServiceTest {
+    private JobOutcomeMetrics outcomes;
 
     private final JobRepository jobRepository = Mockito.mock(JobRepository.class);
     private final ContentRepository contentRepository = Mockito.mock(ContentRepository.class);
@@ -1843,6 +1849,11 @@ class RemoteTfeServiceTest {
         return state;
     }
 
+    @BeforeEach
+    void setUpMetrics() {
+        outcomes = mock(JobOutcomeMetrics.class);
+    }
+
     private RemoteTfeService remoteTfeService() {
         RemoteTfeService service = remoteTfeServiceWithoutPolicyGuard();
         // A guard that blocks nothing (the default of a mock), so tests that are not about policy go through.
@@ -1869,7 +1880,8 @@ class RemoteTfeServiceTest {
                 stepRepository, redisTemplate, 1, tagRepository, workspaceTagRepository, teamTokenService,
                 archiveRepository, accessRepository, encryptionService, addressRepository, projectRepository,
                 variableRepository, globalVarRepository, rbacService, jobNotificationTrigger,
-                projectDefaultTagService, new com.fasterxml.jackson.databind.ObjectMapper());
+                projectDefaultTagService, new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(WorkspaceBranchPolicy.class), outcomes);
         var writer = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
         Mockito.lenient().when(writer.create(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
         Mockito.lenient().when(writer.activate(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
@@ -3475,6 +3487,7 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.cancelled, job.getStatus());
         verify(jobRepository).save(job);
+        verify(outcomes).afterWrite(job, activeStatus);
         verify(jobNotificationTrigger).notifyStatusChanged(job);
     }
 

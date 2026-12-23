@@ -1,0 +1,20 @@
+rule_files:
+  - job-outcomes.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'terrakube_job_outcomes_total{cluster="test",namespace="a",instance="1",trigger="CLI",outcome="failed"}'
+        values: '0+1x1440'
+      - series: 'terrakube_job_outcomes_total{cluster="test",namespace="a",instance="2",trigger="CLI",outcome="failed"}'
+        values: '0+2x1440'
+      - series: 'terrakube_job_outcomes_total{cluster="test",namespace="b",instance="1",trigger="CLI",outcome="failed"}'
+        values: '0+3x1440'
+    promql_expr_test:
+      - expr: terrakube_admin_recent_job_outcomes{namespace="a"}
+        eval_time: 24h
+        exp_samples:
+          - labels: 'terrakube_admin_recent_job_outcomes{cluster="test",namespace="a",trigger="CLI",outcome="failed",window="1h"}'
+            value: 180
+          - labels: 'terrakube_admin_recent_job_outcomes{cluster="test",namespace="a",trigger="CLI",outcome="failed",window="24h"}'
+            value: 4320

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.softdelete;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,8 +36,9 @@ class SoftDeleteServiceTest {
     private final AnnouncementRepository announcementRepository = mock(AnnouncementRepository.class);
     private final WebhookRepository webhookRepository = mock(WebhookRepository.class);
     private final RepoWebhookSyncScheduler repoWebhookSyncScheduler = mock(RepoWebhookSyncScheduler.class);
+    private final JobOutcomeMetrics outcomes = mock(JobOutcomeMetrics.class);
     private final SoftDeleteService subject = new SoftDeleteService(scheduleJobService, null, null,
-            jobRepository, null, jobStatusChangeService, announcementRepository, webhookRepository,
+            jobRepository, outcomes, null, jobStatusChangeService, announcementRepository, webhookRepository,
             repoWebhookSyncScheduler);
 
     private Workspace workspace() {
@@ -53,6 +55,7 @@ class SoftDeleteServiceTest {
         job.setStatus(JobStatus.waitingApproval);
         doReturn(List.of(9)).when(jobRepository).findActiveJobIdsByWorkspace(workspace.getId().toString());
         doReturn(Optional.of(job)).when(jobRepository).findById(9);
+        doReturn(1).when(jobRepository).updateStatusById(JobStatus.cancelled, 9);
 
         subject.disableWorkspaceJobs(workspace);
 
@@ -60,6 +63,18 @@ class SoftDeleteServiceTest {
         verify(jobRepository).updateStatusById(JobStatus.cancelled, 9);
         assertThat(job.getStatus()).isEqualTo(JobStatus.cancelled);
         verify(jobStatusChangeService).afterStatusChanged(job);
+        verify(outcomes).afterWrite(job.getVia(), JobStatus.cancelled);
+    }
+
+    @Test
+    void concurrentCancellationIsNotCountedAgain() {
+        Workspace workspace = workspace();
+        doReturn(List.of(9)).when(jobRepository).findActiveJobIdsByWorkspace(workspace.getId().toString());
+        doReturn(0).when(jobRepository).updateStatusById(JobStatus.cancelled, 9);
+
+        subject.disableWorkspaceJobs(workspace);
+
+        verifyNoInteractions(outcomes, jobStatusChangeService);
     }
 
     @Test
@@ -70,6 +85,7 @@ class SoftDeleteServiceTest {
         doReturn(List.of(10, 11)).when(jobRepository).findActiveJobIdsByWorkspace(workspace.getId().toString());
         org.mockito.Mockito.doThrow(new RuntimeException("quartz")).when(scheduleJobService).deleteJobContext(10);
         doReturn(Optional.of(second)).when(jobRepository).findById(11);
+        doReturn(1).when(jobRepository).updateStatusById(JobStatus.cancelled, 11);
 
         subject.disableWorkspaceJobs(workspace);
 
