@@ -19,6 +19,8 @@ import io.terrakube.api.rs.notification.NotificationMessageStyle;
 @Component
 public class SlackPayloadBuilder implements NotificationPayloadBuilder {
 
+    private static final String SECTION = "section";
+
     private final ObjectMapper objectMapper;
 
     public SlackPayloadBuilder(ObjectMapper objectMapper) {
@@ -56,23 +58,7 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
                 "type", "context",
                 "elements", List.of(Map.of("type", "mrkdwn", "text", contextText.toString()))));
 
-        if (isDrift) {
-            StringBuilder driftText = new StringBuilder()
-                    .append("*Drifted resources:* ")
-                    .append(context.driftSummary().formattedCounts());
-            if (context.driftSummary().firstSeen() != null) {
-                driftText.append("\n*First seen:* ").append(context.driftSummary().firstSeen().toInstant());
-            }
-            blocks.add(Map.of(
-                    "type", "section",
-                    "text", Map.of("type", "mrkdwn", "text", driftText.toString())));
-        } else if (context.jobStatus() == JobStatus.failed && context.failureReason() != null
-                && !context.failureReason().isBlank()) {
-            blocks.add(Map.of(
-                    "type", "section",
-                    "text", Map.of("type", "mrkdwn", "text", "*Failure reason:* " + context.failureReason())));
-        }
-
+        appendDetails(blocks, context);
         appendCostBlock(blocks, context.costSummary());
 
         if (context.runUrl() != null && !context.runUrl().isBlank()) {
@@ -122,6 +108,25 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
             return objectMapper.writeValueAsString(payload);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to render Slack payload", e);
+        }
+    }
+
+    private static void appendDetails(List<Map<String, Object>> blocks, NotificationContext context) {
+        if (context.driftSummary() != null) {
+            StringBuilder driftText = new StringBuilder()
+                    .append("*Drifted resources:* ")
+                    .append(context.driftSummary().formattedCounts());
+            if (context.driftSummary().firstSeen() != null) {
+                driftText.append("\n*First seen:* ").append(context.driftSummary().firstSeen().toInstant());
+            }
+            blocks.add(Map.of(
+                    "type", SECTION,
+                    "text", Map.of("type", "mrkdwn", "text", driftText.toString())));
+        } else if (context.jobStatus() == JobStatus.failed && context.failureReason() != null
+                && !context.failureReason().isBlank()) {
+            blocks.add(Map.of(
+                    "type", SECTION,
+                    "text", Map.of("type", "mrkdwn", "text", "*Failure reason:* " + context.failureReason())));
         }
     }
 
@@ -184,7 +189,7 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
             costText.append(" _(").append(unpriced).append(" unpriced resource(s))_");
         }
         return Map.of(
-                "type", "section",
+                "type", SECTION,
                 "text", Map.of("type", "mrkdwn", "text", costText.toString()));
     }
 

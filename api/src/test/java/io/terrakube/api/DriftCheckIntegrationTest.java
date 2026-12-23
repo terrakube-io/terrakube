@@ -1,6 +1,15 @@
 package io.terrakube.api;
 
 import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import io.terrakube.api.plugin.notification.DriftNotificationService;
+import io.terrakube.api.plugin.notification.NotificationDispatchService;
+import io.terrakube.api.plugin.scheduler.drift.DriftRecordingService;
+import io.terrakube.api.rs.notification.NotificationConfiguration;
+import io.terrakube.api.rs.notification.NotificationTrigger;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import org.springframework.transaction.support.TransactionTemplate;
 import io.terrakube.api.plugin.scheduler.reconciliation.JobReconciliationService;
 import static io.restassured.RestAssured.given;
@@ -67,6 +76,12 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     private WorkspaceJobStatusService workspaceJobStatusService;
     @Autowired
     private DriftCheckService driftCheckService;
+    @Autowired
+    private DriftRecordingService driftRecording;
+    @MockitoSpyBean
+    private DriftNotificationService driftNotifications;
+    @MockitoBean
+    private NotificationDispatchService notificationDispatch;
     @Autowired
     private WorkspaceDriftDispatchService workspaceDriftDispatchService;
     @Autowired
@@ -672,10 +687,9 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
                 jobRepository.findById(first.job().getId()).orElseThrow().getCreatedDate());
     }
 
-    @Test
-    void twoConcurrentDriftJobsOnSameWorkspaceEnqueueSingleOutboxRowAndKeepFirstSeen() throws Exception {
+    private NotificationTrigger createDriftTrigger() {
         Workspace ws = workspaceRepository.findById(UUID.fromString(WORKSPACE_ID)).orElseThrow();
-        io.terrakube.api.rs.notification.NotificationConfiguration config = new io.terrakube.api.rs.notification.NotificationConfiguration();
+        NotificationConfiguration config = new NotificationConfiguration();
         config.setName("drift-race-" + UUID.randomUUID());
         config.setChannelType(io.terrakube.api.rs.notification.NotificationChannelType.WEBHOOK);
         config.setDestinationUrl("https://hooks.example.invalid/drift");
@@ -684,11 +698,61 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
         config.setActive(true);
         config = notificationConfigurationRepository.saveAndFlush(config);
 
-        io.terrakube.api.rs.notification.NotificationTrigger trigger = new io.terrakube.api.rs.notification.NotificationTrigger();
+        NotificationTrigger trigger = new NotificationTrigger();
         trigger.setConfiguration(config);
         trigger.setEventType(io.terrakube.api.rs.notification.NotificationEventType.DRIFT_DETECTED);
         trigger.setJobStatus(null);
-        trigger = notificationTriggerRepository.saveAndFlush(trigger);
+        return notificationTriggerRepository.saveAndFlush(trigger);
+    }
+
+    @Test
+    void rolledBackNotificationRetriesTheWholeRecordingExactlyOnce() throws Exception {
+        pauseScheduler();
+        NotificationTrigger trigger = createDriftTrigger();
+        Run check = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        int jobId = check.job().getId();
+        try {
+            executorSendsTheFinalPlan(check, ONE_CHANGE);
+            doAnswer(invocation -> {
+                invocation.callRealMethod();
+                throw new IllegalStateException("simulated outbox failure");
+            }).doCallRealMethod().when(driftNotifications).notifyDriftDetected(any(), any(), any());
+
+            reconcile(check, JobStatus.completed);
+            assertThat(stored(check).getStatus()).isEqualTo(JobStatus.completed);
+            assertThat(stored(check).getDriftResult()).isNull();
+            assertThat(workspace().getDriftStatus()).isNull();
+            assertThat(outboxRows(jobId)).isZero();
+            assertThat(retryRows(jobId)).isOne();
+
+            driftRecording.retryPending(10);
+            driftRecording.retryPending(10);
+            assertThat(stored(check).getDriftResult()).isEqualTo("drift");
+            assertThat(workspace().getDriftStatus()).isEqualTo("drifted");
+            assertThat(outboxRows(jobId)).isOne();
+            assertThat(retryRows(jobId)).isZero();
+        } finally {
+            jdbcTemplate.update("delete from drift_record_retry where job_id = ?", jobId);
+            jdbcTemplate.update("delete from notification_outbox where job_id = ?", jobId);
+            notificationTriggerRepository.delete(trigger);
+            notificationConfigurationRepository.delete(trigger.getConfiguration());
+        }
+    }
+
+    private Integer outboxRows(int jobId) {
+        return jdbcTemplate.queryForObject(
+                "select count(*) from notification_outbox where job_id = ? and event_type = 'DRIFT_DETECTED'",
+                Integer.class, jobId);
+    }
+
+    private Integer retryRows(int jobId) {
+        return jdbcTemplate.queryForObject("select count(*) from drift_record_retry where job_id = ?", Integer.class, jobId);
+    }
+
+    @Test
+    void twoConcurrentDriftJobsOnSameWorkspaceEnqueueSingleOutboxRowAndKeepFirstSeen() throws Exception {
+        NotificationTrigger trigger = createDriftTrigger();
+        NotificationConfiguration config = trigger.getConfiguration();
 
         Run firstRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
         Run secondRun = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);

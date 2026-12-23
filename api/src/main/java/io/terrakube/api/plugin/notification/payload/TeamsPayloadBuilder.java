@@ -37,24 +37,6 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
         }
 
         boolean isDrift = context.driftSummary() != null;
-        List<Map<String, Object>> facts = new ArrayList<>();
-        facts.add(Map.of("title", "Organization", "value", context.organizationName()));
-        facts.add(Map.of("title", "Job", "value", "#" + context.jobId()));
-        if (isDrift) {
-            facts.add(Map.of("title", "Event", "value", "Drift Detected"));
-            facts.add(Map.of("title", "Drifted Resources", "value", context.driftSummary().formattedCounts()));
-            if (context.driftSummary().firstSeen() != null) {
-                facts.add(Map.of("title", "First Seen", "value", context.driftSummary().firstSeen().toInstant().toString()));
-            }
-        }
-        if (context.commitId() != null && !context.commitId().isBlank()) {
-            facts.add(Map.of("title", "Commit", "value", context.commitId()));
-        }
-        if (context.configurationName() != null && !context.configurationName().isBlank()) {
-            facts.add(Map.of("title", "Notification", "value", context.configurationName()));
-        }
-        appendCostFacts(facts, context.costSummary());
-
         List<Map<String, Object>> body = new ArrayList<>();
         if (context.workspaceUrl() != null && !context.workspaceUrl().isBlank()) {
             body.add(Map.of("type", "TextBlock", "isSubtle", true, "text", "Run notification for ["
@@ -62,7 +44,7 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
         }
         body.add(Map.of("type", "TextBlock", "size", "Large", "weight", "Bolder",
                 "text", context.workspaceName() + " - " + (isDrift ? "Drift Detected" : context.jobStatus().name())));
-        body.add(Map.of("type", "FactSet", "facts", facts));
+        body.add(Map.of("type", "FactSet", "facts", buildFacts(context)));
         if (!isDrift && context.jobStatus() == JobStatus.failed && context.failureReason() != null
                 && !context.failureReason().isBlank()) {
             body.add(Map.of("type", "TextBlock", "wrap", true,
@@ -90,6 +72,27 @@ public class TeamsPayloadBuilder implements NotificationPayloadBuilder {
         } catch (Exception e) {
             throw new IllegalStateException("Failed to render Teams payload", e);
         }
+    }
+
+    private static List<Map<String, Object>> buildFacts(NotificationContext context) {
+        List<Map<String, Object>> facts = new ArrayList<>();
+        facts.add(Map.of("title", "Organization", "value", context.organizationName()));
+        facts.add(Map.of("title", "Job", "value", "#" + context.jobId()));
+        if (context.driftSummary() != null) {
+            facts.add(Map.of("title", "Event", "value", "Drift Detected"));
+            facts.add(Map.of("title", "Drifted Resources", "value", context.driftSummary().formattedCounts()));
+            if (context.driftSummary().firstSeen() != null) {
+                facts.add(Map.of("title", "First Seen", "value", context.driftSummary().firstSeen().toInstant().toString()));
+            }
+        }
+        if (context.commitId() != null && !context.commitId().isBlank()) {
+            facts.add(Map.of("title", "Commit", "value", context.commitId()));
+        }
+        if (context.configurationName() != null && !context.configurationName().isBlank()) {
+            facts.add(Map.of("title", "Notification", "value", context.configurationName()));
+        }
+        appendCostFacts(facts, context.costSummary());
+        return facts;
     }
 
     @Override

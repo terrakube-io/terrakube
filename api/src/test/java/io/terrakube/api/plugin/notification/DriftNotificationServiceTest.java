@@ -22,7 +22,6 @@ import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
 
 import java.util.Date;
 import java.util.List;
@@ -33,6 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -51,9 +52,9 @@ class DriftNotificationServiceTest {
 
     @BeforeEach
     void setUp() {
-        configResolver = Mockito.mock(NotificationConfigResolver.class);
-        outboxRepository = Mockito.mock(NotificationOutboxRepository.class);
-        dispatchService = Mockito.mock(NotificationDispatchService.class);
+        configResolver = mock(NotificationConfigResolver.class);
+        outboxRepository = mock(NotificationOutboxRepository.class);
+        dispatchService = mock(NotificationDispatchService.class);
         objectMapper = new ObjectMapper();
         NotificationPayloadRenderer renderer = new NotificationPayloadRenderer(List.of(
                 new SlackPayloadBuilder(objectMapper),
@@ -123,7 +124,7 @@ class DriftNotificationServiceTest {
         assertThat(webhookJson.path("event").asText()).isEqualTo("drift_detected");
         assertThat(webhookJson.path("drift").path("add").asInt()).isEqualTo(1);
         assertThat(webhookJson.path("drift").path("change").asInt()).isEqualTo(2);
-        assertThat(webhookJson.path("drift").path("destroy").asInt()).isEqualTo(0);
+        assertThat(webhookJson.path("drift").path("destroy").asInt()).isZero();
     }
 
     @Test
@@ -174,7 +175,7 @@ class DriftNotificationServiceTest {
 
         verify(outboxRepository, times(1)).save(any(NotificationOutbox.class));
 
-        Mockito.doThrow(new RuntimeException("db failure")).when(outboxRepository).save(any());
+        doThrow(new RuntimeException("db failure")).when(outboxRepository).save(any());
         assertThatThrownBy(() -> service.notifyDriftDetected(job, workspace, summary))
                 .isInstanceOf(RuntimeException.class);
     }
