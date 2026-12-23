@@ -135,7 +135,7 @@ class TerraformOutputControllerTest {
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("true", response.getHeaders().getFirst("X-Terrakube-Output-Incomplete"));
         assertEquals("no-store", response.getHeaders().getCacheControl());
-        assertEquals("X-Terrakube-Output-Incomplete", response.getHeaders().getFirst(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS));
+        assertNull(response.getHeaders().getFirst(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS));
         assertEquals("partial", new String((byte[]) response.getBody()));
     }
 
