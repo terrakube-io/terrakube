@@ -43,7 +43,7 @@ public class JobOutcomeMetrics {
 
     public void committed(String via, JobStatus before, JobStatus after) {
         if (isOutcome(before, after)) {
-            record(via, after);
+            incrementOutcome(via, after);
         }
     }
 
@@ -51,7 +51,7 @@ public class JobOutcomeMetrics {
         return before != null && before != after && after != null && after.isTerminal();
     }
 
-    private void record(String via, JobStatus after) {
+    private void incrementOutcome(String via, JobStatus after) {
         try {
             counter(trigger(via), after).increment();
         } catch (RuntimeException e) {
@@ -74,11 +74,11 @@ public class JobOutcomeMetrics {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    record(via, after);
+                    incrementOutcome(via, after);
                 }
             });
         } else {
-            record(via, after);
+            incrementOutcome(via, after);
         }
     }
 }

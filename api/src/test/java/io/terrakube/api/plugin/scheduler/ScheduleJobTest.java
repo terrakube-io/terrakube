@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.JobDataMap;
 import org.quartz.JobKey;
@@ -95,7 +96,8 @@ import org.springframework.data.redis.core.script.RedisScript;
 
 @ExtendWith(MockitoExtension.class)
 public class ScheduleJobTest {
-    private final JobOutcomeMetrics outcomes = mock(JobOutcomeMetrics.class);
+    @Mock
+    private JobOutcomeMetrics outcomes;
 
     JobRepository jobRepository;
     StepRepository stepRepository;

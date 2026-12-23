@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 @Slf4j
@@ -27,7 +28,7 @@ public class JobMetricsCollector {
     private final JobRepository jobs;
     private final TransactionTemplate read;
     private final MultiGauge details;
-    private volatile Snapshot snapshot = new Snapshot(Map.of(), 0, 0);
+    private final AtomicReference<Snapshot> snapshot = new AtomicReference<>(new Snapshot(Map.of(), 0, 0));
 
     public JobMetricsCollector(JobRepository jobs, MeterRegistry registry, PlatformTransactionManager transactions,
             @Value("${io.terrakube.metrics.jobs.detailed-enabled:${JobMetricsDetailedEnabled:true}}") boolean enabled) {
@@ -35,20 +36,31 @@ public class JobMetricsCollector {
         read = new TransactionTemplate(transactions);
         read.setReadOnly(true);
         for (JobStatus status : JobStatus.values()) {
-            Gauge.builder("terrakube.admin.jobs", this, self -> self.snapshot.counts.getOrDefault(status, 0L))
+            Gauge.builder("terrakube.admin.jobs", this, self -> self.snapshot.get().counts.getOrDefault(status, 0L))
                     .tag("status", status.name()).description("Retained jobs in active workspaces").register(registry);
         }
         Gauge.builder("terrakube.admin.oldest.approval.age.seconds", this, JobMetricsCollector::approvalAge)
                 .description("Seconds since the oldest last update of a run waiting for approval").register(registry);
-        Gauge.builder("terrakube.admin.metrics.last.success.timestamp.seconds", this, self -> self.snapshot.collectedAt)
+        Gauge.builder("terrakube.admin.metrics.last.success.timestamp.seconds", this, self -> self.snapshot.get().collectedAt)
                 .description("Unix time of the last successful job snapshot, zero before first success").register(registry);
         details = enabled ? MultiGauge.builder("terrakube.admin.action.run.updated.timestamp.seconds")
                 .description("Last update of waiting approvals and latest failed workspace runs").register(registry) : null;
     }
 
     private long approvalAge() {
-        long oldest = snapshot.oldestApproval;
+        long oldest = snapshot.get().oldestApproval;
         return oldest == 0 ? 0 : Math.max(0, Instant.now().getEpochSecond() - oldest);
+    }
+
+    private void collectActionRuns(List<MultiGauge.Row<?>> rows) {
+        for (var run : jobs.findActionRuns()) {
+            if (run.getLastUpdate() != null) {
+                rows.add(MultiGauge.Row.of(Tags.of("reason", run.getStatus().name(),
+                        "run_id", Integer.toString(run.getRunId()), "workspace", run.getWorkspaceName(),
+                        "workspace_id", run.getWorkspaceId().toString(),
+                        "trigger", JobOutcomeMetrics.trigger(run.getVia())), run.getLastUpdate().getTime() / 1000));
+            }
+        }
     }
 
     @Scheduled(fixedDelay = 60_000)
@@ -65,21 +77,14 @@ public class JobMetricsCollector {
                     }
                 }
                 if (details != null) {
-                    for (var run : jobs.findActionRuns()) {
-                        if (run.getLastUpdate() != null) {
-                            rows.add(MultiGauge.Row.of(Tags.of("reason", run.getStatus().name(),
-                                    "run_id", Integer.toString(run.getRunId()), "workspace", run.getWorkspaceName(),
-                                    "workspace_id", run.getWorkspaceId().toString(),
-                                    "trigger", JobOutcomeMetrics.trigger(run.getVia())), run.getLastUpdate().getTime() / 1000));
-                        }
-                    }
+                    collectActionRuns(rows);
                 }
                 return timestamp;
             });
             if (details != null) {
                 details.register(rows, true);
             }
-            snapshot = new Snapshot(counts, oldest, Instant.now().getEpochSecond());
+            snapshot.set(new Snapshot(Map.copyOf(counts), oldest, Instant.now().getEpochSecond()));
         } catch (RuntimeException e) {
             log.warn("Could not refresh job metrics, retaining last successful snapshot", e);
         }

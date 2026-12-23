@@ -203,8 +203,7 @@ public class RemoteTfeService {
     @Autowired
     private JobStatusChangeService jobStatusChangeService;
 
-    @Autowired
-    private JobOutcomeMetrics outcomes;
+    private final JobOutcomeMetrics outcomes;
 
     @Autowired
     private JobApprovalService jobApprovalService;
@@ -236,8 +235,7 @@ public class RemoteTfeService {
     @Autowired
     private TclService tclService;
 
-    @Autowired
-    private WorkspaceBranchPolicy workspaceBranchPolicy;
+    private final WorkspaceBranchPolicy workspaceBranchPolicy;
 
     // Checks access to a configuration archive in a short transaction, so the storage read holds no connection.
     @Autowired(required = false)
@@ -302,7 +300,10 @@ public class RemoteTfeService {
                             TeamTokenService teamTokenService,
                             ArchiveRepository archiveRepository,
                             AccessRepository accessRepository,
-                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService, ObjectMapper objectMapper) {
+                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService, ObjectMapper objectMapper,
+                            WorkspaceBranchPolicy workspaceBranchPolicy, JobOutcomeMetrics outcomes) {
+        this.workspaceBranchPolicy = workspaceBranchPolicy;
+        this.outcomes = outcomes;
         this.jobRepository = jobRepository;
         this.contentRepository = contentRepository;
         this.organizationRepository = organizationRepository;

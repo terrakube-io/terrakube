@@ -8,15 +8,15 @@ import com.yahoo.elide.core.security.RequestScope;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
 
 @Component
+@RequiredArgsConstructor
 public class JobMetricsHook implements LifeCycleHook<Job> {
-    @Autowired
-    JobOutcomeMetrics metrics;
+    private final JobOutcomeMetrics metrics;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Job job, RequestScope scope,
