@@ -352,8 +352,18 @@ public class Workspace extends GenericAuditFields {
     @OneToOne
     private Agent agent;
     
+    // Elide reads the field and needs the inverse name to bind atomic webhook creation.
     @OneToOne(mappedBy = "workspace", fetch = FetchType.LAZY, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     private Webhook webhook;
+
+    // Hibernate reads this property. Resolve the optional key in the page query instead of
+    // probing webhook once per workspace. Webhook.workspace still owns the foreign key.
+    @jakarta.persistence.Access(AccessType.PROPERTY)
+    @ManyToOne(fetch = FetchType.LAZY, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    @org.hibernate.annotations.JoinFormula(value = "(select wh.id from webhook wh where wh.workspace_id = id)", referencedColumnName = "id")
+    public Webhook getWebhook() {
+        return webhook;
+    }
 
     @OneToMany(mappedBy = "workspace", fetch = FetchType.LAZY)
     private List<NotificationConfiguration> notificationConfiguration;

@@ -83,6 +83,18 @@ class WebhookSoftDeletedWorkspaceTest extends ServerApplicationTests {
     }
 
     @Test
+    void workspaceResolvesItsOwnWebhookAndMigratedRepositoryQuery() {
+        liveWebhook.setMigratedV2(true);
+        webhookRepository.saveAndFlush(liveWebhook);
+        Workspace found = workspaceRepository.findAllWithMigratedWebhook().stream()
+                .filter(w -> w.getId().equals(liveWorkspace.getId()))
+                .findFirst().orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals(liveWebhook.getId(), found.getWebhook().getId());
+        org.junit.jupiter.api.Assertions.assertTrue(workspaceRepository.findSourcesWithMigratedWebhook()
+                .contains(liveWorkspace.getSource()));
+    }
+
+    @Test
     void webhookListSkipsWebhooksOfDeletedWorkspaces() {
         given()
                 .headers("Authorization", "Bearer " + token)
