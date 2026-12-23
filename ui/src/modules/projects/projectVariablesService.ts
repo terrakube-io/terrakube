@@ -1,7 +1,15 @@
 import { ApiResponse } from "@/modules/api/types";
 import quoteRsql from "@/modules/workspaces/utils/quoteRsql";
 import { CollectionEntry, VariableEntry } from "./effectiveVariables";
-import { ProjectQueryError, Connection, nestedPages, organizationPages, organizationQuery, page } from "./projectQuery";
+import {
+  ProjectQueryError,
+  Connection,
+  nestedPages,
+  organizationPages,
+  organizationQuery,
+  page,
+  requiredParent,
+} from "./projectQuery";
 
 export type WorkspaceVariableData = {
   projectId?: string;
@@ -73,7 +81,7 @@ export async function getWorkspaceVariableData(
         ${split("variable")}
       } } }`
     );
-    const workspace = org.workspace.edges[0].node;
+    const workspace = requiredParent(org.workspace, "workspace");
     const projectId = workspace.project.edges[0]?.node.id;
     const [local, globals, collections] = await Promise.all([
       variables(organizationId, "workspace", workspaceId, "variable", workspace),

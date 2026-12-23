@@ -18,6 +18,7 @@ import io.terrakube.api.rs.notification.NotificationConfiguration;
 import io.terrakube.api.rs.policy.PolicySet;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.ProjectSummary;
+import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.team.Team;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.history.History;
@@ -31,6 +32,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -238,6 +240,59 @@ class RelationshipFilterGuardTests extends ServerApplicationTests {
                     .statusCode(HttpStatus.BAD_REQUEST.value())
                     .body("errors[0].detail", containsString(RELATIONSHIP_MESSAGE));
         }
+    }
+
+    @Test
+    void policyFiltersRequireEveryTargetProjectToBeVisible() {
+        for (String link : List.of("attachments", "exemptions")) {
+            String path = link + ".project.id";
+            String filter = path + "=='" + otherProject.getId() + "'";
+            policySets(viewerToken, filter).then().log().ifValidationFails()
+                    .body("errors[0].message", containsString("Invalid policy project filter"));
+            given().headers("Authorization", "Bearer " + viewerToken)
+                    .queryParam("filter[policy_set]", filter)
+                    .get("/api/v1/policy_set").then().log().ifValidationFails()
+                    .statusCode(HttpStatus.BAD_REQUEST.value())
+                    .body("errors[0].detail", containsString("Invalid policy project filter"));
+            String manager = generatePAT("TERRAKUBE_DEVELOPERS");
+            policySets(manager, filter).then().log().ifValidationFails()
+                    .body("data.organization.edges[0].node.policySet.edges", org.hamcrest.Matchers.notNullValue());
+            policySets(manager, path + "=in=('" + otherProject.getId() + "','" + UUID.randomUUID() + "')")
+                    .then().log().ifValidationFails()
+                    .body("errors[0].message", containsString("Invalid policy project filter"));
+        }
+    }
+
+    @Test
+    void projectOnlyMemberCanFilterOwnProjectButCannotMixInSibling() {
+        String group = "scoped-" + UUID.randomUUID();
+        Project own = new Project();
+        own.setName(group);
+        own.setOrganization(otherProject.getOrganization());
+        ProjectAccess access = new ProjectAccess();
+        access.setName(group);
+        access.setRole("read");
+        access.setProject(own);
+        own.getProjectAccess().add(access);
+        own = projectRepository.saveAndFlush(own);
+        try {
+            String token = generatePAT(group);
+            policySets(token, "attachments.project.id=='" + own.getId() + "'").then().log().ifValidationFails()
+                    .body("data.organization.edges[0].node.policySet.edges", org.hamcrest.Matchers.notNullValue());
+            policySets(token, "attachments.project.id=in=('" + own.getId() + "','" + otherProject.getId() + "')")
+                    .then().log().ifValidationFails()
+                    .body("errors[0].message", containsString("Invalid policy project filter"));
+        } finally {
+            projectRepository.delete(own);
+        }
+    }
+
+    private Response policySets(String token, String filter) {
+        String query = "query ($orgId: String!, $filter: String) { organization(ids: [$orgId]) { edges { node { "
+                + "policySet(filter: $filter) { edges { node { id } } } } } } }";
+        return given().headers("Authorization", "Bearer " + token).contentType("application/json")
+                .body(Map.of("query", query, "variables", Map.of("orgId", ORGANIZATION_ID, "filter", filter)))
+                .when().post("/graphql/api/v1");
     }
 
     private Response workspaceCount(String filter) {

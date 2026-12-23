@@ -1,6 +1,15 @@
 import axiosInstance from "@/config/axiosConfig";
 import quoteRsql from "@/modules/workspaces/utils/quoteRsql";
-import { Connection, nestedPages, organizationPages, organizationQuery, page, readPages } from "./projectQuery";
+import {
+  Connection,
+  nestedPages,
+  organizationPages,
+  organizationQuery,
+  page,
+  readPages,
+  requiredParent,
+  PROJECT_TAG_PAGE_SIZE,
+} from "./projectQuery";
 import { getProjectSummary } from "./projectSummaryService";
 
 export type DeletePreflight = {
@@ -16,7 +25,7 @@ export type DeletePreflight = {
 
 type Link = { id: string };
 type Policy = { id: string; attachments: Connection<Link>; exemptions: Connection<Link> };
-type LinkedCollection = { id: string; name: string; reference: Connection<Link> };
+type LinkedCollection = { id: string; name: string; reference: Connection<Link & { scope: string }> };
 
 async function projectPolicies(orgId: string, target: string) {
   const fields = `id ${page("attachments", "id", target)} ${page("exemptions", "id", target)}`;
@@ -37,13 +46,15 @@ async function projectPolicies(orgId: string, target: string) {
 
 // Unlike the picker, preflight only needs collections already linked to the project.
 async function linkedCollections(orgId: string, target: string) {
-  const filter = `scope=='PROJECT';${target}`;
-  const fields = `id name ${page("reference", "id", filter)}`;
+  // The delete guard counts every project FK. Do not move workspaces or detach a
+  // malformed legacy link until its scope has been repaired.
+  const filter = target;
+  const fields = `id name ${page("reference", "id scope", filter)}`;
   const collections = await organizationPages<LinkedCollection>(orgId, "collection", fields, `reference.${target}`);
   const result: DeletePreflight["collections"] = [];
   for (const { id, name, reference } of collections) {
-    const links = await nestedPages(orgId, "collection", id, "reference", "id", filter, reference);
-    if (!links.length) throw new Error("Missing project reference");
+    const links = await nestedPages(orgId, "collection", id, "reference", "id scope", filter, reference);
+    if (!links.length || links.some((link) => link.scope !== "PROJECT")) throw new Error("Invalid project reference");
     for (const link of links) result.push({ id, name, referenceId: link.id });
   }
   return result;
@@ -55,13 +66,17 @@ export async function getDeletePreflight(organizationId: string, projectId: stri
     projectPolicies(organizationId, target),
     getProjectSummary(organizationId, projectId),
     linkedCollections(organizationId, target),
-    readPages<Link>(async (after) => {
-      const org = await organizationQuery<{ project: Connection<{ projectTag: Connection<Link> }> }>(
-        organizationId,
-        `project(ids: [${JSON.stringify(projectId)}]) { edges { node { ${page("projectTag", "id", undefined, after)} } } }`
-      );
-      return org.project.edges[0].node.projectTag;
-    }),
+    readPages<Link>(
+      async (after) => {
+        const org = await organizationQuery<{ project: Connection<{ projectTag: Connection<Link> }> }>(
+          organizationId,
+          `project(ids: [${JSON.stringify(projectId)}]) { edges { node { ${page("projectTag", "id", undefined, after)} } } }`
+        );
+        return requiredParent(org.project, "project").projectTag;
+      },
+      undefined,
+      PROJECT_TAG_PAGE_SIZE
+    ),
   ]);
   const failed: DeletePreflight["failed"] = [];
   if (policies.status === "rejected") failed.push("policy sets");

@@ -10,7 +10,7 @@ const edges = (...nodes: unknown[]) => ({ edges: nodes.map((node) => ({ node }))
 const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ id: "id" + i }));
 const answer = (org: unknown) => ({ isError: false, data: { organization: edges(org) } });
 const set = { id: "set", attachments: edges({ id: "a" }), exemptions: edges({ id: "e" }) };
-const collection = { id: "c", name: "payments", reference: edges({ id: "ref" }) };
+const collection = { id: "c", name: "payments", reference: edges({ id: "ref", scope: "PROJECT" }) };
 
 beforeEach(() => {
   post.mockReset();
@@ -38,7 +38,7 @@ it("filters the parent and child connections and keeps IDs needed to detach", as
     attachments: target,
     exemptions: target,
     collection: `reference.${target}`,
-    reference: `scope=='PROJECT';${target}`,
+    reference: target,
   }))
     expect(query).toContain(`${field}(filter: ${JSON.stringify(filter)}`);
 });
@@ -72,4 +72,30 @@ it.each([0, 499, 500, 501, 1000])("reads all %i matches including exact page bou
 it("rejects a repeated page", async () => {
   const load = async () => ({ edges: ids(500).map((node) => ({ node })) });
   await expect(readPages(load)).rejects.toThrow("repeated");
+});
+
+it("stops before any moves if the project disappeared", async () => {
+  post
+    .mockResolvedValueOnce(answer({ policySet: edges(set) }))
+    .mockResolvedValueOnce(answer({ collection: edges(collection) }))
+    .mockResolvedValueOnce(answer({ project: edges() }));
+  expect((await getDeletePreflight("org", "p1")).failed).toEqual(["default tags"]);
+});
+
+it("does not continue a partial project tag page at 500", async () => {
+  post
+    .mockResolvedValueOnce(answer({ policySet: edges(set) }))
+    .mockResolvedValueOnce(answer({ collection: edges(collection) }))
+    .mockResolvedValueOnce(answer({ project: edges({ projectTag: edges(...ids(501)) }) }));
+  expect((await getDeletePreflight("org", "p1")).defaultTagCount).toBe(501);
+  expect(post).toHaveBeenCalledTimes(3);
+});
+
+it("blocks deletion on a legacy non-project scope with a project foreign key", async () => {
+  post
+    .mockResolvedValueOnce(answer({ policySet: edges(set) }))
+    .mockResolvedValueOnce(
+      answer({ collection: edges({ ...collection, reference: edges({ id: "broken", scope: "WORKSPACE" }) }) })
+    );
+  expect((await getDeletePreflight("org", "p1")).failed).toEqual(["variable collections"]);
 });

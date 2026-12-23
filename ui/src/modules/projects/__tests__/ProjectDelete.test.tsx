@@ -209,6 +209,9 @@ describe("ProjectDeleteDialog", () => {
     service.getDeletePreflight.mockRejectedValueOnce(new Error("page failed"));
     renderDialog();
     const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText(/policy sets, variable collections, and default tags could not be read/)
+    ).toBeInTheDocument();
     expect(screen.queryByText("Nothing attached")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "payments-prod" } });
     fireEvent.click(retry);

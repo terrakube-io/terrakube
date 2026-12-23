@@ -33,6 +33,7 @@ describe("listCollectionsForProject", () => {
     const result = await projectService.listCollectionsForProject("org", 'p"1');
     const queries = post.mock.calls.map((call) => call[1].query);
     expect(queries[0]).not.toContain("item(");
+    expect(queries[1]).toContain("reference.scope=='PROJECT';reference.project.id==");
     expect(queries[1]).toContain(JSON.stringify(`scope=='PROJECT';project.id=="p\\"1"`));
     expect(queries[2]).toContain("id=gt=");
     expect(queries.join(" ")).not.toMatch(/totalRecords|value/);

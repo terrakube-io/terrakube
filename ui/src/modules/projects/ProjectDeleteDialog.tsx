@@ -60,7 +60,9 @@ export default function ProjectDeleteDialog({
     projectService
       .getDeletePreflight(orgid, projectId)
       .then((found) => current && setPreflight(found))
-      .catch(() => current && setPreflight({ ...UNREAD, failed: ["policy sets", "variable collections"] }));
+      .catch(
+        () => current && setPreflight({ ...UNREAD, failed: ["policy sets", "variable collections", "default tags"] })
+      );
     return () => {
       current = false;
     };
@@ -87,7 +89,7 @@ export default function ProjectDeleteDialog({
   const blocked = (() => {
     if (!preflight) return undefined;
     if (preflight.failed.length > 0) {
-      return `${preflight.failed.join(" and ")} could not be read, so what the delete would remove is not known.`;
+      return `${new Intl.ListFormat("en").format(preflight.failed)} could not be read, so what the delete would remove is not known.`;
     }
     if (workspaceCount === 0) return undefined;
     if (!canManagePolicies) {

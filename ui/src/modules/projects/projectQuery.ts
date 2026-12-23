@@ -6,7 +6,9 @@ type Id = { id: string };
 
 // Elide rejects first/after and totalRecords for resources with in-memory read checks.
 // Use its implicit page size and seek past the last ID, preserving any OR filter.
+// Keep these aligned with the effective Elide settings checked by ProjectPaginationTests.
 const PAGE_SIZE = 500;
+export const PROJECT_TAG_PAGE_SIZE = 10000;
 export function page(field: string, fields: string, filter?: string, after?: string) {
   const cursor = after && `id=gt=${quoteRsql(after)}`;
   const where = filter && cursor ? `(${filter});${cursor}` : filter || cursor;
@@ -21,6 +23,12 @@ export class ProjectQueryError extends Error {
   ) {
     super("Project query failed");
   }
+}
+
+export function requiredParent<T>(connection: Connection<T> | undefined, resource: string): T {
+  const node = connection?.edges?.[0]?.node;
+  if (!node) throw new ProjectQueryError(404, new Error(`The ${resource} is missing or no longer accessible.`));
+  return node;
 }
 
 export async function organizationQuery<T>(orgId: string, fields: string): Promise<T> {
@@ -40,16 +48,18 @@ export async function organizationQuery<T>(orgId: string, fields: string): Promi
 
 export async function readPages<T extends Id>(
   load: (after?: string) => Promise<Connection<T>>,
-  first?: Connection<T>
+  first?: Connection<T>,
+  pageSize = PAGE_SIZE
 ): Promise<T[]> {
   const rows = new Map<string, T>();
   let result = first ?? (await load());
   for (;;) {
+    if (!result?.edges) throw new Error("Missing project query results");
     for (const { node } of result.edges) {
       if (!node.id || rows.has(node.id)) throw new Error("Invalid or repeated project result");
       rows.set(node.id, node);
     }
-    if (result.edges.length < PAGE_SIZE) return [...rows.values()];
+    if (result.edges.length < pageSize) return [...rows.values()];
     result = await load(result.edges[result.edges.length - 1].node.id);
   }
 }
@@ -78,6 +88,6 @@ export function nestedPages<T extends Id>(
     const selection = `${parent}(ids: [${JSON.stringify(parentId)}]) { edges { node { ${child} } } }`;
     type Parent = Record<string, Connection<T>>;
     const org = await organizationQuery<Record<string, Connection<Parent>>>(orgId, selection);
-    return org[parent].edges[0].node[field];
+    return requiredParent(org[parent], parent)[field];
   }, first);
 }

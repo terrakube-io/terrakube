@@ -34,7 +34,7 @@ export async function listCollectionsForProject(
         organizationId,
         "collection",
         `id ${page("item", "id")} ${page("reference", "id", filter)}`,
-        `reference.${target}`
+        `reference.scope=='PROJECT';reference.${target}`
       ),
     ]);
     const details = new Map<string, { referenceId: string; variableCount: number }>();

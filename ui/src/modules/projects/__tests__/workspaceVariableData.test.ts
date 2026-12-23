@@ -100,6 +100,13 @@ describe("getWorkspaceVariableData", () => {
     expect(response.data?.collections[0].items.map((item) => item.key).sort()).toEqual(["DB_PASSWORD", "LOG_LEVEL"]);
   });
 
+  it("reports an unavailable workspace without returning partial variables", async () => {
+    post.mockResolvedValueOnce(answer({ ...workspace(), workspace: edges() }));
+    const result = await projectService.getWorkspaceVariableData("org", "gone");
+    expect(result).toMatchObject({ isError: true, responseCode: 404 });
+    expect(result.error).toEqual(new Error("The workspace is missing or no longer accessible."));
+  });
+
   it("reports a failed request instead of an empty workspace", async () => {
     post.mockResolvedValue({ isError: true, error: { message: "boom" } });
 
