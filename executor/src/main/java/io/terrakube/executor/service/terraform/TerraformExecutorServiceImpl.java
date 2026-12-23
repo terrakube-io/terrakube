@@ -74,6 +74,8 @@ import static io.terrakube.executor.service.workspace.SetupWorkspaceImpl.SSH_DIR
 public class TerraformExecutorServiceImpl implements TerraformExecutor {
 
     private static final String STEP_SEPARATOR = "***************************************";
+    // Variables the HTTP, S3, azurerm and gcs backends read their credentials from.
+    private static final List<String> BACKEND_CREDENTIAL_PREFIXES = List.of("TF_HTTP_", "AWS_", "ARM_", "GOOGLE_");
     // Was 2000ms: the structured panel could sit on stale (or, worse, entirely empty - see
     // lastFlush below) data for up to 2s at a time while resources were actively transitioning,
     // which reads as sluggish for anything that completes faster than that. Halved rather than
@@ -1152,7 +1154,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         HashMap<String, String> backendCredentials = new HashMap<>();
         if (terraformJob.getEnvironmentVariables() != null) {
             terraformJob.getEnvironmentVariables().forEach((key, value) -> {
-                if (key.startsWith("TF_HTTP_")) {
+                if (BACKEND_CREDENTIAL_PREFIXES.stream().anyMatch(key::startsWith)) {
                     backendCredentials.put(key, value);
                 }
             });

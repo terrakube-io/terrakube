@@ -820,6 +820,41 @@ class TerraformExecutorServiceImplTest {
         assertNull(statePullData.getTerraformEnvironmentVariables().get("CUSTOM_WORKSPACE_VAR"));
     }
 
+    @Test
+    void handleTerraformStateChangePreservesCloudBackendCredentialsForShowAndStatePull() throws Exception {
+        TerraformJob terraformJob = createJob();
+        terraformJob.setEnvironmentVariables(new HashMap<>(Map.of(
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true",
+                "AWS_ROLE_ARN", "arn:aws:iam::111111111111:role/state",
+                "ARM_CLIENT_ID", "azure-client",
+                "GOOGLE_CREDENTIALS", "gcp-credentials",
+                "TF_CLI_ARGS", "-lock=false",
+                "TF_LOG", "TRACE",
+                "CUSTOM_WORKSPACE_VAR", "custom-value"
+        )));
+        stubSuccessfulApply();
+        ArgumentCaptor<TerraformProcessData> showCaptor = ArgumentCaptor.forClass(TerraformProcessData.class);
+        ArgumentCaptor<TerraformProcessData> statePullCaptor = ArgumentCaptor.forClass(TerraformProcessData.class);
+        when(terraformClient.show(showCaptor.capture(), any(Consumer.class), any(Consumer.class)))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        when(terraformClient.statePull(statePullCaptor.capture(), any(Consumer.class), any(Consumer.class)))
+                .thenReturn(CompletableFuture.completedFuture(true));
+
+        subjectSpy().apply(terraformJob, tempDir.toFile());
+
+        for (TerraformProcessData data : List.of(showCaptor.getValue(), statePullCaptor.getValue())) {
+            Map<String, String> environment = data.getTerraformEnvironmentVariables();
+            assertEquals("arn:aws:iam::111111111111:role/state", environment.get("AWS_ROLE_ARN"));
+            assertEquals(tempDir.toFile().getAbsolutePath() + "/terrakube_config_dynamic_credentials_aws.txt",
+                    environment.get("AWS_WEB_IDENTITY_TOKEN_FILE"));
+            assertEquals("azure-client", environment.get("ARM_CLIENT_ID"));
+            assertEquals("gcp-credentials", environment.get("GOOGLE_CREDENTIALS"));
+            assertNull(environment.get("TF_CLI_ARGS"));
+            assertNull(environment.get("TF_LOG"));
+            assertNull(environment.get("CUSTOM_WORKSPACE_VAR"));
+        }
+    }
+
     // #3671 follow-up: the live Terraform state is already durably written by Terraform/OpenTofu's
     // own native backend as part of the apply that just ran - saveStateJson only persists a
     // secondary history/audit copy. A storage hiccup on that copy must not make a successful
