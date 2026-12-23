@@ -15,17 +15,19 @@ Without a key, each component connects to `https://<account>.blob.core.windows.n
 
 ## Role assignments
 
-Give each identity `Storage Blob Data Contributor` on the containers it uses, not on the storage account:
+Give each identity `Storage Blob Data Contributor` on the containers it uses, not on the storage account. The containers depend on how the executor gets its credentials, see [Operating zero-secret executors](zero-secret-executor.md):
 
-| Identity | Containers |
-| --- | --- |
-| api | `tfstate`, `tfoutput`, `content`, `registry` |
-| registry | `registry` |
-| executor | `tfstate`, `tfoutput`, `tfbinary` |
+| Identity | Legacy executor credentials | Bootstrap mode |
+| --- | --- | --- |
+| api | `tfstate`, `tfoutput`, `content`, `registry` | `tfstate`, `tfoutput`, `content`, `registry`, `tfbinary` |
+| registry | `registry` | `registry` |
+| executor | `tfstate`, `tfoutput`, `tfbinary` | none |
 
 Create the containers before you assign the roles. A component only creates a container that is missing, and a role on a container cannot allow that. The registry needs one more role for the download redirect, see [Registry download redirect](#registry-download-redirect).
 
-The Terraform and OpenTofu code of every workspace runs in the executor and can use the executor identity (the federated token or the managed identity of its pod). Never assign that identity on the storage account. With the assignments above, workspace code cannot reach the `registry` and `content` containers. It can still reach `tfstate` and `tfoutput`, which hold the plans, state and outputs of all workspaces, because the executor writes plans, state history and outputs there itself.
+The Terraform and OpenTofu code of every workspace runs in the executor and can use the executor identity (the federated token or the managed identity of its pod). Never assign that identity on the storage account. With legacy executor credentials, workspace code cannot reach the `registry` and `content` containers. It can still reach `tfstate` and `tfoutput`, which hold the plans, state and outputs of all workspaces, because the executor writes plans, state history and outputs there itself.
+
+In bootstrap mode the executor uses `TerraformStateType=ApiTerraformStateImpl` and has no storage settings. The API stores plans, state and outputs for it and keeps the binary cache in `tfbinary`, so give the executor identity no Blob role. Workspace code then cannot reach the storage account through it. Without a key the API cannot sign SAS URLs, so plans, artifacts and binaries stream through the API instead of going directly between the executor and storage, see [Transfers and cache](zero-secret-executor.md#transfers-and-cache).
 
 ## Terraform state
 
