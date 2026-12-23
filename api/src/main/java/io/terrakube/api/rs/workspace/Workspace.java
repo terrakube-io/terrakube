@@ -31,7 +31,6 @@ import io.terrakube.api.rs.workspace.parameters.Variable;
 import io.terrakube.api.rs.workspace.schedule.Schedule;
 import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
 import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
-import jakarta.persistence.CascadeType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -44,6 +43,7 @@ import org.hibernate.annotations.SQLRestriction;
 
 import java.math.BigDecimal;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -352,19 +352,28 @@ public class Workspace extends GenericAuditFields {
     @OneToOne
     private Agent agent;
     
-    // Elide reads the field and needs the inverse name to bind atomic webhook creation.
-    @OneToOne(mappedBy = "workspace", fetch = FetchType.LAZY, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
-    private Webhook webhook;
+    // The database permits multiple legacy rows. Load them only when the webhook is requested.
+    @Exclude
+    @Getter(lombok.AccessLevel.NONE)
+    @Setter(lombok.AccessLevel.NONE)
+    @OneToMany(mappedBy = "workspace", fetch = FetchType.LAZY)
+    @OrderBy("migratedV2 DESC, id ASC")
+    private List<Webhook> webhookRows = new ArrayList<>();
 
-    // Hibernate reads this property. Resolve the optional key in the page query instead of
-    // probing webhook once per workspace. Webhook.workspace still owns the foreign key.
-    @jakarta.persistence.Access(AccessType.PROPERTY)
-    // Elide reads Webhook.id directly on nested routes. Batch-load existing webhooks so
-    // it sees the entity's ID rather than the empty field of a lazy proxy.
-    @ManyToOne(fetch = FetchType.EAGER, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
-    @org.hibernate.annotations.JoinFormula(value = "(select wh.id from webhook wh where wh.workspace_id = id)", referencedColumnName = "id")
+    // Elide needs the inverse name for atomic creation. For legacy duplicates prefer
+    // the migrated webhook used by repository dispatch, breaking ties by ID.
+    @Transient
+    @ComputedRelationship
+    @OneToOne(mappedBy = "workspace")
     public Webhook getWebhook() {
-        return webhook;
+        return webhookRows.isEmpty() ? null : webhookRows.getFirst();
+    }
+
+    public void setWebhook(Webhook webhook) {
+        webhookRows.clear();
+        if (webhook != null) {
+            webhookRows.add(webhook);
+        }
     }
 
     @OneToMany(mappedBy = "workspace", fetch = FetchType.LAZY)

@@ -1,6 +1,7 @@
 package io.terrakube.api.schema;
 
 import com.yahoo.elide.annotation.ComputedAttribute;
+import com.yahoo.elide.annotation.ComputedRelationship;
 import com.yahoo.elide.annotation.ReadPermission;
 import com.yahoo.elide.core.dictionary.EntityDictionary;
 import com.yahoo.elide.core.type.Type;
@@ -201,12 +202,13 @@ public class ResourceModelExporter {
         return names.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
     }
 
-    /** The backing field, else Elide's @ComputedAttribute getter, nearest class first. */
+    /** Elide's computed getter or the backing field, nearest class first. */
     private static AnnotatedElement member(Class<?> cls, String name) {
         String getter = "get" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
         for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
-                if (m.getName().equals(getter) && m.isAnnotationPresent(ComputedAttribute.class)) {
+                if (m.getName().equals(getter) && (m.isAnnotationPresent(ComputedAttribute.class)
+                        || m.isAnnotationPresent(ComputedRelationship.class))) {
                     return m;
                 }
             }
