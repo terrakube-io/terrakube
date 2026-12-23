@@ -60,7 +60,7 @@ public class ModuleRefreshTransactions {
         return URL_USER_INFO.matcher(message).replaceAll("$1");
     }
 
-    static Date toSeconds(long epochMillis) {
+    public static Date toSeconds(long epochMillis) {
         return new Date(epochMillis - Math.floorMod(epochMillis, 1000L));
     }
 
