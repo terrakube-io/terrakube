@@ -27,6 +27,7 @@ import java.security.spec.MGF1ParameterSpec;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Claims a single-use staged {@link TerraformJob} from {@code POST /api/v1/internal/executor/claim}
@@ -71,12 +72,12 @@ public class ExecutorClaimClient {
     public ExecutorClaimClient(
             @Value("${io.terrakube.client.url}") String apiBaseUrl,
             ObjectProvider<WebClient.Builder> webClientBuilderProvider,
-            ObjectProvider<ObjectMapper> objectMapperProvider,
+            ObjectMapper objectMapper,
             @Value("${io.terrakube.executor.bootstrap-auth.claim-max-in-memory-bytes:16777216}") int maxInMemoryBytes) {
         this(
                 apiBaseUrl,
                 webClientBuilderProvider.getIfAvailable(WebClient::builder),
-                objectMapperProvider.getIfAvailable(ObjectMapper::new),
+                objectMapper,
                 maxInMemoryBytes);
     }
 
@@ -103,7 +104,7 @@ public class ExecutorClaimClient {
                 .baseUrl(normalizedBaseUrl)
                 .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(maxInMemoryBytes))
                 .build();
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     }
 
     public TerraformJob claim(String bootstrapToken) {

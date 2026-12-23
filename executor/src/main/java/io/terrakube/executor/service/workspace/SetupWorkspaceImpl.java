@@ -23,6 +23,7 @@ import com.azure.core.http.ProxyOptions;
 import com.azure.core.http.netty.NettyAsyncHttpClientBuilder;
 import com.azure.identity.DefaultAzureCredential;
 import com.azure.identity.DefaultAzureCredentialBuilder;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
@@ -76,15 +77,17 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
     TarGzArchiver tarGzArchiver;
     // Verifies the git server's host key on SSH clones (GHSA-rm8m-crfj-q73q).
     ServerKeyDatabase serverKeyDatabase;
+    ObjectMapper objectMapper;
     // JGit waits forever on a silent connection by default, holding the executor until its watchdog restarts the pod.
     int gitTimeoutSeconds;
     long cloneRetryDelayMillis = 5_000;
 
     public SetupWorkspaceImpl(WorkspaceSecurity workspaceSecurity, boolean enableRegistrySecurity,
                               TerraformExecutor terraformExecutor, String apiUrl, TerrakubeClient terrakubeClient,
-                              TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase) {
+                              TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase,
+                              ObjectMapper objectMapper) {
         this(workspaceSecurity, enableRegistrySecurity, terraformExecutor, apiUrl, terrakubeClient, tarGzArchiver,
-                serverKeyDatabase, DEFAULT_GIT_TIMEOUT_SECONDS);
+                serverKeyDatabase, objectMapper, DEFAULT_GIT_TIMEOUT_SECONDS);
     }
 
     @Autowired
@@ -93,6 +96,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                               TerraformExecutor terraformExecutor,
                               @Value("${io.terrakube.api.url}") String apiUrl, TerrakubeClient terrakubeClient,
                               TarGzArchiver tarGzArchiver, ServerKeyDatabase serverKeyDatabase,
+                              ObjectMapper objectMapper,
                               @Value("${io.terrakube.executor.git.timeoutSeconds:" + DEFAULT_GIT_TIMEOUT_SECONDS + "}") int gitTimeoutSeconds) {
         this.workspaceSecurity = workspaceSecurity;
         this.enableRegistrySecurity = enableRegistrySecurity;
@@ -101,6 +105,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         this.terrakubeClient = terrakubeClient;
         this.tarGzArchiver = tarGzArchiver;
         this.serverKeyDatabase = Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.gitTimeoutSeconds = gitTimeoutSeconds;
     }
 
@@ -151,7 +156,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                 if (!workingDir.startsWith(root)) {
                     throw new IOException("AWS provider configuration directory is outside the workspace");
                 }
-                AwsProviderConfigFiles.prepare(workingDir, terraformJob);
+                AwsProviderConfigFiles.prepare(workingDir, terraformJob, objectMapper);
                 terraformJob.setAwsProviderIdentities(null);
             }
             return workspaceCloneFolder;

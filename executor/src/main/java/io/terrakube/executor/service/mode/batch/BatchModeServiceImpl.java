@@ -52,14 +52,6 @@ public class BatchModeServiceImpl implements ApplicationListener<ContextRefreshe
             ExecutorJob executorJob,
             ExecutorFlagsProperties executorFlagsProperties,
             EncryptionService encryptionService,
-            ShutdownServiceImpl shutdownService) {
-        this(executorJob, executorFlagsProperties, encryptionService, shutdownService, new ObjectMapper());
-    }
-
-    public BatchModeServiceImpl(
-            ExecutorJob executorJob,
-            ExecutorFlagsProperties executorFlagsProperties,
-            EncryptionService encryptionService,
             ShutdownServiceImpl shutdownService,
             ObjectMapper objectMapper) {
         this.executorJob = executorJob;
@@ -93,8 +85,7 @@ public class BatchModeServiceImpl implements ApplicationListener<ContextRefreshe
                 } else {
                     String encryptedBatchJob = new String(Base64.getDecoder().decode(executorFlagsProperties.getEphemeralJobData()), StandardCharsets.UTF_8);
                     String batchJob = encryptionService.decrypt(encryptedBatchJob);
-                    ObjectMapper mapper = objectMapper != null ? objectMapper : new ObjectMapper();
-                    terraformJob = mapper.readValue(batchJob, TerraformJob.class);
+                    terraformJob = objectMapper.readValue(batchJob, TerraformJob.class);
                 }
                 log.info("Creating ephemeral job....");
                 executorJob.createJob(terraformJob);

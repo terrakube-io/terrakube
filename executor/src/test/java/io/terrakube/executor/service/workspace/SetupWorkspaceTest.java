@@ -44,6 +44,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.organization.job.Job;
 import io.terrakube.client.model.organization.job.JobAttributes;
@@ -178,7 +179,7 @@ public class SetupWorkspaceTest {
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                 "https://terrakube-api.example.com", terrakubeClient(overrideSource), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
     }
 
     private static TerrakubeClient terrakubeClient(String overrideSource) {
@@ -281,7 +282,7 @@ public class SetupWorkspaceTest {
         UnshallowRecordingSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                     "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
-                    pinOnFirstUse());
+                    pinOnFirstUse(), new ObjectMapper());
         }
 
         @Override
@@ -298,7 +299,7 @@ public class SetupWorkspaceTest {
         RejectingShaFetchSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                     "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
-                    pinOnFirstUse());
+                    pinOnFirstUse(), new ObjectMapper());
         }
 
         @Override
@@ -813,7 +814,7 @@ public class SetupWorkspaceTest {
             job.setSource("http://127.0.0.1:" + silentServer.getLocalPort() + "/org/repo.git");
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false,
                     new NoopTerraformExecutor(), "https://terrakube-api.example.com", terrakubeClient(null),
-                    new TarGzArchiver(), pinOnFirstUse(), 1);
+                    new TarGzArchiver(), pinOnFirstUse(), new ObjectMapper(), 1);
             setup.cloneRetryDelayMillis = 0;
 
             long started = System.nanoTime();
@@ -850,7 +851,7 @@ public class SetupWorkspaceTest {
 
     private SetupWorkspace setupWorkspaceVerifyingWith(VerifyingServerKeyDatabase serverKeyDatabase) {
         return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(), serverKeyDatabase);
+                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(), serverKeyDatabase, new ObjectMapper());
     }
 
     // GHSA-rm8m-crfj-q73q: a server that answers with another host key than the pinned one is
@@ -1092,7 +1093,7 @@ public class SetupWorkspaceTest {
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(security, false, new NoopTerraformExecutor(),
                 apiUrl, terrakubeClient(overrideSource), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
     }
 
     @Test
@@ -1220,7 +1221,7 @@ public class SetupWorkspaceTest {
         job.setEnvironmentVariables(new HashMap<String, String>());
         SetupWorkspace setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                 "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
-                    pinOnFirstUse());
+                    pinOnFirstUse(), new ObjectMapper());
 
         WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1261,7 +1262,7 @@ public class SetupWorkspaceTest {
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
                     "https://terrakube-api.example.com", terrakubeClient(maliciousUrl), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1437,7 +1438,7 @@ public class SetupWorkspaceTest {
             // apiUrl points to an internal cluster service URL that differs in scheme, host, and port
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
                     "http://terrakube-api-service:8080", terrakubeClient(publicUrl), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
 
             File workspaceDir = setup.prepareWorkspace(job);
 
@@ -1482,7 +1483,7 @@ public class SetupWorkspaceTest {
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
                     "http://terrakube-api-service:8080", terrakubeClient(maliciousUrl), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1601,7 +1602,7 @@ public class SetupWorkspaceTest {
             TerraformJob job = new TerraformJob();
             job.setEnvironmentVariables(new HashMap<>());
             job.setAwsProviderIdentities(Map.of("", new AwsWebIdentity("arn:aws:iam::111111111111:role/" + phase, phase)));
-            AwsProviderConfigFiles.prepare(root, job);
+            AwsProviderConfigFiles.prepare(root, job, new ObjectMapper());
             String reference = new com.fasterxml.jackson.databind.ObjectMapper()
                     .readTree(job.getEnvironmentVariables().get("TF_VAR_tfc_aws_dynamic_credentials"))
                     .at("/default/shared_config_file").textValue();
@@ -1624,7 +1625,7 @@ public class SetupWorkspaceTest {
         var identity = new AwsWebIdentity("arn:aws:iam::111111111111:role/hub", "token");
         for (String tag : java.util.List.of("TYPE", "a".repeat(129))) {
             job.setAwsProviderIdentities(Map.of(tag, identity));
-            var error = Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+            var error = Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job, new ObjectMapper()));
             Assertions.assertEquals("Invalid AWS provider credentials", error.getMessage());
             Assertions.assertFalse(Files.exists(root.resolve(AwsProviderConfigFiles.DIRECTORY)));
         }
@@ -1638,11 +1639,11 @@ public class SetupWorkspaceTest {
         identities.put("ok", new AwsWebIdentity("arn:aws:iam::111111111111:role/ok", "first-token"));
         identities.put("invalid", new AwsWebIdentity("invalid", "second-token"));
         job.setAwsProviderIdentities(identities);
-        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job, new ObjectMapper()));
         Path dir = root.resolve(AwsProviderConfigFiles.DIRECTORY);
         Assertions.assertFalse(Files.exists(dir));
         Files.createDirectory(dir);
-        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job));
+        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job, new ObjectMapper()));
         Assertions.assertTrue(Files.isDirectory(dir));
     }
 

@@ -32,12 +32,6 @@ public class TerrakubeClientConfiguration {
 
     public TerrakubeClient terrakubeClient(
             RestClientProperties restClientProperties,
-            WorkspaceSecurity workspaceSecurity) {
-        return terrakubeClient(restClientProperties, workspaceSecurity, new ObjectMapper(), null, false);
-    }
-
-    public TerrakubeClient terrakubeClient(
-            RestClientProperties restClientProperties,
             WorkspaceSecurity workspaceSecurity,
             ObjectMapper sharedObjectMapper) {
         return terrakubeClient(restClientProperties, workspaceSecurity, sharedObjectMapper, null, false);
@@ -52,12 +46,6 @@ public class TerrakubeClientConfiguration {
             @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}") boolean bootstrapAuthEnabled) {
         return feignBuilder(restClientProperties, workspaceSecurity, sharedObjectMapper, executorTokenManager, bootstrapAuthEnabled)
                 .target(TerrakubeClient.class, restClientProperties.getUrl());
-    }
-
-    public SshHostKeyPinClient sshHostKeyPinClient(
-            RestClientProperties restClientProperties,
-            WorkspaceSecurity workspaceSecurity) {
-        return sshHostKeyPinClient(restClientProperties, workspaceSecurity, new ObjectMapper(), null, false);
     }
 
     public SshHostKeyPinClient sshHostKeyPinClient(
@@ -78,12 +66,6 @@ public class TerrakubeClientConfiguration {
                 .options(new Request.Options(5, TimeUnit.SECONDS, 5, TimeUnit.SECONDS, true))
                 .retryer(Retryer.NEVER_RETRY)
                 .target(SshHostKeyPinClient.class, restClientProperties.getUrl());
-    }
-
-    public ExecutorHeartbeatClient executorHeartbeatClient(
-            RestClientProperties restClientProperties,
-            WorkspaceSecurity workspaceSecurity) {
-        return executorHeartbeatClient(restClientProperties, workspaceSecurity, new ObjectMapper(), null, false);
     }
 
     public ExecutorHeartbeatClient executorHeartbeatClient(
