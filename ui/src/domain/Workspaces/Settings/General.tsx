@@ -51,6 +51,7 @@ type UpdateWorkspaceForm = {
 
 export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace, onWorkspaceUpdate }: Props) => {
   const [form] = Form.useForm<UpdateWorkspaceForm>();
+  const requiresApproval = Form.useWatch("requireApproveToApply", form);
   const selectedProject = Form.useWatch("project", form) ?? workspaceData.relationships.project?.data?.id ?? "none";
   const selectedExecutionMode =
     Form.useWatch("executionMode", form) ??
@@ -464,6 +465,15 @@ export const WorkspaceGeneral = ({ workspaceData, orgTemplates, manageWorkspace,
                 </Checkbox>
               </Form.Item>
             )}
+            {workspaceData.attributes?.driftAutoRemediate &&
+              workspaceData.attributes.requireApproveToApply &&
+              requiresApproval === false && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="Turning off approval lets drift remediation apply changes automatically without a team review."
+                />
+              )}
             {supportsApproveRule && (
               <Form.Item
                 name="requireApproveToApply"

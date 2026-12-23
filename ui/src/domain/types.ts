@@ -139,6 +139,8 @@ export enum JobVia {
   Bitbucket = "Bitbucket",
   AzureDevops = "AzureDevops",
   Schedule = "Schedule",
+  WorkspaceDrift = "WorkspaceDrift",
+  WorkspaceDriftRemediate = "WorkspaceDriftRemediate",
   RunTrigger = "RunTrigger",
 }
 
@@ -167,6 +169,12 @@ export const formatJobVia = (via?: JobVia | string): string => {
     case JobVia.Schedule:
     case "Schedule":
       return "Schedule";
+    case JobVia.WorkspaceDrift:
+    case "WorkspaceDrift":
+      return "Drift detection";
+    case JobVia.WorkspaceDriftRemediate:
+    case "WorkspaceDriftRemediate":
+      return "Drift remediation";
     case JobVia.Ui:
     case "UI":
       return "UI";
@@ -686,6 +694,16 @@ export type WorkspaceAttributes = {
   driftLastChecked?: string | null;
   /** The run of the last drift check, so its plan can be opened. */
   driftJobId?: number | null;
+  driftDetectionEnabled?: boolean;
+  driftScheduleMode?: "NIGHTLY_BATCH" | "CUSTOM";
+  driftCron?: string | null;
+  driftTimezone?: string | null;
+  driftAutoRemediate?: boolean;
+  driftConsecutiveFailures?: number | null;
+  driftAutoPaused?: boolean | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
   lastJobDate?: string;
   /** Only plan-only runs may use a branch other than the workspace branch. */
   restrictApplyToConfiguredBranch?: boolean;

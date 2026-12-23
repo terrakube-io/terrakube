@@ -1,5 +1,5 @@
 import { apiPost } from "@/modules/api/apiWrapper";
-import { listDriftChecks } from "../driftService";
+import { listDriftChecks, formatDriftCounts, formatDriftCountsAccessible } from "../driftService";
 
 jest.mock("@/modules/api/apiWrapper", () => ({ apiPost: jest.fn() }));
 const post = apiPost as jest.Mock;
@@ -65,4 +65,10 @@ describe("listDriftChecks", () => {
 
     expect((await listDriftChecks("org-1", "ws-1")).isError).toBe(true);
   });
+});
+
+it("formats complete counts and omits missing data", () => {
+  expect(formatDriftCounts(1, 2, 0)).toBe("+1 ~2 -0");
+  expect(formatDriftCountsAccessible(1, 2, 0)).toBe("1 to add, 2 to change, 0 to destroy");
+  expect(formatDriftCounts(0, null, 0)).toBeNull();
 });

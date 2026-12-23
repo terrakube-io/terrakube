@@ -1,3 +1,4 @@
+import { formatDriftCounts } from "@/modules/workspaces/driftService";
 import {
   ClockCircleOutlined,
   CloseCircleOutlined,
@@ -69,8 +70,8 @@ function Reason({ item }: { item: InboxItem }) {
       );
     case "drifted":
       return (
-        <Tag icon={KIND_ICON.drifted} color="processing">
-          Drifted {shortAgo(item.at)}
+        <Tag icon={KIND_ICON.drifted} color="warning">
+          Drifted {formatDriftCounts(item.driftAdd, item.driftChange, item.driftDestroy)} {shortAgo(item.at)}
         </Tag>
       );
     default:
