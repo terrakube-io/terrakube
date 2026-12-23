@@ -360,11 +360,9 @@ public class Workspace extends GenericAuditFields {
     @OrderBy("migratedV2 DESC, id ASC")
     private List<Webhook> webhookRows = new ArrayList<>();
 
-    // Elide needs the inverse name for atomic creation. For legacy duplicates prefer
-    // the migrated webhook used by repository dispatch, breaking ties by ID.
-    @Transient
+    // Prefer migrated webhooks for repository dispatch and break ties by ID.
     @ComputedRelationship
-    @OneToOne(mappedBy = "workspace")
+    @ToOne
     public Webhook getWebhook() {
         return webhookRows.isEmpty() ? null : webhookRows.getFirst();
     }
@@ -373,6 +371,10 @@ public class Workspace extends GenericAuditFields {
         // Replacing the inverse reference must also work on a detached workspace.
         webhookRows = new ArrayList<>();
         if (webhook != null) {
+            // Atomic nested creation supplies the parent through the URL.
+            if (webhook.getWorkspace() == null) {
+                webhook.setWorkspace(this);
+            }
             webhookRows.add(webhook);
         }
     }

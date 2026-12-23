@@ -3,6 +3,7 @@ package io.terrakube.api.schema;
 import com.yahoo.elide.annotation.ComputedAttribute;
 import com.yahoo.elide.annotation.ComputedRelationship;
 import com.yahoo.elide.annotation.ReadPermission;
+import com.yahoo.elide.annotation.ToOne;
 import com.yahoo.elide.core.dictionary.EntityDictionary;
 import com.yahoo.elide.core.type.Type;
 import jakarta.persistence.Column;
@@ -118,11 +119,11 @@ public class ResourceModelExporter {
     private ResourceModel.RelationshipModel exportRelationship(Type<?> type, Class<?> cls, String name, String rel) {
         AnnotatedElement member = member(cls, rel);
         boolean toOne = member != null && (member.isAnnotationPresent(ManyToOne.class)
-                || member.isAnnotationPresent(OneToOne.class));
+                || member.isAnnotationPresent(OneToOne.class) || member.isAnnotationPresent(ToOne.class));
         boolean annotated = toOne || member != null && (member.isAnnotationPresent(OneToMany.class)
                 || member.isAnnotationPresent(ManyToMany.class));
         if (!annotated) {
-            problems.add(name + "." + rel + ": no JPA relationship annotation found; emitted as to-many");
+            problems.add(name + "." + rel + ": no relationship annotation found; emitted as to-many");
         }
         boolean required = false;
         // Hibernate reports the inverse side of a mappedBy one-to-one as the owner's id column, which it doesn't own.
