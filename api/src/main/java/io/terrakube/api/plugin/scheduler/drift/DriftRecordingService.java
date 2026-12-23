@@ -32,14 +32,14 @@ public class DriftRecordingService {
 
     public void recordOrQueue(int jobId, boolean failure) {
         try {
-            record(jobId, failure);
+            recordOutcome(jobId, failure);
         } catch (RuntimeException ex) {
             log.warn("Drift recording failed for job {}, scheduling retry", jobId, ex);
             enqueue(jobId, failure);
         }
     }
 
-    private void record(int jobId, boolean failure) {
+    private void recordOutcome(int jobId, boolean failure) {
         if (failure) {
             checks.recordFailure(jobId);
         } else {
@@ -78,7 +78,7 @@ public class DriftRecordingService {
     private void retry(Pending pending) {
         try {
             // A crash between commit and deletion is safe: DriftCheckService claims each job once.
-            record(pending.jobId(), pending.failure());
+            recordOutcome(pending.jobId(), pending.failure());
             jdbc.update("delete from drift_record_retry where job_id = ?", pending.jobId());
         } catch (RuntimeException ex) {
             long delaySeconds = Math.min(3600L, 30L << Math.min(7, pending.attempts()));
