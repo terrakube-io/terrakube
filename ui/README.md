@@ -14,6 +14,7 @@ Define the following environment variables in your local machine:
 |REACT_CONFIG_REGISTRY_URI    | Terrakube Registry url. Example: https://someurl/open-registry/      |
 |REACT_CONFIG_SCOPE           | Dex Scope (email openid profile offline_access groups)               |
 |REACT_CONFIG_TERRAKUBE_SEND_COOKIES | Send browser cookies with API requests when `true`            |
+|REACT_CONFIG_ENABLE_GRAVATAR | Enable Gravatar avatar lookups (set to `false` to disable; defaults to `true`) |
 
 Run the script to generate .env file in your local
 
@@ -32,6 +33,7 @@ REACT_APP_BASE_PATH=/
 REACT_APP_REGISTRY_URI=https://registryUrl.com
 REACT_APP_SCOPE=email openid profile offline_access groups
 REACT_APP_TERRAKUBE_SEND_COOKIES=false
+REACT_APP_ENABLE_GRAVATAR=true
 ```
 
 > Values are only examples
@@ -90,6 +92,7 @@ window._env_ = {
   REACT_APP_REGISTRY_URI: "https://8075-azbuilder-terrakube-c3n4h1c0xul.ws-us88.gitpod.io",
   REACT_APP_SCOPE: "email openid profile offline_access groups",
   REACT_APP_TERRAKUBE_SEND_COOKIES: "false",
+  REACT_APP_ENABLE_GRAVATAR: "true",
 }
 
 ```
