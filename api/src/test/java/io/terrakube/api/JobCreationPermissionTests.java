@@ -162,6 +162,35 @@ class JobCreationPermissionTests extends ServerApplicationTests {
     }
 
     @Test
+    void planEnabledWorkspaceBindingCanCreateAJobWithoutAnOrganizationTeam() {
+        String name = UUID.randomUUID().toString();
+        bindToWorkspace(workspace, name, true, false);
+
+        assertEquals(HttpStatus.CREATED.value(), createJob(name, workspace));
+        // Without an organization team the other workspace is not even visible.
+        long before = jobRepository.count();
+        assertEquals(HttpStatus.NOT_FOUND.value(), createJob(name, otherWorkspace));
+        assertEquals(before, jobRepository.count());
+    }
+
+    @Test
+    void planEnabledWorkspaceBindingCanCreateAJobInAProjectWithoutAnOrganizationTeam() {
+        String name = UUID.randomUUID().toString();
+        bindToProject(workspace, OUTSIDER, "read", false, false);
+        bindToWorkspace(workspace, name, true, false);
+
+        assertEquals(HttpStatus.CREATED.value(), createJob(name, workspace));
+    }
+
+    @Test
+    void approvalOnlyWorkspaceBindingWithoutAnOrganizationTeamCannotCreateAJob() {
+        String name = UUID.randomUUID().toString();
+        bindToWorkspace(workspace, name, false, true);
+
+        assertCreateRefused(name, workspace);
+    }
+
+    @Test
     void approvalOnlyWorkspaceBindingCannotChangeTheWorkspace() {
         String name = UUID.randomUUID().toString();
         orgTeam(name, "read", false, false);
