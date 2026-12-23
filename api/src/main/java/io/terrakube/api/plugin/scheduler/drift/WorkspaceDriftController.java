@@ -34,6 +34,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/drift/v1/organization/{organizationId}/workspace/{workspaceId}")
 public class WorkspaceDriftController {
+    private static final String MESSAGE = "message";
+    private static final String WORKSPACE_NOT_FOUND = "Workspace not found";
 
     private final WorkspaceRepository workspaceRepository;
     private final JobRepository jobRepository;
@@ -61,7 +63,7 @@ public class WorkspaceDriftController {
 
     @PostMapping(value = "/check", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("@workspaceDriftAccessService.hasDriftCheckPermission(authentication, #organizationId, #workspaceId)")
-    public ResponseEntity<?> triggerDriftCheck(
+    public ResponseEntity<Map<String, Object>> triggerDriftCheck(
             @PathVariable("organizationId") String organizationId,
             @PathVariable("workspaceId") String workspaceId,
             Authentication authentication) {
@@ -70,46 +72,44 @@ public class WorkspaceDriftController {
         try {
             orgUuid = UUID.fromString(organizationId);
             wsUuid = UUID.fromString(workspaceId);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Invalid organizationId or workspaceId UUID format"));
+        } catch (IllegalArgumentException _) {
+            return ResponseEntity.badRequest().body(Map.of(MESSAGE, "Invalid organizationId or workspaceId UUID format"));
         }
 
         Optional<Workspace> workspaceOptional = workspaceRepository.findByIdWithExecutionHierarchy(wsUuid);
         if (workspaceOptional.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Workspace not found"));
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(MESSAGE, WORKSPACE_NOT_FOUND));
         }
 
         Workspace workspace = workspaceOptional.get();
         if (workspace.getOrganization() == null || !orgUuid.equals(workspace.getOrganization().getId())) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Workspace not found"));
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(MESSAGE, WORKSPACE_NOT_FOUND));
         }
 
         if (workspace.isDeleted()) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Workspace is deleted"));
+            return ResponseEntity.badRequest().body(Map.of(MESSAGE, "Workspace is deleted"));
         }
 
         if (workspace.getEffectiveExecutionMode() == ExecutionMode.local) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("message", "Drift detection requires remote execution mode"));
+                    .body(Map.of(MESSAGE, "Drift detection requires remote execution mode"));
         }
 
         if (workspace.isLocked()) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", "Workspace is currently locked"));
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(MESSAGE, "Workspace is currently locked"));
         }
 
         List<Integer> activeJobs = jobRepository.findActiveJobIdsByWorkspace(workspace.getId().toString());
         if (activeJobs != null && !activeJobs.isEmpty()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(Map.of("message", "Workspace already has an active job in progress"));
+                    .body(Map.of(MESSAGE, "Workspace already has an active job in progress"));
         }
 
-        String username = authentication instanceof JwtAuthenticationToken jwt
-                ? jwt.getToken().getClaimAsString("email") : authentication != null ? authentication.getName() : "UI";
-        if (username == null || username.isBlank()) username = "UI";
+        String username = driftActor(authentication);
         Optional<Job> job = workspaceDriftDispatchService.dispatchDriftCheck(workspace, username);
         if (job.isEmpty()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(Map.of("message", "Workspace cannot start a drift check right now"));
+                    .body(Map.of(MESSAGE, "Workspace cannot start a drift check right now"));
         }
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
@@ -120,7 +120,7 @@ public class WorkspaceDriftController {
 
     @PostMapping(value = "/resume", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("@workspaceDriftAccessService.hasDriftManagePermission(authentication, #organizationId, #workspaceId)")
-    public ResponseEntity<?> resumeDriftDetection(
+    public ResponseEntity<Map<String, Object>> resumeDriftDetection(
             @PathVariable("organizationId") String organizationId,
             @PathVariable("workspaceId") String workspaceId) {
         UUID orgUuid;
@@ -128,27 +128,27 @@ public class WorkspaceDriftController {
         try {
             orgUuid = UUID.fromString(organizationId);
             wsUuid = UUID.fromString(workspaceId);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Invalid organizationId or workspaceId UUID format"));
+        } catch (IllegalArgumentException _) {
+            return ResponseEntity.badRequest().body(Map.of(MESSAGE, "Invalid organizationId or workspaceId UUID format"));
         }
 
         Optional<Workspace> workspaceOptional = workspaceRepository.findByIdWithExecutionHierarchy(wsUuid);
         if (workspaceOptional.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Workspace not found"));
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(MESSAGE, WORKSPACE_NOT_FOUND));
         }
 
         Workspace workspace = workspaceOptional.get();
         if (workspace.getOrganization() == null || !orgUuid.equals(workspace.getOrganization().getId())) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Workspace not found"));
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(MESSAGE, WORKSPACE_NOT_FOUND));
         }
 
         if (workspace.isDeleted()) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Workspace is deleted"));
+            return ResponseEntity.badRequest().body(Map.of(MESSAGE, "Workspace is deleted"));
         }
 
         if (workspace.getEffectiveExecutionMode() == ExecutionMode.local) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("message", "Drift detection requires remote execution mode"));
+                    .body(Map.of(MESSAGE, "Drift detection requires remote execution mode"));
         }
 
         workspaceRepository.resetDriftFailures(wsUuid);
@@ -172,5 +172,14 @@ public class WorkspaceDriftController {
                 "driftAutoPaused", false,
                 "driftConsecutiveFailures", 0
         ));
+    }
+
+    private static String driftActor(Authentication authentication) {
+        if (authentication == null) {
+            return "UI";
+        }
+        String name = authentication instanceof JwtAuthenticationToken jwt
+                ? jwt.getToken().getClaimAsString("email") : authentication.getName();
+        return name == null || name.isBlank() ? "UI" : name;
     }
 }

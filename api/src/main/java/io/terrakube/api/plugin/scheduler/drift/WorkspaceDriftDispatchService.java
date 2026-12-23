@@ -10,11 +10,13 @@ import io.terrakube.api.rs.workspace.Workspace;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.text.ParseException;
-import java.util.Date;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,8 +33,7 @@ public class WorkspaceDriftDispatchService {
     private final JobRepository jobRepository;
     private final int remediateCooldownHours;
 
-    @Autowired(required = false)
-    private JobNotificationTrigger jobNotificationTrigger;
+    private final JobNotificationTrigger jobNotificationTrigger;
 
     public WorkspaceDriftDispatchService(
             WorkspaceDriftJobWriter workspaceDriftJobWriter,
@@ -46,16 +47,8 @@ public class WorkspaceDriftDispatchService {
             WorkspaceDriftJobWriter workspaceDriftJobWriter,
             ScheduleJobService scheduleJobService,
             JobRepository jobRepository,
-            @Value("${io.terrakube.workspace.drift.remediateCooldownHours:12}") int remediateCooldownHours) {
-        this(workspaceDriftJobWriter, scheduleJobService, jobRepository, remediateCooldownHours, null);
-    }
-
-    public WorkspaceDriftDispatchService(
-            WorkspaceDriftJobWriter workspaceDriftJobWriter,
-            ScheduleJobService scheduleJobService,
-            JobRepository jobRepository,
-            int remediateCooldownHours,
-            JobNotificationTrigger jobNotificationTrigger) {
+            @Value("${io.terrakube.workspace.drift.remediateCooldownHours:12}") int remediateCooldownHours,
+            @Lazy JobNotificationTrigger jobNotificationTrigger) {
         this.workspaceDriftJobWriter = workspaceDriftJobWriter;
         this.scheduleJobService = scheduleJobService;
         this.jobRepository = jobRepository;
@@ -112,11 +105,8 @@ public class WorkspaceDriftDispatchService {
         if (remediateCooldownHours <= 0) {
             return false;
         }
-        Date createdDate = latestRemediation.getCreatedDate();
-        if (createdDate == null) {
-            return false;
-        }
-        return (System.currentTimeMillis() - createdDate.getTime()) < (long) remediateCooldownHours * 3600_000L;
+        return latestRemediation.getCreatedDate() != null && latestRemediation.getCreatedDate().toInstant()
+                .isAfter(Instant.now().minus(remediateCooldownHours, ChronoUnit.HOURS));
     }
 
     private void finalizeDispatch(Job job) {

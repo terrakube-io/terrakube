@@ -10,7 +10,6 @@ import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -20,11 +19,12 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class WorkspaceDriftConfigValidationHookTest {
 
-    private final TemplateRepository templateRepository = Mockito.mock(TemplateRepository.class);
+    private final TemplateRepository templateRepository = mock(TemplateRepository.class);
     private final WorkspaceDriftConfigValidationHook hook =
             new WorkspaceDriftConfigValidationHook(15, templateRepository);
 
@@ -39,20 +39,22 @@ class WorkspaceDriftConfigValidationHookTest {
 
     @Test
     void rejectsHighFrequencyCustomCronsBelowMinimumInterval() {
-        RequestScope scope = Mockito.mock(RequestScope.class);
+        RequestScope scope = mock(RequestScope.class);
+        Workspace everySecond = customWorkspace("* * * * * ?", "UTC");
         assertThatThrownBy(() -> hook.execute(
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
-                customWorkspace("* * * * * ?", "UTC"),
+                everySecond,
                 scope,
                 Optional.empty()))
                 .isInstanceOf(WorkspaceManagementException.class)
                 .hasMessageContaining("at least 15 minutes");
 
+        Workspace everyFiveMinutes = customWorkspace("0 */5 * * * ?", "UTC");
         assertThatThrownBy(() -> hook.execute(
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
-                customWorkspace("0 */5 * * * ?", "UTC"),
+                everyFiveMinutes,
                 scope,
                 Optional.empty()))
                 .isInstanceOf(WorkspaceManagementException.class);
@@ -60,7 +62,7 @@ class WorkspaceDriftConfigValidationHookTest {
 
     @Test
     void acceptsCustomCronsMeetingMinimumInterval() {
-        RequestScope scope = Mockito.mock(RequestScope.class);
+        RequestScope scope = mock(RequestScope.class);
         assertThatCode(() -> hook.execute(
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
@@ -80,11 +82,12 @@ class WorkspaceDriftConfigValidationHookTest {
 
     @Test
     void rejectsIrregularCustomCronDeterministicallyAndTrimsCron() {
-        RequestScope scope = Mockito.mock(RequestScope.class);
+        RequestScope scope = mock(RequestScope.class);
+        Workspace irregular = customWorkspace("0 0,20,40,41 * * * ?", "UTC");
         assertThatThrownBy(() -> hook.execute(
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
-                customWorkspace("0 0,20,40,41 * * * ?", "UTC"),
+                irregular,
                 scope,
                 Optional.empty()))
                 .isInstanceOf(WorkspaceManagementException.class)
@@ -98,7 +101,7 @@ class WorkspaceDriftConfigValidationHookTest {
 
     @Test
     void requiresApprovalTeamTemplateWhenAutoRemediateAndRequireApproveEnabled() {
-        RequestScope scope = Mockito.mock(RequestScope.class);
+        RequestScope scope = mock(RequestScope.class);
         Organization org = new Organization();
         org.setId(UUID.randomUUID());
 

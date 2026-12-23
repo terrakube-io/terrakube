@@ -15,8 +15,9 @@ import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -26,7 +27,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,14 +42,14 @@ class WorkspaceDriftJobWriterTest {
     private TemplateRepository templateRepository;
     private WorkspaceDriftJobWriter writer;
     private Workspace workspace;
-    private final PolicyResolutionService policies = Mockito.mock(PolicyResolutionService.class);
+    private final PolicyResolutionService policies = mock(PolicyResolutionService.class);
 
     @BeforeEach
     void setUp() {
-        jobCreationWriter = Mockito.mock(JobCreationWriter.class);
-        workspaceRepository = Mockito.mock(WorkspaceRepository.class);
-        jobRepository = Mockito.mock(JobRepository.class);
-        templateRepository = Mockito.mock(TemplateRepository.class);
+        jobCreationWriter = mock(JobCreationWriter.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
+        jobRepository = mock(JobRepository.class);
+        templateRepository = mock(TemplateRepository.class);
         writer = new WorkspaceDriftJobWriter(
                 jobCreationWriter, workspaceRepository, jobRepository, templateRepository, policies, 12);
 
@@ -104,7 +108,7 @@ class WorkspaceDriftJobWriterTest {
 
     @Test
     void returnsEmptyWhenLockFailsOnSoftDeletedWorkspace() {
-        Mockito.doThrow(new IllegalArgumentException("The job workspace does not exist"))
+        doThrow(new IllegalArgumentException("The job workspace does not exist"))
                 .when(jobCreationWriter).lock(any(Job.class));
 
         Optional<Job> saved = writer.persistDriftCheckJob(workspace, "alice");
@@ -139,7 +143,7 @@ class WorkspaceDriftJobWriterTest {
         assertThat(withApproval.getTemplateReference()).isNull();
         assertThat(withApproval.getTcl()).isEqualTo(approvedTemplate.getTcl());
 
-        Mockito.reset(jobCreationWriter);
+        reset(jobCreationWriter);
         when(jobCreationWriter.create(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
         workspace.setRequireApproveToApply(false);
         workspace.setDefaultTemplate(null);
@@ -158,11 +162,31 @@ class WorkspaceDriftJobWriterTest {
         verify(jobCreationWriter, never()).create(any());
     }
 
+    @ParameterizedTest
+    @CsvSource({"2, 3, true", "3, 2, false"})
+    void remediationRequiresPoliciesBeforeTeamApproval(int policyStep, int approvalStep, boolean valid) {
+        String yaml = """
+                flow:
+                  - type: terraformPlan
+                    step: 1
+                  - type: policyEvaluation
+                    step: %d
+                  - type: approval
+                    team: ops
+                    step: %d
+                  - type: terraformApply
+                    step: 4
+                """.formatted(policyStep, approvalStep);
+        String tcl = Base64.getEncoder().encodeToString(yaml.getBytes(StandardCharsets.UTF_8));
+        assertThat(TclService.isValidAutoRemediateFlow(tcl, true)).isEqualTo(valid);
+    }
+
     @Test
     void rejectsUnsafeOrIncompleteTemplates() {
         for (String steps : List.of("terraformDestroy", "terraformPlanDestroy,terraformApply", "terraformApply",
                 "terraformPlan,disableWorkspace", "terraformPlan,customScripts,terraformApply",
-                "terraformPlan,policyEvaluation", "terraformPlan,terraformApply,terraformDestroy")) {
+                "terraformPlan,policyEvaluation", "terraformPlan,terraformApply,terraformDestroy",
+                "terraformPlan,terraformPlan,terraformApply", "terraformPlan,approval,terraformApply")) {
             StringBuilder yaml = new StringBuilder("flow:\n");
             int step = 0;
             for (String type : steps.split(",")) {

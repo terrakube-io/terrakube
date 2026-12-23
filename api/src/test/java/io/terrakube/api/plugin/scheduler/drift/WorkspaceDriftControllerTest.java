@@ -11,7 +11,6 @@ import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -23,6 +22,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,10 +40,10 @@ class WorkspaceDriftControllerTest {
 
     @BeforeEach
     void setUp() {
-        workspaceRepository = Mockito.mock(WorkspaceRepository.class);
-        jobRepository = Mockito.mock(JobRepository.class);
-        dispatchService = Mockito.mock(WorkspaceDriftDispatchService.class);
-        scheduleJobService = Mockito.mock(ScheduleJobService.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
+        jobRepository = mock(JobRepository.class);
+        dispatchService = mock(WorkspaceDriftDispatchService.class);
+        scheduleJobService = mock(ScheduleJobService.class);
         controller = new WorkspaceDriftController(
                 workspaceRepository, jobRepository, dispatchService, scheduleJobService);
 
@@ -57,7 +57,7 @@ class WorkspaceDriftControllerTest {
         workspace.setOrganization(org);
         workspace.setExecutionMode(ExecutionMode.remote);
 
-        auth = Mockito.mock(Authentication.class);
+        auth = mock(Authentication.class);
         when(auth.getName()).thenReturn("alice@example.com");
     }
 

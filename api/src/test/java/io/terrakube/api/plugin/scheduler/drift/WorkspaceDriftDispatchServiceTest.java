@@ -11,7 +11,6 @@ import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.util.Date;
 import java.util.List;
@@ -20,7 +19,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,10 +36,10 @@ class WorkspaceDriftDispatchServiceTest {
 
     @BeforeEach
     void setUp() {
-        jobWriter = Mockito.mock(WorkspaceDriftJobWriter.class);
-        scheduleJobService = Mockito.mock(ScheduleJobService.class);
-        jobRepository = Mockito.mock(JobRepository.class);
-        jobNotificationTrigger = Mockito.mock(JobNotificationTrigger.class);
+        jobWriter = mock(WorkspaceDriftJobWriter.class);
+        scheduleJobService = mock(ScheduleJobService.class);
+        jobRepository = mock(JobRepository.class);
+        jobNotificationTrigger = mock(JobNotificationTrigger.class);
         service = new WorkspaceDriftDispatchService(jobWriter, scheduleJobService, jobRepository, 12,
                 jobNotificationTrigger);
 
@@ -128,7 +127,7 @@ class WorkspaceDriftDispatchServiceTest {
         Optional<Job> result = service.dispatchAutoRemediateIfEligible(workspace, 50);
 
         assertThat(result).contains(remediation);
-        verify(jobWriter).persistAutoRemediateJob(eq(workspace), eq(50));
+        verify(jobWriter).persistAutoRemediateJob(workspace, 50);
         verify(scheduleJobService).createJobContext(remediation);
         verify(jobNotificationTrigger).notifyStatusChanged(remediation);
     }

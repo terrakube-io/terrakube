@@ -12,7 +12,6 @@ import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 import org.quartz.CronTrigger;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
@@ -26,6 +25,7 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -42,10 +42,10 @@ class WorkspaceDriftCustomTriggerJobTest {
 
     @BeforeEach
     void setUp() {
-        workspaceRepository = Mockito.mock(WorkspaceRepository.class);
-        jobRepository = Mockito.mock(JobRepository.class);
-        dispatchService = Mockito.mock(WorkspaceDriftDispatchService.class);
-        scheduleJobService = Mockito.mock(ScheduleJobService.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
+        jobRepository = mock(JobRepository.class);
+        dispatchService = mock(WorkspaceDriftDispatchService.class);
+        scheduleJobService = mock(ScheduleJobService.class);
         triggerJob = new WorkspaceDriftCustomTriggerJob(
                 workspaceRepository, jobRepository, dispatchService, scheduleJobService, 5, 15);
 
@@ -68,11 +68,11 @@ class WorkspaceDriftCustomTriggerJobTest {
     private JobExecutionContext context(String cronExpression) {
         JobDataMap map = new JobDataMap();
         map.put(WorkspaceDriftCustomTriggerJob.WORKSPACE_ID, workspace.getId().toString());
-        JobDetail detail = Mockito.mock(JobDetail.class);
+        JobDetail detail = mock(JobDetail.class);
         when(detail.getJobDataMap()).thenReturn(map);
-        CronTrigger trigger = Mockito.mock(CronTrigger.class);
+        CronTrigger trigger = mock(CronTrigger.class);
         when(trigger.getCronExpression()).thenReturn(cronExpression);
-        JobExecutionContext ctx = Mockito.mock(JobExecutionContext.class);
+        JobExecutionContext ctx = mock(JobExecutionContext.class);
         when(ctx.getJobDetail()).thenReturn(detail);
         when(ctx.getTrigger()).thenReturn(trigger);
         return ctx;

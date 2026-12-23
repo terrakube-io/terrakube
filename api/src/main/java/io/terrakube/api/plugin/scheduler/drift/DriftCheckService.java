@@ -4,6 +4,7 @@ import java.util.Date;
 import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,26 +43,18 @@ public class DriftCheckService {
     private final WorkspaceRepository workspaceRepository;
     private final int autoPauseThreshold;
 
-    @Autowired(required = false)
-    private WorkspaceDriftDispatchService workspaceDriftDispatchService;
+    private final WorkspaceDriftDispatchService workspaceDriftDispatchService;
 
     public DriftCheckService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
-        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD);
+        this(jobRepository, workspaceRepository, DEFAULT_AUTO_PAUSE_THRESHOLD, null);
     }
 
     @Autowired
     public DriftCheckService(
             JobRepository jobRepository,
             WorkspaceRepository workspaceRepository,
-            @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold) {
-        this(jobRepository, workspaceRepository, autoPauseThreshold, null);
-    }
-
-    public DriftCheckService(
-            JobRepository jobRepository,
-            WorkspaceRepository workspaceRepository,
-            int autoPauseThreshold,
-            WorkspaceDriftDispatchService workspaceDriftDispatchService) {
+            @Value("${io.terrakube.workspace.drift.autoPauseThreshold:" + DEFAULT_AUTO_PAUSE_THRESHOLD + "}") int autoPauseThreshold,
+            @Lazy WorkspaceDriftDispatchService workspaceDriftDispatchService) {
         this.jobRepository = jobRepository;
         this.workspaceRepository = workspaceRepository;
         this.autoPauseThreshold = autoPauseThreshold;

@@ -20,9 +20,9 @@ import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.Date;
+import java.time.Instant;
+import java.time.Duration;
 import java.util.Optional;
-import java.util.TimeZone;
 import java.util.UUID;
 
 /**
@@ -69,19 +69,31 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
                 && operation != LifeCycleHookBinding.Operation.UPDATE) {
             return;
         }
-        if (workspace.getDriftTimezone() != null) {
-            String timezone = workspace.getDriftTimezone();
+        validateTimezone(workspace.getDriftTimezone());
+        validateSchedule(workspace);
+        if (workspace.isDriftDetectionEnabled() && workspace.isDriftAutoRemediate()
+                && (workspace.isRequireApproveToApply() || (workspace.getDefaultTemplate() != null
+                        && !workspace.getDefaultTemplate().isBlank()))) {
+            validateApprovalTemplate(workspace);
+        }
+    }
+
+    private static void validateTimezone(String timezone) {
+        if (timezone != null) {
             if (timezone.isBlank()) {
                 throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                         "driftTimezone must not be blank");
             }
             try {
                 ZoneId.of(timezone);
-            } catch (DateTimeException e) {
+            } catch (DateTimeException _) {
                 throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                         "Invalid driftTimezone: " + timezone);
             }
         }
+    }
+
+    private void validateSchedule(Workspace workspace) {
         if (workspace.isDriftDetectionEnabled()
                 && workspace.getDriftScheduleMode() == DriftScheduleMode.CUSTOM) {
             String rawCron = workspace.getDriftCron();
@@ -92,12 +104,6 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
             }
             workspace.setDriftCron(cron);
             validateMinimumInterval(cron, workspace.getDriftTimezone());
-        }
-        if (workspace.isDriftDetectionEnabled()
-                && workspace.isDriftAutoRemediate()
-                && (workspace.isRequireApproveToApply() || (workspace.getDefaultTemplate() != null
-                        && !workspace.getDefaultTemplate().isBlank()))) {
-            validateApprovalTemplate(workspace);
         }
     }
 
@@ -113,7 +119,7 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
         UUID templateId;
         try {
             templateId = UUID.fromString(templateRef.trim());
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                     "Invalid defaultTemplate for drift auto-remediation: " + templateRef);
         }
@@ -135,9 +141,9 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
             CronExpression expression = new CronExpression(cron);
             String resolvedZone = (timezone != null && !timezone.isBlank()) ? timezone : "UTC";
             ZoneId zone = ZoneId.of(resolvedZone);
-            expression.setTimeZone(TimeZone.getTimeZone(zone));
+            expression.setTimeZone(java.util.TimeZone.getTimeZone(zone));
 
-            Date firstFuture = expression.getNextValidTimeAfter(new Date());
+            Instant firstFuture = nextFire(expression, Instant.now());
             if (firstFuture == null) {
                 throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                         "Custom drift cron must have valid future fire times");
@@ -146,28 +152,33 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
             // Sample every gap across a full 24h window in the workspace timezone so irregular crons
             // such as "0 0,20,40,41 * * * ?" are rejected deterministically regardless of save time.
             ZonedDateTime referenceStart = LocalDate.of(2026, 1, 1).atStartOfDay(zone).minusSeconds(1);
-            Date cursor = expression.getNextValidTimeAfter(Date.from(referenceStart.toInstant()));
+            Instant cursor = nextFire(expression, referenceStart.toInstant());
             if (cursor == null) {
                 cursor = firstFuture;
             }
-            long windowEnd = cursor.getTime() + 86_400_000L;
-            long minMillis = (long) minCustomIntervalMinutes * 60_000L;
+            Instant windowEnd = cursor.plus(Duration.ofDays(1));
+            Duration minimum = Duration.ofMinutes(minCustomIntervalMinutes);
             int samples = 0;
-            while (cursor.getTime() < windowEnd && samples < 200) {
-                Date next = expression.getNextValidTimeAfter(cursor);
+            while (cursor.isBefore(windowEnd) && samples < 200) {
+                Instant next = nextFire(expression, cursor);
                 if (next == null) {
                     break;
                 }
-                if (next.getTime() - cursor.getTime() < minMillis) {
+                if (Duration.between(cursor, next).compareTo(minimum) < 0) {
                     throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                             "Custom drift cron interval must be at least " + minCustomIntervalMinutes + " minutes");
                 }
                 cursor = next;
                 samples++;
             }
-        } catch (ParseException e) {
+        } catch (ParseException _) {
             throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                     "A valid Quartz cron expression is required when driftScheduleMode is CUSTOM");
         }
+    }
+
+    private static Instant nextFire(CronExpression expression, Instant after) {
+        var next = expression.getNextValidTimeAfter(java.util.Date.from(after));
+        return next == null ? null : next.toInstant();
     }
 }

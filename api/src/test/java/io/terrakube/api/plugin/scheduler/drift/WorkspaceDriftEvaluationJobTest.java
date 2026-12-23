@@ -31,6 +31,7 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -46,9 +47,9 @@ class WorkspaceDriftEvaluationJobTest {
 
     @BeforeEach
     void setUp() {
-        workspaceRepository = Mockito.mock(WorkspaceRepository.class);
-        jobRepository = Mockito.mock(JobRepository.class);
-        dispatchService = Mockito.mock(WorkspaceDriftDispatchService.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
+        jobRepository = mock(JobRepository.class);
+        dispatchService = mock(WorkspaceDriftDispatchService.class);
         job = new WorkspaceDriftEvaluationJob(
                 workspaceRepository,
                 jobRepository,
@@ -103,7 +104,7 @@ class WorkspaceDriftEvaluationJobTest {
                         PageRequest.of(0, 50), 6));
         when(dispatchService.dispatchDriftCheck(eligible, "serviceAccount")).thenReturn(Optional.of(createdJob));
 
-        job.execute(Mockito.mock(JobExecutionContext.class));
+        job.execute(mock(JobExecutionContext.class));
 
         verify(dispatchService, times(1)).dispatchDriftCheck(eligible, "serviceAccount");
         verify(dispatchService, never()).dispatchDriftCheck(eq(locked), any());
@@ -115,10 +116,10 @@ class WorkspaceDriftEvaluationJobTest {
 
     @Test
     void skipsExecutionAndSchedulesUniqueFollowUpEvenWhenRunningFromFollowUpTrigger() throws Exception {
-        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
-        Scheduler scheduler = Mockito.mock(Scheduler.class);
-        JobDetail jobDetail = Mockito.mock(JobDetail.class);
-        Trigger runningFollowUp = Mockito.mock(Trigger.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        Scheduler scheduler = mock(Scheduler.class);
+        JobDetail jobDetail = mock(JobDetail.class);
+        Trigger runningFollowUp = mock(Trigger.class);
         when(runningFollowUp.getKey()).thenReturn(new TriggerKey("TerrakubeV2_WorkspaceDriftEvaluation_FollowUp_1"));
         when(runningFollowUp.getNextFireTime()).thenReturn(new Date());
 
@@ -147,9 +148,9 @@ class WorkspaceDriftEvaluationJobTest {
         Job created = new Job();
         created.setId(2);
 
-        JobExecutionContext context = Mockito.mock(JobExecutionContext.class);
-        Scheduler scheduler = Mockito.mock(Scheduler.class);
-        JobDetail jobDetail = Mockito.mock(JobDetail.class);
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        Scheduler scheduler = mock(Scheduler.class);
+        JobDetail jobDetail = mock(JobDetail.class);
         when(context.getScheduler()).thenReturn(scheduler);
         when(context.getJobDetail()).thenReturn(jobDetail);
         when(jobDetail.getKey()).thenReturn(new JobKey("TerrakubeV2_WorkspaceDriftEvaluation"));
@@ -186,7 +187,7 @@ class WorkspaceDriftEvaluationJobTest {
         when(dispatchService.dispatchDriftCheck(ws2, "serviceAccount"))
                 .thenReturn(Optional.of(created2));
 
-        paged.execute(Mockito.mock(JobExecutionContext.class));
+        paged.execute(mock(JobExecutionContext.class));
 
         verify(workspaceRepository, times(2))
                 .findEligibleNightlyDriftCandidates(any(Date.class), any(), any(), eq(PageRequest.of(0, 1)));

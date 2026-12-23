@@ -82,7 +82,7 @@ public class WorkspaceDriftAccessService {
         try {
             orgUuid = UUID.fromString(organizationId);
             wsUuid = UUID.fromString(workspaceId);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             return false;
         }
 
@@ -104,38 +104,42 @@ public class WorkspaceDriftAccessService {
             return true;
         }
 
+        return hasGrant(workspace, orgUuid, groups, check);
+    }
+
+    private boolean hasGrant(Workspace workspace, UUID orgUuid, List<String> groups, boolean check) {
         boolean unattended = workspace.isDriftAutoRemediate() && !workspace.isRequireApproveToApply();
-        List<Team> teams = teamRepository.findAllByOrganizationIdAndNameIn(orgUuid, groups);
-        for (Team team : teams) {
-            if (check ? rbacService.canPlanJob(team)
-                        && (!unattended || rbacService.canApproveJob(team))
-                        : rbacService.canManageWorkspace(team)) {
-                return true;
-            }
+        if (teamRepository.findAllByOrganizationIdAndNameIn(orgUuid, groups).stream()
+                .anyMatch(team -> allows(team, check, unattended))) {
+            return true;
         }
-
-        if (workspace.getAccess() != null) {
-            for (Access access : workspace.getAccess()) {
-                if (groups.contains(access.getName())
-                        && (check ? rbacService.canPlanJob(access)
-                        && (!unattended || rbacService.canApproveJob(access))
-                        : rbacService.canManageWorkspace(access))) {
-                    return true;
-                }
-            }
+        if (workspace.getAccess() != null && workspace.getAccess().stream()
+                .anyMatch(access -> groups.contains(access.getName()) && allows(access, check, unattended))) {
+            return true;
         }
+        return workspace.getProject() != null && workspace.getProject().getProjectAccess() != null
+                && workspace.getProject().getProjectAccess().stream()
+                        .anyMatch(access -> groups.contains(access.getName()) && allows(access, check, unattended));
+    }
 
-        if (workspace.getProject() != null && workspace.getProject().getProjectAccess() != null) {
-            for (ProjectAccess pa : workspace.getProject().getProjectAccess()) {
-                if (groups.contains(pa.getName())
-                        && (check ? rbacService.canPlanJob(pa)
-                        && (!unattended || rbacService.canApproveJob(pa))
-                        : rbacService.canManageWorkspace(pa))) {
-                    return true;
-                }
-            }
+    private boolean allows(Team grant, boolean check, boolean unattended) {
+        if (!check) {
+            return rbacService.canManageWorkspace(grant);
         }
+        return rbacService.canPlanJob(grant) && (!unattended || rbacService.canApproveJob(grant));
+    }
 
-        return false;
+    private boolean allows(Access grant, boolean check, boolean unattended) {
+        if (!check) {
+            return rbacService.canManageWorkspace(grant);
+        }
+        return rbacService.canPlanJob(grant) && (!unattended || rbacService.canApproveJob(grant));
+    }
+
+    private boolean allows(ProjectAccess grant, boolean check, boolean unattended) {
+        if (!check) {
+            return rbacService.canManageWorkspace(grant);
+        }
+        return rbacService.canPlanJob(grant) && (!unattended || rbacService.canApproveJob(grant));
     }
 }

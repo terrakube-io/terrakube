@@ -86,12 +86,15 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     }
 
     @AfterEach
-    void resumeQuartzAfterDispatchTest() throws SchedulerException {
-        resumeScheduler();
+    void restore() throws SchedulerException {
+        try {
+            restoreWorkspaceAndTemplates();
+        } finally {
+            resumeScheduler();
+        }
     }
 
-    @AfterEach
-    void restore() {
+    private void restoreWorkspaceAndTemplates() {
         // The drift columns are not written by an entity save, so they are cleared with the statement that owns them.
         jdbcTemplate.update("update workspace set drift_status = null, drift_first_seen = null, "
                 + "drift_last_checked = null, drift_job_id = null, drift_add = null, drift_change = null, "

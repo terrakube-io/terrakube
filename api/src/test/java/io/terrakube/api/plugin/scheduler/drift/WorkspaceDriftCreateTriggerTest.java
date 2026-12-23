@@ -8,7 +8,6 @@ import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
 import org.quartz.CronTrigger;
 import org.quartz.JobDetail;
 import org.quartz.Scheduler;
@@ -20,6 +19,7 @@ import java.util.TimeZone;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 class WorkspaceDriftCreateTriggerTest {
@@ -27,15 +27,15 @@ class WorkspaceDriftCreateTriggerTest {
     @Test
     @SuppressWarnings("unchecked")
     void createsCustomDriftTriggerWithReplaceTrueAndTimeZone() throws Exception {
-        Scheduler scheduler = Mockito.mock(Scheduler.class);
+        Scheduler scheduler = mock(Scheduler.class);
         ScheduleJobService scheduleJobService = new ScheduleJobService(
                 scheduler,
-                Mockito.mock(StepRepository.class),
-                Mockito.mock(JobRepository.class),
-                Mockito.mock(ReconciliationProperties.class),
-                Mockito.mock(DispatchRetryProperties.class),
-                Mockito.mock(PlatformTransactionManager.class),
-                Mockito.mock(QueueWakeSignals.class));
+                mock(StepRepository.class),
+                mock(JobRepository.class),
+                mock(ReconciliationProperties.class),
+                mock(DispatchRetryProperties.class),
+                mock(PlatformTransactionManager.class),
+                mock(QueueWakeSignals.class));
 
         scheduleJobService.createWorkspaceDriftTrigger("ws-123", "0 0 3 * * ?", "America/New_York");
 

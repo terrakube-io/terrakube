@@ -10,14 +10,15 @@ import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class WorkspaceDriftScheduleHookTest {
 
@@ -28,8 +29,8 @@ class WorkspaceDriftScheduleHookTest {
 
     @BeforeEach
     void setUp() {
-        scheduleJobService = Mockito.mock(ScheduleJobService.class);
-        workspaceRepository = Mockito.mock(WorkspaceRepository.class);
+        scheduleJobService = mock(ScheduleJobService.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
         hook = new WorkspaceDriftScheduleHook(scheduleJobService, workspaceRepository);
 
         workspace = new Workspace();
@@ -49,7 +50,7 @@ class WorkspaceDriftScheduleHookTest {
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.POSTCOMMIT,
                 workspace,
-                Mockito.mock(RequestScope.class),
+                mock(RequestScope.class),
                 Optional.empty());
 
         verify(scheduleJobService, never()).deleteWorkspaceDriftTrigger(workspace.getId().toString());
@@ -68,14 +69,14 @@ class WorkspaceDriftScheduleHookTest {
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.POSTCOMMIT,
                 workspace,
-                Mockito.mock(RequestScope.class),
+                mock(RequestScope.class),
                 Optional.empty());
 
         verify(scheduleJobService).deleteWorkspaceDriftTrigger(workspace.getId().toString());
         verify(scheduleJobService, never()).createWorkspaceDriftTrigger(any(), any(), any());
 
-        ChangeSpec deletedChange = Mockito.mock(ChangeSpec.class);
-        Mockito.when(deletedChange.getFieldName()).thenReturn("deleted");
+        ChangeSpec deletedChange = mock(ChangeSpec.class);
+        when(deletedChange.getFieldName()).thenReturn("deleted");
         workspace.setDeleted(true);
         workspace.setDriftAutoPaused(true);
 
@@ -83,7 +84,7 @@ class WorkspaceDriftScheduleHookTest {
                 LifeCycleHookBinding.Operation.UPDATE,
                 LifeCycleHookBinding.TransactionPhase.POSTCOMMIT,
                 workspace,
-                Mockito.mock(RequestScope.class),
+                mock(RequestScope.class),
                 Optional.of(deletedChange));
 
         verify(workspaceRepository, never()).resetDriftFailures(any());

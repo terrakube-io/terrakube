@@ -21,7 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.Date;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,22 +39,25 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class WorkspaceDriftJobWriter {
+    private static final String SERVICE_ACCOUNT = "serviceAccount";
 
-    private static final String DRIFT_PLAN_TCL =
-            "flow:\n"
-            + "  - type: \"terraformPlan\"\n"
-            + "    name: \"Drift Detection Plan\"\n"
-            + "    step: 100\n";
+    private static final String DRIFT_PLAN_TCL = """
+            flow:
+              - type: "terraformPlan"
+                name: "Drift Detection Plan"
+                step: 100
+            """;
 
-    private static final String REMEDIATE_APPLY_TCL =
-            "flow:\n"
-            + "  - type: \"terraformPlan\"\n"
-            + "    name: \"Drift Remediation Plan\"\n"
-            + "    step: 100\n"
-            + "  - type: \"terraformApply\"\n"
-            + "    name: \"Drift Remediation Apply\"\n"
-            + "    requireSavedPlan: true\n"
-            + "    step: 200\n";
+    private static final String REMEDIATE_APPLY_TCL = """
+            flow:
+              - type: "terraformPlan"
+                name: "Drift Remediation Plan"
+                step: 100
+              - type: "terraformApply"
+                name: "Drift Remediation Apply"
+                requireSavedPlan: true
+                step: 200
+            """;
 
     private final JobCreationWriter jobCreationWriter;
     private final WorkspaceRepository workspaceRepository;
@@ -118,7 +122,7 @@ public class WorkspaceDriftJobWriter {
         if (workspace == null || workspace.getId() == null || workspace.getOrganization() == null) {
             return Optional.empty();
         }
-        Job probe = buildBaseJob(workspace, REMEDIATE_APPLY_TCL, "serviceAccount",
+        Job probe = buildBaseJob(workspace, REMEDIATE_APPLY_TCL, SERVICE_ACCOUNT,
                 JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
         try {
             jobCreationWriter.lock(probe);
@@ -145,6 +149,19 @@ public class WorkspaceDriftJobWriter {
             return Optional.empty();
         }
 
+        Optional<Job> candidate = remediationJob(locked, probe);
+        if (candidate.isEmpty()) {
+            return Optional.empty();
+        }
+        Job job = candidate.get();
+        job.setTriggeredByJobId(triggerJobId);
+        Job saved = jobCreationWriter.create(job);
+        log.info("Persisted drift auto-remediation job {} (triggered by job {}) for Workspace {}",
+                saved.getId(), triggerJobId, locked.getName());
+        return Optional.of(saved);
+    }
+
+    private Optional<Job> remediationJob(Workspace locked, Job probe) {
         Optional<Template> defaultTemplate = resolveOrgDefaultTemplate(locked);
         Job job;
         if (defaultTemplate.isPresent()) {
@@ -154,7 +171,7 @@ public class WorkspaceDriftJobWriter {
                 return Optional.empty();
             }
             // Pin the validated definition. A later template edit must not change this run.
-            job = buildBaseJob(locked, null, "serviceAccount", JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
+            job = buildBaseJob(locked, null, SERVICE_ACCOUNT, JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
             job.setTcl(tcl);
         } else {
             probe.setWorkspace(locked);
@@ -167,11 +184,7 @@ public class WorkspaceDriftJobWriter {
             }
             job = probe;
         }
-        job.setTriggeredByJobId(triggerJobId);
-        Job saved = jobCreationWriter.create(job);
-        log.info("Persisted drift auto-remediation job {} (triggered by job {}) for Workspace {}",
-                saved.getId(), triggerJobId, locked.getName());
-        return Optional.of(saved);
+        return Optional.of(job);
     }
 
     private Optional<Template> resolveOrgDefaultTemplate(Workspace workspace) {
@@ -184,7 +197,7 @@ public class WorkspaceDriftJobWriter {
             return templateRepository.findById(templateId)
                     .filter(t -> t.getOrganization() != null
                             && workspace.getOrganization().getId().equals(t.getOrganization().getId()));
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             return Optional.empty();
         }
     }
@@ -197,13 +210,13 @@ public class WorkspaceDriftJobWriter {
         if (remediateCooldownHours <= 0 || latestRemediation.getCreatedDate() == null) {
             return false;
         }
-        return (System.currentTimeMillis() - latestRemediation.getCreatedDate().getTime())
-                < (long) remediateCooldownHours * 3600_000L;
+        return latestRemediation.getCreatedDate().toInstant()
+                .isAfter(Instant.now().minus(remediateCooldownHours, ChronoUnit.HOURS));
     }
 
     private static Job buildBaseJob(Workspace workspace, String tcl, String username, String via) {
-        String actor = (username != null && !username.isBlank()) ? username : "serviceAccount";
-        Date now = new Date();
+        String actor = (username != null && !username.isBlank()) ? username : SERVICE_ACCOUNT;
+        var now = java.util.Date.from(Instant.now());
         Job job = new Job();
         if (tcl != null) {
             job.setTcl(Base64.getEncoder().encodeToString(tcl.getBytes(StandardCharsets.UTF_8)));

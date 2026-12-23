@@ -12,7 +12,6 @@ import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
@@ -22,6 +21,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -40,10 +40,10 @@ class WorkspaceDriftAccessServiceTest {
 
     @BeforeEach
     void setUp() {
-        teamRepository = Mockito.mock(TeamRepository.class);
-        workspaceRepository = Mockito.mock(WorkspaceRepository.class);
-        rbacService = Mockito.mock(RbacService.class);
-        teamTokenService = Mockito.mock(TeamTokenService.class);
+        teamRepository = mock(TeamRepository.class);
+        workspaceRepository = mock(WorkspaceRepository.class);
+        rbacService = mock(RbacService.class);
+        teamTokenService = mock(TeamTokenService.class);
         service = new WorkspaceDriftAccessService(
                 teamRepository, workspaceRepository, rbacService, teamTokenService, "SUPER_ADMINS");
 

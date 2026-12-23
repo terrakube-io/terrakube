@@ -22,10 +22,9 @@ import org.springframework.stereotype.Component;
 
 import java.text.ParseException;
 import java.time.ZoneId;
-import java.util.Date;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Objects;
-import java.util.TimeZone;
 import java.util.UUID;
 
 /**
@@ -80,7 +79,7 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
         UUID workspaceId;
         try {
             workspaceId = UUID.fromString(workspaceIdRaw);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             log.warn("Invalid workspaceId {} in custom drift trigger", workspaceIdRaw);
             return;
         }
@@ -95,42 +94,45 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
             return;
         }
 
-        if (context.getTrigger() instanceof CronTrigger cronTrigger) {
-            String triggerCron = cronTrigger.getCronExpression();
-            String configuredCron = workspace.getDriftCron() != null ? workspace.getDriftCron().trim() : null;
-            String normalizedConfiguredCron = null;
-            if (configuredCron != null && !configuredCron.isBlank()) {
-                try {
-                    normalizedConfiguredCron = new CronExpression(configuredCron).getCronExpression();
-                } catch (ParseException e) {
-                    normalizedConfiguredCron = configuredCron;
-                }
-            }
-            String resolvedZone = (workspace.getDriftTimezone() != null && !workspace.getDriftTimezone().isBlank())
-                    ? workspace.getDriftTimezone().trim()
-                    : "UTC";
-            TimeZone configuredTz = TimeZone.getTimeZone(ZoneId.of(resolvedZone));
-            boolean cronMatches = Objects.equals(normalizedConfiguredCron, triggerCron);
-            boolean tzMatches = cronTrigger.getTimeZone() == null
-                    || Objects.equals(configuredTz.getID(), cronTrigger.getTimeZone().getID());
-            if (normalizedConfiguredCron == null || !cronMatches || !tzMatches) {
-                log.info("Custom drift trigger (cron='{}', tz='{}') does not match workspace {} (cron='{}', tz='{}'); resyncing",
-                        triggerCron,
-                        cronTrigger.getTimeZone() != null ? cronTrigger.getTimeZone().getID() : null,
-                        workspace.getName(), normalizedConfiguredCron, resolvedZone);
-                if (scheduleJobService != null && normalizedConfiguredCron != null) {
-                    try {
-                        scheduleJobService.createWorkspaceDriftTrigger(
-                                workspaceIdRaw, normalizedConfiguredCron, resolvedZone);
-                    } catch (ParseException | SchedulerException e) {
-                        log.warn("Failed to resync stale custom drift trigger for workspace {}: {}",
-                                workspaceIdRaw, e.getMessage());
-                    }
-                }
-                return;
+        if (context.getTrigger() instanceof CronTrigger cronTrigger && resyncIfStale(cronTrigger, workspace)) {
+            return;
+        }
+        dispatchIfEligible(workspace);
+    }
+
+    private boolean resyncIfStale(CronTrigger trigger, Workspace workspace) {
+        String cron = normalizedCron(workspace.getDriftCron());
+        String timezone = workspace.getDriftTimezone();
+        String zone = timezone == null || timezone.isBlank() ? "UTC" : timezone.trim();
+        boolean zoneMatches = trigger.getTimeZone() == null
+                || java.util.TimeZone.getTimeZone(ZoneId.of(zone)).getID().equals(trigger.getTimeZone().getID());
+        if (cron != null && cron.equals(trigger.getCronExpression()) && zoneMatches) {
+            return false;
+        }
+        log.info("Custom drift trigger for workspace {} is stale, resyncing", workspace.getId());
+        if (scheduleJobService != null && cron != null) {
+            try {
+                scheduleJobService.createWorkspaceDriftTrigger(workspace.getId().toString(), cron, zone);
+            } catch (ParseException | SchedulerException e) {
+                log.warn("Failed to resync stale custom drift trigger for workspace {}: {}",
+                        workspace.getId(), e.getMessage());
             }
         }
+        return true;
+    }
 
+    private static String normalizedCron(String cron) {
+        if (cron == null || cron.isBlank()) {
+            return null;
+        }
+        try {
+            return new CronExpression(cron.trim()).getCronExpression();
+        } catch (ParseException _) {
+            return cron.trim();
+        }
+    }
+
+    private void dispatchIfEligible(Workspace workspace) {
         if (workspace.isLocked() || workspace.isDriftAutoPaused()
                 || workspace.getEffectiveExecutionMode() == ExecutionMode.local
                 || JobStatus.NeverExecuted.equals(workspace.getLastJobStatus())) {
@@ -139,7 +141,8 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
             return;
         }
 
-        if (minCustomIntervalMinutes > 0 && isWithinCooldown(workspace.getDriftLastChecked(), minCustomIntervalMinutes)) {
+        if (minCustomIntervalMinutes > 0 && workspace.getDriftLastChecked() != null
+                && workspace.getDriftLastChecked().toInstant().isAfter(Instant.now().minus(minCustomIntervalMinutes, ChronoUnit.MINUTES))) {
             log.debug("Skipping custom drift check for workspace {} within {}m cooldown",
                     workspace.getName(), minCustomIntervalMinutes);
             return;
@@ -175,12 +178,5 @@ public class WorkspaceDriftCustomTriggerJob implements org.quartz.Job {
         } catch (SchedulerException e) {
             log.debug("Could not delete custom drift trigger for workspace {}: {}", workspaceId, e.getMessage());
         }
-    }
-
-    private static boolean isWithinCooldown(Date driftLastChecked, int minutes) {
-        if (minutes <= 0 || driftLastChecked == null) {
-            return false;
-        }
-        return (System.currentTimeMillis() - driftLastChecked.getTime()) < (long) minutes * 60_000L;
     }
 }

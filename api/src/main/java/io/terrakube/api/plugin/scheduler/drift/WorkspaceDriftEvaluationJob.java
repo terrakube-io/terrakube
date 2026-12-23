@@ -3,7 +3,6 @@ package io.terrakube.api.plugin.scheduler.drift;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.ExecutionMode;
-import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -23,7 +22,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -91,68 +89,56 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
                 return;
             }
 
-            int batchesScanned = 0;
-            int dispatchedJobs = 0;
-            boolean hitLimit = false;
-            Page<Workspace> workspacePage;
-            UUID lastId = null;
-            Date lastChecked = null;
-
-            Date cooldownCutoff = cooldownHours > 0
-                    ? Date.from(Instant.now().minus(cooldownHours, ChronoUnit.HOURS))
-                    : Date.from(Instant.now().plus(1, ChronoUnit.DAYS));
-
-            do {
-                workspacePage = workspaceRepository.findEligibleNightlyDriftCandidates(
-                        cooldownCutoff, lastId, lastChecked, PageRequest.of(0, batchSize));
-                batchesScanned++;
-                if (workspacePage.isEmpty()) {
-                    break;
-                }
-                for (Workspace workspace : workspacePage.getContent()) {
-                    lastId = workspace.getId();
-                    lastChecked = workspace.getDriftLastChecked();
-                    if (maxJobsPerRun > 0 && dispatchedJobs >= maxJobsPerRun) {
-                        log.info("Reached maximum workspace drift jobs limit ({}) for this run; scheduling follow-up",
-                                maxJobsPerRun);
-                        scheduleFollowUpTrigger(context);
-                        hitLimit = true;
-                        break;
-                    }
-
-                    if (maxActiveJobs > 0 && activeDriftJobs >= maxActiveJobs) {
-                        log.info("Active workspace drift jobs reached ceiling ({}); scheduling follow-up in {} min",
-                                maxActiveJobs, followUpDelayMinutes);
-                        scheduleFollowUpTrigger(context);
-                        hitLimit = true;
-                        break;
-                    }
-
-                    if (!isEligibleForCheck(workspace)) {
-                        continue;
-                    }
-
-                    try {
-                        if (workspaceDriftDispatchService.dispatchDriftCheck(workspace, "serviceAccount").isPresent()) {
-                            dispatchedJobs++;
-                            activeDriftJobs++;
-                        }
-                    } catch (RuntimeException e) {
-                        log.error("Failed to dispatch nightly drift check for workspace {} ({}): {}",
-                                workspace.getName(), workspace.getId(), e.getMessage(), e);
-                    }
-                }
-
-                if (hitLimit) {
-                    break;
-                }
-            } while (workspacePage.hasNext());
-
-            log.info("WorkspaceDriftEvaluationJob completed: dispatched {} jobs across {} scanned batches",
-                    dispatchedJobs, batchesScanned);
+            scan(context, activeDriftJobs);
         } catch (Exception e) {
             log.error("Error during WorkspaceDriftEvaluationJob execution: {}", e.getMessage(), e);
             throw new JobExecutionException(e);
+        }
+    }
+
+    private void scan(JobExecutionContext context, long activeDriftJobs) {
+        int batchesScanned = 0;
+        int dispatchedJobs = 0;
+        Instant cutoff = cooldownHours > 0
+                ? Instant.now().minus(cooldownHours, ChronoUnit.HOURS)
+                : Instant.now().plus(1, ChronoUnit.DAYS);
+        UUID lastId = null;
+        java.util.Date lastChecked = null;
+        Page<Workspace> page;
+        do {
+            page = workspaceRepository.findEligibleNightlyDriftCandidates(
+                    java.util.Date.from(cutoff), lastId,
+                    lastChecked, PageRequest.of(0, batchSize));
+            batchesScanned++;
+            for (Workspace workspace : page.getContent()) {
+                if (limitReached(dispatchedJobs, activeDriftJobs)) {
+                    log.info("Drift dispatch limit reached after {} jobs, scheduling follow-up", dispatchedJobs);
+                    scheduleFollowUpTrigger(context);
+                    return;
+                }
+                lastId = workspace.getId();
+                lastChecked = workspace.getDriftLastChecked();
+                if (isEligibleForCheck(workspace) && dispatch(workspace)) {
+                    dispatchedJobs++;
+                }
+            }
+        } while (!page.isEmpty() && page.hasNext());
+        log.info("WorkspaceDriftEvaluationJob completed: dispatched {} jobs across {} scanned batches",
+                dispatchedJobs, batchesScanned);
+    }
+
+    private boolean limitReached(int dispatchedJobs, long initiallyActive) {
+        return (maxJobsPerRun > 0 && dispatchedJobs >= maxJobsPerRun)
+                || (maxActiveJobs > 0 && initiallyActive + dispatchedJobs >= maxActiveJobs);
+    }
+
+    private boolean dispatch(Workspace workspace) {
+        try {
+            return workspaceDriftDispatchService.dispatchDriftCheck(workspace, "serviceAccount").isPresent();
+        } catch (RuntimeException e) {
+            log.error("Failed to dispatch nightly drift check for workspace {} ({}): {}",
+                    workspace.getName(), workspace.getId(), e.getMessage(), e);
+            return false;
         }
     }
 
@@ -164,20 +150,8 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
             return false;
         }
 
-        if (isWithinCooldown(workspace.getDriftLastChecked(), cooldownHours)) {
-            log.debug("Skipping drift check for workspace {} because driftLastChecked={} is within cooldown",
-                    workspace.getName(), workspace.getDriftLastChecked());
-            return false;
-        }
-
-        return true;
-    }
-
-    private boolean isWithinCooldown(Date timestamp, int hours) {
-        if (hours <= 0 || timestamp == null) {
-            return false;
-        }
-        return (System.currentTimeMillis() - timestamp.getTime()) < (long) hours * 3600_000L;
+        return cooldownHours <= 0 || workspace.getDriftLastChecked() == null
+                || !workspace.getDriftLastChecked().toInstant().isAfter(Instant.now().minus(cooldownHours, ChronoUnit.HOURS));
     }
 
     private void scheduleFollowUpTrigger(JobExecutionContext context) {
@@ -201,7 +175,7 @@ public class WorkspaceDriftEvaluationJob implements org.quartz.Job {
                 Trigger followUpTrigger = TriggerBuilder.newTrigger()
                         .withIdentity(followUpKey)
                         .forJob(context.getJobDetail().getKey())
-                        .startAt(Date.from(Instant.now().plus(followUpDelayMinutes, ChronoUnit.MINUTES)))
+                        .startAt(java.util.Date.from(Instant.now().plus(followUpDelayMinutes, ChronoUnit.MINUTES)))
                         .build();
                 scheduler.scheduleJob(followUpTrigger);
                 log.info("Scheduled WorkspaceDriftEvaluationJob follow-up trigger {} in {} min",
