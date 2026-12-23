@@ -92,14 +92,9 @@ public class AzureTerraformStateImpl implements TerraformState {
             azureBackendHcl.appendln("      storage_account_name = \"" + storageAccountName + "\"");
             azureBackendHcl.appendln("      container_name       = \"" + storageContainerName + "\"");
             azureBackendHcl.appendln("      key                  = \"" + organizationId + "/" + workspaceId + "/terraform.tfstate" + "\"");
-            if (AzureStorageClients.usesEntraId(storageAccessKey)) {
-                // No account key: Terraform/OpenTofu authenticate to the state container with Microsoft
-                // Entra ID, using the identity from the standard ARM_* environment variables. Workspace
-                // ARM_* variables change that identity, see docs/ops/azure-storage-entra-id.md.
-                azureBackendHcl.appendln("      use_azuread_auth     = true");
-            } else {
-                azureBackendHcl.appendln("      access_key           = \"" + storageAccessKey + "\"");
-            }
+            // Only reached with an account key: without one, TerraformStateAutoConfiguration wraps this
+            // state in HttpTerraformStateImpl, which writes the HTTP backend instead.
+            azureBackendHcl.appendln("      access_key           = \"" + storageAccessKey + "\"");
             azureBackendHcl.appendln("  }");
             azureBackendHcl.appendln("}");
 

@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Slf4j
 @Builder
@@ -35,6 +36,7 @@ public class AzureStorageServiceImpl implements StorageService {
     private static final String BUCKET_DOWNLOAD_MODULE_LOCATION = "%s/terraform/modules/v1/download/%s/%s/%s/%s/module.zip";
     private static final String BLOB_ZIP_MODULE_LOCATION = "%s/%s/%s/%s/module.zip";
     private static final Duration USER_DELEGATION_KEY_LIFETIME = Duration.ofHours(1);
+    private static final Duration USER_DELEGATION_KEY_RENEWAL = Duration.ofMinutes(10);
 
     @NonNull
     BlobServiceClient blobServiceClient;
@@ -59,6 +61,9 @@ public class AzureStorageServiceImpl implements StorageService {
 
     @Builder.Default
     private final AtomicReference<UserDelegationKey> userDelegationKey = new AtomicReference<>();
+
+    @Builder.Default
+    private final ReentrantLock userDelegationKeyRenewal = new ReentrantLock();
 
     @Override
     public String searchModule(String organizationName, String moduleName, String providerName,
@@ -107,8 +112,8 @@ public class AzureStorageServiceImpl implements StorageService {
      *
      * <p>With a shared-key client (connection string) this is a service SAS. With a Microsoft Entra ID
      * client it is a user delegation SAS, which needs the identity to be allowed
-     * {@code Microsoft.Storage/storageAccounts/blobServices/generateUserDelegationKey/action}
-     * (included in Storage Blob Data Contributor / Reader).
+     * {@code Microsoft.Storage/storageAccounts/blobServices/generateUserDelegationKey/action} on the
+     * storage account (Storage Blob Delegator), not only a role on the registry container.
      */
     @Override
     public Optional<URI> getPresignedDownloadUrl(String organizationName, String moduleName, String providerName,
@@ -152,17 +157,54 @@ public class AzureStorageServiceImpl implements StorageService {
 
     /**
      * Returns a user delegation key that is valid at least until {@code sasExpiry}. The key is
-     * requested from Azure Storage once and reused until it no longer covers a new SAS, instead of
-     * one extra round trip per module download.
+     * requested from Azure Storage once and reused, instead of one extra round trip per module
+     * download. It is renewed shortly before it stops covering a new SAS: one request renews it while
+     * the others keep signing with the current key, so only a request that finds no usable key waits.
      */
-    private synchronized UserDelegationKey userDelegationKey(OffsetDateTime now, OffsetDateTime sasExpiry) {
+    private UserDelegationKey userDelegationKey(OffsetDateTime now, OffsetDateTime sasExpiry) {
         UserDelegationKey key = userDelegationKey.get();
-        if (key == null || key.getSignedExpiry().isBefore(sasExpiry)) {
-            key = blobServiceClient.getUserDelegationKey(now.minusMinutes(1), sasExpiry.plus(USER_DELEGATION_KEY_LIFETIME));
-            userDelegationKey.set(key);
-            log.info("Got an Azure Storage user delegation key that expires at {}", key.getSignedExpiry());
+        if (isValidUntil(key, sasExpiry.plus(USER_DELEGATION_KEY_RENEWAL))) {
+            return key;
         }
+
+        if (isValidUntil(key, sasExpiry)) {
+            if (!userDelegationKeyRenewal.tryLock()) {
+                return key;
+            }
+            try {
+                return renewUserDelegationKey(now, sasExpiry);
+            } catch (RuntimeException e) {
+                log.warn("Could not renew the Azure Storage user delegation key, still using the one that expires at {}: {}",
+                        key.getSignedExpiry(), e.getMessage());
+                return key;
+            } finally {
+                userDelegationKeyRenewal.unlock();
+            }
+        }
+
+        userDelegationKeyRenewal.lock();
+        try {
+            return renewUserDelegationKey(now, sasExpiry);
+        } finally {
+            userDelegationKeyRenewal.unlock();
+        }
+    }
+
+    // Called with userDelegationKeyRenewal held.
+    private UserDelegationKey renewUserDelegationKey(OffsetDateTime now, OffsetDateTime sasExpiry) {
+        // Another request may have renewed the key while this one waited for the lock.
+        UserDelegationKey key = userDelegationKey.get();
+        if (isValidUntil(key, sasExpiry.plus(USER_DELEGATION_KEY_RENEWAL))) {
+            return key;
+        }
+        key = blobServiceClient.getUserDelegationKey(now.minusMinutes(1), sasExpiry.plus(USER_DELEGATION_KEY_LIFETIME));
+        userDelegationKey.set(key);
+        log.info("Got an Azure Storage user delegation key that expires at {}", key.getSignedExpiry());
         return key;
+    }
+
+    private static boolean isValidUntil(UserDelegationKey key, OffsetDateTime time) {
+        return key != null && !key.getSignedExpiry().isBefore(time);
     }
 
     /**

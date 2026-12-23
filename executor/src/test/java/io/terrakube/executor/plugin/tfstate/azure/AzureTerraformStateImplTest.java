@@ -88,30 +88,6 @@ class AzureTerraformStateImplTest {
     }
 
     @Test
-    void testGetBackendStateFileUsesEntraIdWithoutAnAccessKey(@TempDir Path tempDir) throws IOException {
-        AzureTerraformStateImpl entraIdState = AzureTerraformStateImpl.builder()
-                .resourceGroupName(resourceGroupName)
-                .storageAccountName(storageAccountName)
-                .storageContainerName(storageContainerName)
-                .storageAccessKey("")
-                .blobServiceClient(blobServiceClient)
-                .terrakubeClient(terrakubeClient)
-                .terraformOutputPathService(terraformOutputPathService)
-                .terraformStatePathService(terraformStatePathService)
-                .storageRetryMetrics(new io.terrakube.executor.plugin.tfstate.StorageRetryMetrics(
-                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
-                .build();
-
-        assertEquals("azure_backend_override.tf", entraIdState.getBackendStateFile("org1", "ws1", tempDir.toFile(), "1.5.0"));
-
-        String content = FileUtils.readFileToString(new File(tempDir.toFile(), "azure_backend_override.tf"), Charset.defaultCharset());
-        assertTrue(content.contains("storage_account_name = \"test-account\""));
-        assertTrue(content.contains("key                  = \"org1/ws1/terraform.tfstate\""));
-        assertTrue(content.contains("use_azuread_auth     = true"));
-        assertFalse(content.contains("access_key"));
-    }
-
-    @Test
     void testSaveTerraformPlan(@TempDir Path tempDir) throws IOException {
         String organizationId = "org1";
         String workspaceId = "ws1";

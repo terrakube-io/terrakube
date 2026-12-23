@@ -22,7 +22,7 @@ The full user and administrator documentation is at [docs.terrakube.io](https://
 | [Registry direct storage download](ops/registry-direct-storage-download.md) | You want module downloads to go straight to object storage instead of through the registry. |
 | [Publishing custom providers](ops/registry-provider-publishing.md) | You want to publish a provider your organization built, sign it, install it, or size the API and its storage for it. |
 | [Registry provider network mirror](ops/registry-provider-mirror.md) | You want Terraform or OpenTofu to install providers through the registry, from uploaded files or by pull-through from a public registry. |
-| [Azure Blob Storage without an account key](ops/azure-storage-entra-id.md) | You want the api, registry and executor to use Microsoft Entra ID (for example AKS Workload Identity) instead of the storage account key, or workspaces with their own Azure credentials fail `terraform init` with a 403. |
+| [Azure Blob Storage without an account key](ops/azure-storage-entra-id.md) | You want the api, registry and executor to use Microsoft Entra ID (for example AKS Workload Identity) instead of the storage account key. |
 | [VCS token scoping](ops/vcs-token-scoping.md) | You are upgrading across GHSA-fxjf-772v-rcc7, a private Git submodule fails to clone, or a template script expects `$accessToken`. |
 
 ## Templates
