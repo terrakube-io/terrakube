@@ -383,7 +383,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
     const cleanAddress = address.replace(/^`+|`+$/g, "");
     const target =
       document.getElementById(`resource-${cleanAddress}`) ||
-      document.querySelector(`[data-resource-address="${cleanAddress}"]`);
+      // Compare the attribute directly: for_each keys put quotes in the address,
+      // which would break a CSS attribute selector.
+      Array.from(document.querySelectorAll<HTMLElement>("[data-resource-address]")).find(
+        (el) => el.getAttribute("data-resource-address") === cleanAddress
+      );
 
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
