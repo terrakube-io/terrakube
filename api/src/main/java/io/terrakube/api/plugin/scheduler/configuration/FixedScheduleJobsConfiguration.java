@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.configuration;
 
+import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftEvaluationJob;
 import io.terrakube.api.plugin.logs.LogsProperties;
 import io.terrakube.api.plugin.policy.PolicyProperties;
 import io.terrakube.api.plugin.scheduler.logs.DeleteJobLogStreamJob;
@@ -20,6 +21,7 @@ import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -41,6 +43,7 @@ public class FixedScheduleJobsConfiguration {
     private static final String DELETE_JOB_LOG_STREAM = "TerrakubeV2_DeleteJobLogStream";
     private static final String POLICY_DRIFT_EVALUATION = "TerrakubeV2_PolicyDriftEvaluation";
     private static final String POLICY_EVALUATION_RETENTION = "TerrakubeV2_PolicyEvaluationRetention";
+    private static final String WORKSPACE_DRIFT_EVALUATION = "TerrakubeV2_WorkspaceDriftEvaluation";
 
     @Bean
     public JobDetail notificationOutboxPollerJobDetail() {
@@ -163,6 +166,19 @@ public class FixedScheduleJobsConfiguration {
         return trigger(policyEvaluationRetentionJobDetail(),
                 CronScheduleBuilder.cronSchedule(policyProperties.getEvaluation().getRetentionCron())
                         .withMisfireHandlingInstructionDoNothing());
+    }
+
+    @Bean
+    public JobDetail workspaceDriftEvaluationJobDetail() {
+        return jobDetail(WorkspaceDriftEvaluationJob.class, WORKSPACE_DRIFT_EVALUATION,
+                "WorkspaceDriftEvaluationV1", "WorkspaceDriftEvaluation");
+    }
+
+    @Bean
+    public Trigger workspaceDriftEvaluationTrigger(
+            @Value("${io.terrakube.workspace.drift.cron:0 0 0 * * ?}") String cron) {
+        return trigger(workspaceDriftEvaluationJobDetail(),
+                CronScheduleBuilder.cronSchedule(cron).withMisfireHandlingInstructionDoNothing());
     }
 
     /**

@@ -84,13 +84,6 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
                           @Param("change") int change,
                           @Param("destroy") int destroy);
 
-    /** Records whether a run was a drift check and what it found, without writing back the rest of the run. */
-    @Transactional
-    @Modifying
-    @Query("update job j set j.driftResult = :result where j.id = :id")
-    int updateDriftResult(@Param("id") int id,
-                          @Param("result") String result);
-
     /**
      * Atomically marks {@code driftResult} only when it has not been recorded yet, ensuring a failed drift check
      * cannot be counted more than once across hooks, execution, and reconciliation retries.
@@ -229,6 +222,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     Optional<Job> findFirstByWorkspaceAndStatusInOrderByIdAsc(Workspace workspace, List<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceAndIdNotAndStatusInOrderByIdAsc(Workspace workspace, int jobId, Collection<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceOrderByIdDesc(Workspace workspace);
+    Optional<Job> findFirstByWorkspaceAndViaAndTriggeredByJobIdIsNotNullOrderByIdDesc(Workspace workspace, String via);
     // The run before this one that changed last: when it changed is when the workspace queue let this one start.
     Optional<Job> findFirstByWorkspaceAndIdLessThanOrderByUpdatedDateDesc(Workspace workspace, int jobId);
 

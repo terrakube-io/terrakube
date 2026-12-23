@@ -496,6 +496,46 @@ public class TclService {
         return false;
     }
 
+    /** Only a fresh plan, optional policy/team gates and one apply may run unattended. */
+    public static boolean isValidAutoRemediateFlow(String tcl, boolean requireApprovalTeam) {
+        try {
+            List<Flow> steps = parseFlowConfig(tcl).getFlow().stream()
+                    .sorted(Comparator.comparingInt(Flow::getStep)).toList();
+            return validRemediationSteps(steps, requireApprovalTeam);
+        } catch (RuntimeException _) {
+            // A malformed template must never authorize an unattended job.
+            return false;
+        }
+    }
+
+    private static boolean validRemediationSteps(List<Flow> steps, boolean requireApprovalTeam) {
+        if (steps.size() < 2 || FlowType.valueOf(steps.getFirst().getType()) != FlowType.terraformPlan
+                || FlowType.valueOf(steps.getLast().getType()) != FlowType.terraformApply) {
+            return false;
+        }
+        int previous = Integer.MIN_VALUE;
+        for (Flow flow : steps) {
+            if (flow.getStep() <= previous || flow.isIgnoreError()) {
+                return false;
+            }
+            previous = flow.getStep();
+        }
+        return validRemediationGates(steps.subList(1, steps.size() - 1), requireApprovalTeam);
+    }
+
+    private static boolean validRemediationGates(List<Flow> gates, boolean requireApprovalTeam) {
+        boolean approved = false;
+        for (Flow flow : gates) {
+            FlowType type = FlowType.valueOf(flow.getType());
+            if (type == FlowType.approval && flow.getTeam() != null && !flow.getTeam().isBlank()) {
+                approved = true;
+            } else if (type != FlowType.policyEvaluation || approved) {
+                return false;
+            }
+        }
+        return !requireApprovalTeam || approved;
+    }
+
     /** The steps of a template by step number, or null when the template cannot be read. */
     private List<Flow> orderedFlows(String templateId) {
         try {
