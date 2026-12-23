@@ -133,7 +133,7 @@ export const EditNotificationConfiguration = ({
             active: node.active,
             messageStyle: node.messageStyle || "DETAILED",
           });
-          const triggerEdges = node.triggers?.edges || [];
+          const triggerEdges = (node.triggers?.edges || []).filter((e: any) => e.node.jobStatus != null);
           const statuses: JobStatus[] = triggerEdges.map((e: any) => e.node.jobStatus);
           const idsByStatus: Record<string, string> = {};
           triggerEdges.forEach((e: any) => {

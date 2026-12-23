@@ -149,4 +149,21 @@ class NotificationDispatchServiceTest {
         verify(notificationOutboxTransactions).recordResult(eq(id), eq(lastAttemptAt),
                 eq(NotificationOutboxStatus.SENT), isNull(), isNull());
     }
+
+    @Test
+    void driftDetectedRowsSkipInfracostEnrichment() {
+        UUID id = UUID.randomUUID();
+        Date lastAttemptAt = new Date();
+        NotificationConfiguration cfg = new NotificationConfiguration();
+        cfg.setChannelType(NotificationChannelType.SLACK);
+        cfg.setMessageStyle(NotificationMessageStyle.DETAILED);
+        ClaimedOutbox claimed = new ClaimedOutbox(cfg, "{\"drift\":true}", 1, lastAttemptAt, 42, JobStatus.completed,
+                io.terrakube.api.rs.notification.NotificationEventType.DRIFT_DETECTED);
+        when(notificationOutboxTransactions.claim(id)).thenReturn(claimed);
+
+        subject.attemptDelivery(id);
+
+        verifyNoInteractions(stepRepository);
+        verify(notificationDeliveryService).deliver(cfg, "{\"drift\":true}");
+    }
 }
