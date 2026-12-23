@@ -29,6 +29,30 @@ describe("EditNotificationConfiguration", () => {
     (axiosInstance.post as jest.Mock).mockReset();
   });
 
+  it("saves a drift-only configuration without a job status", async () => {
+    const onDone = jest.fn();
+    (axiosInstance.post as jest.Mock).mockResolvedValue({ status: 201, data: { data: { id: "new-config" } } });
+
+    render(<EditNotificationConfiguration orgId="org-1" workspaceId="ws-1" mode="create" onDone={onDone} />);
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Prod Alerts" } });
+    selectChannel("Slack");
+    fireEvent.change(screen.getByLabelText("Destination URL"), {
+      target: { value: "https://hooks.slack.com/services/X" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Drift detected" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /create/i }));
+
+    await waitFor(() =>
+      expect(axiosInstance.post).toHaveBeenCalledWith(
+        "notification_configuration/new-config/triggers",
+        { data: { type: "notification_trigger", attributes: { eventType: "DRIFT_DETECTED", jobStatus: null } } },
+        expect.anything()
+      )
+    );
+  });
+
   it("creates a workspace-scoped configuration with selected triggers", async () => {
     const onDone = jest.fn();
     (axiosInstance.post as jest.Mock).mockResolvedValue({ status: 201, data: { data: { id: "new-config" } } });

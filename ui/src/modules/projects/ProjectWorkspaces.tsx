@@ -143,9 +143,9 @@ export default function ProjectWorkspaces({
   const [moveExisting, setMoveExisting] = useState(false);
   const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
   const requestSequence = useRef(0);
+  const loadedCountsKey = useRef("");
   const costSummarySequence = useRef(0);
   const costSummaryInFlight = useRef(false);
-  const loadedCountsKey = useRef("");
 
   useEffect(() => {
     // Only a search that differs from the applied one starts the timer, so opening the page, or a link to page 3, does
@@ -595,7 +595,7 @@ export default function ProjectWorkspaces({
               status !== WorkspaceStatusFilter.All ||
               policyStatus !== PolicyComplianceFilter.All ||
               tagFilters.length > 0 ||
-              drifted
+              driftStatus !== DriftStatusFilter.All
             }
           />
           {!loaded ? (

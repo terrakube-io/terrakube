@@ -223,7 +223,20 @@ export default function OrgOverviewPage() {
                                 {" "}
                                 (
                                 <Tooltip title={countsAccessible ?? undefined}>
-                                  <span title={countsAccessible ?? undefined}>{countsText}</span>
+                                  <button
+                                    type="button"
+                                    style={{
+                                      background: "none",
+                                      border: 0,
+                                      padding: 0,
+                                      color: "inherit",
+                                      font: "inherit",
+                                      cursor: "help",
+                                    }}
+                                    aria-label={countsAccessible ?? undefined}
+                                  >
+                                    {countsText}
+                                  </button>
                                 </Tooltip>
                                 )
                               </>

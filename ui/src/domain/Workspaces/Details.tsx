@@ -710,7 +710,12 @@ export const WorkspaceDetails = ({
                 }
                 runLink={runLink}
                 onRunClick={changeJob}
-                canCheckDrift={manageWorkspace || (planJob && !workspace.attributes?.driftAutoRemediate)}
+                canCheckDrift={
+                  planJob &&
+                  (!workspace.attributes?.driftAutoRemediate ||
+                    workspace.attributes.requireApproveToApply ||
+                    approveJob)
+                }
               />
               {workspace.attributes.source === "empty" &&
               workspace.attributes.branch === "remote-content" &&
@@ -1085,6 +1090,7 @@ export const WorkspaceDetails = ({
               orgTemplates={orgTemplates}
               manageWorkspace={manageWorkspace}
               planJob={planJob}
+              approveJob={approveJob}
               onWorkspaceUpdate={() => loadWorkspace(false)}
               activeSection={settingsSection || "general"}
             />

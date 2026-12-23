@@ -2,12 +2,16 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { MemoryRouter } from "react-router-dom";
 import { Workspace } from "@/domain/types";
-import { listDriftChecks } from "../../driftService";
+import { listDriftChecks, triggerDriftCheck } from "../../driftService";
 import WorkspaceDrift from "../WorkspaceDrift";
 
 expect.extend(toHaveNoViolations);
 
-jest.mock("../../driftService");
+jest.mock("../../driftService", () => ({
+  ...jest.requireActual("../../driftService"),
+  listDriftChecks: jest.fn(),
+  triggerDriftCheck: jest.fn(),
+}));
 const list = listDriftChecks as jest.Mock;
 
 const workspace = (attributes: Partial<Workspace["attributes"]>): Workspace =>
@@ -30,6 +34,14 @@ describe("WorkspaceDrift", () => {
   beforeEach(() => {
     jest.resetAllMocks();
     list.mockResolvedValue({ isError: false, data: checks });
+  });
+
+  it("uses the workspace counts when the most recent check failed", async () => {
+    list.mockResolvedValue({ data: [{ ...checks[0], result: "failed", change: 0 }, checks[1]] });
+    renderDrift(workspace({ driftStatus: "drifted", driftAdd: 1, driftChange: 2, driftDestroy: 0 }));
+    await screen.findByText("Recent checks");
+    expect(screen.getByText(/3 resources differ/)).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("+1 ~2 -0");
   });
 
   it("shows nothing for a workspace that was never checked", () => {
@@ -84,13 +96,15 @@ describe("WorkspaceDrift", () => {
       true
     );
 
-    expect(screen.getByRole("button", { name: "Check now" })).toBeInTheDocument();
+    (triggerDriftCheck as jest.Mock).mockResolvedValue({});
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(triggerDriftCheck).toHaveBeenCalledWith("org-1", "ws-1");
   });
 
   it("draws one block per check, oldest first, and says how many found drift", async () => {
     renderDrift(workspace({ driftStatus: "drifted", driftFirstSeen: "2026-11-11T02:00:00Z", driftJobId: 9 }));
 
-    const bar = await screen.findByRole("img", { name: "Last 3 drift checks, 2 found drift" });
+    const bar = await screen.findByRole("group", { name: "Last 3 drift checks, 2 found drift" });
     const blocks = Array.from(bar.children);
     expect(blocks.map((block) => block.className)).toEqual([
       "workspace-drift-block workspace-drift-block-clean",
@@ -119,7 +133,7 @@ describe("WorkspaceDrift", () => {
 
     expect(await screen.findByText("No drift")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /Last .* drift checks/ })).not.toBeInTheDocument();
   });
 
   it("renders a failed drift check as Failed instead of Clean", async () => {
@@ -134,7 +148,7 @@ describe("WorkspaceDrift", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Show checks" }));
     expect(screen.getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByTitle(/2026.*: failed/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /2026.*: failed/ })).toBeInTheDocument();
   });
 
   it("still says what it knows when the checks cannot be read", async () => {

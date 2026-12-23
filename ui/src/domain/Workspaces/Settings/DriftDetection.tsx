@@ -16,6 +16,7 @@ type Props = {
   workspace: Workspace;
   manageWorkspace: boolean;
   planJob?: boolean;
+  approveJob?: boolean;
   onWorkspaceUpdate?: () => void;
 };
 
@@ -90,9 +91,16 @@ function computeIsDirty(values: Partial<DriftSettingsForm>, initial: DriftSettin
   );
 }
 
-export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = false, onWorkspaceUpdate }: Props) => {
+export const WorkspaceDriftDetection = ({
+  workspace,
+  manageWorkspace: workspaceManager,
+  planJob = false,
+  approveJob = false,
+  onWorkspaceUpdate,
+}: Props) => {
   const organizationId = workspace.relationships.organization.data.id;
-  const { permissions: orgPermissions } = useOrgPermissions(organizationId);
+  const { permissions: orgPermissions, loading: orgPermissionsLoading } = useOrgPermissions(organizationId);
+  const manageWorkspace = workspaceManager || orgPermissions.superUser;
   const navigate = useNavigate();
   const [form] = Form.useForm<DriftSettingsForm>();
   const [modal, modalContextHolder] = Modal.useModal();
@@ -131,7 +139,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   const isAutoPaused = workspace.attributes?.driftAutoPaused === true;
   const consecutiveFailures = workspace.attributes?.driftConsecutiveFailures ?? 0;
   const requireApprove = workspace.attributes?.requireApproveToApply === true;
-  const canManageAutoRemediate = manageWorkspace && orgPermissions.manageWorkspace;
+  const canManageAutoRemediate = orgPermissions.superUser || (manageWorkspace && orgPermissions.manageWorkspace);
   const generalSettingsPath = `/organizations/${organizationId}/workspaces/${workspace.id}/settings/general`;
   const runsPath = `/organizations/${organizationId}/workspaces/${workspace.id}/runs`;
   const lastRunPath =
@@ -197,18 +205,20 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
     if (nextEnabled !== initialFormValues.driftDetectionEnabled) {
       attributes.driftDetectionEnabled = nextEnabled;
     }
-    if (nextMode !== initialFormValues.driftScheduleMode) {
-      attributes.driftScheduleMode = nextMode;
-    }
-    if (nextMode === "CUSTOM") {
-      if (nextCron !== initialPersistedCron || nextMode !== initialFormValues.driftScheduleMode) {
-        attributes.driftCron = nextCron;
+    if (nextEnabled) {
+      if (nextMode !== initialFormValues.driftScheduleMode) {
+        attributes.driftScheduleMode = nextMode;
       }
-      if (nextTimezone !== initialFormValues.driftTimezone) {
-        attributes.driftTimezone = nextTimezone;
+      if (nextMode === "CUSTOM") {
+        if (nextCron !== initialPersistedCron || nextMode !== initialFormValues.driftScheduleMode) {
+          attributes.driftCron = nextCron;
+        }
+        if (nextTimezone !== initialFormValues.driftTimezone) {
+          attributes.driftTimezone = nextTimezone;
+        }
+      } else if (nextMode !== initialFormValues.driftScheduleMode && initialPersistedCron != null) {
+        attributes.driftCron = null;
       }
-    } else if (nextMode !== initialFormValues.driftScheduleMode && initialPersistedCron != null) {
-      attributes.driftCron = null;
     }
     if (nextAuto !== initialFormValues.driftAutoRemediate) {
       attributes.driftAutoRemediate = nextAuto;
@@ -275,16 +285,16 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
   };
 
   const autoRemediateActive = workspace.attributes?.driftAutoRemediate === true;
-  const canCheckNow = (manageWorkspace || (planJob && !autoRemediateActive)) && !isLocalMode && !isLocked;
   const checkDisabledReason = isLocalMode
     ? "Switch execution mode to Remote in General settings to run drift checks."
     : isLocked
       ? "Unlock this workspace to run a drift check."
-      : autoRemediateActive && !manageWorkspace
-        ? "Workspace manage permission is required to run drift checks while auto-remediation is enabled."
-        : !(manageWorkspace || planJob)
-          ? "You need workspace plan or manage permission to run a drift check."
+      : !planJob && !orgPermissions.superUser
+        ? "You need plan permission to run a drift check."
+        : autoRemediateActive && !workspace.attributes.requireApproveToApply && !approveJob && !orgPermissions.superUser
+          ? "You need approve permission to start unattended remediation."
           : undefined;
+  const canCheckNow = !checkDisabledReason;
 
   const checkNowButton = (
     <Button icon={<PlayCircleOutlined />} onClick={handleCheckNow} loading={checkingNow} disabled={!canCheckNow}>
@@ -481,14 +491,15 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
             label="Auto-remediate detected drift"
             valuePropName="checked"
             extra={
-              !canManageAutoRemediate && manageWorkspace ? (
+              !orgPermissionsLoading && !canManageAutoRemediate && manageWorkspace ? (
                 "Only organization workspace managers can enable or modify auto-remediation."
               ) : enabled ? (
                 <>
                   Off by default. When enabled, a drifted check automatically queues a run against branch HEAD using the
                   workspace&apos;s default template (or Plan &amp; Apply when approval is off) to reconcile cloud
                   resources back to code. <Link to={generalSettingsPath}>Require approval before apply</Link> (requires
-                  an approval-team template) and OPA policies still apply.
+                  an approval-team template) and OPA policies still apply. Workspaces with policies need a valid default
+                  remediation template.
                 </>
               ) : (
                 "Enable scheduled drift detection above to turn on auto-remediation."
@@ -496,11 +507,7 @@ export const WorkspaceDriftDetection = ({ workspace, manageWorkspace, planJob = 
             }
           >
             <Switch
-              disabled={
-                !canManageAutoRemediate ||
-                (!isLocalMode && !enabled) ||
-                (isLocalMode && !initialFormValues.driftAutoRemediate)
-              }
+              disabled={!canManageAutoRemediate || ((!enabled || isLocalMode) && !initialFormValues.driftAutoRemediate)}
             />
           </Form.Item>
           {enabled && autoRemediateValue && (

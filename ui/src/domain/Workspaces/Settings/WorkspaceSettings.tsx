@@ -19,6 +19,7 @@ type Props = {
   orgTemplates: Template[];
   manageWorkspace: boolean;
   planJob?: boolean;
+  approveJob?: boolean;
   vcsProvider?: VcsType;
   onWorkspaceUpdate?: () => void;
   activeSection: string;
@@ -29,6 +30,7 @@ export const WorkspaceSettings = ({
   orgTemplates,
   manageWorkspace,
   planJob = false,
+  approveJob = false,
   vcsProvider,
   onWorkspaceUpdate,
   activeSection,
@@ -94,6 +96,7 @@ export const WorkspaceSettings = ({
             workspace={workspace}
             manageWorkspace={manageWorkspace}
             planJob={planJob}
+            approveJob={approveJob}
             onWorkspaceUpdate={handleWorkspaceUpdate}
           />
         );

@@ -55,8 +55,9 @@ function StatusLine({
 }) {
   const isDriftedOnly =
     workspace.driftStatus === "drifted" &&
-    workspace.lastJobStatus !== "failed" &&
-    workspace.lastJobStatus !== "waitingApproval" &&
+    !["failed", "waitingApproval", "pending", "running", "queue", "queued", "approved"].includes(
+      workspace.lastJobStatus ?? ""
+    ) &&
     workspace.policyComplianceStatus !== "NON_COMPLIANT";
   const { label: baseLabel, tone } = describeWorkspace(workspace.lastJobStatus, workspace.policyComplianceStatus);
   const driftSummary = isDriftedOnly

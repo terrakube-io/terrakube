@@ -71,7 +71,12 @@ describe("WorkspaceDriftDetection", () => {
     const onUpdate = jest.fn();
     render(
       <MemoryRouter>
-        <WorkspaceDriftDetection workspace={makeWorkspace()} manageWorkspace={true} onWorkspaceUpdate={onUpdate} />
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace()}
+          manageWorkspace={true}
+          planJob={true}
+          onWorkspaceUpdate={onUpdate}
+        />
       </MemoryRouter>
     );
 
@@ -107,6 +112,7 @@ describe("WorkspaceDriftDetection", () => {
             driftConsecutiveFailures: 5,
           })}
           manageWorkspace={true}
+          planJob={true}
         />
       </MemoryRouter>
     );
@@ -143,6 +149,7 @@ describe("WorkspaceDriftDetection", () => {
             requireApproveToApply: false,
           })}
           manageWorkspace={true}
+          planJob={true}
         />
       </MemoryRouter>
     );
@@ -185,6 +192,7 @@ describe("WorkspaceDriftDetection", () => {
             driftJobId: 42,
           })}
           manageWorkspace={true}
+          planJob={true}
         />
       </MemoryRouter>
     );
@@ -203,7 +211,12 @@ describe("WorkspaceDriftDetection", () => {
     const onUpdate = jest.fn();
     const { rerender } = render(
       <MemoryRouter>
-        <WorkspaceDriftDetection workspace={makeWorkspace()} manageWorkspace={true} onWorkspaceUpdate={onUpdate} />
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace()}
+          manageWorkspace={true}
+          planJob={true}
+          onWorkspaceUpdate={onUpdate}
+        />
       </MemoryRouter>
     );
 
@@ -216,6 +229,7 @@ describe("WorkspaceDriftDetection", () => {
         <WorkspaceDriftDetection
           workspace={makeWorkspace({ driftLastChecked: "2026-12-01T00:00:00Z" })}
           manageWorkspace={true}
+          planJob={true}
           onWorkspaceUpdate={onUpdate}
         />
       </MemoryRouter>
@@ -238,7 +252,7 @@ describe("WorkspaceDriftDetection", () => {
 
     render(
       <MemoryRouter>
-        <WorkspaceDriftDetection workspace={makeWorkspace()} manageWorkspace={true} />
+        <WorkspaceDriftDetection workspace={makeWorkspace()} manageWorkspace={true} planJob={true} />
       </MemoryRouter>
     );
 
@@ -258,6 +272,49 @@ describe("WorkspaceDriftDetection", () => {
     });
   });
 
+  it("lets a superuser disable remediation while detection is off", async () => {
+    (useOrgPermissions as jest.Mock).mockReturnValue({
+      permissions: { superUser: true, manageWorkspace: false },
+      loading: false,
+    });
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection workspace={makeWorkspace({ driftAutoRemediate: true })} manageWorkspace={false} />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getAllByRole("switch")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Save drift settings" }));
+    await waitFor(() =>
+      expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes).toEqual({ driftAutoRemediate: false })
+    );
+  });
+
+  it("omits a hidden invalid schedule when disabling detection", async () => {
+    render(
+      <MemoryRouter>
+        <WorkspaceDriftDetection
+          workspace={makeWorkspace({
+            driftDetectionEnabled: true,
+            driftScheduleMode: "CUSTOM",
+            driftCron: "0 0 3 * * ?",
+          })}
+          manageWorkspace={true}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.change(screen.getByPlaceholderText("0 0 3 * * ?"), { target: { value: "invalid" } });
+    await screen.findByText(/Enter a valid 6-field Quartz cron schedule/i);
+    fireEvent.click(screen.getAllByRole("switch")[0]);
+    await waitFor(() => expect(screen.queryByPlaceholderText("0 0 3 * * ?")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Save drift settings" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save drift settings" }));
+    await waitFor(() =>
+      expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes).toEqual({
+        driftDetectionEnabled: false,
+      })
+    );
+  });
+
   it("rejects non-Quartz 5-field cron and both DOM/DOW wildcard expressions", async () => {
     render(
       <MemoryRouter>
@@ -268,6 +325,7 @@ describe("WorkspaceDriftDetection", () => {
             driftCron: "0 0 3 * * ?",
           })}
           manageWorkspace={true}
+          planJob={true}
         />
       </MemoryRouter>
     );
@@ -291,6 +349,7 @@ describe("WorkspaceDriftDetection", () => {
             driftAutoPaused: true,
           })}
           manageWorkspace={true}
+          planJob={true}
         />
       </MemoryRouter>
     );
@@ -324,6 +383,7 @@ describe("WorkspaceDriftDetection", () => {
             requireApproveToApply: false,
           })}
           manageWorkspace={true}
+          planJob={true}
         />
       </MemoryRouter>
     );

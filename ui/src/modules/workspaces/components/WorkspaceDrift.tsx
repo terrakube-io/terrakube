@@ -52,7 +52,8 @@ export default function WorkspaceDrift({
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!driftStatus) return;
+    setChecks(null);
+    if (!driftStatus && !driftAutoPaused && !driftConsecutiveFailures) return;
     let alive = true;
     // Reloaded when a new check finished, which is when the last-checked time moves.
     listDriftChecks(orgId, workspace.id, HISTORY)
@@ -61,22 +62,20 @@ export default function WorkspaceDrift({
     return () => {
       alive = false;
     };
-  }, [orgId, workspace.id, driftStatus, driftLastChecked]);
+  }, [orgId, workspace.id, driftStatus, driftLastChecked, driftAutoPaused, driftConsecutiveFailures]);
 
   if (!driftStatus && !driftDetectionEnabled && !driftAutoPaused) return null;
   const drifted = driftStatus === "drifted";
-  const latest = checks?.[0];
+  const latest = checks?.find((check) => check.result !== "failed");
   const effectiveAdd = driftAdd ?? latest?.add ?? null;
   const effectiveChange = driftChange ?? latest?.change ?? null;
   const effectiveDestroy = driftDestroy ?? latest?.destroy ?? null;
   const countsSummary = formatDriftCounts(effectiveAdd, effectiveChange, effectiveDestroy);
   const countsAccessible = formatDriftCountsAccessible(effectiveAdd, effectiveChange, effectiveDestroy);
   const resources =
-    latest && latest.add !== null
-      ? (latest.add ?? 0) + (latest.change ?? 0) + (latest.destroy ?? 0)
-      : driftAdd != null && driftChange != null && driftDestroy != null
-        ? driftAdd + driftChange + driftDestroy
-        : null;
+    effectiveAdd != null && effectiveChange != null && effectiveDestroy != null
+      ? effectiveAdd + effectiveChange + effectiveDestroy
+      : null;
 
   const handleCheckNow = async () => {
     setChecking(true);
@@ -180,7 +179,7 @@ export default function WorkspaceDrift({
               </Typography.Text>
               <div
                 className="workspace-drift-blocks"
-                role="img"
+                role="group"
                 aria-label={`Last ${checks.length} drift checks, ${checks.filter((check) => check.result === "drift").length} found drift`}
               >
                 {/* Oldest first, so the newest check is the one on the right. */}
@@ -188,7 +187,11 @@ export default function WorkspaceDrift({
                   const summary = `${formatDateTime(check.createdDate)}: ${check.result}`;
                   return (
                     <Tooltip key={check.id} title={summary}>
-                      <span title={summary} className={`workspace-drift-block workspace-drift-block-${check.result}`} />
+                      <Link
+                        to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${check.id}`}
+                        aria-label={summary}
+                        className={`workspace-drift-block workspace-drift-block-${check.result}`}
+                      />
                     </Tooltip>
                   );
                 })}

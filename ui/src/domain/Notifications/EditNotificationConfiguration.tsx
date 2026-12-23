@@ -490,7 +490,7 @@ export const EditNotificationConfiguration = ({
                   >
                     Drift detected
                   </Checkbox>
-                  <Tooltip title="Notifies once when a drift check transitions to drifted or when drifted resource counts change.">
+                  <Tooltip title="Notifies once when a drift check transitions to drifted or when drifted resource counts increase.">
                     <InfoCircleOutlined className="notification-trigger-hint" />
                   </Tooltip>
                 </Space>
