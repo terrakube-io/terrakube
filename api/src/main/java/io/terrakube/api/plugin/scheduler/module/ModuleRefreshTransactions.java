@@ -109,7 +109,12 @@ public class ModuleRefreshTransactions {
     }
 
     public static boolean canRegisterWebhook(Module module) {
-        return module.getVcs() != null && WEBHOOK_VCS_TYPES.contains(module.getVcs().getVcsType());
+        return module.getVcs() != null
+                && WEBHOOK_VCS_TYPES.contains(module.getVcs().getVcsType())
+                && module.getOrganization() != null
+                && module.getOrganization().getId() != null
+                && module.getVcs().getOrganization() != null
+                && module.getOrganization().getId().equals(module.getVcs().getOrganization().getId());
     }
 
     /**
@@ -121,6 +126,7 @@ public class ModuleRefreshTransactions {
             return List.of();
         }
         return moduleRepository.findAllWithVcsTypeIn(WEBHOOK_VCS_TYPES).stream()
+                .filter(ModuleRefreshTransactions::canRegisterWebhook)
                 .filter(m -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize(m.getSource())))
                 .toList();
     }
@@ -134,9 +140,16 @@ public class ModuleRefreshTransactions {
         }
         // Read after this transaction has closed, so they must not stay lazy proxies.
         Hibernate.initialize(module.getVcs());
+        if (module.getVcs() != null) {
+            Hibernate.initialize(module.getVcs().getOrganization());
+        }
         Hibernate.initialize(module.getSsh());
-        return new ModuleRefreshTarget(module.getId(), module.getName(), module.getOrganization().getName(),
-                module.getSource(), module.getTagPrefix(), module.getVcs(), module.getSsh());
+        if (module.getSsh() != null) {
+            Hibernate.initialize(module.getSsh().getOrganization());
+        }
+        return new ModuleRefreshTarget(module.getId(), module.getName(), module.getOrganization().getId(),
+                module.getOrganization().getName(), module.getSource(), module.getTagPrefix(), module.getVcs(),
+                module.getSsh());
     }
 
     /**

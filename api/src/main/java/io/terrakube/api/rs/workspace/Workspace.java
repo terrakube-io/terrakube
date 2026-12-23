@@ -153,6 +153,7 @@ public class Workspace extends GenericAuditFields {
     @Column(name = "iac_type")
     private String iacType = "terraform";
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = WorkspaceManageHook.class)
     @Column(name = "module_ssh_key")
     private String moduleSshKey;
 

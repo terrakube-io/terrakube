@@ -6,6 +6,7 @@ import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.TemplateRepository;
 import io.terrakube.api.repository.VcsRepository;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
@@ -181,7 +182,7 @@ public class TclService {
                 ImportCommands importCommands = finalFlow.getImportCommands();
                 if (importCommands != null) {
                     log.info("Import commands from {} branch {} folder {} VcsId {}", importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId());
-                    finalFlow.setCommands(importCommands(importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
+                    finalFlow.setCommands(importCommands(job.getOrganization(), importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
                 }
 
                 return finalFlow;
@@ -193,12 +194,12 @@ public class TclService {
             return null;
     }
 
-    private List<Command> importCommands(String repository, String branch, String folder, String vcsId) {
+    private List<Command> importCommands(Organization organization, String repository, String branch, String folder, String vcsId) {
         List<Command> commands = new ArrayList<>();
         try {
             File importFolder = generateImportFolder();
             log.info("Get commands text");
-            String commandsText = getCommandList(repository, branch, folder, generateImportFolder(), vcsId);
+            String commandsText = getCommandList(organization, repository, branch, folder, generateImportFolder(), vcsId);
 
             log.info("Parsing yaml file");
             Yaml yaml = new Yaml(new Constructor(CommandConfig.class, new LoaderOptions()));
@@ -216,7 +217,7 @@ public class TclService {
         return commands;
     }
 
-    private String getCommandList(String repository, String branch, String folder, File folderImport, String vcsId) {
+    private String getCommandList(Organization organization, String repository, String branch, String folder, File folderImport, String vcsId) {
         String commandList = "";
         try {
 
@@ -226,7 +227,7 @@ public class TclService {
                         .setURI(repository)
                         .setDirectory(folderImport)
                         .setBranch(branch)
-                        .setCredentialsProvider(setupImportCredentials(vcsId))
+                        .setCredentialsProvider(setupImportCredentials(organization, vcsId))
                         .call();
             } else {
                 log.info("Importing from public repository");
@@ -251,10 +252,15 @@ public class TclService {
         return commandList;
     }
 
-    private CredentialsProvider setupImportCredentials(String vcsId) {
+    private CredentialsProvider setupImportCredentials(Organization organization, String vcsId) {
         CredentialsProvider importCredentialProvider = null;
         Vcs vcs = vcsRepository.findById(UUID.fromString(vcsId)).orElse(null);
-        assert vcs != null;
+        if (vcs == null || organization == null || organization.getId() == null
+                || vcs.getOrganization() == null || !organization.getId().equals(vcs.getOrganization().getId())) {
+            log.error("VCS {} for template import does not belong to job organization {}",
+                    vcsId, organization != null ? organization.getId() : "null");
+            throw new IllegalStateException("VCS for template import does not belong to the job organization");
+        }
         log.info("Import using VCS id: {}", vcs.getId());
         switch (vcs.getVcsType().toString()) {
             case "GITHUB":
