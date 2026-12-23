@@ -4,7 +4,6 @@ import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.notification.sender.DestinationUrlValidator;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.storage.model.PresignedUrl;
-import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -21,10 +20,12 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
@@ -54,13 +55,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -152,7 +148,7 @@ public class BinaryCacheService {
     private final Scheduler scheduler;
     private final StringRedisTemplate redisTemplate;
     private final WebClient webClient;
-    private final ExecutorService downloadExecutor;
+    private final ThreadPoolTaskExecutor downloadExecutor;
     private final Set<String> inFlightDownloads = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<Integer, LocalMissCounter> localMissCounters = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, LocalFailureEntry> localFailureCache = new ConcurrentHashMap<>();
@@ -177,9 +173,8 @@ public class BinaryCacheService {
             @Autowired(required = false) Scheduler scheduler,
             @Autowired(required = false) StringRedisTemplate redisTemplate,
             ObjectProvider<WebClient.Builder> webClientBuilderProvider,
+            @Qualifier("binaryCacheDownloadExecutor") ThreadPoolTaskExecutor downloadExecutor,
             @Value("${io.terrakube.binary-cache.max-misses-per-job:5}") int maxMissesPerJob,
-            @Value("${io.terrakube.binary-cache.max-concurrent-downloads:3}") int maxConcurrentDownloads,
-            @Value("${io.terrakube.binary-cache.max-queued-downloads:32}") int maxQueuedDownloads,
             @Value("${io.terrakube.binary-cache.failure-ttl-seconds:60}") long failureTtlSeconds,
             @Value("${io.terrakube.binary-cache.presigned-url-ttl-seconds:900}") long presignedUrlTtlSeconds,
             @Value("${io.terrakube.binary-cache.retry-after-seconds:5}") int retryAfterSeconds,
@@ -198,9 +193,8 @@ public class BinaryCacheService {
                 scheduler,
                 redisTemplate,
                 webClientBuilderProvider != null ? webClientBuilderProvider.getIfAvailable(WebClient::builder) : WebClient.builder(),
+                downloadExecutor,
                 maxMissesPerJob,
-                maxConcurrentDownloads,
-                maxQueuedDownloads,
                 failureTtlSeconds,
                 presignedUrlTtlSeconds,
                 retryAfterSeconds,
@@ -221,8 +215,8 @@ public class BinaryCacheService {
             Scheduler scheduler,
             StringRedisTemplate redisTemplate,
             WebClient.Builder webClientBuilder,
+            ThreadPoolTaskExecutor downloadExecutor,
             int maxMissesPerJob,
-            int maxConcurrentDownloads,
             long failureTtlSeconds,
             long presignedUrlTtlSeconds,
             int retryAfterSeconds,
@@ -236,9 +230,8 @@ public class BinaryCacheService {
                 scheduler,
                 redisTemplate,
                 webClientBuilder,
+                downloadExecutor,
                 maxMissesPerJob,
-                maxConcurrentDownloads,
-                32,
                 failureTtlSeconds,
                 presignedUrlTtlSeconds,
                 retryAfterSeconds,
@@ -259,9 +252,8 @@ public class BinaryCacheService {
             Scheduler scheduler,
             StringRedisTemplate redisTemplate,
             WebClient.Builder webClientBuilder,
+            ThreadPoolTaskExecutor downloadExecutor,
             int maxMissesPerJob,
-            int maxConcurrentDownloads,
-            int maxQueuedDownloads,
             long failureTtlSeconds,
             long presignedUrlTtlSeconds,
             int retryAfterSeconds,
@@ -289,21 +281,7 @@ public class BinaryCacheService {
                 .clientConnector(ReactorNettyWebClientFactory.safeRedirectingConnector(
                         this.downloadTimeout, this::isSafeRedirect))
                 .build();
-        int poolSize = Math.max(1, maxConcurrentDownloads);
-        int queueCapacity = Math.max(1, maxQueuedDownloads);
-        AtomicInteger threadIndex = new AtomicInteger(1);
-        ThreadFactory threadFactory = runnable -> {
-            Thread thread = new Thread(runnable, "binary-cache-download-" + threadIndex.getAndIncrement());
-            thread.setDaemon(true);
-            return thread;
-        };
-        this.downloadExecutor = new ThreadPoolExecutor(
-                poolSize,
-                poolSize,
-                60L,
-                TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(queueCapacity),
-                threadFactory);
+        this.downloadExecutor = downloadExecutor;
         this.maxMissesPerJob = Math.max(1, maxMissesPerJob);
         this.failureTtl = Duration.ofSeconds(Math.max(1L, failureTtlSeconds));
         this.presignedUrlTtl = Duration.ofSeconds(Math.max(1L, presignedUrlTtlSeconds));
@@ -312,11 +290,6 @@ public class BinaryCacheService {
         this.tofuBaseUrl = stripTrailingSlash(tofuBaseUrl);
         this.opaBaseUrl = stripTrailingSlash(opaBaseUrl);
         this.infracostBaseUrl = stripTrailingSlash(infracostBaseUrl);
-    }
-
-    @PreDestroy
-    public void shutdown() {
-        downloadExecutor.shutdownNow();
     }
 
     public static Coordinates validateAndNormalize(String rawTool, String rawVersion, String rawOs, String rawArch) {
@@ -437,7 +410,7 @@ public class BinaryCacheService {
 
     void warm(java.util.Iterator<Coordinates> candidates) throws InterruptedException {
         var active = new java.util.HashSet<String>();
-        var pool = (ThreadPoolExecutor) downloadExecutor;
+        ThreadPoolExecutor pool = downloadExecutor.getThreadPoolExecutor();
         while (candidates.hasNext() || !active.isEmpty()) {
             if (pool.isShutdown()) return;
             active.retainAll(inFlightDownloads);

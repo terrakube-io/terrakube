@@ -6,8 +6,8 @@ import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
 import io.terrakube.api.rs.workspace.DriftScheduleMode;
 import io.terrakube.api.rs.workspace.Workspace;
-import org.apache.hc.core5.http.HttpStatus;
 import org.quartz.CronExpression;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.time.DateTimeException;
@@ -38,13 +38,13 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
         if (workspace.getDriftTimezone() != null) {
             String timezone = workspace.getDriftTimezone();
             if (timezone.isBlank()) {
-                throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+                throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                         "driftTimezone must not be blank");
             }
             try {
                 ZoneId.of(timezone);
             } catch (DateTimeException e) {
-                throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+                throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                         "Invalid driftTimezone: " + timezone);
             }
         }
@@ -52,7 +52,7 @@ public class WorkspaceDriftConfigValidationHook implements LifeCycleHook<Workspa
                 && workspace.getDriftScheduleMode() == DriftScheduleMode.CUSTOM) {
             String cron = workspace.getDriftCron();
             if (cron == null || cron.isBlank() || !CronExpression.isValidExpression(cron)) {
-                throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+                throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                         "A valid Quartz cron expression is required when driftScheduleMode is CUSTOM");
             }
         }

@@ -20,6 +20,7 @@ import org.quartz.Scheduler;
 import org.quartz.Trigger;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.io.ByteArrayOutputStream;
@@ -60,6 +61,7 @@ class BinaryCacheServiceTest {
 
     private HttpServer httpServer;
     private String baseUrl;
+    private ThreadPoolTaskExecutor downloadExecutor;
     private BinaryCacheService service;
     @Mock BinaryInventory inventory;
 
@@ -75,12 +77,13 @@ class BinaryCacheServiceTest {
         httpServer.start();
         baseUrl = "http://127.0.0.1:" + httpServer.getAddress().getPort();
 
+        downloadExecutor = newDownloadExecutor(2, 32);
         service = new BinaryCacheService(
                 storageTypeService,
                 scheduler,
                 redisTemplate,
                 WebClient.builder(),
-                2,
+                downloadExecutor,
                 2,
                 60,
                 900,
@@ -95,12 +98,19 @@ class BinaryCacheServiceTest {
 
     @AfterEach
     void tearDown() {
-        if (service != null) {
-            service.shutdown();
+        if (downloadExecutor != null) {
+            downloadExecutor.shutdown();
         }
         if (httpServer != null) {
             httpServer.stop(0);
         }
+    }
+
+    private static ThreadPoolTaskExecutor newDownloadExecutor(int maxConcurrentDownloads, int maxQueuedDownloads) {
+        ThreadPoolTaskExecutor executor =
+                new BinaryCacheExecutorConfig().binaryCacheDownloadExecutor(maxConcurrentDownloads, maxQueuedDownloads);
+        executor.initialize();
+        return executor;
     }
 
     @Test
@@ -236,14 +246,14 @@ class BinaryCacheServiceTest {
     @Test
     void enforcesByteCapsZipBombLimitPrivateRedirectBlockInMemoryFallbackAndConfigurableOs() throws Exception {
         // 1. In-memory fallback (redisTemplate == null) enforces miss limit and negative cache
+        ThreadPoolTaskExecutor noRedisExecutor = newDownloadExecutor(1, 4);
         BinaryCacheService noRedisService = new BinaryCacheService(
                 storageTypeService,
                 scheduler,
                 null,
                 WebClient.builder(),
+                noRedisExecutor,
                 1,
-                1,
-                4,
                 60,
                 900,
                 5,
@@ -330,7 +340,7 @@ class BinaryCacheServiceTest {
             assertEquals("DOWNLOADING", inFlight.status());
             releaseDownload.countDown();
         } finally {
-            noRedisService.shutdown();
+            noRedisExecutor.shutdown();
         }
     }
 
