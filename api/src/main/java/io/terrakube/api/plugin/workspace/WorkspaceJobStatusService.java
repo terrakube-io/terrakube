@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.workspace;
 
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronization;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
@@ -115,30 +117,39 @@ public class WorkspaceJobStatusService {
         if (driftCheckService == null) {
             return;
         }
-        if (changed.getStatus() == JobStatus.failed) {
-            if (changed.getDriftResult() != null || !JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())) {
-                return;
-            }
-            try {
-                driftCheckService.recordFailure(changed.getId());
-            } catch (RuntimeException e) {
-                log.warn("Could not record the drift failure of job {}: {}", changed.getId(), e.getMessage());
-            }
+        boolean failure = changed.getStatus() == JobStatus.failed;
+        boolean drift = JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia());
+        if (failure ? !drift : changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
             return;
         }
-        if (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
-            return;
-        }
-        boolean allowBackfill = changed.getDriftResult() != null
-                && JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())
-                && changed.getPlanAdd() != null;
+        boolean allowBackfill = !failure && drift && changed.getPlanAdd() != null;
         if (changed.getDriftResult() != null && !allowBackfill) {
             return;
         }
+        int jobId = changed.getId();
+        // The reconciliation transaction still owns the job lock. A REQUIRES_NEW reader
+        // must wait for commit to see the terminal status, and never run on rollback.
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    recordCommittedDrift(jobId, failure);
+                }
+            });
+        } else {
+            recordCommittedDrift(jobId, failure);
+        }
+    }
+
+    private void recordCommittedDrift(int jobId, boolean failure) {
         try {
-            driftCheckService.record(changed.getId());
+            if (failure) {
+                driftCheckService.recordFailure(jobId);
+            } else {
+                driftCheckService.record(jobId);
+            }
         } catch (RuntimeException e) {
-            log.warn("Could not record the drift check of job {}: {}", changed.getId(), e.getMessage());
+            log.warn("Could not record drift for job {}: {}", jobId, e.getMessage());
         }
     }
 }

@@ -329,3 +329,10 @@ CI=true yarn test --watchAll=false \
   src/domain/Notifications/__tests__/EditNotificationConfiguration.test.tsx \
   src/domain/Workspaces/Settings/__tests__/Notifications.test.tsx
 ```
+
+## Workspace drift notifications
+
+Validate event and status pairs at Elide PREFLUSH. A DRIFT_DETECTED trigger has no job status or template filter.
+Record the terminal result after the job transaction commits. Refresh the locked workspace before comparing counts.
+Enqueue an alert only on transition to drifted or an increase in any resource count. The drift update and outbox row
+commit together. Dispatch the webhook after commit with event `drift_detected` and the drift counts and firstSeen.

@@ -135,7 +135,7 @@ public class JobNotificationTrigger {
     // Empty/null templates means "applies to every template" - this only ever narrows which
     // templates a configuration fires for, never widens it, so existing configurations (no
     // templates selected) keep matching every job exactly as before this filter existed.
-    static boolean templateMatches(NotificationConfiguration configuration, Job job) {
+    private static boolean templateMatches(NotificationConfiguration configuration, Job job) {
         List<Template> templates = configuration.getTemplates();
         if (templates == null || templates.isEmpty()) {
             return true;

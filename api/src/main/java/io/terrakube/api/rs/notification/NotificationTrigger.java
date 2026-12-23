@@ -35,8 +35,8 @@ import lombok.Setter;
 @CreatePermission(expression = "team manage notification trigger")
 @UpdatePermission(expression = "team manage notification trigger")
 @DeletePermission(expression = "team manage notification trigger")
-@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = NotificationTriggerValidationHook.class)
-@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = NotificationTriggerValidationHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = NotificationTriggerValidationHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = NotificationTriggerValidationHook.class)
 @Entity(name = "notification_trigger")
 public class NotificationTrigger extends GenericAuditFields {
     @Id

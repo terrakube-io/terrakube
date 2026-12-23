@@ -26,16 +26,17 @@ public class NotificationTriggerValidationHook implements LifeCycleHook<Notifica
             NotificationTrigger trigger,
             RequestScope requestScope,
             Optional<ChangeSpec> changeSpec) {
-        if (trigger == null || transactionPhase != LifeCycleHookBinding.TransactionPhase.PRECOMMIT) {
+        if (trigger == null || transactionPhase != LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
             return;
         }
         if (operation != LifeCycleHookBinding.Operation.CREATE
                 && operation != LifeCycleHookBinding.Operation.UPDATE) {
             return;
         }
-        NotificationEventType eventType = trigger.getEventType() != null
-                ? trigger.getEventType()
-                : NotificationEventType.JOB_STATUS;
+        NotificationEventType eventType = trigger.getEventType();
+        if (eventType == null) {
+            throw new BadRequestException("eventType must not be null");
+        }
         if (eventType == NotificationEventType.JOB_STATUS && trigger.getJobStatus() == null) {
             throw new BadRequestException("jobStatus is required when eventType is JOB_STATUS");
         }

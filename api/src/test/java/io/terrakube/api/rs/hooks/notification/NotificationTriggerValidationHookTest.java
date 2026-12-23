@@ -22,12 +22,19 @@ class NotificationTriggerValidationHookTest {
     void rejectsJobStatusTriggerWithoutJobStatusAndDriftTriggerWithJobStatus() {
         RequestScope scope = Mockito.mock(RequestScope.class);
 
+        NotificationTrigger explicitNull = new NotificationTrigger();
+        explicitNull.setEventType(null);
+        explicitNull.setJobStatus(JobStatus.completed);
+        assertThatThrownBy(() -> hook.execute(LifeCycleHookBinding.Operation.UPDATE,
+                LifeCycleHookBinding.TransactionPhase.PREFLUSH, explicitNull, scope, Optional.empty()))
+                .isInstanceOf(BadRequestException.class);
+
         NotificationTrigger jobStatusMissing = new NotificationTrigger();
         jobStatusMissing.setEventType(NotificationEventType.JOB_STATUS);
         jobStatusMissing.setJobStatus(null);
         assertThatThrownBy(() -> hook.execute(
                 LifeCycleHookBinding.Operation.CREATE,
-                LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                LifeCycleHookBinding.TransactionPhase.PREFLUSH,
                 jobStatusMissing,
                 scope,
                 Optional.empty()))
@@ -38,7 +45,7 @@ class NotificationTriggerValidationHookTest {
         driftWithStatus.setJobStatus(JobStatus.completed);
         assertThatThrownBy(() -> hook.execute(
                 LifeCycleHookBinding.Operation.UPDATE,
-                LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                LifeCycleHookBinding.TransactionPhase.PREFLUSH,
                 driftWithStatus,
                 scope,
                 Optional.empty()))
@@ -54,7 +61,7 @@ class NotificationTriggerValidationHookTest {
         jobTrigger.setJobStatus(JobStatus.failed);
         assertThatCode(() -> hook.execute(
                 LifeCycleHookBinding.Operation.CREATE,
-                LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                LifeCycleHookBinding.TransactionPhase.PREFLUSH,
                 jobTrigger,
                 scope,
                 Optional.empty()))
@@ -65,7 +72,7 @@ class NotificationTriggerValidationHookTest {
         driftTrigger.setJobStatus(null);
         assertThatCode(() -> hook.execute(
                 LifeCycleHookBinding.Operation.CREATE,
-                LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                LifeCycleHookBinding.TransactionPhase.PREFLUSH,
                 driftTrigger,
                 scope,
                 Optional.empty()))

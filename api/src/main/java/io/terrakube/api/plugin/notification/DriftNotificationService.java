@@ -44,7 +44,7 @@ public class DriftNotificationService {
     }
 
     public void notifyDriftDetected(Job job, Workspace workspace, DriftNotificationSummary summary) {
-        if (job == null || workspace == null || workspace.getOrganization() == null) {
+        if (summary == null || job == null || workspace == null || workspace.getOrganization() == null) {
             return;
         }
         List<UUID> outboxIds = new ArrayList<>();

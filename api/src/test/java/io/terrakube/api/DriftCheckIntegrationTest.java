@@ -1,5 +1,8 @@
 package io.terrakube.api;
 
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
+import io.terrakube.api.plugin.scheduler.reconciliation.JobReconciliationService;
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,6 +77,11 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
     private io.terrakube.api.repository.NotificationTriggerRepository notificationTriggerRepository;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private JobReconciliationService reconciliation;
+    @Autowired
+    private TransactionTemplate transactions;
 
     private Template planOnly;
     private Template planAndApply;
@@ -584,6 +592,84 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
                 jdbcTemplate.update("delete from workspace where id = ?", wsId.toString());
             }
         }
+    }
+
+    private void reconcile(Run run, JobStatus outcome) {
+        Step step = stepRepository.findById(run.stepId()).orElseThrow();
+        step.setStatus(outcome);
+        stepRepository.saveAndFlush(step);
+        reconciliation.reconcile(run.job().getId(), false);
+    }
+
+    @Test
+    void reconciliationRecordsTheCommittedOutcomeAndClearsDriftAfterRemediation() {
+        Run check = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        executorSendsTheFinalPlan(check, ONE_CHANGE);
+        reconcile(check, JobStatus.completed);
+        assertThat(workspace().getDriftStatus()).isEqualTo("drifted");
+
+        Run failed = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        reconcile(failed, JobStatus.failed);
+        assertThat(workspace().getDriftConsecutiveFailures()).isEqualTo(1);
+
+        Run remedy = run(JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue(), planAndApply);
+        reconcile(remedy, JobStatus.completed);
+        assertThat(workspace().getDriftStatus()).isEqualTo("clean");
+        assertThat(jobRepository.findById(remedy.job().getId()).orElseThrow().getDriftResult()).isEqualTo("clean");
+    }
+
+    @Test
+    void invalidTriggerRequestsAreRejectedBeforeDatabaseConstraints() {
+        Workspace ws = workspace();
+        var config = new io.terrakube.api.rs.notification.NotificationConfiguration();
+        config.setName("trigger-validation-" + UUID.randomUUID());
+        config.setChannelType(io.terrakube.api.rs.notification.NotificationChannelType.WEBHOOK);
+        config.setDestinationUrl("https://hooks.example.invalid/drift");
+        config.setWorkspace(ws);
+        config.setOrganization(ws.getOrganization());
+        notificationConfigurationRepository.saveAndFlush(config);
+        var trigger = new io.terrakube.api.rs.notification.NotificationTrigger();
+        trigger.setConfiguration(config);
+        trigger.setJobStatus(JobStatus.completed);
+        notificationTriggerRepository.saveAndFlush(trigger);
+        try {
+            String path = "/api/v1/notification_configuration/" + config.getId() + "/triggers";
+            String auth = "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS");
+            for (String event : List.of("null", "\"DRIFT_DETECTED\"")) {
+                String attributes = "\"attributes\":{\"eventType\":" + event + ",\"jobStatus\":\"completed\"}";
+                given().headers("Authorization", auth, "Content-Type", "application/vnd.api+json")
+                        .body("{\"data\":{\"type\":\"notification_trigger\"," + attributes + "}}")
+                        .post(path).then().statusCode(400);
+                given().headers("Authorization", auth, "Content-Type", "application/vnd.api+json")
+                        .body("{\"data\":{\"type\":\"notification_trigger\",\"id\":\"" + trigger.getId() + "\"," + attributes + "}}")
+                        .patch(path + "/" + trigger.getId()).then().statusCode(400);
+            }
+        } finally {
+            notificationTriggerRepository.delete(trigger);
+            notificationConfigurationRepository.delete(config);
+        }
+    }
+
+    @Test
+    void stalePersistenceContextKeepsTheFirstJobsTimestamp() {
+        Run first = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        Run second = run(JobVia.WORKSPACE_DRIFT.getValue(), planOnly);
+        executorSendsTheFinalPlan(first, ONE_CHANGE);
+        executorSendsTheFinalPlan(second, ONE_CHANGE);
+        jdbcTemplate.update("update job set status = 'completed' where id in (?, ?)",
+                first.job().getId(), second.job().getId());
+        transactions.executeWithoutResult(status -> {
+            // Hold the second reader's stale snapshot while the first writer commits independently.
+            assertThat(workspace().getDriftStatus()).isNull();
+            driftCheckService.record(first.job().getId());
+            assertThat(workspace().getDriftStatus()).isNull();
+            // Reuse this transaction instead of starting another REQUIRES_NEW persistence context.
+            DriftCheckService target = AopTestUtils.getTargetObject(driftCheckService);
+            target.record(second.job().getId());
+        });
+        assertThat(workspace().getDriftJobId()).isEqualTo(second.job().getId());
+        assertThat(workspace().getDriftFirstSeen()).isEqualTo(
+                jobRepository.findById(first.job().getId()).orElseThrow().getCreatedDate());
     }
 
     @Test

@@ -270,7 +270,8 @@ public class DriftCheckService {
 
     private Workspace lockAndRefreshWorkspace(Workspace workspace) {
         if (entityManager != null && entityManager.contains(workspace)) {
-            entityManager.refresh(workspace, LockModeType.PESSIMISTIC_WRITE);
+            entityManager.refresh(workspace, LockModeType.PESSIMISTIC_WRITE,
+                    java.util.Map.of("jakarta.persistence.lock.timeout", 5000));
             return workspace;
         }
         return workspaceRepository.lockForUpdate(workspace.getId()).orElse(workspace);
