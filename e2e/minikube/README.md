@@ -27,6 +27,12 @@ npx playwright test -c minikube/playwright-4041.config.ts
 
 The scenario checks the profile owner and namespace UID before writing. It seeds a dedicated organization once
 and reuses it after deploying the candidate images. Keep the chart, browser, lab resources and test data fixed.
+
+Before replacing the API, temporarily disable only the synthetic organization `scale-4041` in the disposable
+database. Re-enable it when the new API is ready, before rerunning Playwright. This matches the initial deployment,
+where the fixture is absent at startup. Otherwise the startup reconciler can exceed the probe budget while
+checking 5,000 workspaces with no jobs. A fresh lab seeded after startup for each build also works.
+
 The sample administrator and AWS member use separate sessions. The first pass saves screenshots and checks every
 offset against the expected IDs. Five timed passes measure navigation, next-page clicks and searches through
 rendered results, including debounce. Browser counts include fetch/XHR calls during each action. GraphQL counts
