@@ -16,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,6 +65,7 @@ public class WorkspaceDriftJobWriter {
     private final JobRepository jobRepository;
     private final TemplateRepository templateRepository;
     private final int remediateCooldownHours;
+    private final DriftCheckAdmission admission;
 
     private final PolicyResolutionService policyResolutionService;
 
@@ -74,18 +76,23 @@ public class WorkspaceDriftJobWriter {
             JobRepository jobRepository,
             TemplateRepository templateRepository,
             PolicyResolutionService policyResolutionService,
+            DriftCheckAdmission admission,
             @Value("${io.terrakube.workspace.drift.remediateCooldownHours:12}") int remediateCooldownHours) {
         this.jobCreationWriter = jobCreationWriter;
         this.workspaceRepository = workspaceRepository;
         this.jobRepository = jobRepository;
         this.templateRepository = templateRepository;
         this.policyResolutionService = policyResolutionService;
+        this.admission = admission;
         this.remediateCooldownHours = remediateCooldownHours;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public Optional<Job> persistDriftCheckJob(Workspace workspace, String username) {
         if (workspace == null || workspace.getId() == null || workspace.getOrganization() == null) {
+            return Optional.empty();
+        }
+        if (!admission.hasCapacityUnderLock()) {
             return Optional.empty();
         }
         Job job = buildBaseJob(workspace, DRIFT_PLAN_TCL, username, JobVia.WORKSPACE_DRIFT.getValue());
@@ -132,6 +139,11 @@ public class WorkspaceDriftJobWriter {
         }
 
         Workspace locked = workspaceRepository.findById(workspace.getId()).orElse(workspace);
+        // An after-commit callback can run after another check has already superseded its result.
+        if (!Integer.valueOf(triggerJobId).equals(locked.getDriftJobId())
+                || !DriftCheckService.DRIFTED.equals(locked.getDriftStatus())) {
+            return Optional.empty();
+        }
         if (locked.isDeleted() || locked.isLocked()
                 || !locked.isDriftDetectionEnabled()
                 || !locked.isDriftAutoRemediate()

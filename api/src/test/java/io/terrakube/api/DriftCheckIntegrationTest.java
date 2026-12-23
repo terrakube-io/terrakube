@@ -9,6 +9,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +32,7 @@ import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.drift.DriftCheckService;
 import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftDispatchService;
 import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftEvaluationJob;
+import io.terrakube.api.plugin.scheduler.drift.WorkspaceDriftJobWriter;
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
@@ -491,6 +495,59 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
         }
     }
 
+    private Workspace newNightlyWorkspace(Organization organization) {
+        Workspace ws = new Workspace();
+        ws.setName("nightly-batch-test-" + UUID.randomUUID());
+        ws.setSource("https://github.com/acme/repo.git");
+        ws.setBranch("main");
+        ws.setExecutionMode(ExecutionMode.remote);
+        ws.setInheritExecutionMode(false);
+        ws.setTerraformVersion("1.9.0");
+        ws.setOrganization(organization);
+        ws.setDriftDetectionEnabled(true);
+        ws.setDriftScheduleMode(DriftScheduleMode.NIGHTLY_BATCH);
+        ws.setDriftTimezone("UTC");
+        ws.setDriftAutoPaused(false);
+        ws.setLocked(false);
+        ws.setLastJobStatus(JobStatus.completed);
+        return workspaceRepository.saveAndFlush(ws);
+    }
+
+    @Test
+    void concurrentChecksRespectTheGlobalLimit(@Autowired WorkspaceDriftJobWriter writer,
+            @org.springframework.beans.factory.annotation.Value("${io.terrakube.workspace.drift.maxActiveJobs:5}") int limit)
+            throws Exception {
+        pauseScheduler();
+        Organization organization = organizationRepository.findById(UUID.fromString(ORGANIZATION_ID)).orElseThrow();
+        List<Workspace> candidates = new ArrayList<>();
+        List<JobStatus> active = List.of(JobStatus.pending, JobStatus.queue, JobStatus.running);
+        long initial = jobRepository.countByViaAndStatusIn(JobVia.WORKSPACE_DRIFT.getValue(), active);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(6)) {
+            for (int i = 0; i < 6; i++) {
+                candidates.add(newNightlyWorkspace(organization));
+            }
+            var attempts = candidates.stream().map(ws -> pool.submit(() -> {
+                start.await();
+                return writer.persistDriftCheckJob(ws, "serviceAccount").isPresent();
+            })).toList();
+            start.countDown();
+            int admitted = 0;
+            for (var attempt : attempts) {
+                if (attempt.get(30, TimeUnit.SECONDS)) {
+                    admitted++;
+                }
+            }
+            long available = limit <= 0 ? candidates.size() : Math.max(0, limit - initial);
+            assertThat(admitted).isEqualTo((int) Math.min(available, candidates.size()));
+        } finally {
+            for (Workspace ws : candidates) {
+                jdbcTemplate.update("delete from job where workspace_id = ?", ws.getId().toString());
+                workspaceRepository.deleteById(ws.getId());
+            }
+        }
+    }
+
     @Test
     void nightlyEvaluationJobDispatchesAllBatchesAgainstRealDatabaseWithoutSkipping() throws Exception {
         pauseScheduler();
@@ -498,24 +555,10 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
         List<UUID> createdWorkspaceIds = new ArrayList<>();
         try {
             for (int i = 0; i < 3; i++) {
-                Workspace ws = new Workspace();
-                ws.setName("nightly-batch-test-" + UUID.randomUUID());
-                ws.setSource("https://github.com/acme/repo.git");
-                ws.setBranch("main");
-                ws.setExecutionMode(ExecutionMode.remote);
-                ws.setInheritExecutionMode(false);
-                ws.setTerraformVersion("1.9.0");
-                ws.setOrganization(organization);
-                ws.setDriftDetectionEnabled(true);
-                ws.setDriftScheduleMode(DriftScheduleMode.NIGHTLY_BATCH);
-                ws.setDriftTimezone("UTC");
-                ws.setDriftAutoPaused(false);
-                ws.setLocked(false);
-                ws.setLastJobStatus(JobStatus.completed);
-                createdWorkspaceIds.add(workspaceRepository.saveAndFlush(ws).getId());
+                createdWorkspaceIds.add(newNightlyWorkspace(organization).getId());
             }
 
-            // batchSize = 2 across 3 workspaces forces multiple Page-0 passes with excludedIds.
+            // batchSize = 2 across 3 workspaces forces the scan to advance its cursor.
             WorkspaceDriftEvaluationJob evalJob = new WorkspaceDriftEvaluationJob(
                     workspaceRepository, jobRepository, workspaceDriftDispatchService, 2, 100, 50, 2, 12);
             evalJob.execute(Mockito.mock(JobExecutionContext.class));

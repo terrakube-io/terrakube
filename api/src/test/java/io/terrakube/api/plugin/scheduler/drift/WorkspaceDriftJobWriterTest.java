@@ -42,6 +42,7 @@ class WorkspaceDriftJobWriterTest {
     private TemplateRepository templateRepository;
     private WorkspaceDriftJobWriter writer;
     private Workspace workspace;
+    private final DriftCheckAdmission admission = mock(DriftCheckAdmission.class);
     private final PolicyResolutionService policies = mock(PolicyResolutionService.class);
 
     @BeforeEach
@@ -51,7 +52,8 @@ class WorkspaceDriftJobWriterTest {
         jobRepository = mock(JobRepository.class);
         templateRepository = mock(TemplateRepository.class);
         writer = new WorkspaceDriftJobWriter(
-                jobCreationWriter, workspaceRepository, jobRepository, templateRepository, policies, 12);
+                jobCreationWriter, workspaceRepository, jobRepository, templateRepository, policies, admission, 12);
+        when(admission.hasCapacityUnderLock()).thenReturn(true);
 
         Organization org = new Organization();
         org.setId(UUID.randomUUID());
@@ -118,7 +120,36 @@ class WorkspaceDriftJobWriterTest {
     }
 
     @Test
+    void skipsDriftCheckWhenAnotherWorkerTookTheLastSlot() {
+        when(admission.hasCapacityUnderLock()).thenReturn(false);
+        assertThat(writer.persistDriftCheckJob(workspace, "alice")).isEmpty();
+        verify(jobCreationWriter, never()).create(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"43, clean", "43, drifted", "42, clean", ", drifted", "42, "})
+    void ignoresSupersededOrMissingDriftUnderLock(Integer latestId, String status) {
+        workspace.setDriftJobId(42);
+        workspace.setDriftStatus("drifted");
+        Workspace current = new Workspace();
+        current.setId(workspace.getId());
+        current.setOrganization(workspace.getOrganization());
+        current.setExecutionMode(ExecutionMode.remote);
+        current.setDriftDetectionEnabled(true);
+        current.setDriftAutoRemediate(true);
+        current.setDriftJobId(latestId);
+        current.setDriftStatus(status);
+        when(workspaceRepository.findById(workspace.getId())).thenReturn(Optional.of(current));
+
+        assertThat(writer.persistAutoRemediateJob(workspace, 42)).isEmpty();
+        verify(jobCreationWriter).lock(any());
+        verify(jobCreationWriter, never()).create(any());
+    }
+
+    @Test
     void usesDefaultTemplateWithApprovalTeamWhenRequireApproveIsTrueAndFallsBackWhenFalse() {
+        workspace.setDriftJobId(44);
+        workspace.setDriftStatus("drifted");
         workspace.setRequireApproveToApply(true);
         // Without a defaultTemplate containing an approval team, remediation is skipped safely.
         assertThat(writer.persistAutoRemediateJob(workspace, 44)).isEmpty();
@@ -147,6 +178,7 @@ class WorkspaceDriftJobWriterTest {
         when(jobCreationWriter.create(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
         workspace.setRequireApproveToApply(false);
         workspace.setDefaultTemplate(null);
+        workspace.setDriftJobId(45);
         writer.persistAutoRemediateJob(workspace, 45);
 
         ArgumentCaptor<Job> applyCaptor = ArgumentCaptor.forClass(Job.class);
@@ -157,6 +189,8 @@ class WorkspaceDriftJobWriterTest {
 
     @Test
     void policyProtectedWorkspaceCannotFallBackToAnUnattendedApply() {
+        workspace.setDriftJobId(42);
+        workspace.setDriftStatus("drifted");
         when(policies.resolvePoliciesForJob(any())).thenReturn(List.of(PolicyContext.builder().enforcementLevel("hard_mandatory").build()));
         assertThat(writer.persistAutoRemediateJob(workspace, 42)).isEmpty();
         verify(jobCreationWriter, never()).create(any());
