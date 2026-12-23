@@ -13,10 +13,3 @@ npx playwright test -c minikube/playwright.config.ts
 ```
 
 Set CHROME_CHANNEL=chromium for an installed Playwright Chromium. Run one instance at a time. Capture test-results/*/evidence before rerunning or tearing down the profile. Do not share browser state, the lab credentials or raw failure logs. Use the lab helper's cleanup command with TK_PROFILE=tk-4034 and the same explicit profile argument.
-
-## Expected browser results
-
-The [project list](4034/01-projects.png) starts with two workspaces per project.
-[Variables fail safely](4034/02-variables-retry.png) and [recover on retry](4034/03-variables.png).
-The [blocked dialog](4034/04-delete-retry.png) requires [fresh confirmation](4034/05-delete-confirm.png) after retry.
-The [two unassigned workspaces](4034/06-unassigned.png) survive deletion and the [control project](4034/07-control.png) retains its workspaces.
