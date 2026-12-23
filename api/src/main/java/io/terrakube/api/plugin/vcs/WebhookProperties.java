@@ -1,14 +1,20 @@
 package io.terrakube.api.plugin.vcs;
 
+import jakarta.annotation.PostConstruct;
+import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 /**
  * Configuration properties for VCS webhooks.
  */
+@Slf4j
 @Getter
 @Setter
+@Validated
 @ConfigurationProperties(prefix = "io.terrakube.webhook")
 public class WebhookProperties {
 
@@ -26,9 +32,21 @@ public class WebhookProperties {
     private String publicUrl = "";
 
     /**
-     * Legacy GitHub webhook insecure_ssl flag ("1" disables SSL verification on GitHub webhook config).
+     * GitHub webhook insecure_ssl flag. Defaults to "0" so GitHub verifies the TLS
+     * certificate of the webhook endpoint; set to "1" only for deployments serving
+     * a self-signed certificate that GitHub cannot verify.
      */
-    private String insecureSsl = "1";
+    @Pattern(regexp = "0|1", message = "must be 0 or 1")
+    private String insecureSsl = "0";
+
+    @PostConstruct
+    public void checkSettings() {
+        if ("1".equals(insecureSsl)) {
+            log.warn("io.terrakube.webhook.insecure-ssl=1: GitHub will not verify the TLS certificate of the "
+                    + "webhook endpoint. Only use this for deployments serving a self-signed certificate; "
+                    + "set it to 0 (the default) otherwise.");
+        }
+    }
 
     private V1 v1 = new V1();
     private Dispatch dispatch = new Dispatch();
