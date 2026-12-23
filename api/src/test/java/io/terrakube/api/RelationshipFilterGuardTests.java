@@ -9,6 +9,7 @@ import io.terrakube.api.repository.HistoryRepository;
 import io.terrakube.api.repository.NotificationConfigurationRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.announcement.Announcement;
+import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.collection.Reference;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.module.Module;
@@ -89,11 +90,19 @@ class RelationshipFilterGuardTests extends ServerApplicationTests {
                 Arguments.of(PolicySet.class, "vcs.id==" + ID),
                 Arguments.of(WorkspaceRunTrigger.class, "sourceWorkspace.id==" + ID + ",destinationWorkspace.id==" + ID),
                 Arguments.of(Announcement.class, "active==true;(scope==GLOBAL,organization.id==" + ID + ")"),
+                Arguments.of(Collection.class, "reference.project.id==" + ID + ",reference.scope=='ORGANIZATION'"),
+                Arguments.of(Collection.class, "reference.workspace.id==" + ID),
+                Arguments.of(PolicySet.class, "attachments.project.id==" + ID + ",exemptions.project.id==" + ID),
                 Arguments.of(Reference.class, "scope=='PROJECT';project.id==" + ID));
     }
 
     static Stream<Arguments> refusedFilters() {
         return Stream.of(
+                Arguments.of(Collection.class, "reference.project.id!=" + ID),
+                Arguments.of(Collection.class, "reference.workspace.name=='prod'"),
+                Arguments.of(Collection.class, "reference.description=='private'"),
+                Arguments.of(PolicySet.class, "attachments.project.name=='prod'"),
+                Arguments.of(PolicySet.class, "exemptions.justification=='private'"),
                 Arguments.of(Workspace.class, "notificationConfiguration.destinationUrl=='https://hooks.example.com/*'"),
                 Arguments.of(Workspace.class, "history.output=='https://storage.example.com/*'"),
                 Arguments.of(Workspace.class, "organization.workspace.name=='prod'"),

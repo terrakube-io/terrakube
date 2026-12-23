@@ -1,6 +1,7 @@
-import { apiPost } from "@/modules/api/apiWrapper";
 import { ApiResponse } from "@/modules/api/types";
+import quoteRsql from "@/modules/workspaces/utils/quoteRsql";
 import { CollectionEntry, VariableEntry } from "./effectiveVariables";
+import { ProjectQueryError, Connection, nestedPages, organizationPages, organizationQuery, page } from "./projectQuery";
 
 export type WorkspaceVariableData = {
   projectId?: string;
@@ -9,100 +10,80 @@ export type WorkspaceVariableData = {
   collections: CollectionEntry[];
 };
 
-const toEntry = (node: any): VariableEntry => ({
-  id: node.id,
-  key: node.key,
-  value: node.value ?? null,
-  category: node.category,
-  sensitive: !!node.sensitive,
-  hcl: !!node.hcl,
-});
+type Reference = { id: string; scope: CollectionEntry["scope"] };
+type Variables = { plain: Connection<VariableEntry>; hidden: Connection<VariableEntry> };
+type Collection = Variables & Pick<CollectionEntry, "id" | "name" | "priority"> & { reference: Connection<Reference> };
+type Workspace = Variables & { project: { edges: { node: { id: string } }[] } };
 
-// Reading the value of a sensitive variable is denied by the API, and a denied field fails the whole response. So
-// values are only asked for on rows that are not sensitive, and sensitive rows are fetched without their value.
-const PLAIN_FIELDS = "id key value category sensitive hcl";
+const plainFields = "id key value category sensitive hcl";
+const hiddenFields = "id key category sensitive hcl";
 
-const SENSITIVE_FIELDS = "id key category sensitive hcl";
+// Asking for a sensitive value fails the entire query. Keep the two projections separate on every page.
+function split(name: string) {
+  return `plain: ${page(name, plainFields, "sensitive==false")}
+    hidden: ${page(name, hiddenFields, "sensitive==true")}`;
+}
 
-const split = (name: string) =>
-  `${name}Plain: ${name}(filter: "sensitive==false") { edges { node { ${PLAIN_FIELDS} } } }
-   ${name}Hidden: ${name}(filter: "sensitive==true") { edges { node { ${SENSITIVE_FIELDS} } } }`;
+async function variables(
+  orgId: string,
+  parent: "organization" | "workspace" | "collection",
+  id: string,
+  name: string,
+  first: Variables
+) {
+  const [plain, hidden] = await Promise.all([
+    nestedPages(orgId, parent, id, name, plainFields, "sensitive==false", first.plain),
+    nestedPages(orgId, parent, id, name, hiddenFields, "sensitive==true", first.hidden),
+  ]);
+  return [...plain, ...hidden.map((row) => ({ ...row, value: null }))];
+}
 
-// Everything needed to work out the variables of one workspace, read through the same API (and permissions) as the
-// variable pages themselves.
+async function applicableCollections(orgId: string, workspaceId: string, projectId?: string) {
+  const targets = [`workspace.id==${quoteRsql(workspaceId)}`, "scope=='ORGANIZATION'"];
+  if (projectId) targets.push(`project.id==${quoteRsql(projectId)}`);
+  const filter = targets.map((target) => `reference.${target}`).join(",");
+  const references = targets.join(",");
+  const fields = `id name priority ${split("item")} ${page("reference", "id scope", references)}`;
+  const collections = await organizationPages<Collection>(orgId, "collection", fields, filter);
+  const result: CollectionEntry[] = [];
+  for (const collection of collections) {
+    const { id, name, priority, reference } = collection;
+    const links = await nestedPages(orgId, "collection", id, "reference", "id scope", references, reference);
+    const scopes = new Set(links.map((link) => link.scope));
+    const scope = (["WORKSPACE", "PROJECT", "ORGANIZATION"] as const).find((candidate) => scopes.has(candidate));
+    if (!scope) throw new Error("Missing collection scope");
+    const items = await variables(orgId, "collection", id, "item", collection);
+    result.push({ id, name, priority, scope, items });
+  }
+  return result;
+}
+
 export async function getWorkspaceVariableData(
   organizationId: string,
   workspaceId: string
 ): Promise<ApiResponse<WorkspaceVariableData>> {
-  const body = {
-    query: `query ($orgId: String!, $workspaceId: String!) {
-      organization(ids: [$orgId]) { edges { node {
-        ${split("globalvar")}
-        collection { edges { node {
-          id name priority
-          ${split("item")}
-          reference { edges { node { scope workspace { edges { node { id } } } project { edges { node { id } } } } } }
-        } } }
-        workspace(ids: [$workspaceId]) { edges { node {
-          project { edges { node { id } } }
-          ${split("variable")}
-        } } }
-      } } }
-    }`,
-    variables: { orgId: organizationId, workspaceId },
-  };
-  const result = await apiPost<unknown, any>("/graphql/api/v1", body, {
-    dataWrapped: true,
-    contentType: "application/json",
-  });
-  if (result.isError) {
-    return {
-      isError: true,
-      responseCode: result.responseCode,
-      error: result.error,
-      data: { variables: [], globals: [], collections: [] },
-    };
+  try {
+    // Resolve the actual assignment, which can change after selecting the workspace.
+    const org = await organizationQuery<Variables & { workspace: Connection<Workspace> }>(
+      organizationId,
+      `
+      ${split("globalvar")}
+      workspace(ids: [${JSON.stringify(workspaceId)}]) { edges { node {
+        project { edges { node { id } } }
+        ${split("variable")}
+      } } }`
+    );
+    const workspace = org.workspace.edges[0].node;
+    const projectId = workspace.project.edges[0]?.node.id;
+    const [local, globals, collections] = await Promise.all([
+      variables(organizationId, "workspace", workspaceId, "variable", workspace),
+      variables(organizationId, "organization", organizationId, "globalvar", org),
+      applicableCollections(organizationId, workspaceId, projectId),
+    ]);
+    return { isError: false, responseCode: 200, data: { projectId, variables: local, globals, collections } };
+  } catch (error) {
+    if (error instanceof ProjectQueryError)
+      return { isError: true, responseCode: error.responseCode, error: error.detail };
+    return { isError: true, responseCode: 0, error };
   }
-  const org = result.data?.organization?.edges?.[0]?.node ?? {};
-  const workspace = org.workspace?.edges?.[0]?.node;
-  const projectId: string | undefined = workspace?.project?.edges?.[0]?.node?.id;
-  const nodes = (connection: any) => (connection?.edges ?? []).map((edge: any) => edge.node);
-  const merged = (parent: any, name: string): VariableEntry[] =>
-    [...nodes(parent?.[`${name}Plain`]), ...nodes(parent?.[`${name}Hidden`])].map(toEntry);
-
-  const collections: CollectionEntry[] = [];
-  nodes(org.collection).forEach((collection: any) => {
-    // A collection can be attached more than once; the narrowest attachment that applies to this workspace wins.
-    const scopes = nodes(collection.reference)
-      .map((reference: any) => {
-        const scope = reference.scope ?? "WORKSPACE";
-        if (scope === "WORKSPACE")
-          return nodes(reference.workspace).some((node: any) => node.id === workspaceId) ? scope : null;
-        if (scope === "PROJECT")
-          return projectId && nodes(reference.project).some((node: any) => node.id === projectId) ? scope : null;
-        return scope;
-      })
-      .filter(Boolean) as CollectionEntry["scope"][];
-    if (scopes.length === 0) return;
-    const order = ["WORKSPACE", "PROJECT", "ORGANIZATION"];
-    scopes.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-    collections.push({
-      id: collection.id,
-      name: collection.name,
-      priority: collection.priority ?? 0,
-      scope: scopes[0],
-      items: merged(collection, "item"),
-    });
-  });
-
-  return {
-    isError: false,
-    responseCode: result.responseCode,
-    data: {
-      projectId,
-      variables: merged(workspace, "variable"),
-      globals: merged(org, "globalvar"),
-      collections,
-    },
-  };
 }

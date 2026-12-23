@@ -69,6 +69,9 @@ public final class ProtectedFieldQueryGuard {
      * ({@code ==} or {@code =in=}, not negated) although their related rows are not readable by every reader of the
      * source row.
      * <ul>
+     *     <li>Project preflight and effective variables match the target IDs and scope stored on
+     *     attachments, exemptions and references. No attributes of the target project or workspace
+     *     are exposed. Keep other child fields, negation and relationship sorting blocked.</li>
      *     <li>{@code workspace.project.ownerTeam}: the inbox limits workspaces to the projects of the caller's
      *     teams.</li>
      *     <li>{@code project_summary.projectAccess.name}: the "My projects" list limits projects to the caller's
@@ -76,6 +79,11 @@ public final class ProtectedFieldQueryGuard {
      * </ul>
      */
     static final Set<String> EXACT_MATCH_PATHS = Set.of(
+            "policy_set.attachments.project.id",
+            "policy_set.exemptions.project.id",
+            "collection.reference.project.id",
+            "collection.reference.workspace.id",
+            "collection.reference.scope",
             "workspace.project.ownerTeam",
             "project_summary.projectAccess.name");
 
