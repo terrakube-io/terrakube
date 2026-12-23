@@ -22,6 +22,9 @@ import org.springframework.test.context.TestPropertySource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -84,6 +87,47 @@ class WebhookTests extends ServerApplicationTests {
             });
             workspaceIdCreated = null;
         }
+    }
+
+    @Test
+    void atomicCreateRejectsSecondWebhookForWorkspace() {
+        workspaceIdCreated = createWorkspace();
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        UUID original = UUID.randomUUID();
+        UUID duplicate = UUID.randomUUID();
+        webhookIdsCreated.addAll(List.of(original, duplicate));
+        Assertions.assertEquals(200, createWebhook(token, original));
+        Assertions.assertEquals(409, createWebhook(token, duplicate));
+        Assertions.assertTrue(webhookRepository.existsById(original));
+        Assertions.assertFalse(webhookRepository.existsById(duplicate));
+    }
+
+    @Test
+    void concurrentWebhookCreatesHaveOneWinner() throws Exception {
+        workspaceIdCreated = createWorkspace();
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        webhookIdsCreated.addAll(List.of(UUID.randomUUID(), UUID.randomUUID()));
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var results = webhookIdsCreated.stream().map(id -> executor.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return createWebhook(token, id);
+            })).toList();
+            int first = results.getFirst().get(30, TimeUnit.SECONDS);
+            int second = results.getLast().get(30, TimeUnit.SECONDS);
+            Assertions.assertEquals(List.of(200, 409), List.of(first, second).stream().sorted().toList());
+            Assertions.assertEquals(1, webhookRepository.findAllById(webhookIdsCreated).size());
+        }
+    }
+
+    private int createWebhook(String token, UUID id) {
+        String body = """
+                {"atomic:operations":[{"op":"add","href":"/organization/%s/workspace/%s/webhook",
+                  "data":{"type":"webhook","id":"%s","attributes":{"migratedV2":true}}}]}
+                """.formatted(ORGANIZATION_ID, workspaceIdCreated, id);
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", ATOMIC_CONTENT_TYPE,
+                        "Accept", ATOMIC_CONTENT_TYPE)
+                .body(body).post("/api/v1/operations").statusCode();
     }
 
     @Test

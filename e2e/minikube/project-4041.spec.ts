@@ -61,6 +61,8 @@ async function login(
   await page.waitForFunction(() =>
     Object.keys(localStorage).some((k) => k.startsWith("oidc.user:")),
   );
+  // Finish the sign-in redirect before navigating to the first measured page.
+  await page.waitForLoadState("networkidle");
 }
 
 type Listing = {
