@@ -12,6 +12,7 @@ import {
   WorkspacePageRequest,
 } from "@/modules/workspaces/types";
 import { JobStatus } from "@/domain/types";
+import { DriftStatusFilter } from "@/modules/workspaces/utils/workspaceFilter";
 import { Link, useParams } from "react-router-dom";
 import { LinkButton } from "@/components/navigation/LinkButton";
 import workspaceService from "@/modules/workspaces/workspaceService";
@@ -342,6 +343,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             debouncedSearch !== "" ||
             filterState.status !== "All" ||
             filterState.policyStatus !== "All" ||
+            filterState.driftStatus !== DriftStatusFilter.All ||
             filterState.tagFilters.length > 0
           }
         />
