@@ -370,7 +370,8 @@ public class Workspace extends GenericAuditFields {
     }
 
     public void setWebhook(Webhook webhook) {
-        webhookRows.clear();
+        // Replacing the inverse reference must also work on a detached workspace.
+        webhookRows = new ArrayList<>();
         if (webhook != null) {
             webhookRows.add(webhook);
         }
