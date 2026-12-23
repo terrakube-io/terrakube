@@ -359,7 +359,9 @@ public class Workspace extends GenericAuditFields {
     // Hibernate reads this property. Resolve the optional key in the page query instead of
     // probing webhook once per workspace. Webhook.workspace still owns the foreign key.
     @jakarta.persistence.Access(AccessType.PROPERTY)
-    @ManyToOne(fetch = FetchType.LAZY, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    // Elide reads Webhook.id directly on nested routes. Batch-load existing webhooks so
+    // it sees the entity's ID rather than the empty field of a lazy proxy.
+    @ManyToOne(fetch = FetchType.EAGER, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     @org.hibernate.annotations.JoinFormula(value = "(select wh.id from webhook wh where wh.workspace_id = id)", referencedColumnName = "id")
     public Webhook getWebhook() {
         return webhook;
