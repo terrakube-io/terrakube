@@ -19,6 +19,7 @@ import org.mockito.MockitoAnnotations;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -82,6 +83,11 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
         planOnly = template("drift-plan-only", "flow:\n- type: terraformPlan\n  step: 100\n");
         planAndApply = template("drift-plan-apply", "flow:\n- type: terraformPlan\n  step: 100\n- type: terraformApply\n  step: 200\n");
         planDestroy = template("drift-plan-destroy", "flow:\n- type: terraformPlanDestroy\n  step: 100\n");
+    }
+
+    @AfterEach
+    void resumeQuartzAfterDispatchTest() throws SchedulerException {
+        resumeScheduler();
     }
 
     @AfterEach
@@ -437,6 +443,8 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
 
     @Test
     void autoRemediationCreatesQuartzJobContextWhenDispatchedFromAfterCommit() throws Exception {
+        // Inspect the queued context before Quartz can consume its immediate trigger.
+        pauseScheduler();
         // The dispatcher skips workspaces with active jobs, including jobs left by other test classes.
         Workspace ws = new Workspace();
         ws.setName("drift-remediation-" + UUID.randomUUID());
@@ -482,6 +490,7 @@ class DriftCheckIntegrationTest extends ServerApplicationTests {
 
     @Test
     void nightlyEvaluationJobDispatchesAllBatchesAgainstRealDatabaseWithoutSkipping() throws Exception {
+        pauseScheduler();
         Organization organization = organizationRepository.findById(UUID.fromString(ORGANIZATION_ID)).orElseThrow();
         List<UUID> createdWorkspaceIds = new ArrayList<>();
         try {
