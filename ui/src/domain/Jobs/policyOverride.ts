@@ -45,7 +45,13 @@ export function hasUnresolvedPolicyBlock(evaluations: StoredPolicyEvaluation[] |
   if (!evaluations || evaluations.length === 0) return null;
   return evaluations.some(
     (evaluation) =>
-      evaluation.hardMandatoryViolations > 0 || (evaluation.softMandatoryViolations > 0 && !evaluation.overridden)
+      evaluation.hardMandatoryViolations > 0 ||
+      (evaluation.softMandatoryViolations > 0 && !evaluation.overridden) ||
+      // An evaluation whose engine failed to run (FAILED with zero hard and soft violations) still
+      // blocks approval: the API refuses it even though the counts alone look clean.
+      (evaluation.status === "FAILED" &&
+        evaluation.hardMandatoryViolations === 0 &&
+        evaluation.softMandatoryViolations === 0)
   );
 }
 

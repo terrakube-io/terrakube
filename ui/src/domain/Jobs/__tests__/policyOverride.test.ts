@@ -68,6 +68,14 @@ describe("hasUnresolvedPolicyBlock", () => {
   it("keeps blocking when a hard-mandatory violation exists, overridden or not", () => {
     expect(hasUnresolvedPolicyBlock([evaluation({ hardMandatoryViolations: 1, overridden: true })])).toBe(true);
   });
+
+  it("blocks a FAILED evaluation with zero hard and soft violations (engine did not run)", () => {
+    expect(hasUnresolvedPolicyBlock([evaluation({ softMandatoryViolations: 0 })])).toBe(true);
+  });
+
+  it("does not block a PASSED evaluation with zero violations", () => {
+    expect(hasUnresolvedPolicyBlock([evaluation({ status: "PASSED", softMandatoryViolations: 0 })])).toBe(false);
+  });
 });
 
 describe("listRunPolicyEvaluations", () => {
