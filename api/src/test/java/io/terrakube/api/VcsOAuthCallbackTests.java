@@ -12,6 +12,8 @@ import io.terrakube.api.rs.vcs.VcsType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -19,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -394,6 +397,69 @@ class VcsOAuthCallbackTests extends ServerApplicationTests {
 
         callback("code-1", state).statusCode(HttpStatus.FORBIDDEN.value());
         assertNull(vcsRepository.findById(vcs.getId()).orElseThrow().getAccessToken());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "clientId, other-client-id", "clientSecret, other-client-secret",
+            "endpoint, https://git.example.com", "apiUrl, https://git.example.com/api/v3" })
+    void changingAnOAuthSettingDisconnectsTheVcs(String attribute, String value) {
+        connect(vcs);
+
+        updateVcs(Map.of(attribute, value));
+
+        Vcs after = vcsRepository.findById(vcs.getId()).orElseThrow();
+        assertEquals(VcsStatus.PENDING, after.getStatus());
+        assertNull(after.getAccessToken());
+        assertNull(after.getRefreshToken());
+        assertNull(after.getTokenExpiration());
+    }
+
+    @Test
+    void savingUnchangedOAuthSettingsKeepsTheConnection() {
+        connect(vcs);
+
+        updateVcs(Map.of("name", "renamed", "clientId", vcs.getClientId(), "clientSecret", vcs.getClientSecret(),
+                "endpoint", vcs.getEndpoint(), "apiUrl", ""));
+
+        assertStillConnected(vcs);
+    }
+
+    @Test
+    void changingTheClientIdOfAStandaloneVcsKeepsItsToken() {
+        vcs.setConnectionType(VcsConnectionType.STANDALONE);
+        vcs = vcsRepository.save(vcs);
+        connect(vcs);
+
+        updateVcs(Map.of("clientId", "other-app-id"));
+
+        assertStillConnected(vcs);
+    }
+
+    private void connect(Vcs connection) {
+        Vcs connected = vcsRepository.findById(connection.getId()).orElseThrow();
+        connected.setAccessToken("existing-token");
+        connected.setRefreshToken("existing-refresh-token");
+        connected.setTokenExpiration(new Date());
+        connected.setStatus(VcsStatus.COMPLETED);
+        vcsRepository.save(connected);
+    }
+
+    private void assertStillConnected(Vcs connection) {
+        Vcs after = vcsRepository.findById(connection.getId()).orElseThrow();
+        assertEquals(VcsStatus.COMPLETED, after.getStatus());
+        assertEquals("existing-token", after.getAccessToken());
+        assertEquals("existing-refresh-token", after.getRefreshToken());
+    }
+
+    private void updateVcs(Map<String, String> attributes) {
+        given()
+                .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type",
+                        "application/vnd.api+json")
+                .body(Map.of("data", Map.of("type", "vcs", "id", vcs.getId().toString(), "attributes", attributes)))
+                .when()
+                .patch("/api/v1/organization/" + ORGANIZATION_ID + "/vcs/" + vcs.getId())
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
     }
 
     private io.restassured.response.ValidatableResponse issueState(String group) {
