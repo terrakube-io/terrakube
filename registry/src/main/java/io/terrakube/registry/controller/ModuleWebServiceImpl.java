@@ -126,11 +126,19 @@ public class ModuleWebServiceImpl {
         Optional<URI> directUrl = directStorageUrl(organization, module, provider, version);
         if (directUrl.isPresent()) {
             downloadPath = directUrl.get().toString();
-        } else if (ticketService != null) {
-            String ticket = ticketService.generateTicket(organization, module, provider, version);
-            downloadPath = downloadPath.contains("?") ?
-                    downloadPath + "&ticket=" + ticket :
-                    downloadPath + "?ticket=" + ticket;
+        } else {
+            if (openRegistryProperties != null && openRegistryProperties.isRelativeDownloadUrls()) {
+                // Relative to .../v1/{org}/{module}/{provider}/{version}/download, Terraform resolves it to
+                // .../v1/download/{org}/{module}/{provider}/{version}/module.zip on the host it called.
+                downloadPath = String.format("../../../../download/%s/%s/%s/%s/module.zip",
+                        organization, module, provider, version);
+            }
+            if (ticketService != null) {
+                String ticket = ticketService.generateTicket(organization, module, provider, version);
+                downloadPath = downloadPath.contains("?") ?
+                        downloadPath + "&ticket=" + ticket :
+                        downloadPath + "?ticket=" + ticket;
+            }
         }
 
         HttpHeaders responseHeaders = new HttpHeaders();
@@ -220,4 +228,3 @@ public class ModuleWebServiceImpl {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_OCTET_STREAM).body(data);
     }
 }
-
