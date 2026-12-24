@@ -61,7 +61,7 @@
 .workspace-card-statuses,
 .workspace-card-meta {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   min-width: 0;

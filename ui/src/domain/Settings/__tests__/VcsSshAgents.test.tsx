@@ -1,22 +1,26 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { message } from "antd";
 import axiosInstance from "../../../config/axiosConfig";
 import { SSHKeysSettings } from "../SSHKeys";
 import { AgentSettings } from "../Agents";
 import { VCSSettings } from "../VCS";
-import { AddVCS } from "../AddVCS";
 import { FederatedCredentials } from "../FederatedCredentials";
 import { EditFederatedCredential } from "../EditFederatedCredential";
 import { getConnectUrl, startVcsConnect } from "../vcsProviders";
 import { VcsType } from "../../types";
+
+const mockResourceGet = jest.fn();
+const mockVcsConfigGet = jest.fn();
 
 jest.spyOn(crypto, "randomUUID").mockReturnValue("uuid-1" as ReturnType<typeof crypto.randomUUID>);
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
   default: {
-    get: jest.fn().mockResolvedValue({ data: { data: [] } }),
+    get: jest.fn((url: string, ...args: unknown[]) =>
+      url.endsWith("/vcs/v1/config") ? mockVcsConfigGet(url) : mockResourceGet(url, ...args)
+    ),
     post: jest.fn().mockResolvedValue({ status: 201, data: { data: { id: "new-1", attributes: {} } } }),
     patch: jest.fn().mockResolvedValue({}),
     delete: jest.fn().mockResolvedValue({}),
@@ -34,10 +38,11 @@ const renderAt = (path: string, route: string, element: React.ReactElement) =>
     </MemoryRouter>
   );
 
-const get = axiosInstance.get as jest.Mock;
+const get = mockResourceGet;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockVcsConfigGet.mockReset().mockResolvedValue({ data: { oauthBaseUrl: "https://terrakube-api.test" } });
   get.mockResolvedValue({ data: { data: [] } });
 });
 
@@ -186,6 +191,67 @@ describe("VCS providers", () => {
     expect(screen.getByText("https://terrakube-api.test/callback/v1/vcs/cb-1")).toHaveClass("resource-mono");
   });
 
+  it("shows the configured callback URL in the list and edit form", async () => {
+    mockVcsConfigGet.mockResolvedValue({ data: { oauthBaseUrl: "https://oauth.test:8443/prod" } });
+    get.mockResolvedValueOnce({ data: { data: [provider({})] } });
+    const list = renderList();
+    expect(await screen.findByText("https://oauth.test:8443/prod/callback/v1/vcs/cb-1")).toBeVisible();
+    list.unmount();
+
+    get.mockResolvedValueOnce({ data: { data: provider({}) } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    expect(await screen.findByDisplayValue("https://oauth.test:8443/prod/callback/v1/vcs/cb-1")).toBeVisible();
+  });
+
+  it.each(["failed", "pending"])("keeps the provider list and management actions when config is %s", async (state) => {
+    if (state === "failed") mockVcsConfigGet.mockRejectedValueOnce(new Error("unavailable"));
+    else mockVcsConfigGet.mockReturnValueOnce(new Promise(() => {}));
+    get.mockResolvedValueOnce({
+      data: { data: [provider({ vcsType: VcsType.GITLAB, apiUrl: "https://gitlab.test/api/v4" })] },
+    });
+    renderList();
+
+    expect(await screen.findByRole("heading", { name: "VCS providers (1)" })).toBeVisible();
+    expect(screen.getByText("https://gitlab.test/api/v4")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Edit VCS provider corp-github" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete VCS provider corp-github" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Connect to GitLab" })).toBeDisabled();
+    expect(screen.queryByText("https://terrakube-api.test/callback/v1/vcs/cb-1")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        state === "failed" ? "Could not load the VCS callback URL: unavailable" : "Loading callback URL..."
+      )
+    ).toBeVisible();
+  });
+
+  it("keeps editing available when callback configuration fails", async () => {
+    mockVcsConfigGet.mockRejectedValueOnce(new Error("unavailable"));
+    get.mockResolvedValueOnce({ data: { data: provider({}) } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+
+    expect(await screen.findByText("Could not load the VCS callback URL: unavailable")).toBeVisible();
+    expect(screen.queryByLabelText("Callback URL")).not.toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() =>
+      expect(axiosInstance.patch).toHaveBeenCalledWith(
+        "organization/org-1/vcs/v1",
+        expect.objectContaining({
+          data: expect.objectContaining({ attributes: expect.objectContaining({ name: "renamed" }) }),
+        }),
+        expect.anything()
+      )
+    );
+  });
+
   it("asks the API for a one-time OAuth state when Connect is clicked", async () => {
     get.mockResolvedValueOnce({ data: { data: [provider({})] } });
     const post = axiosInstance.post as jest.Mock;
@@ -213,6 +279,38 @@ describe("VCS providers", () => {
     fireEvent.click(connect);
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  });
+
+  const gitlabToken = () =>
+    provider({ name: "corp-gitlab", vcsType: "GITLAB", connectionType: "STANDALONE", clientId: null });
+
+  it("does not offer to connect a GitLab provider with an access token", async () => {
+    get.mockResolvedValueOnce({ data: { data: [gitlabToken()] } });
+    renderList();
+
+    expect(await screen.findByRole("heading", { name: "VCS providers (1)" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Connect to/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Not connected")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["keeps", "", undefined],
+    ["replaces", "glpat-new", "glpat-new"],
+  ])("%s the access token of a GitLab provider when the field is '%s'", async (_, typed, sent) => {
+    get.mockResolvedValueOnce({ data: { data: gitlabToken() } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    expect(await screen.findByDisplayValue("corp-gitlab")).toBeVisible();
+    expect(screen.getByLabelText("Application ID")).not.toBeVisible();
+    expect(screen.getByLabelText("Access token")).toHaveAttribute("type", "password");
+
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes.accessToken).toBe(sent);
   });
 
   it("refuses to delete a provider that workspaces still use, with the count", async () => {
@@ -308,7 +406,7 @@ describe("Add VCS provider", () => {
     renderAt(
       "/organizations/org-1/settings/vcs/new",
       "/organizations/:orgid/settings/vcs/new",
-      <AddVCS setMode={jest.fn()} loadVCS={jest.fn()} />
+      <VCSSettings vcsMode="new" />
     );
 
   it("picks a provider from tiles, then its edition, then shows the setup form", async () => {
@@ -331,11 +429,129 @@ describe("Add VCS provider", () => {
     expect(screen.getByRole("button", { name: "Add and connect" })).toHaveClass("ant-btn-primary");
   });
 
-  it("creates a GitHub App provider without the OAuth redirect", async () => {
+  it("adds a GitLab connection with an access token, without the OAuth flow", async () => {
+    renderAdd();
+    fireEvent.click(screen.getByRole("radio", { name: "GitLab" }));
+    fireEvent.click(screen.getByRole("radio", { name: /GitLab.com with an access token/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByRole("heading", { name: "Create an access token on GitLab" })).toBeVisible();
+    expect(screen.getByText(/works until its expiration date or until you revoke it/)).toBeVisible();
+    expect(screen.queryByLabelText("Redirect URI")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Application ID")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Access token")).toHaveAttribute("type", "password");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "gitlab" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "glpat-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add VCS provider" }));
+
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    expect(axiosInstance.post).toHaveBeenCalledWith(
+      "organization/org-1/vcs",
+      {
+        data: {
+          type: "vcs",
+          attributes: expect.objectContaining({
+            vcsType: "GITLAB",
+            connectionType: "STANDALONE",
+            accessToken: "glpat-1",
+            apiUrl: "https://gitlab.com/api/v4",
+          }),
+        },
+      },
+      expect.anything()
+    );
+  });
+
+  it("waits for callback configuration before adding and connecting an OAuth provider", async () => {
+    let resolveConfig!: (response: { data: { oauthBaseUrl: string } }) => void;
+    mockVcsConfigGet.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveConfig = resolve;
+      })
+    );
+    renderAdd();
+    fireEvent.click(screen.getByRole("radio", { name: "GitLab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.change(await screen.findByLabelText("Name", { selector: "input:not([readonly])" }), {
+      target: { value: "gitlab" },
+    });
+    fireEvent.change(screen.getByLabelText("Application ID"), { target: { value: "client" } });
+    fireEvent.change(screen.getByLabelText("Secret"), { target: { value: "secret" } });
+
+    const submit = screen.getByRole("button", { name: "Add and connect" });
+    expect(submit).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Add VCS provider" })).not.toBeInTheDocument();
+    fireEvent.click(submit);
+    await act(async () => {
+      fireEvent.submit(submit.closest("form")!);
+    });
+    expect(axiosInstance.post).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveConfig({ data: { oauthBaseUrl: "https://oauth.test" } });
+    });
+    expect(screen.getByRole("button", { name: "Add and connect" })).toBeEnabled();
+    expect(screen.getByLabelText("Redirect URI")).toHaveValue("https://oauth.test/callback/v1/vcs/uuid-1");
+    (axiosInstance.post as jest.Mock)
+      .mockResolvedValueOnce({ status: 201, data: { data: { id: "new-1", attributes: { clientId: "client" } } } })
+      .mockRejectedValueOnce(new Error("provider unavailable"));
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(axiosInstance.post).toHaveBeenCalledWith("https://terrakube-api.test/vcs/v1/new-1/oauth-state")
+    );
+  });
+
+  it("uses the API's VCS URL in registration instructions and OAuth authorization", async () => {
+    mockVcsConfigGet.mockResolvedValue({ data: { oauthBaseUrl: "https://oauth.test:8443/prod" } });
+    renderAdd();
+    fireEvent.click(screen.getByRole("radio", { name: "GitLab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    const input = await screen.findByLabelText("Redirect URI");
+    expect(input).toHaveValue("https://oauth.test:8443/prod/callback/v1/vcs/uuid-1");
+    expect(mockVcsConfigGet).toHaveBeenCalledWith("https://terrakube-api.test/vcs/v1/config");
+    expect(mockVcsConfigGet).toHaveBeenCalledTimes(1);
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({ data: { state: "one-time-state" } });
+    const url = await startVcsConnect("v1", VcsType.GITLAB, "client", (input as HTMLInputElement).value);
+    expect(new URL(url).searchParams.get("redirect_uri")).toBe("https://oauth.test:8443/prod/callback/v1/vcs/uuid-1");
+    expect(new URL(url).searchParams.get("state")).toBe("one-time-state");
+  });
+
+  it("does not offer a private callback URL when VCS configuration cannot be loaded", async () => {
+    mockVcsConfigGet.mockRejectedValueOnce(new Error("unavailable"));
+    renderAdd();
+    fireEvent.click(screen.getByRole("radio", { name: "GitLab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Could not load the VCS callback URL: unavailable")).toBeVisible();
+    expect(screen.queryByLabelText("Redirect URI")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Name", { selector: "input:not([readonly])" }), {
+      target: { value: "gitlab" },
+    });
+    fireEvent.change(screen.getByLabelText("Application ID"), { target: { value: "client" } });
+    fireEvent.change(screen.getByLabelText("Secret"), { target: { value: "secret" } });
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({
+      status: 201,
+      data: { data: { id: "new-1", attributes: {} } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add VCS provider" }));
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    expect(axiosInstance.post).toHaveBeenCalledWith("organization/org-1/vcs", expect.anything(), expect.anything());
+  });
+
+  it.each([VcsType.GITLAB, VcsType.AZURE_DEVOPS])("encodes the callback URL for %s", (type) => {
+    const callback = "https://app.test/api/callback/v1/vcs/id";
+    expect(new URL(getConnectUrl(type, "client", callback)).searchParams.get("redirect_uri")).toBe(callback);
+  });
+
+  it.each(["loaded", "failed", "pending"])("creates a GitHub App without OAuth when config is %s", async (state) => {
+    if (state === "failed") mockVcsConfigGet.mockRejectedValueOnce(new Error("unavailable"));
+    else if (state === "pending") mockVcsConfigGet.mockReturnValueOnce(new Promise(() => {}));
     renderAdd();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "gh-app" } });
+    expect(screen.queryByLabelText("Authorization callback URL")).not.toBeInTheDocument();
+    expect(screen.queryByText("Could not load the VCS callback URL: unavailable")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("App ID"), { target: { value: "970081" } });
     fireEvent.change(screen.getByLabelText("Private key (PKCS#8)"), {
       target: { value: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----" },
@@ -353,6 +569,24 @@ describe("Add VCS provider", () => {
       endpoint: "https://github.com",
       apiUrl: "https://api.github.com",
     });
+  });
+
+  it("creates an Azure managed identity provider when callback configuration fails", async () => {
+    mockVcsConfigGet.mockRejectedValueOnce(new Error("unavailable"));
+    renderAdd();
+    fireEvent.click(screen.getByRole("radio", { name: "Azure DevOps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "azure-mi" } });
+    fireEvent.change(screen.getByLabelText("Managed identity app ID"), { target: { value: "app-id" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add VCS provider" }));
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    expect(axiosInstance.post).toHaveBeenCalledWith(
+      "organization/org-1/vcs",
+      expect.objectContaining({
+        data: expect.objectContaining({ attributes: expect.objectContaining({ vcsType: "AZURE_SP_MI" }) }),
+      }),
+      expect.anything()
+    );
   });
 
   it("sends self-managed GitLab editions to GitLab's OAuth page", () => {

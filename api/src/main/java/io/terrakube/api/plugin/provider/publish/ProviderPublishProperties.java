@@ -3,13 +3,11 @@ package io.terrakube.api.plugin.provider.publish;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 /**
  * Limits for uploaded provider releases and their documentation. Every limit is checked against
  * {@code Content-Length} before the body is read and again while it is read.
  */
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.provider.publish")

@@ -8,10 +8,19 @@ import WorkspaceTable from "@/modules/workspaces/components/WorkspaceTable/Works
 import WorkspaceCard from "@/modules/workspaces/components/WorkspaceCard";
 import WorkspaceFilter from "@/modules/workspaces/components/WorkspaceFilter";
 import EstimatedSpendRollupCard from "@/modules/workspaces/components/EstimatedSpendRollupCard";
-import { WorkspaceListItem, WorkspacePageRequest, WorkspaceTagFilter } from "@/modules/workspaces/types";
+import {
+  WorkspaceCostSummary,
+  WorkspaceListItem,
+  WorkspacePageRequest,
+  WorkspaceTagFilter,
+} from "@/modules/workspaces/types";
 import workspaceService from "@/modules/workspaces/workspaceService";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
-import { PolicyComplianceFilter, WorkspaceStatusFilter } from "@/modules/workspaces/utils/workspaceFilter";
+import {
+  DriftStatusFilter,
+  PolicyComplianceFilter,
+  WorkspaceStatusFilter,
+} from "@/modules/workspaces/utils/workspaceFilter";
 import { TagModel } from "@/modules/organizations/types";
 import { ErrorInformation } from "@/modules/api/types";
 import { usePolling } from "@/hooks";
@@ -42,6 +51,7 @@ const POLL_INTERVAL_MS = 10000;
 const SEARCH_DEBOUNCE_MS = 300;
 const STATUS_VALUES = WORKSPACE_STATUS_PALETTE.map((entry) => entry.value);
 const POLICY_VALUES = Object.values(PolicyComplianceFilter) as string[];
+const DRIFT_VALUES = Object.values(DriftStatusFilter) as string[];
 const SORT_VALUES: WorkspaceSortOption[] = [
   "name_asc",
   "name_desc",
@@ -109,10 +119,15 @@ export default function ProjectWorkspaces({
   const [policyStatus, setPolicyStatus] = useState<string>(
     readChoice(initial, "policy", POLICY_VALUES, PolicyComplianceFilter.All)
   );
+  const [driftStatus, setDriftStatus] = useState<string>(() =>
+    initial.get("drift") === "1"
+      ? DriftStatusFilter.Drifted
+      : readChoice(initial, "drift", DRIFT_VALUES, DriftStatusFilter.All)
+  );
   const [tagFilters, setTagFilters] = useState<WorkspaceTagFilter[]>(readTagFilters(initial));
-  const [drifted, setDrifted] = useState(initial.get("drift") === "1");
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>();
   const [policyCounts, setPolicyCounts] = useState<Record<string, number>>();
+  const [driftCounts, setDriftCounts] = useState<Record<string, number>>();
   const [tags, setTags] = useState<TagModel[]>([]);
   // The value each default tag has in the project. A workspace's own value for it is not "from project".
   const [defaultTags, setDefaultTags] = useState<Map<string, string>>(new Map());
@@ -126,7 +141,11 @@ export default function ProjectWorkspaces({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<ErrorInformation>();
   const [moveExisting, setMoveExisting] = useState(false);
+  const [costSummary, setCostSummary] = useState<WorkspaceCostSummary | null>(null);
   const requestSequence = useRef(0);
+  const loadedCountsKey = useRef("");
+  const costSummarySequence = useRef(0);
+  const costSummaryInFlight = useRef(false);
 
   useEffect(() => {
     // Only a search that differs from the applied one starts the timer, so opening the page, or a link to page 3, does
@@ -152,7 +171,7 @@ export default function ProjectWorkspaces({
           q: debouncedSearch.trim(),
           status,
           policy: policyStatus,
-          drift: drifted ? "1" : undefined,
+          drift: driftStatus,
           sort,
           page,
           size: pageSize,
@@ -160,6 +179,7 @@ export default function ProjectWorkspaces({
         {
           status: WorkspaceStatusFilter.All,
           policy: PolicyComplianceFilter.All,
+          drift: DriftStatusFilter.All,
           sort: DEFAULT_SORT,
           page: 1,
           size: DEFAULT_PAGE_SIZE,
@@ -170,7 +190,7 @@ export default function ProjectWorkspaces({
     next.delete("tag");
     tagFilters.forEach((filter) => next.append("tag", filter.value ? `${filter.tagId}~${filter.value}` : filter.tagId));
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
-  }, [debouncedSearch, status, policyStatus, drifted, sort, page, pageSize, tagFilters]);
+  }, [debouncedSearch, status, policyStatus, driftStatus, sort, page, pageSize, tagFilters]);
 
   useEffect(() => {
     projectService
@@ -178,6 +198,35 @@ export default function ProjectWorkspaces({
       .then((defaults) => setDefaultTags(new Map(defaults.map((item) => [item.tagId, item.value ?? ""]))))
       .catch(() => setDefaultTags(new Map()));
   }, [orgid, projectId]);
+
+  const fetchCostSummary = useCallback(
+    async (fromPoll = false) => {
+      if (fromPoll && costSummaryInFlight.current) return;
+      const sequence = ++costSummarySequence.current;
+      costSummaryInFlight.current = true;
+      try {
+        const response = await workspaceService.getCostSummary(orgid, projectId);
+        if (sequence !== costSummarySequence.current) return;
+        if (!response?.isError && response?.data) {
+          setCostSummary(response.data);
+        }
+      } finally {
+        if (sequence === costSummarySequence.current) {
+          costSummaryInFlight.current = false;
+        }
+      }
+    },
+    [orgid, projectId]
+  );
+
+  useEffect(() => {
+    setCostSummary(null);
+    fetchCostSummary();
+    return () => {
+      costSummaryInFlight.current = false;
+      costSummarySequence.current += 1;
+    };
+  }, [fetchCostSummary]);
 
   const request = useMemo<WorkspacePageRequest>(
     () => ({
@@ -189,16 +238,29 @@ export default function ProjectWorkspaces({
       search: debouncedSearch || undefined,
       status,
       policyStatus,
-      drift: drifted,
+      driftStatus,
       tagFilters,
     }),
-    [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, drifted, tagFilters]
+    [orgid, projectId, page, pageSize, sort, debouncedSearch, status, policyStatus, driftStatus, tagFilters]
+  );
+
+  const countsKey = useMemo(
+    () =>
+      JSON.stringify({
+        ...request,
+        first: 0,
+        after: 0,
+        sort: "",
+        costOnly: request.sort === "cost_desc" || request.sort === "cost_asc",
+      }),
+    [request]
   );
 
   const load = useCallback(
     async (silent = false) => {
+      const includeStatusCounts = !silent && countsKey !== loadedCountsKey.current;
       const sequence = ++requestSequence.current;
-      const response = await workspaceService.listWorkspacePage(request, true);
+      const response = await workspaceService.listWorkspacePage(request, includeStatusCounts);
       if (sequence !== requestSequence.current) return;
 
       if (response.isError || !response.data) {
@@ -218,7 +280,13 @@ export default function ProjectWorkspaces({
         return;
       }
 
-      const { workspaces: rows, pageInfo, statusCounts: statuses, policyCounts: policies } = response.data;
+      const {
+        workspaces: rows,
+        pageInfo,
+        statusCounts: statuses,
+        policyCounts: policies,
+        driftCounts: drifts,
+      } = response.data;
       // The last page can disappear while it is open (workspaces moved to another project).
       if (rows.length === 0 && pageInfo.totalRecords > 0 && request.after >= pageInfo.totalRecords) {
         setPage(Math.ceil(pageInfo.totalRecords / request.first));
@@ -226,8 +294,12 @@ export default function ProjectWorkspaces({
       }
       setWorkspaces(rows);
       setTotal(pageInfo.totalRecords);
-      setStatusCounts(statuses);
-      setPolicyCounts(policies);
+      if (includeStatusCounts) {
+        setStatusCounts(statuses);
+        setPolicyCounts(policies);
+        setDriftCounts(drifts);
+        loadedCountsKey.current = countsKey;
+      }
       // Ticked rows stay selected only while they are still on the page, unless every match was selected on purpose.
       if (scopeRef.current === "page") {
         setSelected((current) => current.filter((item) => rows.some((row) => row.id === item.id)));
@@ -238,7 +310,7 @@ export default function ProjectWorkspaces({
       setUpdatedAt(new Date());
       setRefreshFailed(false);
     },
-    [request, loaded]
+    [request, countsKey, loaded]
   );
 
   useEffect(() => {
@@ -254,8 +326,8 @@ export default function ProjectWorkspaces({
   const pollingPaused = selected.length > 0 || moveExisting;
   const pausedBecause = moveExisting && selected.length === 0 ? "while a dialog is open" : "while rows are selected";
   usePolling(
-    () => {
-      if (!document.hidden) return load(true);
+    async () => {
+      if (!document.hidden) await Promise.all([load(true), fetchCostSummary(true)]);
     },
     { interval: POLL_INTERVAL_MS, immediate: false, enabled: !pollingPaused }
   );
@@ -347,8 +419,8 @@ export default function ProjectWorkspaces({
     debouncedSearch !== "" ||
     status !== WorkspaceStatusFilter.All ||
     policyStatus !== PolicyComplianceFilter.All ||
+    driftStatus !== DriftStatusFilter.All ||
     tagFilters.length > 0 ||
-    drifted ||
     costSortActive;
   const projectIsEmpty = loaded && total === 0 && !filtersActive;
   // The whole page is ticked and more workspaces match than the page holds: offer the rest, as a mailbox does.
@@ -366,8 +438,8 @@ export default function ProjectWorkspaces({
     setDebouncedSearch("");
     setStatus(WorkspaceStatusFilter.All);
     setPolicyStatus(PolicyComplianceFilter.All);
+    setDriftStatus(DriftStatusFilter.All);
     setTagFilters([]);
-    setDrifted(false);
     if (costSortActive) setSort(DEFAULT_SORT);
     setPage(1);
     resetSelection();
@@ -432,13 +504,14 @@ export default function ProjectWorkspaces({
             policyStatus={policyStatus}
             onPolicyStatusChange={firstPage(setPolicyStatus)}
             policyCounts={policyCounts}
+            driftStatus={driftStatus}
+            onDriftStatusChange={firstPage(setDriftStatus)}
+            driftCounts={driftCounts}
             statusCounts={statusCounts}
             search={search}
             onSearchChange={setSearch}
             tagFilters={tagFilters}
             onTagFiltersChange={firstPage(setTagFilters)}
-            drifted={drifted}
-            onDriftedChange={firstPage(setDrifted)}
             projectId={null}
             onProjectIdChange={() => undefined}
             groupByProject={false}
@@ -514,8 +587,16 @@ export default function ProjectWorkspaces({
           )}
           <EstimatedSpendRollupCard
             workspaces={workspaces}
-            title="Estimated monthly spend (this page)"
+            summary={costSummary}
+            title={costSummary ? "Estimated Project Monthly Spend" : "Estimated Project Monthly Spend (Current Page)"}
             costSortActive={costSortActive}
+            filtersActive={
+              debouncedSearch !== "" ||
+              status !== WorkspaceStatusFilter.All ||
+              policyStatus !== PolicyComplianceFilter.All ||
+              tagFilters.length > 0 ||
+              driftStatus !== DriftStatusFilter.All
+            }
           />
           {!loaded ? (
             <div role="status" aria-busy="true" aria-label="Loading workspaces">
@@ -531,8 +612,8 @@ export default function ProjectWorkspaces({
                 debouncedSearch === "" &&
                 status === WorkspaceStatusFilter.All &&
                 policyStatus === PolicyComplianceFilter.All &&
-                tagFilters.length === 0 &&
-                !drifted
+                driftStatus === DriftStatusFilter.All &&
+                tagFilters.length === 0
                   ? "No workspaces have a cost estimate yet."
                   : filtersActive
                     ? "No workspaces match these filters."

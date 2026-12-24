@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.execution.WorkspaceBranchPolicy;
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
+
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.security.audit.JobApprovalService;
 import io.terrakube.api.plugin.state.model.apply.ApplyRunModel;
@@ -72,6 +75,7 @@ import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.access.Access;
 import io.terrakube.api.rs.workspace.history.History;
 import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -111,12 +115,14 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RemoteTfeServiceTest {
+    private JobOutcomeMetrics outcomes;
 
     private final JobRepository jobRepository = Mockito.mock(JobRepository.class);
     private final ContentRepository contentRepository = Mockito.mock(ContentRepository.class);
@@ -1843,6 +1849,11 @@ class RemoteTfeServiceTest {
         return state;
     }
 
+    @BeforeEach
+    void setUpMetrics() {
+        outcomes = mock(JobOutcomeMetrics.class);
+    }
+
     private RemoteTfeService remoteTfeService() {
         RemoteTfeService service = remoteTfeServiceWithoutPolicyGuard();
         // A guard that blocks nothing (the default of a mock), so tests that are not about policy go through.
@@ -1869,7 +1880,8 @@ class RemoteTfeServiceTest {
                 stepRepository, redisTemplate, 1, tagRepository, workspaceTagRepository, teamTokenService,
                 archiveRepository, accessRepository, encryptionService, addressRepository, projectRepository,
                 variableRepository, globalVarRepository, rbacService, jobNotificationTrigger,
-                projectDefaultTagService);
+                projectDefaultTagService, new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(WorkspaceBranchPolicy.class), outcomes);
         var writer = Mockito.mock(io.terrakube.api.plugin.execution.JobCreationWriter.class);
         Mockito.lenient().when(writer.create(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
         Mockito.lenient().when(writer.activate(any(Job.class))).thenAnswer(call -> jobRepository.save(call.getArgument(0)));
@@ -3475,6 +3487,40 @@ class RemoteTfeServiceTest {
 
         assertEquals(JobStatus.cancelled, job.getStatus());
         verify(jobRepository).save(job);
+        verify(outcomes).afterWrite(job, activeStatus);
         verify(jobNotificationTrigger).notifyStatusChanged(job);
+    }
+
+    @Test
+    void remoteReaderNeedsMatchingOrganizationAndSharingAtLookupAndVersionRead() throws Exception {
+        var service = remoteTfeService();
+        var org = organization("sample");
+        var producer = workspace("producer", org);
+        producer.setGlobalRemoteState(false);
+        String consumer = UUID.randomUUID().toString();
+        when(organizationRepository.getOrganizationByName("sample")).thenReturn(org);
+        when(organizationRepository.getOrganizationByName("other")).thenReturn(organization("other"));
+        when(workspaceRepository.getByOrganizationNameAndName("sample", "producer")).thenReturn(producer);
+        when(workspaceRepository.findById(producer.getId())).thenReturn(Optional.of(producer));
+        var reader = new JwtAuthenticationToken(Jwt.withTokenValue("token").header("alg", "none")
+                .claim("iss", "TerrakubeInternal").claim("workspaceId", consumer)
+                .claim("executorPurpose", "remote-state-read").claim("organizationId", org.getId().toString()).build());
+        assertNotNull(service.getOrgEntitlementSet("sample", reader));
+        assertNull(service.getOrgEntitlementSet("other", reader));
+        assertThrows(AccessDeniedException.class, () -> service.getWorkspace("sample", "producer", Map.of(), reader));
+        producer.setSharedIds(consumer);
+        var result = service.getWorkspace("sample", "producer", Map.of(), reader);
+        assertEquals(producer.getId().toString(), result.getData().getId());
+        String id = producer.getId().toString();
+        when(storageTypeService.getCurrentTerraformState(org.getId().toString(), id))
+                .thenReturn("{\"version\":4,\"terraform_version\":\"1.6.0\",\"serial\":7}".getBytes(StandardCharsets.UTF_8));
+        var state = service.getCurrentWorkspaceState(id, reader);
+        assertTrue(state.getData().getAttributes().get("hosted-state-download-url").toString()
+                .endsWith("/workspace/" + id + "/state/terraform.tfstate"));
+        producer.setSharedIds(null);
+        assertThrows(AccessDeniedException.class, () -> service.getCurrentWorkspaceState(id, reader));
+        producer.setSharedIds(consumer);
+        producer.setOrganization(organization("other"));
+        assertThrows(AccessDeniedException.class, () -> service.authorizeStateRead(producer, reader));
     }
 }

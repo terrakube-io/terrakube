@@ -1,12 +1,11 @@
 package io.terrakube.executor.configuration;
 
+import org.springframework.boot.task.ThreadPoolTaskExecutorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
-
-import java.util.concurrent.Executor;
 
 @Configuration
 @EnableAsync
@@ -14,7 +13,7 @@ public class SpringAsyncAutoConfiguration {
 
     @Bean(name = "threadPoolTaskExecutor")
     @Primary
-    public Executor threadPoolTaskExecutor() {
+    public ThreadPoolTaskExecutor threadPoolTaskExecutor(ThreadPoolTaskExecutorBuilder builder) {
         // ExecutorJobImpl.createJob() is the only @Async consumer of this pool, and it must stay
         // single-threaded with no local queue: OnlineModeServiceImpl's ExecutorCapacityGate is
         // what actually enforces "one job per pod" (a busy gate returns 503 before a job is ever
@@ -22,12 +21,14 @@ public class SpringAsyncAutoConfiguration {
         // race between the previous job's ExecutorCapacityGate.release() and this pool's thread
         // actually becoming free again - a submission landing in that window is rejected
         // (TaskRejectedException) rather than silently queued, and OnlineModeServiceImpl maps
-        // that rejection to a 503. Do not raise corePoolSize/maxPoolSize/queueCapacity.
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(1);
-        executor.setMaxPoolSize(1);
-        executor.setQueueCapacity(0);
-        executor.setThreadNamePrefix("terrakube-executor-job-");
-        return executor;
+        // that rejection to a 503. The bounds are set here, over spring.task.execution.pool.*, so
+        // no property or environment variable can raise them; the builder still applies the
+        // other spring.task.execution.* settings.
+        return builder
+                .corePoolSize(1)
+                .maxPoolSize(1)
+                .queueCapacity(0)
+                .threadNamePrefix("terrakube-executor-job-")
+                .build();
     }
 }

@@ -30,7 +30,6 @@ public final class StepLogResponses {
         headers.putAll(response.getHeaders());
         headers.set(INCOMPLETE_HEADER, "true");
         headers.set(HttpHeaders.CACHE_CONTROL, NO_STORE);
-        headers.set(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, INCOMPLETE_HEADER);
         return new ResponseEntity<>(response.getBody(), headers, response.getStatusCode());
     }
 

@@ -3,7 +3,10 @@ package io.terrakube.api.plugin.security.authentication.dex;
 import io.terrakube.api.plugin.announcement.ServerTimeResponseFilter;
 import io.terrakube.api.plugin.logs.StepLogResponses;
 import io.terrakube.api.plugin.token.login.TerraformLoginProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.token.TokenProperties;
 import io.terrakube.api.repository.FederatedRepository;
+
 import io.terrakube.api.repository.StepRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,13 +14,19 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -35,6 +44,19 @@ import java.util.stream.Stream;
 @EnableWebSecurity
 @EnableMethodSecurity(prePostEnabled = true, securedEnabled = true, jsr250Enabled = true)
 public class DexWebSecurityAdapter {
+        // Scope the authenticated runner before the general authenticated() rule.
+        private static final RequestMatcher REMOTE_STATE_READS = new OrRequestMatcher(
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/ping"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/organizations/*/entitlement-set"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/organizations/*/workspaces/*"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/workspaces/*/current-state-version"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/tfstate/v1/organization/*/workspace/*/state/terraform.tfstate"));
+
+        private static boolean outsideRemoteStateScope(HttpServletRequest request) {
+                return SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt
+                        && "remote-state-read".equals(jwt.getTokenAttributes().get("executorPurpose"))
+                        && !REMOTE_STATE_READS.matches(request);
+        }
 
         @Bean
         @Order(0)
@@ -75,22 +97,21 @@ public class DexWebSecurityAdapter {
         @Bean
         @Order(2)
         public SecurityFilterChain filterChain(HttpSecurity http,
-                                               @Value("${io.terrakube.token.issuer-uri}") String issuerUri,
-                                               @Value("${io.terrakube.token.client-id}") String clientId,
-                                               @Value("${io.terrakube.token.audience-validation:false}") boolean audienceValidation,
-                                               @Value("${io.terrakube.token.extra-audiences:}") String extraAudiences,
-                                               @Value("${io.terrakube.token.pat}") String patJwtSecret,
-                                               @Value("${io.terrakube.token.internal}") String internalJwtSecret, PatRepository patRepository,
+                                               TokenProperties tokenProperties,
+                                               ObjectMapper objectMapper,
+                                               PatRepository patRepository,
                                                TeamTokenRepository teamTokenRepository, FederatedRepository federatedRepository,
-                                               @Autowired(required = false) StepRepository stepRepository) throws Exception {
+                                               StepRepository stepRepository) throws Exception {
                 http.cors(Customizer.withDefaults())
                                 .csrf(crsf -> crsf.ignoringRequestMatchers("/remote/tfe/v2/configuration-versions/*",
                                                 "/tfstate/v1/archive/*/terraform.tfstate",
                                                 "/tfstate/v1/archive/*/terraform.json.tfstate",
                                                 "/tfstate/v1/organization/*/workspace/*/backend/terraform.tfstate",
+                                                "/api/v1/internal/executor/claim",
                                                 "/webhook/v1/**", "/webhook/v2/**"))
                                 .authorizeHttpRequests(authz -> {
                                         authz
+                                                        .requestMatchers(DexWebSecurityAdapter::outsideRemoteStateScope).denyAll()
                                                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                                                         .requestMatchers("/actuator/**").permitAll()
                                                         .requestMatchers("/error").permitAll()
@@ -123,19 +144,23 @@ public class DexWebSecurityAdapter {
                                         .requestMatchers("/tofu/index.json").permitAll()
                                         .requestMatchers("/terraform/index.json").permitAll()
                                         .requestMatchers(HttpMethod.GET, "/public/v1/announcements").permitAll()
+                                        .requestMatchers(HttpMethod.POST, "/api/v1/internal/executor/claim").permitAll()
                                         .anyRequest().authenticated();
                                 })
                                 .oauth2ResourceServer(oauth2 -> {
                                         AuthenticationManagerResolver<HttpServletRequest> authenticationManagerResolver = DexAuthenticationManagerResolver
                                                         .builder()
-                                                        .dexIssuerUri(issuerUri)
-                                                        .dexAudiences(audienceValidation ? acceptedAudiences(clientId, extraAudiences) : List.of())
-                                                        .patJwtSecret(patJwtSecret)
-                                                        .internalJwtSecret(internalJwtSecret)
+                                                        .dexIssuerUri(tokenProperties.getIssuerUri())
+                                                        .dexAudiences(tokenProperties.isAudienceValidation()
+                                                                ? acceptedAudiences(tokenProperties.getClientId(), tokenProperties.getExtraAudiences())
+                                                                : List.of())
+                                                        .patJwtSecret(tokenProperties.getPat())
+                                                        .internalJwtSecret(tokenProperties.getInternal())
                                                         .patRepository(patRepository)
                                                         .teamTokenRepository(teamTokenRepository)
                                                         .federatedRepository(federatedRepository)
                                                         .stepRepository(stepRepository)
+                                                        .objectMapper(objectMapper)
                                                         .build();
                                         oauth2.authenticationManagerResolver(authenticationManagerResolver);
                                 });
@@ -164,13 +189,16 @@ public class DexWebSecurityAdapter {
                                 Arrays.asList("Access-Control-Allow-Headers", "Access-Control-Allow-Origin",
                                                 "Access-Control-Request-Method", "Access-Control-Request-Headers",
                                                 "Origin", "Cache-Control",
-                                                "Content-Type", "Accept", "Authorization", "X-TFC-Token", "X-TFC-Url"));
-                configuration.setAllowedMethods(Arrays.asList("DELETE", "GET", "POST", "PATCH", "PUT", "OPTIONS"));
+                                                "Content-Type", "Accept", "Authorization", HttpHeaders.RANGE,
+                                                "X-TFC-Token", "X-TFC-Url"));
+                configuration.setAllowedMethods(
+                                Arrays.asList("DELETE", "GET", "HEAD", "POST", "PATCH", "PUT", "OPTIONS"));
                 // The UI reads this header to tell that a step log is only the part that was saved,
-                // and X-Server-Time for announcement schedule windows.
+                // Content-Range for partial step-log tail fetches, and X-Server-Time for announcement schedule windows.
                 configuration.setExposedHeaders(List.of(
                                 StepLogResponses.INCOMPLETE_HEADER,
-                                ServerTimeResponseFilter.SERVER_TIME_HEADER));
+                                ServerTimeResponseFilter.SERVER_TIME_HEADER,
+                                HttpHeaders.CONTENT_RANGE));
                 UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
                 source.registerCorsConfiguration("/**", configuration);
                 return source;

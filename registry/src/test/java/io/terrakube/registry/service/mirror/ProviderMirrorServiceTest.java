@@ -93,7 +93,7 @@ class ProviderMirrorServiceTest {
 
     private ProviderMirrorService service() {
         MirrorDownloadGuard guard = new MirrorDownloadGuard(MirrorDownloadGuardTest.localhostIsPublic(), true, Duration.ofSeconds(10));
-        return new ProviderMirrorService(storage, guard, properties, ticketService);
+        return new ProviderMirrorService(storage, guard, properties, ticketService, objectMapper);
     }
 
     private static String sha256(byte[] data) throws Exception {

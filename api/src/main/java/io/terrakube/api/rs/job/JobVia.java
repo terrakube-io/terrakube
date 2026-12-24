@@ -14,8 +14,10 @@ public enum JobVia {
    SCHEDULE("Schedule"),
    /** Legacy OPA policy drift evaluation runs created by PolicyDriftEvaluationJob. */
    DRIFT("Drift"),
-   /** Workspace Terraform/OpenTofu drift detection and opt-in auto-remediation runs. */
+   /** Workspace Terraform/OpenTofu drift detection runs. */
    WORKSPACE_DRIFT("WorkspaceDrift"),
+   /** Workspace Terraform/OpenTofu opt-in auto-remediation runs. */
+   WORKSPACE_DRIFT_REMEDIATE("WorkspaceDriftRemediate"),
    RUN_TRIGGER("RunTrigger");
 
    private final String value;

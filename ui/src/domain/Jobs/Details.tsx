@@ -30,15 +30,7 @@ import { useAbortController, usePolling, useStructuredOutputStream } from "../..
 import WorkspaceStatusTag from "@/components/display/WorkspaceStatusTag";
 import { getWorkspaceStatusIcon } from "../../modules/workspaces/utils/workspaceStatusIcon";
 import { getWorkspaceStatusText } from "../../modules/workspaces/utils/workspaceStatusText";
-import {
-  formatJobVia,
-  IncludedItem,
-  InfracostContext,
-  Job,
-  JobStep,
-  PolicyEvaluationContext,
-  Workspace,
-} from "../types";
+import { IncludedItem, InfracostContext, Job, JobStep, PolicyEvaluationContext, Workspace } from "../types";
 import {
   ContextAvailability,
   StructuredOutputMarker,
@@ -81,6 +73,8 @@ import { formatExecutionDuration } from "./executionDuration";
 import { PolicyChecksOutput } from "./PolicyChecksOutput";
 import { CostEstimationOutput } from "./CostEstimationOutput";
 import { formatCostDelta, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
+import runVcsLinks, { VcsRunLinks } from "@/modules/workspaces/utils/runVcsLinks";
+import VcsRunRef, { JobViaRef } from "@/modules/workspaces/components/VcsRunRef";
 import "./runTokens.css";
 import "./Details.css";
 
@@ -122,6 +116,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   const [actionPending, setActionPending] = useState(false);
   const [job, setJob] = useState<AxiosResponse<Job>>();
   const [workspaceSource, setWorkspaceSource] = useState<string>();
+  const [workspaceVcsType, setWorkspaceVcsType] = useState<string>();
   const [workspaceDefaultBranch, setWorkspaceDefaultBranch] = useState<string>();
   const [workspaceVcsName, setWorkspaceVcsName] = useState<string>();
   const [steps, setSteps] = useState<JobStep[]>([]);
@@ -578,6 +573,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
                 source: workspaceEntry.attributes.source,
                 branch: workspaceEntry.attributes.branch,
                 vcsName: undefined,
+                vcsType: undefined,
               };
             }
 
@@ -589,6 +585,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
               source: workspaceEntry.attributes.source,
               branch: workspaceEntry.attributes.branch,
               vcsName: vcsDataResponse.data.data.attributes.name,
+              vcsType: vcsDataResponse.data.data.attributes.vcsType as string | undefined,
             };
           })()
         : Promise.resolve(undefined);
@@ -602,10 +599,12 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
         setWorkspaceSource(workspaceData.source);
         setWorkspaceDefaultBranch(workspaceData.branch);
         setWorkspaceVcsName(workspaceData.vcsName);
+        setWorkspaceVcsType(workspaceData.vcsType);
       } else {
         setWorkspaceSource(undefined);
         setWorkspaceDefaultBranch(undefined);
         setWorkspaceVcsName(undefined);
+        setWorkspaceVcsType(undefined);
       }
 
       setSteps(jobSteps.sort(sortbyName));
@@ -998,12 +997,12 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     return null;
   };
 
-  const renderSourceFacts = (attributes: Job["attributes"]) => {
+  const renderSourceFacts = (attributes: Job["attributes"], vcs: VcsRunLinks) => {
     if (workspaceDefaultBranch === "remote-content") {
       return <p className="run-facts-note">CLI-driven workflow: no VCS source for this run.</p>;
     }
     const overrideBranch = (attributes as { overrideBranch?: string }).overrideBranch;
-    const facts = [
+    const facts: { label: string; value?: string; mono: boolean; href?: string }[] = [
       { label: "Source", value: workspaceSource, mono: true },
       { label: "Default branch", value: workspaceDefaultBranch, mono: true },
       {
@@ -1011,7 +1010,8 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
         value: overrideBranch !== workspaceDefaultBranch ? overrideBranch : undefined,
         mono: true,
       },
-      { label: "Commit", value: attributes.commitId, mono: true },
+      { label: "Pull request", value: vcs.pullRequest?.label, mono: false, href: vcs.pullRequest?.href },
+      { label: "Commit", value: attributes.commitId, mono: true, href: vcs.commit?.href },
       { label: "VCS", value: workspaceVcsName, mono: false },
     ].filter((fact) => fact.value);
     if (facts.length === 0) return null;
@@ -1020,7 +1020,11 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
         {facts.map((fact) => (
           <div key={fact.label}>
             <dt>{fact.label}</dt>
-            <dd>{fact.mono ? <code>{fact.value}</code> : fact.value}</dd>
+            <dd>
+              <VcsRunRef link={{ label: fact.value ?? "", href: fact.href }}>
+                {fact.mono ? <code>{fact.value}</code> : fact.value}
+              </VcsRunRef>
+            </dd>
           </div>
         ))}
       </dl>
@@ -1036,7 +1040,13 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   }
 
   const attributes = job.data.attributes;
-  const commitId = attributes.commitId && attributes.commitId !== "000000000" ? attributes.commitId : undefined;
+  const vcs = runVcsLinks({
+    source: workspaceSource,
+    vcsType: workspaceVcsType,
+    via: attributes.via,
+    prNumber: attributes.prNumber,
+    commitId: attributes.commitId,
+  });
   const guard = parseIncompleteVariableGuard(attributes.output);
   // Only a run that is over can have been closed by Terrakube; the line in the output means nothing on one that is not.
   const closedReason =
@@ -1055,23 +1065,30 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
         <div className="job-headline">
           <WorkspaceStatusTag status={attributes.status} />
           <h2 className="job-headline-title">Run #{job.data.id}</h2>
-          {(workspaceName || commitId) && (
+          {(workspaceName || vcs.commit) && (
             <span className="job-headline-meta">
               {workspaceName}
-              {workspaceName && commitId && " · "}
-              {commitId && <code>{commitId.slice(0, 7)}</code>}
+              {workspaceName && vcs.commit && " · "}
+              {vcs.commit && (
+                <VcsRunRef link={vcs.commit}>
+                  <code>{vcs.commit.label}</code>
+                </VcsRunRef>
+              )}
             </span>
           )}
         </div>
         <p className="run-byline">
           <Avatar size={20} shape="square" icon={<UserOutlined />} />
           <span>
-            <strong>{attributes.createdBy}</strong> triggered a run from <strong>{formatJobVia(attributes.via)}</strong>{" "}
+            <strong>{attributes.createdBy}</strong> triggered a run from{" "}
+            <strong>
+              <JobViaRef via={attributes.via} pullRequest={vcs.pullRequest} />
+            </strong>{" "}
             {attributes.createdDate ? relativeTime(attributes.createdDate) : ""}
             <ApprovalAttribution approvedBy={attributes.approvedBy} approvedAt={attributes.approvedAt} />
           </span>
         </p>
-        {renderSourceFacts(attributes)}
+        {renderSourceFacts(attributes, vcs)}
         {attributes.variableNames && attributes.variableNames.length > 0
           ? renderJobVariables(attributes.variableNames)
           : null}
@@ -1093,7 +1110,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
               ) : (
                 <b>run #{triggeredBy.jobId}</b>
               )}{" "}
-              changed state.
+              {attributes.via === "WorkspaceDriftRemediate" ? "detected infrastructure drift." : "changed state."}
               {(attributes.cascadeDepth ?? 0) > 1 && ` It is ${attributes.cascadeDepth} triggers deep in the chain.`}
             </>
           }

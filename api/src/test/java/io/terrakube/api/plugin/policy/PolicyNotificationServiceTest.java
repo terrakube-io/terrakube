@@ -63,6 +63,7 @@ class PolicyNotificationServiceTest {
         NotificationConfiguration config = new NotificationConfiguration();
         config.setId(UUID.randomUUID());
         config.setName("slack-alerts");
+        config.setOrganization(org);
         config.setChannelType(NotificationChannelType.SLACK);
 
         PolicySet policySet = new PolicySet();
@@ -111,6 +112,41 @@ class PolicyNotificationServiceTest {
 
         policyNotificationService.sendPolicyViolationNotification(job, List.of(policySet), "Violations detected");
 
+        verify(notificationOutboxRepository, never()).save(any());
+    }
+
+    @Test
+    void skipsNotificationConfigurationFromAnotherOrganization() {
+        Organization orgA = new Organization();
+        orgA.setId(UUID.randomUUID());
+        orgA.setName("org-a");
+        Organization orgB = new Organization();
+        orgB.setId(UUID.randomUUID());
+        orgB.setName("org-b");
+
+        Workspace ws = new Workspace();
+        ws.setId(UUID.randomUUID());
+        ws.setName("test-ws");
+
+        Job job = new Job();
+        job.setId(44);
+        job.setOrganization(orgA);
+        job.setWorkspace(ws);
+
+        NotificationConfiguration foreignConfig = new NotificationConfiguration();
+        foreignConfig.setId(UUID.randomUUID());
+        foreignConfig.setName("foreign-slack");
+        foreignConfig.setOrganization(orgB);
+        foreignConfig.setChannelType(NotificationChannelType.SLACK);
+
+        PolicySet policySet = new PolicySet();
+        policySet.setId(UUID.randomUUID());
+        policySet.setName("cis-benchmark");
+        policySet.setNotificationConfiguration(foreignConfig);
+
+        policyNotificationService.sendPolicyViolationNotification(job, List.of(policySet), "Violations detected");
+
+        verify(notificationPayloadRenderer, never()).render(any(), any());
         verify(notificationOutboxRepository, never()).save(any());
     }
 }

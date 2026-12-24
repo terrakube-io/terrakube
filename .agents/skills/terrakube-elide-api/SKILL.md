@@ -144,6 +144,39 @@ Terrakube uses **Liquibase** to manage database migrations across supported RDBM
    <include file="/db/changelog/local/changelog-2.32.0-new-entity.xml" />
    ```
 
+### Adding Boolean Columns to Existing Tables
+
+JPA/Elide entities in Terrakube typically map boolean flags as **primitive `boolean`** (not boxed `Boolean`). Because primitive `boolean` cannot hold `null`, any `NULL` database value causes Hibernate hydration to fail (`PropertyAccessException` / `NullPointerException`). In addition, relying solely on `defaultValueBoolean` in `<addColumn>` without an explicit backfill is not uniformly safe across all supported RDBMS engines.
+
+Always use the **3-step pattern** (matching `changelog-2.35.0-project-remote-state.xml`):
+
+```xml
+<changeSet id="<version>-<feature>" author="terrakube">
+    <!-- 1. Add column nullable with defaultValueBoolean -->
+    <addColumn tableName="workspace">
+        <column name="example_flag" type="boolean" defaultValueBoolean="false"/>
+    </addColumn>
+    <!-- 2. Explicitly backfill existing NULL rows -->
+    <update tableName="workspace">
+        <column name="example_flag" valueBoolean="false"/>
+        <where>example_flag IS NULL</where>
+    </update>
+    <!-- 3. Enforce NOT NULL constraint -->
+    <addNotNullConstraint tableName="workspace" columnName="example_flag" columnDataType="boolean"/>
+</changeSet>
+```
+
+> [!WARNING]
+> **Never edit an already-tagged changeset**: Once a migration is included in a release or beta tag (for example, `2.35.0-beta.5`), modifying it breaks Liquibase MD5 checksum validation on databases that already executed it. Add a new idempotent fixup migration with guarded `WHERE <column> IS NULL` `<update>` statements instead (see `changelog-2.35.0-boolean-null-backfill.xml`, `changelog-2.33.0-pr-apply-enabled-fix.xml`, and `changelog-2.31.0-pr-workflow-fix.xml`).
+
+#### Fast Liquibase Changelog Verification
+To verify that the full Liquibase changelog applies cleanly against H2 without starting Spring Boot or Quartz, run from the `terrakube/` repository root:
+
+```bash
+sdk use java 25.0.4-librca
+mvn test -pl api -am -Dtest=DemoChangelogFinopsTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+
 ---
 
 ## 5. End-to-End Checklist for Adding a New Elide Feature

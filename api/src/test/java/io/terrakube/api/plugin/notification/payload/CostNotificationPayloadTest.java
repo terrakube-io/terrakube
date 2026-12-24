@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.notification.payload;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.cost.InfracostContextExtractor;
@@ -129,7 +130,8 @@ class CostNotificationPayloadTest {
         NotificationDeliveryService deliveryService = mock(NotificationDeliveryService.class);
 
         JobNotificationTrigger trigger = new JobNotificationTrigger(
-                configResolver, renderer, outboxRepository, dispatchServiceMock, failureSummaryService);
+                configResolver, renderer, outboxRepository, dispatchServiceMock, failureSummaryService,
+                new NotificationProperties());
 
         Organization org = new Organization();
         org.setId(UUID.randomUUID());

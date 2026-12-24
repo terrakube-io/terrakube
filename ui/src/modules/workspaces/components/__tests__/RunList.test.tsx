@@ -33,10 +33,10 @@ const job = (id: string, status: JobStatus, extra: Partial<FlatJob> = {}): FlatJ
   ...extra,
 });
 
-const renderList = (jobs: FlatJob[]) =>
+const renderList = (jobs: FlatJob[], source?: string) =>
   render(
     <MemoryRouter>
-      <RunList jobs={jobs} onRunClick={jest.fn()} runLink={(id) => `/runs/${id}`} />
+      <RunList jobs={jobs} source={source} onRunClick={jest.fn()} runLink={(id) => `/runs/${id}`} />
     </MemoryRouter>
   );
 
@@ -274,6 +274,22 @@ describe("RunList", () => {
     renderList([job("1", JobStatus.Completed, { via: "Github" as never, prNumber: 1873 })]);
 
     expect(screen.getByText(/PR #1873/)).toBeInTheDocument();
+  });
+
+  it("links the pull request and the commit into the workspace's repository", () => {
+    renderList(
+      [job("1", JobStatus.Completed, { via: "Github" as never, prNumber: 1873 })],
+      "git@github.com:acme/infra.git"
+    );
+
+    expect(screen.getByRole("link", { name: "GitHub PR #1873" })).toHaveAttribute(
+      "href",
+      "https://github.com/acme/infra/pull/1873"
+    );
+    expect(screen.getByRole("link", { name: "937b249" })).toHaveAttribute(
+      "href",
+      "https://github.com/acme/infra/commit/937b249da41c50a9e944f7205e95f694842c5394"
+    );
   });
 
   it("filters by status and search, and clears back to every run", () => {

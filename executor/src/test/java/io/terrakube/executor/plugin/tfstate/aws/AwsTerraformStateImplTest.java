@@ -54,7 +54,7 @@ class AwsTerraformStateImplTest {
         terraformOutputPathService = mock(TerraformOutputPathService.class);
         terraformStatePathService = mock(TerraformStatePathService.class);
 
-        awsTerraformState = AwsTerraformStateImpl.builder()
+        awsTerraformState = AwsTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .s3client(s3Client)
                 .bucketName(bucketName)
                 .region(region)

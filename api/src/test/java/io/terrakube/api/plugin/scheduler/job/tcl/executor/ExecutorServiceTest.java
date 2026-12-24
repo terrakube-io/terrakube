@@ -37,6 +37,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +50,7 @@ import org.mockito.ArgumentCaptor;
 import io.terrakube.api.plugin.execution.JobVariablesService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.PersistentExecutorService;
 import io.terrakube.api.repository.GlobalVarRepository;
+import io.terrakube.api.repository.SshRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.VcsRepository;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -74,12 +76,13 @@ class ExecutorServiceTest {
     @Mock private GlobalVarRepository globalVarRepository;
     @Mock private CollectionResolutionService collectionResolutionService;
     @Mock private StepRepository stepRepository;
+    @Mock private SshRepository sshRepository;
     @Mock private VcsRepository vcsRepository;
     @Mock private PersistentExecutorService persistentExecutorService;
     @Mock private io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral.EphemeralExecutorService ephemeralExecutorService;
     @Mock private io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService dynamicCredentialsService;
     @Mock private io.terrakube.api.plugin.scheduler.ExecutionLease lease;
-    @Spy private JobVariablesService jobVariablesService = new JobVariablesService(encryption());
+    @Spy private JobVariablesService jobVariablesService = new JobVariablesService(encryption(), new com.fasterxml.jackson.databind.ObjectMapper());
 
     private static io.terrakube.api.plugin.security.encryption.EncryptionService encryption() {
         var encryption = new io.terrakube.api.plugin.security.encryption.EncryptionService();
@@ -95,7 +98,7 @@ class ExecutorServiceTest {
 
     @BeforeEach
     void setUp() {
-        executorService.publicUrls = new PublicUrls("", "localhost", "");
+        executorService.publicUrls = new PublicUrls("", "localhost", "", "");
 
         workspace = new Workspace();
         workspace.setName("my-workspace");
@@ -557,17 +560,19 @@ class ExecutorServiceTest {
     }
 
     private Job jobWithVcsWorkspace() {
+        Organization organization = new Organization();
+        organization.setId(UUID.randomUUID());
+
         Vcs vcs = new Vcs();
         vcs.setVcsType(VcsType.GITHUB);
         vcs.setConnectionType(VcsConnectionType.STANDALONE);
-
-        Organization organization = new Organization();
-        organization.setId(UUID.randomUUID());
+        vcs.setOrganization(organization);
 
         Workspace vcsWorkspace = new Workspace();
         vcsWorkspace.setId(UUID.randomUUID());
         vcsWorkspace.setName("my-workspace");
         vcsWorkspace.setBranch("main");
+        vcsWorkspace.setOrganization(organization);
         vcsWorkspace.setVcs(vcs);
         vcsWorkspace.setSource("https://github.com/example/repo.git");
 
@@ -1128,11 +1133,12 @@ class ExecutorServiceTest {
         verify(ephemeralExecutorService, never()).send(any(), any());
     }
 
-    @Test
-    void planStepSetsRunPhaseVariablesAndOverwritesStaleWorkspaceValues() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void taggedDispatchRespectsNativeFlagAndOverwritesStaleRunPhase(boolean nativeEnabled) throws Exception {
         dispatchableJob();
         Variable enableAws = new Variable();
-        enableAws.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        enableAws.setKey("TFC_AWS_PROVIDER_AUTH_central_dev");
         enableAws.setValue("true");
         enableAws.setCategory(Category.ENV);
         Variable staleEnv = new Variable();
@@ -1143,17 +1149,36 @@ class ExecutorServiceTest {
         staleTfVar.setKey("TF_VAR_terrakube_run_phase");
         staleTfVar.setValue("apply");
         staleTfVar.setCategory(Category.ENV);
-        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableAws, staleEnv, staleTfVar)));
+        Variable nativeFlag = new Variable();
+        nativeFlag.setKey("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+        nativeFlag.setValue(Boolean.toString(nativeEnabled));
+        nativeFlag.setCategory(Category.ENV);
+        Variable role = new Variable();
+        role.setKey("AWS_ROLE_ARN");
+        role.setValue("workspace-role");
+        role.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(enableAws, staleEnv, staleTfVar, nativeFlag, role)));
         when(dynamicCredentialsService.runPhase(eq(job), any())).thenReturn("plan");
-        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), eq("plan")))
-                .thenAnswer(inv -> new HashMap<>(inv.<HashMap<String, String>>getArgument(1)));
+        var identities = new java.util.HashMap<String, io.terrakube.common.credentials.AwsWebIdentity>();
+        identities.put("central_dev", new io.terrakube.common.credentials.AwsWebIdentity("alias-role", "token"));
+        if (nativeEnabled) {
+            identities.put("", new io.terrakube.common.credentials.AwsWebIdentity("native-role", "token"));
+        }
+        when(dynamicCredentialsService.generateTfcAwsCredentials(eq(job), any(), eq(Set.of("central_dev")), eq("plan")))
+                .thenReturn(identities);
 
         executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
 
         ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
         verify(persistentExecutorService, times(1)).send(eq(job), captor.capture());
-        verify(dynamicCredentialsService).generateDynamicCredentialsAws(eq(job), any(), eq("plan"));
-        assertThat(captor.getValue().getEnvironmentVariables())
+        assertThat(captor.getValue().getAwsProviderIdentities()).isEqualTo(identities);
+        var env = captor.getValue().getEnvironmentVariables();
+        if (nativeEnabled) {
+            assertThat(env).doesNotContainKeys("ENABLE_DYNAMIC_CREDENTIALS_AWS", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE");
+        } else {
+            assertThat(env).containsEntry("AWS_ROLE_ARN", "workspace-role");
+        }
+        assertThat(env)
                 .containsEntry("TERRAKUBE_RUN_PHASE", "plan")
                 .containsEntry("TF_VAR_terrakube_run_phase", "plan");
     }
@@ -1357,7 +1382,7 @@ class ExecutorServiceTest {
     void explicitHostnameWinsDuringMigration(String publicUrl) throws Exception {
         dispatchableJob();
         workspace.setBranch("remote-content");
-        executorService.publicUrls = new PublicUrls(publicUrl, "localhost", "");
+        executorService.publicUrls = new PublicUrls(publicUrl, "localhost", "", "");
         String path = "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
         workspace.setSource("https://localhost" + path);
 
@@ -1377,7 +1402,7 @@ class ExecutorServiceTest {
     void singleDomainDispatchPersistsAppliedSourceAndReusesItForManualPlans(String publicUrl) throws Exception {
         dispatchableJob();
         workspace.setBranch("remote-content");
-        executorService.publicUrls = new PublicUrls(publicUrl, "", "");
+        executorService.publicUrls = new PublicUrls(publicUrl, "", "", "");
         String base = publicUrl + "/api";
         String source = base + "/remote/tfe/v2/configuration-versions/" + UUID.randomUUID() + "/terraformContent.tar.gz";
         workspace.setSource("empty");
@@ -1408,7 +1433,7 @@ class ExecutorServiceTest {
     void singleDomainRejectsLegacyPathBeforePersistenceOrDispatch() throws Exception {
         dispatchableJob();
         workspace.setBranch("remote-content");
-        executorService.publicUrls = new PublicUrls("https://shared.example.com", "", "");
+        executorService.publicUrls = new PublicUrls("https://shared.example.com", "", "", "");
         String source = "https://shared.example.com/remote/tfe/v2/configuration-versions/abc/terraformContent.tar.gz";
         workspace.setSource(source);
         assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
@@ -1524,6 +1549,7 @@ class ExecutorServiceTest {
         extVcs.setId(extensionVcsId);
         extVcs.setVcsType(VcsType.GITHUB);
         extVcs.setConnectionType(VcsConnectionType.STANDALONE);
+        extVcs.setOrganization(vcsJob.getOrganization());
         when(vcsRepository.findById(extensionVcsId)).thenReturn(Optional.of(extVcs));
         org.springframework.test.util.ReflectionTestUtils.setField(executorService, "toolsRepository", "https://github.com/example/extensions.git");
         when(tokenService.getReadOnlyRepositoryAccessToken("https://github.com/example/extensions.git", extVcs))
@@ -1558,5 +1584,173 @@ class ExecutorServiceTest {
         verify(persistentExecutorService, times(2)).send(eq(vcsJob), withScriptCaptor.capture());
         assertThat(withScriptCaptor.getValue().getEnvironmentVariables())
                 .containsEntry("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", "ghs_ext_scoped");
+    }
+
+    @Test
+    void bootstrapAuthAttachesMintedTokensAndApiStorageStreamingFlag() throws Exception {
+        String secret = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("0123456789abcdef0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var mintingService = new io.terrakube.api.plugin.security.token.InternalTokenMintingService(secret, 5, 360);
+        executorService.bootstrapAuthEnabled = true;
+        executorService.internalTokenMintingService = mintingService;
+
+        Organization org = new Organization();
+        org.setId(UUID.randomUUID());
+        org.setName("acme");
+        workspace.setId(UUID.randomUUID());
+        workspace.setOrganization(org);
+        workspace.setBranch("main");
+        job.setOrganization(org);
+
+        Variable streamingVar = new Variable();
+        streamingVar.setCategory(Category.ENV);
+        streamingVar.setKey("TERRAKUBE_STORAGE_API_STREAMING");
+        streamingVar.setValue("true");
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(streamingVar)));
+
+        executorService.execute(job, "step-uuid-1", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        ExecutorContext sent = captor.getValue();
+        assertThat(sent.isUseApiStorageStreaming()).isTrue();
+        // Tokens are minted fresh at claim time inside ExecutorClaimController.claim(), not at dispatch time
+        assertThat(sent.getWorkspaceToken()).isNull();
+        assertThat(sent.getExecutorServiceToken()).isNull();
+        assertThat(sent.getExecutorServiceTokenExpiresAtEpochSeconds()).isNull();
+    }
+
+    @Test
+    void moduleSshKeyPopulatesContextOnlyForWorkspaceOrganization() throws Exception {
+        Organization orgA = new Organization();
+        orgA.setId(UUID.randomUUID());
+        orgA.setName("org-a");
+        Organization orgB = new Organization();
+        orgB.setId(UUID.randomUUID());
+        orgB.setName("org-b");
+
+        workspace.setId(UUID.randomUUID());
+        workspace.setOrganization(orgA);
+        workspace.setBranch("main");
+        job.setOrganization(orgA);
+
+        UUID ownKeyId = UUID.randomUUID();
+        Ssh ownKey = new Ssh();
+        ownKey.setId(ownKeyId);
+        ownKey.setOrganization(orgA);
+        ownKey.setPrivateKey("own-private-key");
+        when(sshRepository.findById(ownKeyId)).thenReturn(Optional.of(ownKey));
+
+        workspace.setModuleSshKey(ownKeyId.toString());
+        executorService.execute(job, "step-own-key", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getModuleSshKey()).isEqualTo("own-private-key");
+
+        UUID foreignKeyId = UUID.randomUUID();
+        Ssh foreignKey = new Ssh();
+        foreignKey.setId(foreignKeyId);
+        foreignKey.setOrganization(orgB);
+        foreignKey.setPrivateKey("foreign-private-key");
+        when(sshRepository.findById(foreignKeyId)).thenReturn(Optional.of(foreignKey));
+
+        workspace.setModuleSshKey(foreignKeyId.toString());
+        assertThatThrownBy(() -> executorService.execute(job, "step-foreign-key", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("Module SSH key does not belong to the workspace organization");
+        verify(persistentExecutorService, times(1)).send(eq(job), any());
+    }
+
+    @Test
+    void blankModuleSshKeySkipsRepositoryLookup() throws Exception {
+        Organization org = new Organization();
+        org.setId(UUID.randomUUID());
+        org.setName("org-a");
+        workspace.setId(UUID.randomUUID());
+        workspace.setOrganization(org);
+        workspace.setBranch("main");
+        workspace.setModuleSshKey("   ");
+        job.setOrganization(org);
+
+        executorService.execute(job, "step-blank-key", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getModuleSshKey()).isNull();
+        verify(sshRepository, never()).findById(any());
+    }
+
+    @Test
+    void rejectsForeignOrgPrivateExtensionVcsBeforeTokenFetch() throws Exception {
+        Job vcsJob = jobWithVcsWorkspace();
+        vcsJob.getWorkspace().setTerraformVersion("1.9.0");
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
+                .thenReturn("ghs_ws_scoped");
+
+        Organization otherOrg = new Organization();
+        otherOrg.setId(UUID.randomUUID());
+        UUID extensionVcsId = UUID.randomUUID();
+        Vcs foreignExtVcs = new Vcs();
+        foreignExtVcs.setId(extensionVcsId);
+        foreignExtVcs.setVcsType(VcsType.GITHUB);
+        foreignExtVcs.setConnectionType(VcsConnectionType.STANDALONE);
+        foreignExtVcs.setOrganization(otherOrg);
+        when(vcsRepository.findById(extensionVcsId)).thenReturn(Optional.of(foreignExtVcs));
+        org.springframework.test.util.ReflectionTestUtils.setField(executorService, "toolsRepository", "https://github.com/example/extensions.git");
+
+        Variable extAuth = new Variable();
+        extAuth.setCategory(Category.ENV);
+        extAuth.setKey("PRIVATE_EXTENSION_VCS_ID_AUTH");
+        extAuth.setValue(extensionVcsId.toString());
+        when(variableRepository.findByWorkspace(vcsJob.getWorkspace())).thenReturn(Optional.of(List.of(extAuth)));
+
+        Flow scriptFlow = flow(FlowType.terraformPlan);
+        Command cmd = new Command();
+        cmd.setRuntime("BASH");
+        cmd.setScript("echo hi");
+        cmd.setBefore(true);
+        scriptFlow.setCommands(List.of(cmd));
+
+        assertThatThrownBy(() -> executorService.execute(vcsJob, "step-foreign-ext", scriptFlow))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("VCS for private extension repository does not belong to the workspace organization");
+        verify(tokenService, never()).getReadOnlyRepositoryAccessToken("https://github.com/example/extensions.git", foreignExtVcs);
+        verify(persistentExecutorService, never()).send(eq(vcsJob), any());
+    }
+
+    @Test
+    void rejectsForeignOrgWorkspaceVcsAndSsh() throws Exception {
+        Organization orgA = new Organization();
+        orgA.setId(UUID.randomUUID());
+        Organization orgB = new Organization();
+        orgB.setId(UUID.randomUUID());
+
+        workspace.setId(UUID.randomUUID());
+        workspace.setOrganization(orgA);
+        workspace.setBranch("main");
+        job.setOrganization(orgA);
+
+        Vcs foreignVcs = new Vcs();
+        foreignVcs.setVcsType(VcsType.GITHUB);
+        foreignVcs.setConnectionType(VcsConnectionType.STANDALONE);
+        foreignVcs.setOrganization(orgB);
+        workspace.setVcs(foreignVcs);
+
+        assertThatThrownBy(() -> executorService.execute(job, "step-foreign-vcs", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("VCS does not belong to the workspace organization");
+        verify(tokenService, never()).getReadOnlyRepositoryAccessToken(any(), any());
+        verify(persistentExecutorService, never()).send(any(), any());
+
+        workspace.setVcs(null);
+        Ssh foreignSsh = new Ssh();
+        foreignSsh.setOrganization(orgB);
+        foreignSsh.setSshType(io.terrakube.api.rs.ssh.SshType.rsa);
+        foreignSsh.setPrivateKey("foreign-key");
+        workspace.setSsh(foreignSsh);
+
+        assertThatThrownBy(() -> executorService.execute(job, "step-foreign-ssh", flow(FlowType.terraformPlan)))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("SSH does not belong to the workspace organization");
+        verify(persistentExecutorService, never()).send(any(), any());
     }
 }

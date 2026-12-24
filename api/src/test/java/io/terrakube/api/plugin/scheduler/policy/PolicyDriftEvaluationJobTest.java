@@ -76,6 +76,7 @@ class PolicyDriftEvaluationJobTest {
                 2,
                 12
         );
+        driftJob.destroyedWorkspaceCheck = Mockito.mock(DestroyedWorkspaceCheck.class);
     }
 
     @Test
@@ -131,6 +132,10 @@ class PolicyDriftEvaluationJobTest {
         String decodedTcl = new String(Base64.getDecoder().decode(dispatched.getTcl()), StandardCharsets.UTF_8);
         assertTrue(decodedTcl.contains("type: policyEvaluation"));
         verify(scheduleJobService).createJobContextAfterCommit(savedJob);
+
+        when(driftJob.destroyedWorkspaceCheck.isEmptyAfterDestroy(wsWithPolicies, completedJob)).thenReturn(true);
+        driftJob.execute(context);
+        verify(jobCreationWriter, Mockito.times(1)).create(any());
     }
 
     @Test
@@ -250,6 +255,7 @@ class PolicyDriftEvaluationJobTest {
                 2,
                 12
         );
+        throttledDriftJob.destroyedWorkspaceCheck = Mockito.mock(DestroyedWorkspaceCheck.class);
 
         Organization org = new Organization();
         org.setId(UUID.randomUUID());

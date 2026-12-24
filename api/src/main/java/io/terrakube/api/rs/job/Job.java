@@ -7,6 +7,7 @@ import java.util.Date;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.job.JobManageHook;
+import io.terrakube.api.rs.hooks.job.JobMetricsHook;
 import io.terrakube.api.rs.hooks.job.JobBranchPolicyHook;
 import io.terrakube.api.rs.hooks.job.JobRunRightsHook;
 import io.terrakube.api.rs.hooks.job.JobVariablesHook;
@@ -125,6 +126,7 @@ public class Job extends GenericAuditFields {
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = JobApprovalHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = JobNotificationHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = JobNotificationHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = JobMetricsHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = JobArtifactsCleanupHook.class)
     @Enumerated(EnumType.STRING)
     private JobStatus status = JobStatus.pending;
@@ -209,6 +211,10 @@ public class Job extends GenericAuditFields {
     @UpdatePermission(expression = "user is a super service OR executor service manage job")
     @Column(name = "terraform_plan")
     private String terraformPlan;
+
+    @Exclude
+    @Column(name = "evaluation_source_step", updatable = false)
+    private String evaluationSourceStep;
 
     // Where the executor stored the files a plan step produced for its apply step, and their
     // sha256. Written by the executor only: the apply step reads the location from here, so a user

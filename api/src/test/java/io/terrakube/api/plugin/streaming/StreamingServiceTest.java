@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.streaming;
 
+import io.terrakube.api.plugin.logs.LogsProperties;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.rs.job.Job;
@@ -54,7 +55,7 @@ class StreamingServiceTest {
         completed.setStatus(JobStatus.completed);
         when(stepRepository.findById(stepId)).thenReturn(Optional.of(completed));
 
-        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, 5000);
+        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, new LogsProperties());
         String result = service.getCurrentLogs(stepId.toString(), "");
 
         assertEquals("", result);
@@ -77,7 +78,7 @@ class StreamingServiceTest {
                         MapRecord.create("7", Map.of("output", "line A")),
                         MapRecord.create("7", Map.of("output", "line B"))));
 
-        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, 5000);
+        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, new LogsProperties());
         String result = service.getCurrentLogs(stepId.toString(), "");
 
         assertTrue(result.contains("line A"));
@@ -96,7 +97,7 @@ class StreamingServiceTest {
         when(jobRepository.findById(7)).thenReturn(Optional.of(job));
         SseEmitter emitter = mock(SseEmitter.class);
 
-        new StreamingService(stepRepository, redisStreamReader, jobRepository, 5000)
+        new StreamingService(stepRepository, redisStreamReader, jobRepository, new LogsProperties())
                 .streamJobContext("7", emitter, RecordId.of("0-0"), null);
 
         verify(emitter).complete();
@@ -143,7 +144,7 @@ class StreamingServiceTest {
         when(redisStreamReader.firstEntryId("7-context")).thenReturn(org.springframework.data.redis.connection.stream.RecordId.of("50-0"));
         when(redisStreamReader.readAfter(eq("7-context"), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of());
-        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, 5000);
+        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, new LogsProperties());
         RecordingEmitter emitter = new RecordingEmitter();
 
         service.streamJobContext("7", emitter, org.springframework.data.redis.connection.stream.RecordId.of("10-0"),
@@ -160,7 +161,7 @@ class StreamingServiceTest {
     @Test
     @Timeout(10)
     void contextStreamRotatesAfterTheMaximumStreamDurationSoTheClientCanTellRotationFromCompletion() throws Exception {
-        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, 5000);
+        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, new LogsProperties());
         service.maxStreamDuration = java.time.Duration.ZERO;
         RecordingEmitter emitter = new RecordingEmitter();
 

@@ -1,9 +1,24 @@
 package io.terrakube.api;
 
+import com.yahoo.elide.RefreshableElide;
+import com.yahoo.elide.core.pagination.PaginationImpl;
+import com.yahoo.elide.core.type.ClassType;
+
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.collection.Collection;
+import io.terrakube.api.rs.collection.Reference;
+import io.terrakube.api.rs.collection.item.Item;
+import io.terrakube.api.rs.globalvar.Globalvar;
+import io.terrakube.api.rs.policy.PolicyAttachment;
+import io.terrakube.api.rs.policy.PolicyExemption;
+import io.terrakube.api.rs.policy.PolicySet;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.access.ProjectAccess;
+import io.terrakube.api.rs.project.tag.ProjectTag;
+import io.terrakube.api.rs.workspace.parameters.Variable;
+
 import jakarta.persistence.EntityManagerFactory;
+
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
@@ -19,9 +34,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
 // Project reads are filtered in SQL (ProjectReadFilter), so clients can page, sort and search explicitly.
@@ -36,6 +52,19 @@ class ProjectPaginationTests extends ServerApplicationTests {
     private EntityManagerFactory entityManagerFactory;
 
     private List<Project> seeded = new ArrayList<>();
+
+    @Autowired
+    private RefreshableElide elide;
+
+    @Test
+    void implicitPageSizesMatchProjectQueryClient() {
+        var settings = elide.getElide().getElideSettings();
+        for (Class<?> type : List.of(Collection.class, Item.class, Reference.class, PolicySet.class,
+                PolicyAttachment.class, PolicyExemption.class, Globalvar.class, Variable.class)) {
+            assertEquals(500, PaginationImpl.getDefaultPagination(ClassType.of(type), settings).getLimit(), type.getName());
+        }
+        assertEquals(10000, PaginationImpl.getDefaultPagination(ClassType.of(ProjectTag.class), settings).getLimit());
+    }
 
     @BeforeEach
     public void setup() {

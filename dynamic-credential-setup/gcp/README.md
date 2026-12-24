@@ -11,6 +11,16 @@ Validate the following endpoints are working:
 - https://terrakube-api.mydomain.com/.well-known/jwks
 - https://terrakube-api.mydomain.com/.well-known/openid-configuration
 
+### Signing algorithm
+
+Tokens are signed with RS512 by default. Google documents RS256 and ES256 for workload identity federation, so with PEM keys you can switch to RS256 by setting this environment variable on the **API** container:
+
+```sh
+DynamicCredentialAlgorithm=RS256
+```
+
+The token header, JWKS and OpenID configuration all follow this setting. Use a new `DynamicCredentialId` when you change it on a running installation, so verifiers don't match new tokens against a cached key with the old algorithm. `aws-kms` signing only supports RS512.
+
 Set terraform variables using: ***"variables.auto.tfvars"***
 
 ```terraform

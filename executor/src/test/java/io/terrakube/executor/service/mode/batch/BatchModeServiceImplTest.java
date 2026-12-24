@@ -42,7 +42,7 @@ class BatchModeServiceImplTest {
         flagsProperties = new ExecutorFlagsProperties();
         InternalSecretLoader secretLoader = new InternalSecretLoader(secretKey, null);
         encryptionService = new EncryptionService(secretLoader);
-        batchModeService = new BatchModeServiceImpl(executorJob, flagsProperties, encryptionService, shutdownService);
+        batchModeService = new BatchModeServiceImpl(executorJob, flagsProperties, encryptionService, shutdownService, new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     @Test
@@ -147,7 +147,7 @@ class BatchModeServiceImplTest {
         AtomicInteger capturedExitCode = new AtomicInteger(-1);
         realShutdownService.setExitHandler(capturedExitCode::set);
 
-        BatchModeServiceImpl service = new BatchModeServiceImpl(executorJob, flagsProperties, encryptionService, realShutdownService);
+        BatchModeServiceImpl service = new BatchModeServiceImpl(executorJob, flagsProperties, encryptionService, realShutdownService, new com.fasterxml.jackson.databind.ObjectMapper());
 
         ContextRefreshedEvent event = mock(ContextRefreshedEvent.class);
         service.onApplicationEvent(event);

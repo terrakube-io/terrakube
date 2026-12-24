@@ -145,6 +145,7 @@ class RedisEnvironmentPostProcessorTest {
                 .web(WebApplicationType.NONE)
                 .properties("TerrakubeRedisHostname=wired-redis", "TerrakubeRedisPort=6391",
                         "TerrakubeRedisPassword=wiredPass")
+                .properties("TerraformStateType=HttpTerraformStateImpl")
                 .run()) {
             assertThat(context.getEnvironment().getPropertySources()
                     .contains("terrakubeRedis")).isTrue();
@@ -192,6 +193,7 @@ class RedisEnvironmentPostProcessorTest {
         StandardEnvironment environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
                 "io.terrakube.executor.secrets.directory", secrets.getAbsolutePath(),
+                "io.terrakube.executor.redis.hostname", "redis.local",
                 "io.terrakube.executor.redis.ssl", "true",
                 "io.terrakube.executor.redis.truststorePath", "/certs/redis.jks",
                 "io.terrakube.executor.redis.truststorePassword", "")));
@@ -258,6 +260,60 @@ class RedisEnvironmentPostProcessorTest {
                     assertThat(provider.getCacheName()).isEqualTo("my-rg");
                     assertThat(provider.getRegion()).isEqualTo(Region.US_EAST_1);
                     assertThat(provider.isServerless()).isFalse();
+                });
+    }
+
+    @Test
+    void redisDisabledWithLogViaApiSkipsRedisMappingAndExcludesRedisAutoConfiguration() {
+        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(BootWiring.class)
+                .web(WebApplicationType.NONE)
+                .properties("ExecutorRedisEnabled=false", "LogViaApi=true")
+                .properties("TerraformStateType=HttpTerraformStateImpl")
+                .run()) {
+            assertThat(context.getEnvironment().getPropertySources().contains("terrakubeRedis")).isFalse();
+            assertThat(context.getEnvironment().getPropertySources()
+                    .contains(RedisEnvironmentPostProcessor.DISABLED_PROPERTY_SOURCE_NAME)).isTrue();
+            assertThat(context.getEnvironment().getProperty("spring.autoconfigure.exclude"))
+                    .contains(DataRedisAutoConfiguration.class.getName());
+            assertThat(context.getBeansOfType(RedisConnectionFactory.class)).isEmpty();
+            assertThat(context.getBeansOfType(RedisTemplate.class)).isEmpty();
+        }
+    }
+
+    @Test
+    void logViaApiAloneKeepsRedisEnabledByDefault() {
+        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(BootWiring.class)
+                .web(WebApplicationType.NONE)
+                .properties("LogViaApi=true", "TerrakubeRedisHostname=redis.example")
+                .properties("TerraformStateType=HttpTerraformStateImpl")
+                .run()) {
+            assertThat(context.getEnvironment().getPropertySources().contains("terrakubeRedis")).isTrue();
+            assertThat(context.getEnvironment().getPropertySources()
+                    .contains(RedisEnvironmentPostProcessor.DISABLED_PROPERTY_SOURCE_NAME)).isFalse();
+            assertThat(context.getBean(RedisConnectionFactory.class)).isInstanceOf(JedisConnectionFactory.class);
+            assertThat(context.getBean("redisTemplate", RedisTemplate.class)).isNotNull();
+        }
+    }
+
+    @Test
+    void redisDisabledWithoutLogViaApiFailsFast() {
+        runner.withPropertyValues("io.terrakube.executor.redis.enabled=false", "io.executor.log-via-api=false")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("LogViaApi");
+                });
+    }
+
+    @Test
+    void standaloneWithoutHostnameFailsFastWhenRedisIsEnabledEvenWithLogViaApiTrue() {
+        runner.withPropertyValues("io.terrakube.executor.redis.hostname=", "io.executor.log-via-api=true")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("Redis hostname");
                 });
     }
 

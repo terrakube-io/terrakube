@@ -158,8 +158,6 @@ export const validateUrlFormat = (_: unknown, value: string) => {
 
 export const getApiOrigin = () => new URL(window._env_.REACT_APP_TERRAKUBE_API_URL).origin;
 
-export const getCallbackUrl = (callbackId: string) => apiUrl(`/callback/v1/vcs/${callbackId}`);
-
 // Where the OAuth flow starts for a provider; endpoint overrides the public host. The callback accepts the code
 // only with the one-time state from startVcsConnect, so a link without it cannot connect anything.
 export const getConnectUrl = (
@@ -173,7 +171,7 @@ export const getConnectUrl = (
   switch (vcsType) {
     case VcsType.GITLAB:
       return withState(
-        `${endpoint ?? "https://gitlab.com"}/oauth/authorize?client_id=${clientId}&response_type=code&scope=api&&redirect_uri=${callbackUrl}`
+        `${endpoint ?? "https://gitlab.com"}/oauth/authorize?client_id=${clientId}&response_type=code&scope=api&&redirect_uri=${encodeURIComponent(callbackUrl)}`
       );
     case VcsType.BITBUCKET:
       return withState(
@@ -181,7 +179,7 @@ export const getConnectUrl = (
       );
     case VcsType.AZURE_DEVOPS:
       return withState(
-        `${endpoint ?? "https://app.vssps.visualstudio.com"}/oauth2/authorize?client_id=${clientId}&redirect_uri=${callbackUrl}&response_type=Assertion&scope=vso.code+vso.code_status`
+        `${endpoint ?? "https://app.vssps.visualstudio.com"}/oauth2/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=Assertion&scope=vso.code+vso.code_status`
       );
     default:
       return withState(
@@ -213,3 +211,7 @@ const OAUTH_VCS_TYPES: VcsType[] = [VcsType.GITHUB, VcsType.GITLAB, VcsType.BITB
 
 export const usesOAuthFlow = (vcsType: VcsType, connectionType: VcsConnectionType) =>
   connectionType === VcsConnectionType.OAUTH && OAUTH_VCS_TYPES.includes(vcsType);
+
+// A GitLab connection outside the OAuth flow holds an access token that the user enters and renews.
+export const usesAccessToken = (vcsType: VcsType, connectionType: VcsConnectionType) =>
+  connectionType === VcsConnectionType.STANDALONE && vcsType === VcsType.GITLAB;

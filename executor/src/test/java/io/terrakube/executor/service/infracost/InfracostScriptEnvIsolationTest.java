@@ -1,6 +1,5 @@
 package io.terrakube.executor.service.infracost;
 
-import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.bash.BashEngine;
 import io.terrakube.executor.service.scripts.groovy.GroovyEngine;
@@ -8,10 +7,13 @@ import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.File;
 import java.nio.file.Files;
 import java.util.HashMap;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -25,6 +27,13 @@ class InfracostScriptEnvIsolationTest {
     File tempDir;
 
     private WorkspaceSecurity workspaceSecurity;
+    private final org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor processExecutor =
+            io.terrakube.executor.configuration.ExecutorThreadPoolConfiguration.createProcessLauncherExecutor();
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        processExecutor.shutdown();
+    }
 
     @BeforeEach
     void setUp() {
@@ -39,7 +48,7 @@ class InfracostScriptEnvIsolationTest {
                 "INFRACOST_API_KEY=from-temp-env\nSAFE_TEMP_VAR=ok\n");
 
         TerraformJob job = baseJob();
-        BashEngine bashEngine = new BashEngine(workspaceSecurity, "http://localhost:8080");
+        BashEngine bashEngine = new BashEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
 
         StringBuilder out = new StringBuilder();
         String script = """
@@ -68,7 +77,7 @@ class InfracostScriptEnvIsolationTest {
                 "INFRACOST_API_KEY=from-temp-env\n");
 
         TerraformJob job = baseJob();
-        GroovyEngine groovyEngine = new GroovyEngine(mock(TerrakubeClient.class), workspaceSecurity, "http://localhost:8080");
+        GroovyEngine groovyEngine = new GroovyEngine(workspaceSecurity, "http://localhost:8080", processExecutor);
 
         StringBuilder out = new StringBuilder();
         String script = """
@@ -87,6 +96,41 @@ class InfracostScriptEnvIsolationTest {
         assertTrue(output.contains("DASH=UNSET"), output);
         assertTrue(output.contains("CUSTOM=allowed"), output);
         assertFalse(output.contains("ico-job-secret"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"bash,true", "bash,false", "groovy,true", "groovy,false"})
+    void scriptsUseWorkspaceAwsEnvironment(String runtime, boolean withDefault) throws Exception {
+        TerraformJob job = baseJob();
+        var dir = tempDir.toPath();
+        var config = dir.resolve(withDefault ? "default.config" : "empty.config");
+        job.setAwsProviderDefaultConfig(config);
+        job.getEnvironmentVariables().put("AWS_ACCESS_KEY_ID", "ambient");
+        job.getVariables().put("AWS_CONFIG_FILE", "other-config");
+        Files.writeString(tempDir.toPath().resolve(".terrakube_temp_env"), "AWS_PROFILE=other-profile\n");
+
+        var keys = List.of("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_EC2_METADATA_DISABLED",
+                "AWS_ACCESS_KEY_ID", "AWS_PROFILE");
+        StringBuilder script = new StringBuilder();
+        StringBuilder output = new StringBuilder();
+        boolean success;
+        if (runtime.equals("bash")) {
+            keys.forEach(key -> script.append("echo ").append(key).append("=$").append(key).append('\n'));
+            success = new BashEngine(workspaceSecurity, "http://localhost:8080", processExecutor)
+                    .execute(job, script.toString(), tempDir, line -> output.append(line).append('\n'));
+        } else {
+            keys.forEach(key -> script.append("println '").append(key).append("=' + (System.getenv('")
+                    .append(key).append("') ?: '')\n"));
+            success = new GroovyEngine(workspaceSecurity, "http://localhost:8080", processExecutor)
+                    .execute(job, script.toString(), tempDir, line -> output.append(line).append('\n'));
+        }
+        String result = output.toString();
+        assertTrue(success, result);
+        assertTrue(result.contains("AWS_CONFIG_FILE=" + config + "\n"), result);
+        assertTrue(result.contains("AWS_SHARED_CREDENTIALS_FILE=" + dir.resolve("empty.config") + "\n"), result);
+        assertTrue(result.contains("AWS_EC2_METADATA_DISABLED=true\n"), result);
+        assertTrue(result.contains("AWS_ACCESS_KEY_ID=\n"), result);
+        assertTrue(result.contains("AWS_PROFILE=\n"), result);
     }
 
     private static TerraformJob baseJob() {

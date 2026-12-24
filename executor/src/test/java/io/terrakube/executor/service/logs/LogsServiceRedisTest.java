@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,13 +57,12 @@ class LogsServiceRedisTest {
     }
 
     @Test
-    void structuredUpdateAlsoTrimsTheContextStream() {
-        when(redisTemplate.opsForStream()).thenReturn(streamOps);
+    void structuredUpdateIsANoOpBecauseApiPublishesContextStream() {
         LogsServiceRedis service = new LogsServiceRedis(redisTemplate, new ExecutorLogsProperties());
 
         service.sendStructuredUpdate(42, "step-1", "{}");
 
-        verify(streamOps).add(eq("42-context"), any(Map.class), any(XAddOptions.class));
+        verifyNoInteractions(redisTemplate);
     }
 
     @Test

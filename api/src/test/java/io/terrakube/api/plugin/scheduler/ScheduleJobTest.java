@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import org.springframework.dao.DataIntegrityViolationException;
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.JobDataMap;
 import org.quartz.JobKey;
@@ -94,6 +96,8 @@ import org.springframework.data.redis.core.script.RedisScript;
 
 @ExtendWith(MockitoExtension.class)
 public class ScheduleJobTest {
+    @Mock
+    private JobOutcomeMetrics outcomes;
 
     JobRepository jobRepository;
     StepRepository stepRepository;
@@ -207,7 +211,7 @@ public class ScheduleJobTest {
                 scheduleRepository,
                 templateRepository,
                 gitLabWebhookService,
-                jobRepository,
+                jobRepository, outcomes,
                 stepRepository,
                 tclService,
                 executorService,
@@ -230,7 +234,8 @@ public class ScheduleJobTest {
                 dispatchRetryCalculator,
                 dispatchRetryMetrics,
                 inactiveJobsProperties,
-                jobStatusChangeService);
+                jobStatusChangeService,
+                new org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler());
     }
 
     private Job job(JobStatus status) {
@@ -498,6 +503,7 @@ public class ScheduleJobTest {
         Assert.assertTrue(subject().runExecution(job));
 
         verify(jobRepository, times(1)).failDispatched(eq(job.getId()), eq(stepId), any());
+        verify(outcomes).afterWrite(job.getVia(), JobStatus.failed);
         verify(workspaceRepository, times(1)).updateLastJobStatus(any(), any(), any());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.unknown, null);
         Assertions.assertEquals(JobStatus.failed, job.getStatus());
@@ -2258,6 +2264,7 @@ public class ScheduleJobTest {
         doReturn(Optional.empty()).when(variableRepository).findByWorkspace(any());
 
         Assertions.assertTrue(subject().runExecution(staleJob));
+        org.mockito.Mockito.verifyNoInteractions(outcomes);
 
         Assertions.assertEquals(JobStatus.completed, staleJob.getStatus());
         Assertions.assertEquals("Custom Scripts", liveCompletedStep.getName());

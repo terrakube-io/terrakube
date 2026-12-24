@@ -11,7 +11,10 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -24,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +44,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.organization.job.Job;
 import io.terrakube.client.model.organization.job.JobAttributes;
@@ -86,6 +91,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.terrakube.executor.service.executor.ExecutorJobResult;
+import io.terrakube.common.credentials.AwsWebIdentity;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.terraform.TerraformExecutor;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
@@ -173,7 +179,7 @@ public class SetupWorkspaceTest {
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                 "https://terrakube-api.example.com", terrakubeClient(overrideSource), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
     }
 
     private static TerrakubeClient terrakubeClient(String overrideSource) {
@@ -276,7 +282,7 @@ public class SetupWorkspaceTest {
         UnshallowRecordingSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                     "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
-                    pinOnFirstUse());
+                    pinOnFirstUse(), new ObjectMapper());
         }
 
         @Override
@@ -293,7 +299,7 @@ public class SetupWorkspaceTest {
         RejectingShaFetchSetupWorkspace() {
             super(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                     "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
-                    pinOnFirstUse());
+                    pinOnFirstUse(), new ObjectMapper());
         }
 
         @Override
@@ -801,13 +807,70 @@ public class SetupWorkspaceTest {
         }
     }
 
+    // A git server that accepts the connection and never answers (a stalled network path) must fail the clone after
+    // the transport timeout, retried, instead of holding the executor until its watchdog restarts the pod.
+    @Test
+    public void failsAndRetriesACloneWhenTheServerStopsAnswering() throws Exception {
+        List<Socket> connections = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (ServerSocket silentServer = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            Thread acceptor = new Thread(() -> {
+                while (!silentServer.isClosed()) {
+                    try {
+                        connections.add(silentServer.accept());
+                    } catch (IOException closed) {
+                        return;
+                    }
+                }
+            });
+            acceptor.setDaemon(true);
+            acceptor.start();
+
+            TerraformJob job = baseGitJob();
+            job.setVcsType("GITHUB");
+            job.setConnectionType("OAUTH");
+            job.setAccessToken("token");
+            job.setBranch("main");
+            job.setSource("http://127.0.0.1:" + silentServer.getLocalPort() + "/org/repo.git");
+            SetupWorkspaceImpl setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false,
+                    new NoopTerraformExecutor(), "https://terrakube-api.example.com", terrakubeClient(null),
+                    new TarGzArchiver(), pinOnFirstUse(), new ObjectMapper(), 1);
+            setup.cloneRetryDelayMillis = 0;
+
+            long started = System.nanoTime();
+            WorkspaceException failure = Assertions.assertThrows(WorkspaceException.class,
+                    () -> setup.prepareWorkspace(job));
+            long seconds = java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
+
+            Assertions.assertInstanceOf(TransportException.class, failure.getCause());
+            Assertions.assertTrue(seconds < 30, "clone gave up after " + seconds + "s");
+            // One ls-remote probe, then one connection per clone attempt.
+            Assertions.assertEquals(1 + SetupWorkspaceImpl.CLONE_ATTEMPTS, connections.size());
+        } finally {
+            for (Socket connection : connections) {
+                connection.close();
+            }
+        }
+    }
+
+    @Test
+    public void retriesOnlyNetworkFailures() {
+        Assertions.assertTrue(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
+                new org.eclipse.jgit.errors.TransportException("Connection time out",
+                        new java.net.SocketTimeoutException("Read timed out")))));
+        Assertions.assertTrue(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
+                new java.net.ConnectException("Connection refused"))));
+        Assertions.assertFalse(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
+                new IOException("Server key did not validate"))));
+        Assertions.assertFalse(SetupWorkspaceImpl.isNetworkFailure(new TransportException("not authorized")));
+    }
+
     private static VerifyingServerKeyDatabase pinOnFirstUse() {
         return new VerifyingServerKeyDatabase(KnownHostKeys.load(null), new MemoryPins(), true);
     }
 
     private SetupWorkspace setupWorkspaceVerifyingWith(VerifyingServerKeyDatabase serverKeyDatabase) {
         return new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
-                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(), serverKeyDatabase);
+                "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(), serverKeyDatabase, new ObjectMapper());
     }
 
     // GHSA-rm8m-crfj-q73q: a server that answers with another host key than the pinned one is
@@ -1049,7 +1112,7 @@ public class SetupWorkspaceTest {
         String overrideSource = job != null && "remote-content".equals(job.getBranch()) ? job.getSource() : null;
         return new SetupWorkspaceImpl(security, false, new NoopTerraformExecutor(),
                 apiUrl, terrakubeClient(overrideSource), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
     }
 
     @Test
@@ -1177,7 +1240,7 @@ public class SetupWorkspaceTest {
         job.setEnvironmentVariables(new HashMap<String, String>());
         SetupWorkspace setup = new SetupWorkspaceImpl(new NoopWorkspaceSecurity(), false, new NoopTerraformExecutor(),
                 "https://terrakube-api.example.com", terrakubeClient(null), new TarGzArchiver(),
-                    pinOnFirstUse());
+                    pinOnFirstUse(), new ObjectMapper());
 
         WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1218,7 +1281,7 @@ public class SetupWorkspaceTest {
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
                     "https://terrakube-api.example.com", terrakubeClient(maliciousUrl), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1394,7 +1457,7 @@ public class SetupWorkspaceTest {
             // apiUrl points to an internal cluster service URL that differs in scheme, host, and port
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
                     "http://terrakube-api-service:8080", terrakubeClient(publicUrl), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
 
             File workspaceDir = setup.prepareWorkspace(job);
 
@@ -1439,7 +1502,7 @@ public class SetupWorkspaceTest {
 
             SetupWorkspaceImpl setup = new SetupWorkspaceImpl(recordingSecurity, false, new NoopTerraformExecutor(),
                     "http://terrakube-api-service:8080", terrakubeClient(maliciousUrl), new TarGzArchiver(),
-                pinOnFirstUse());
+                pinOnFirstUse(), new ObjectMapper());
 
             WorkspaceException e = Assertions.assertThrows(WorkspaceException.class, () -> setup.prepareWorkspace(job));
 
@@ -1508,6 +1571,99 @@ public class SetupWorkspaceTest {
         Assertions.assertThrows(IOException.class, () -> SetupWorkspaceImpl.validateConfigurationVersionSource(
                 "https://terrakube-api.example.com/remote/tfe/v2/configuration-versions/" + id + "/terraformContent.tar.gz?foo=bar",
                 internalApiUrl, publicHost));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/", ","})
+    public void preparesSeparateAwsProviderConfigsInTheWorkspace(String folder) throws Exception {
+        byte[] tarBytes = Files.readAllBytes(Path.of(terraformTarGz()));
+        HttpServer server = startServer(200, tarBytes, null, null, null);
+        try {
+            TerraformJob job = httpTarGzJob(server);
+            job.setFolder(folder);
+            job.setAwsProviderIdentities(Map.of(
+                    "", new AwsWebIdentity("arn:aws:iam::111111111111:role/default", "default-token"),
+                    "hub", new AwsWebIdentity("arn:aws:iam::222222222222:role/hub", "hub-token")));
+            Path root = httpSetupWorkspaceImpl(server, job, new NoopWorkspaceSecurity()).prepareWorkspace(job).toPath();
+            var env = job.getEnvironmentVariables();
+            var input = new com.fasterxml.jackson.databind.ObjectMapper().readTree(env.get("TF_VAR_tfc_aws_dynamic_credentials"));
+            Path hubConfig = root.resolve(input.at("/aliases/hub/shared_config_file").textValue());
+            Path defaultConfig = root.resolve(input.at("/default/shared_config_file").textValue());
+            Assertions.assertNotEquals(defaultConfig, hubConfig);
+            Assertions.assertTrue(Files.readString(defaultConfig).contains("arn:aws:iam::111111111111:role/default"));
+            String[] hub = Files.readString(hubConfig).split("\\n");
+            Assertions.assertEquals("[default]", hub[0]);
+            Assertions.assertEquals("role_arn = arn:aws:iam::222222222222:role/hub", hub[1]);
+            Assertions.assertEquals("hub-token", Files.readString(Path.of(hub[2].substring("web_identity_token_file = ".length()))));
+            Assertions.assertFalse(env.containsKey("AWS_ROLE_ARN"));
+            var source = new HashMap<>(env);
+            source.put("AWS_ACCESS_KEY_ID", "ambient-key");
+            source.put("AWS_PROFILE", "other");
+            var process = AwsProviderConfigFiles.terraformEnvironment(job, source);
+            Assertions.assertEquals(defaultConfig, Path.of(process.get("AWS_CONFIG_FILE")));
+            Assertions.assertEquals("", Files.readString(Path.of(process.get("AWS_SHARED_CREDENTIALS_FILE"))));
+            for (String key : java.util.List.of("AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_ROLE_ARN",
+                    "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_FULL_URI")) {
+                Assertions.assertTrue(process.containsKey(key));
+                Assertions.assertNull(process.get(key));
+            }
+            Assertions.assertEquals("ambient-key", source.get("AWS_ACCESS_KEY_ID"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void defaultOnlyUsesGeneratedConfigAndFreshWorkspaceUsesApplyToken(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+        String savedReference = null;
+        for (String phase : java.util.List.of("plan", "apply")) {
+            Path root = Files.createDirectory(temp.resolve(phase));
+            TerraformJob job = new TerraformJob();
+            job.setEnvironmentVariables(new HashMap<>());
+            job.setAwsProviderIdentities(Map.of("", new AwsWebIdentity("arn:aws:iam::111111111111:role/" + phase, phase)));
+            AwsProviderConfigFiles.prepare(root, job, new ObjectMapper());
+            String reference = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(job.getEnvironmentVariables().get("TF_VAR_tfc_aws_dynamic_credentials"))
+                    .at("/default/shared_config_file").textValue();
+            if (savedReference == null) {
+                savedReference = reference;
+            }
+            Assertions.assertEquals(savedReference, reference);
+            Path config = root.resolve(savedReference);
+            Assertions.assertEquals(config.toString(), AwsProviderConfigFiles.terraformEnvironment(job, Map.of()).get("AWS_CONFIG_FILE"));
+            String pathLine = Files.readAllLines(config).get(2);
+            Assertions.assertEquals(phase, Files.readString(Path.of(pathLine.substring("web_identity_token_file = ".length()))));
+            FileUtils.deleteDirectory(root.toFile());
+        }
+    }
+
+    @Test
+    public void rejectsInvalidAliasTagsBeforeWritingFiles(@org.junit.jupiter.api.io.TempDir Path root) {
+        TerraformJob job = new TerraformJob();
+        job.setEnvironmentVariables(new HashMap<>());
+        var identity = new AwsWebIdentity("arn:aws:iam::111111111111:role/hub", "token");
+        for (String tag : java.util.List.of("TYPE", "a".repeat(129))) {
+            job.setAwsProviderIdentities(Map.of(tag, identity));
+            var error = Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job, new ObjectMapper()));
+            Assertions.assertEquals("Invalid AWS provider credentials", error.getMessage());
+            Assertions.assertFalse(Files.exists(root.resolve(AwsProviderConfigFiles.DIRECTORY)));
+        }
+    }
+
+    @Test
+    public void failedAliasPreparationRemovesOnlyNewCredentials(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        TerraformJob job = new TerraformJob();
+        job.setEnvironmentVariables(new HashMap<>());
+        var identities = new java.util.LinkedHashMap<String, AwsWebIdentity>();
+        identities.put("ok", new AwsWebIdentity("arn:aws:iam::111111111111:role/ok", "first-token"));
+        identities.put("invalid", new AwsWebIdentity("invalid", "second-token"));
+        job.setAwsProviderIdentities(identities);
+        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job, new ObjectMapper()));
+        Path dir = root.resolve(AwsProviderConfigFiles.DIRECTORY);
+        Assertions.assertFalse(Files.exists(dir));
+        Files.createDirectory(dir);
+        Assertions.assertThrows(IOException.class, () -> AwsProviderConfigFiles.prepare(root, job, new ObjectMapper()));
+        Assertions.assertTrue(Files.isDirectory(dir));
     }
 
     @org.junit.jupiter.params.ParameterizedTest

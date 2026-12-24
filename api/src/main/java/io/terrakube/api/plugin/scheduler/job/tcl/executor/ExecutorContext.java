@@ -1,15 +1,21 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
 
+import io.terrakube.common.credentials.AwsWebIdentity;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Builder(toBuilder = true)
+@NoArgsConstructor
+@AllArgsConstructor
 @ToString
 @Getter
 @Setter
@@ -54,6 +60,8 @@ public class ExecutorContext {
     private String requireCommitOnBranch;
     private boolean tofu;
     @ToString.Exclude
+    private Map<String, AwsWebIdentity> awsProviderIdentities;
+    @ToString.Exclude
     private HashMap<String, String> environmentVariables;
     @ToString.Exclude
     private HashMap<String, String> variables;
@@ -64,5 +72,14 @@ public class ExecutorContext {
     private HashMap<String, String> hclVariables;
     private List<io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyContext> policyList;
     private List<io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyExemptionContext> policyExemptionList;
+    @ToString.Exclude
+    private String workspaceToken;
+    // API-only dispatch handle, removed before returning the encrypted claim.
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String bootstrapAttempt;
+    @ToString.Exclude
+    private String executorServiceToken;
+    private Long executorServiceTokenExpiresAtEpochSeconds;
+    private boolean useApiStorageStreaming;
 }
 

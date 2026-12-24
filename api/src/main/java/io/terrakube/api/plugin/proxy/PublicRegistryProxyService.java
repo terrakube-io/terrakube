@@ -28,8 +28,8 @@ public class PublicRegistryProxyService {
     private final WebClient webClient;
     private final ObjectMapper objectMapper;
 
-    public PublicRegistryProxyService(WebClient.Builder webClientBuilder) {
-        this.objectMapper = new ObjectMapper();
+    public PublicRegistryProxyService(WebClient.Builder webClientBuilder, ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
 
         this.webClient = webClientBuilder
                 .clone()

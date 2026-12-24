@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.terraform;
 
+import io.terrakube.executor.configuration.ExecutorContextProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
@@ -47,7 +48,7 @@ class JobContextServiceTest {
         WorkspaceSecurity security = Mockito.mock(WorkspaceSecurity.class);
         JobContextService service = new JobContextService(
                 security, new ObjectMapper(),
-                "http://api.example", Mockito.mock(TerrakubeClient.class), 1000, 1000);
+                "http://api.example", Mockito.mock(TerrakubeClient.class), contextProperties(1000, 1000));
 
         service.buildConnection("http://api.example/context/v1/77", "GET");
         service.buildConnection("http://api.example/context/v1/77/patch", "POST");
@@ -66,7 +67,7 @@ class JobContextServiceTest {
         WorkspaceSecurity security = Mockito.mock(WorkspaceSecurity.class);
         JobContextService service = new JobContextService(
                 security, new ObjectMapper(),
-                "http://api.example", Mockito.mock(TerrakubeClient.class), 1000, 1000);
+                "http://api.example", Mockito.mock(TerrakubeClient.class), contextProperties(1000, 1000));
         io.terrakube.executor.service.mode.TerraformJob running = new io.terrakube.executor.service.mode.TerraformJob();
         running.setOrganizationId("org-1");
         running.setJobId("7");
@@ -86,7 +87,7 @@ class JobContextServiceTest {
     void connectAndReadTimeoutsComeFromConfiguredValues() throws Exception {
         JobContextService service = new JobContextService(
                 Mockito.mock(WorkspaceSecurity.class), new ObjectMapper(),
-                "http://api.example", Mockito.mock(TerrakubeClient.class), 1234, 5678);
+                "http://api.example", Mockito.mock(TerrakubeClient.class), contextProperties(1234, 5678));
 
         HttpURLConnection connection = service.buildConnection("http://api.example/context/v1/1", "GET");
 
@@ -440,5 +441,12 @@ class JobContextServiceTest {
 
         assertEquals(JobContextService.PatchResult.FAILED, service.patchContext("org-1", "100", 1L, Map.of("key", "value")));
         Mockito.verify(service, Mockito.never()).buildConnection(Mockito.any(), Mockito.any());
+    }
+
+    private static ExecutorContextProperties contextProperties(int connectTimeoutMs, int readTimeoutMs) {
+        ExecutorContextProperties contextProperties = new ExecutorContextProperties();
+        contextProperties.setConnectTimeoutMs(connectTimeoutMs);
+        contextProperties.setReadTimeoutMs(readTimeoutMs);
+        return contextProperties;
     }
 }

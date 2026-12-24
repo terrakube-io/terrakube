@@ -17,6 +17,7 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
+import java.math.BigDecimal;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -83,7 +84,8 @@ public class ResourceModelExporter {
             relationships.add(exportRelationship(type, cls, name, rel));
         }
 
-        return new ResourceModel.TypeModel(name, dictionary.isRoot(type), attributes, relationships);
+        TypeDescriptor idType = descriptor(dictionary.getIdType(type).getUnderlyingClass().orElseThrow(), name + ".id");
+        return new ResourceModel.TypeModel(name, dictionary.isRoot(type), idType, attributes, relationships);
     }
 
     private ResourceModel.AttributeModel exportAttribute(Type<?> type, Class<?> cls, String name, String attr) {
@@ -93,22 +95,23 @@ public class ResourceModelExporter {
                 : dictionary.getType(type, attr).getUnderlyingClass().orElseThrow();
         TypeDescriptor descriptor = descriptor(javaType, name + "." + attr);
 
+        boolean computed = dictionary.isComputed(type, attr);
         boolean nullable = true;
         boolean optional = true;
         if (member == null) {
             problems.add(name + "." + attr + ": not a field on " + cls.getSimpleName()
                     + " or its superclasses (computed?)");
         } else {
-            boolean computed = member instanceof Method;
             boolean readRestricted = member.isAnnotationPresent(ReadPermission.class);
             optional = readRestricted;
             boolean primitive = javaType instanceof Class<?> c && c.isPrimitive();
-            nullable = !(primitive || (!computed && notNull(member)));
-            if (nullable && !computed && !readRestricted && !member.isAnnotationPresent(Transient.class)) {
+            boolean field = member instanceof Field;
+            nullable = !(primitive || (field && notNull(member)));
+            if (nullable && field && !readRestricted && !member.isAnnotationPresent(Transient.class)) {
                 nullable = !db.columnNotNull(cls, attr);
             }
         }
-        return new ResourceModel.AttributeModel(attr, descriptor, nullable, optional);
+        return new ResourceModel.AttributeModel(attr, descriptor, nullable, optional, computed);
     }
 
     private ResourceModel.RelationshipModel exportRelationship(Type<?> type, Class<?> cls, String name, String rel) {
@@ -136,7 +139,10 @@ public class ResourceModelExporter {
         if (raw.isEnum()) {
             return enumDescriptor(raw, where);
         }
-        if (raw == String.class || raw == char.class || raw == Character.class || raw == UUID.class) {
+        if (raw == UUID.class) {
+            return new TypeDescriptor.Str("uuid");
+        }
+        if (raw == String.class || raw == char.class || raw == Character.class) {
             return new TypeDescriptor.Str();
         }
         if (Date.class.isAssignableFrom(raw) || Temporal.class.isAssignableFrom(raw)) {
@@ -151,8 +157,18 @@ public class ResourceModelExporter {
         if (raw == boolean.class || raw == Boolean.class) {
             return new TypeDescriptor.Bool();
         }
+        if (raw == int.class || raw == Integer.class) {
+            return new TypeDescriptor.Num("int32");
+        }
+        if (raw == long.class || raw == Long.class) {
+            return new TypeDescriptor.Num("int64");
+        }
+        if (raw == BigDecimal.class) {
+            return new TypeDescriptor.Num("decimal");
+        }
         if (raw.isPrimitive() || Number.class.isAssignableFrom(raw)) {
-            return new TypeDescriptor.Num();
+            problems.add(where + ": no known number format for Java type " + simpleName(javaType));
+            return new TypeDescriptor.Num(null);
         }
         if (java.util.Collection.class.isAssignableFrom(raw)) {
             java.lang.reflect.Type item = javaType instanceof ParameterizedType p

@@ -31,7 +31,7 @@ public class ProxyService {
     private static final Pattern VAR_PATTERN = Pattern.compile("\\{\\{var\\.(\\w+)\\}\\}");
 
     private final RestClient restClient = RestClientFactory.builder(RestClientFactory.noRedirects()).build();
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper;
     private final WorkspaceRepository workspaceRepository;
     private final VariableRepository variableRepository;
     private final GlobalVarRepository globalVarRepository;
@@ -43,11 +43,13 @@ public class ProxyService {
             WorkspaceRepository workspaceRepository,
             VariableRepository variableRepository,
             GlobalVarRepository globalVarRepository,
-            DestinationUrlValidator destinationUrlValidator) {
+            DestinationUrlValidator destinationUrlValidator,
+            ObjectMapper objectMapper) {
         this.workspaceRepository = workspaceRepository;
         this.variableRepository = variableRepository;
         this.globalVarRepository = globalVarRepository;
         this.destinationUrlValidator = destinationUrlValidator;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)

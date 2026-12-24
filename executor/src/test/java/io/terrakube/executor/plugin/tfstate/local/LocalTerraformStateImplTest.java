@@ -44,7 +44,7 @@ class LocalTerraformStateImplTest {
         terraformOutputPathService = mock(TerraformOutputPathService.class);
         terraformStatePathService = mock(TerraformStatePathService.class);
 
-        localTerraformState = LocalTerraformStateImpl.builder()
+        localTerraformState = LocalTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .terrakubeClient(terrakubeClient)
                 .terraformOutputPathService(terraformOutputPathService)
                 .terraformStatePathService(terraformStatePathService)
@@ -488,7 +488,7 @@ class LocalTerraformStateImplTest {
 
     @Test
     void testSpoolContextPatchReturnsNullWhenNoSharedPath() {
-        LocalTerraformStateImpl unsharedState = LocalTerraformStateImpl.builder()
+        LocalTerraformStateImpl unsharedState = LocalTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .terrakubeClient(terrakubeClient)
                 .terraformOutputPathService(terraformOutputPathService)
                 .terraformStatePathService(terraformStatePathService)

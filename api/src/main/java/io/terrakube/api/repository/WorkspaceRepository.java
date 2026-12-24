@@ -19,9 +19,11 @@ import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
@@ -97,6 +99,51 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     int recordDriftCheckFailure(@Param("id") UUID id,
                                 @Param("threshold") int autoPauseThreshold,
                                 @Param("jobId") int jobId);
+
+    /**
+     * Resets consecutive drift check failures and clears auto-pause state.
+     */
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.driftConsecutiveFailures = 0, w.driftAutoPaused = false where w.id = :id")
+    int resetDriftFailures(@Param("id") UUID id);
+
+    @Query("select w from workspace w left join fetch w.organization left join fetch w.project where w.id = :id")
+    Optional<Workspace> findByIdWithExecutionHierarchy(@Param("id") UUID id);
+
+    /**
+     * Returns a page of eligible workspaces opted into nightly batch drift detection ordered oldest-checked first.
+     */
+    @Query("select w from workspace w left join fetch w.organization o left join fetch w.project p "
+            + "where w.driftDetectionEnabled = true "
+            + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
+            + "and w.driftAutoPaused = false and w.deleted = false and w.locked = false "
+            + "and (w.lastJobStatus is null or w.lastJobStatus <> io.terrakube.api.rs.job.JobStatus.NeverExecuted) "
+            + "and (w.driftLastChecked is null or w.driftLastChecked < :cooldownCutoff) "
+            + "and ((w.inheritExecutionMode = false and (w.executionMode is null or w.executionMode <> io.terrakube.api.rs.ExecutionMode.local)) "
+            + "or (w.inheritExecutionMode = true and (p.defaultExecutionMode <> 'local' or "
+            + "(p.defaultExecutionMode is null and (o.executionMode is null or o.executionMode <> io.terrakube.api.rs.ExecutionMode.local))))) "
+            + "and (:lastId is null or (:lastChecked is null and (w.driftLastChecked is not null or w.id > :lastId)) "
+            + "or w.driftLastChecked > :lastChecked or (w.driftLastChecked = :lastChecked and w.id > :lastId)) "
+            + "and not exists (select 1 from job j where j.workspace = w and j.status not in ("
+            + "io.terrakube.api.rs.job.JobStatus.failed, "
+            + "io.terrakube.api.rs.job.JobStatus.completed, "
+            + "io.terrakube.api.rs.job.JobStatus.rejected, "
+            + "io.terrakube.api.rs.job.JobStatus.cancelled, "
+            + "io.terrakube.api.rs.job.JobStatus.noChanges, "
+            + "io.terrakube.api.rs.job.JobStatus.notExecuted)) "
+            + "and not exists (select 1 from job latest where latest.workspace = w "
+            + "and latest.id = (select max(j2.id) from job j2 where j2.workspace = w) "
+            + "and (latest.via in ('WorkspaceDrift', 'WorkspaceDriftRemediate') "
+            + "or latest.status in (io.terrakube.api.rs.job.JobStatus.completed, "
+            + "io.terrakube.api.rs.job.JobStatus.noChanges)) "
+            + "and coalesce(latest.updatedDate, latest.createdDate) >= :cooldownCutoff) "
+            + "order by w.driftLastChecked asc nulls first, w.id asc")
+    Page<Workspace> findEligibleNightlyDriftCandidates(
+            @Param("cooldownCutoff") Date cooldownCutoff,
+            @Param("lastId") UUID lastId,
+            @Param("lastChecked") Date lastChecked,
+            Pageable pageable);
 
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")
@@ -279,4 +326,91 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                    @Param("updatedAt") Date updatedAt);
 
     List<Workspace> findAllByOrganization(Organization organization);
+
+    interface WorkspaceCostAggregate {
+        UUID getProjectId();
+
+        String getProjectName();
+
+        String getCostCurrency();
+
+        long getTotalCount();
+
+        long getPricedCount();
+
+        BigDecimal getTotalCost();
+    }
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w LEFT JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateOrganizationCostsForSuperUser(@Param("organizationId") UUID organizationId);
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId AND p.id = :projectId "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateProjectCostsForSuperUser(
+            @Param("organizationId") UUID organizationId,
+            @Param("projectId") UUID projectId);
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w LEFT JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId "
+            + "AND ((:hasOrgTeam = true AND (p IS NULL OR :canManageAllWorkspaces = true)) "
+            + "  OR (p IS NOT NULL AND EXISTS (SELECT 1 FROM project_access pa WHERE pa.project = p AND pa.name IN :groups)) "
+            + "  OR EXISTS (SELECT 1 FROM access a WHERE a.workspace = w AND a.name IN :groups)) "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateOrganizationCostsForGroups(
+            @Param("organizationId") UUID organizationId,
+            @Param("groups") Collection<String> groups,
+            @Param("hasOrgTeam") boolean hasOrgTeam,
+            @Param("canManageAllWorkspaces") boolean canManageAllWorkspaces);
+
+    @Query("SELECT p.id AS projectId, p.name AS projectName, w.costCurrency AS costCurrency, "
+            + "COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost "
+            + "FROM workspace w JOIN w.project p "
+            + "WHERE w.organization.id = :organizationId AND p.id = :projectId "
+            + "AND ((:hasOrgTeam = true AND :canManageAllWorkspaces = true) "
+            + "  OR EXISTS (SELECT 1 FROM project_access pa WHERE pa.project = p AND pa.name IN :groups) "
+            + "  OR EXISTS (SELECT 1 FROM access a WHERE a.workspace = w AND a.name IN :groups)) "
+            + "GROUP BY p.id, p.name, w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateProjectCostsForGroups(
+            @Param("organizationId") UUID organizationId,
+            @Param("projectId") UUID projectId,
+            @Param("groups") Collection<String> groups,
+            @Param("hasOrgTeam") boolean hasOrgTeam,
+            @Param("canManageAllWorkspaces") boolean canManageAllWorkspaces);
+
+    @Query("SELECT COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost, w.costCurrency AS costCurrency "
+            + "FROM workspace w "
+            + "WHERE w.organization.id = :organizationId AND w.project IS NULL "
+            + "GROUP BY w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateUnassignedCostsForSuperUser(@Param("organizationId") UUID organizationId);
+
+    @Query("SELECT COUNT(w.id) AS totalCount, COUNT(w.currentMonthlyCost) AS pricedCount, "
+            + "COALESCE(SUM(w.currentMonthlyCost), 0) AS totalCost, w.costCurrency AS costCurrency "
+            + "FROM workspace w "
+            + "WHERE w.organization.id = :organizationId AND w.project IS NULL "
+            + "AND (:hasOrgTeam = true OR EXISTS (SELECT 1 FROM access a WHERE a.workspace = w AND a.name IN :groups)) "
+            + "GROUP BY w.costCurrency")
+    List<WorkspaceCostAggregate> aggregateUnassignedCostsForGroups(
+            @Param("organizationId") UUID organizationId,
+            @Param("groups") Collection<String> groups,
+            @Param("hasOrgTeam") boolean hasOrgTeam);
+
+    @Query("SELECT DISTINCT pa.project.id FROM project_access pa "
+            + "WHERE pa.project.organization.id = :organizationId AND pa.name IN :groups")
+    Set<UUID> findAccessibleProjectIds(
+            @Param("organizationId") UUID organizationId,
+            @Param("groups") Collection<String> groups);
 }

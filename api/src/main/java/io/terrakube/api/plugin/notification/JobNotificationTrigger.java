@@ -17,6 +17,7 @@ import io.terrakube.api.plugin.notification.payload.NotificationPayloadRenderer;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
+import io.terrakube.api.rs.notification.NotificationEventType;
 import io.terrakube.api.rs.notification.NotificationOutbox;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
 import io.terrakube.api.rs.template.Template;
@@ -58,27 +59,23 @@ public class JobNotificationTrigger {
     private final NotificationOutboxRepository notificationOutboxRepository;
     private final NotificationDispatchService notificationDispatchService;
     private final JobFailureSummaryService jobFailureSummaryService;
+    private final NotificationProperties notificationProperties;
 
     @Value("${io.terrakube.ui.url:}")
     private String uiUrl;
-
-    // How long to hold a notification for a potentially-transient status (RECOVERABLE_STATUSES)
-    // before the poller may deliver it, giving the executor's own status callback time to
-    // correct a dispatch-error flip. Only delays the delivery of these rows; every other status
-    // is still dispatched immediately.
-    @Value("${io.terrakube.notification.recoverableStatusGraceSeconds:90}")
-    private long recoverableStatusGraceSeconds;
 
     public JobNotificationTrigger(NotificationConfigResolver notificationConfigResolver,
             NotificationPayloadRenderer notificationPayloadRenderer,
             NotificationOutboxRepository notificationOutboxRepository,
             NotificationDispatchService notificationDispatchService,
-            JobFailureSummaryService jobFailureSummaryService) {
+            JobFailureSummaryService jobFailureSummaryService,
+            NotificationProperties notificationProperties) {
         this.notificationConfigResolver = notificationConfigResolver;
         this.notificationPayloadRenderer = notificationPayloadRenderer;
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.jobFailureSummaryService = jobFailureSummaryService;
+        this.notificationProperties = notificationProperties;
     }
 
     // Returns the ids of rows that are due for immediate dispatch. A row rendered for a
@@ -96,7 +93,9 @@ public class JobNotificationTrigger {
             List<NotificationConfiguration> configs = notificationConfigResolver.resolve(job.getWorkspace());
             for (NotificationConfiguration configuration : configs) {
                 boolean statusMatches = configuration.getTriggers() != null && configuration.getTriggers().stream()
-                        .anyMatch(trigger -> trigger.getJobStatus() == job.getStatus());
+                        .anyMatch(trigger -> (trigger.getEventType() == null
+                                || trigger.getEventType() == NotificationEventType.JOB_STATUS)
+                                && trigger.getJobStatus() == job.getStatus());
                 if (!statusMatches || !templateMatches(configuration, job)) {
                     continue;
                 }
@@ -126,8 +125,8 @@ public class JobNotificationTrigger {
         outbox.setStatus(NotificationOutboxStatus.PENDING);
         outbox.setJobStatus(job.getStatus());
         if (deferred) {
-            outbox.setNextAttemptAt(
-                    new Date(System.currentTimeMillis() + recoverableStatusGraceSeconds * 1000L));
+            outbox.setNextAttemptAt(new Date(
+                    System.currentTimeMillis() + notificationProperties.getRecoverableStatusGraceSeconds() * 1000L));
         }
         notificationOutboxRepository.save(outbox);
         return outbox.getId();
@@ -136,7 +135,7 @@ public class JobNotificationTrigger {
     // Empty/null templates means "applies to every template" - this only ever narrows which
     // templates a configuration fires for, never widens it, so existing configurations (no
     // templates selected) keep matching every job exactly as before this filter existed.
-    private boolean templateMatches(NotificationConfiguration configuration, Job job) {
+    private static boolean templateMatches(NotificationConfiguration configuration, Job job) {
         List<Template> templates = configuration.getTemplates();
         if (templates == null || templates.isEmpty()) {
             return true;
@@ -145,8 +144,11 @@ public class JobNotificationTrigger {
     }
 
     public void notifyStatusChanged(Job job) {
-        List<UUID> outboxIds = enqueue(job);
-        if (outboxIds.isEmpty()) {
+        dispatchAfterCommit(notificationDispatchService, enqueue(job));
+    }
+
+    static void dispatchAfterCommit(NotificationDispatchService notificationDispatchService, List<UUID> outboxIds) {
+        if (outboxIds == null || outboxIds.isEmpty()) {
             return;
         }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -161,14 +163,22 @@ public class JobNotificationTrigger {
         }
     }
 
+    static String workspaceUrl(String uiUrl, io.terrakube.api.rs.workspace.Workspace workspace) {
+        return String.format("%s/organizations/%s/workspaces/%s", uiUrl,
+                workspace.getOrganization().getId(), workspace.getId());
+    }
+
+    static String runUrl(String workspaceUrl, int jobId) {
+        return workspaceUrl + "/runs/" + jobId;
+    }
+
     NotificationContext buildContext(Job job, NotificationConfiguration configuration) {
         return buildContext(job, configuration, null);
     }
 
     NotificationContext buildContext(Job job, NotificationConfiguration configuration, InfracostSummary costSummary) {
-        String workspaceUrl = String.format("%s/organizations/%s/workspaces/%s", uiUrl,
-                job.getOrganization().getId(), job.getWorkspace().getId());
-        String runUrl = workspaceUrl + "/runs/" + job.getId();
+        String workspaceUrl = workspaceUrl(uiUrl, job.getWorkspace());
+        String runUrl = runUrl(workspaceUrl, job.getId());
         // Only a genuinely failed job carries a failure reason; for any other status there is
         // nothing to explain. The text is the tail of the failing step's console output (see
         // JobFailureSummaryService) - job.output itself only holds "Step <id> completed"

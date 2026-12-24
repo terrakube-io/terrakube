@@ -39,6 +39,7 @@ public class Template extends GenericAuditFields {
     @Column(name = "tcl")
     private String tcl;
 
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     private Organization organization;
 }

@@ -59,7 +59,7 @@ class PlanApplyArtifactHandoffIntegrationTest {
         originalHome = System.getProperty("user.home");
         System.setProperty("user.home", home.toString());
         terrakubeClient = mock(TerrakubeClient.class, Answers.RETURNS_DEEP_STUBS);
-        state = LocalTerraformStateImpl.builder()
+        state = LocalTerraformStateImpl.builder().terraformStateMetadataService(new io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService(new com.fasterxml.jackson.databind.ObjectMapper()))
                 .terrakubeClient(terrakubeClient)
                 .terraformOutputPathService(mock(TerraformOutputPathService.class))
                 .terraformStatePathService(mock(TerraformStatePathService.class))

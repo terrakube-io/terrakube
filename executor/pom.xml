@@ -20,20 +20,20 @@
 		<msal4j.version>1.26.1</msal4j.version>
 		<commons-text.version>1.15.0</commons-text.version>
 		<terraform-spring-boot-starter.version>1.9.1</terraform-spring-boot-starter.version>
-		<terrakube-client-starter.version>1.12.0</terrakube-client-starter.version>
+		<terrakube-client-starter.version>1.13.0</terrakube-client-starter.version>
 		<commons-io.version>2.22.0</commons-io.version>
 		<commons-codec>1.23.0</commons-codec>
 		<azure-storage-blob.version>12.33.2</azure-storage-blob.version>
-		<jgit.version>7.8.1.202611041320-r</jgit.version>
+		<jgit.version>8.0.0.202612020050-r</jgit.version>
 		<bouncy.castle>1.87</bouncy.castle>
 		<lombok.version>1.18.48</lombok.version>
 		<groovy.version>6.0.1</groovy.version>
 		<ivy.version>2.6.0</ivy.version>
 		<jcolor.version>6.0.2</jcolor.version>
-		<aws-sdk.version>2.60.1</aws-sdk.version>
+		<aws-sdk.version>2.61.0</aws-sdk.version>
 		<google-storage.version>1.17.0</google-storage.version>
 		<slf4j.version>2.0.20</slf4j.version>
-		<gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
+		<gcp-libraries-bom.version>26.96.0</gcp-libraries-bom.version>
 		<commons-compress.version>1.28.0</commons-compress.version>
 		<sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
 		</sonar.coverage.jacoco.xmlReportPaths>
@@ -55,6 +55,10 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-web</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-validation</artifactId>
 		</dependency>
 		<dependency>
             <groupId>org.springframework.boot</groupId>
@@ -261,6 +265,7 @@
 						     Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
 						<BPE_DELIM_JAVA_TOOL_OPTIONS xml:space="preserve"> </BPE_DELIM_JAVA_TOOL_OPTIONS>
 						<BPE_PREPEND_JAVA_TOOL_OPTIONS>-XX:MaxDirectMemorySize=64M</BPE_PREPEND_JAVA_TOOL_OPTIONS>
+						<BPE_APPEND_JAVA_TOOL_OPTIONS>-XX:+DisableAttachMechanism</BPE_APPEND_JAVA_TOOL_OPTIONS>
 						<!-- Default to a UTF-8 locale so the JVM sets sun.jnu.encoding=UTF-8 for non-ASCII filenames during JGit checkouts.
 						     Paketo's BPE_DEFAULT_ prefix allows an explicit runtime LC_ALL to take precedence. -->
 						<BPE_DEFAULT_LC_ALL>C.UTF-8</BPE_DEFAULT_LC_ALL>
@@ -284,6 +289,10 @@
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                             <version>${lombok.version}</version>
+                        </path>
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>

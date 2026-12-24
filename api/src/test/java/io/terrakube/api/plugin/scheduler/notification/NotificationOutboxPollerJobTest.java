@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.scheduler.notification;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
+import io.terrakube.api.plugin.scheduler.drift.DriftRecordingService;
 import io.terrakube.api.plugin.notification.NotificationDispatchService;
 import io.terrakube.api.plugin.notification.NotificationOutboxTransactions;
 import io.terrakube.api.repository.NotificationOutboxRepository;
@@ -32,6 +34,8 @@ class NotificationOutboxPollerJobTest {
     @Mock
     NotificationOutboxTransactions notificationOutboxTransactions;
     @Mock
+    DriftRecordingService driftRecording;
+    @Mock
     JobExecutionContext jobExecutionContext;
 
     NotificationOutboxPollerJob subject;
@@ -42,8 +46,11 @@ class NotificationOutboxPollerJobTest {
         // int/long tuning values (batchSize, stuckSendingThresholdMinutes) that @Value only
         // resolves in a real Spring context - @InjectMocks would silently default them to 0,
         // which breaks PageRequest.of(0, 0).
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getPoller().setBatchSize(200);
+        notificationProperties.getPoller().setStuckSendingThresholdMinutes(5);
         subject = new NotificationOutboxPollerJob(notificationOutboxRepository, notificationDispatchService,
-                notificationOutboxTransactions, 200, 5);
+                notificationOutboxTransactions, notificationProperties, driftRecording);
     }
 
     private NotificationOutbox row() {
@@ -73,6 +80,7 @@ class NotificationOutboxPollerJobTest {
         subject.execute(jobExecutionContext);
 
         verify(notificationOutboxTransactions).sweepStuckSendingRows(any(), eq(3));
+        verify(driftRecording).retryPending(200);
     }
 
     @Test

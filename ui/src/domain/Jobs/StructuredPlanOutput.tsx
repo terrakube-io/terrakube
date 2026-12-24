@@ -491,6 +491,124 @@ const renderValueToken = (
   );
 };
 
+// Long or multi-line strings (heredocs, Helm values, policies) are clipped to one line by the
+// value token, which hides where they actually differ. Past this length they get a toggle that
+// shows the whole value, or a line diff when both sides are strings.
+const FULL_VALUE_MIN_LENGTH = 60;
+const LINE_DIFF_MAX_CELLS = 4_000_000;
+
+const needsFullValueView = (value: unknown) =>
+  typeof value === "string" && (value.includes("\n") || value.length > FULL_VALUE_MIN_LENGTH);
+
+type LineDiffEntry = { kind: "added" | "removed" | "unchanged"; text: string };
+
+const diffLines = (before: string, after: string): LineDiffEntry[] => {
+  const a = before.split("\n");
+  const b = after.split("\n");
+
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) {
+    start++;
+  }
+
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+
+  const head = a.slice(0, start).map((text): LineDiffEntry => ({ kind: "unchanged", text }));
+  const tail = a.slice(endA).map((text): LineDiffEntry => ({ kind: "unchanged", text }));
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+
+  if (midA.length * midB.length > LINE_DIFF_MAX_CELLS) {
+    return [
+      ...head,
+      ...midA.map((text): LineDiffEntry => ({ kind: "removed", text })),
+      ...midB.map((text): LineDiffEntry => ({ kind: "added", text })),
+      ...tail,
+    ];
+  }
+
+  // Longest common subsequence over the lines that differ.
+  const lcs: number[][] = Array.from({ length: midA.length + 1 }, () => new Array<number>(midB.length + 1).fill(0));
+  for (let i = midA.length - 1; i >= 0; i--) {
+    for (let j = midB.length - 1; j >= 0; j--) {
+      lcs[i][j] = midA[i] === midB[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+
+  const middle: LineDiffEntry[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < midA.length && j < midB.length) {
+    if (midA[i] === midB[j]) {
+      middle.push({ kind: "unchanged", text: midA[i] });
+      i++;
+      j++;
+    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
+      middle.push({ kind: "removed", text: midA[i] });
+      i++;
+    } else {
+      middle.push({ kind: "added", text: midB[j] });
+      j++;
+    }
+  }
+  midA.slice(i).forEach((text) => middle.push({ kind: "removed", text }));
+  midB.slice(j).forEach((text) => middle.push({ kind: "added", text }));
+
+  return [...head, ...middle, ...tail];
+};
+
+const LINE_DIFF_PREFIX: Record<LineDiffEntry["kind"], string> = { added: "+", removed: "-", unchanged: " " };
+
+const FullValueView = ({ before, after }: { before: unknown; after: unknown }) => {
+  const [expanded, setExpanded] = useState(false);
+  const isDiff = typeof before === "string" && typeof after === "string";
+  const lines = useMemo(() => {
+    if (!expanded) {
+      return [];
+    }
+    if (typeof before === "string" && typeof after === "string") {
+      return diffLines(before, after);
+    }
+    return String(typeof after === "string" ? after : before)
+      .split("\n")
+      .map((text): LineDiffEntry => ({ kind: "unchanged", text }));
+  }, [expanded, before, after]);
+
+  let toggleLabel = isDiff ? "Show full change" : "Show full value";
+  if (expanded) {
+    toggleLabel = isDiff ? "Hide full change" : "Hide full value";
+  }
+
+  return (
+    <div className="structured-plan-fullValue">
+      <button
+        type="button"
+        className="structured-plan-hiddenCountToggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((current) => !current)}
+      >
+        <span className="structured-plan-hiddenCountChevron">{expanded ? "▾" : "▸"}</span>
+        {toggleLabel}
+      </button>
+      {expanded ? (
+        <pre className="structured-plan-fullValueContent">
+          {lines.map((line, index) => (
+            <div key={index} className={`structured-plan-fullValueLine structured-plan-fullValueLine--${line.kind}`}>
+              {isDiff ? `${LINE_DIFF_PREFIX[line.kind]} ` : ""}
+              {line.text}
+            </div>
+          ))}
+        </pre>
+      ) : null}
+    </div>
+  );
+};
+
 const countVisibleLeaves = (rows: DiffRow[]): number => {
   return rows.reduce((total, row) => {
     if (!row.children?.length) {
@@ -987,7 +1105,15 @@ const renderDiffRows = (rows: DiffRow[], parentKey = "root"): ReactNode => {
           <span className={`structured-plan-diffMarker structured-plan-diffMarker--${row.kind}`}>{marker}</span>
           <span>{row.label}</span>
         </div>
-        <div className="structured-plan-diffValue">{valueContent}</div>
+        <div className="structured-plan-diffValue">
+          {valueContent}
+          {!showSensitive && !showUnknown && (needsFullValueView(row.before) || needsFullValueView(row.after)) ? (
+            <FullValueView
+              before={leafKind === "added" ? undefined : row.before}
+              after={leafKind === "removed" ? undefined : row.after}
+            />
+          ) : null}
+        </div>
       </div>
     );
   });

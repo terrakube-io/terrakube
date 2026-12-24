@@ -69,7 +69,8 @@ export default function PageWrapper({
             }
             const label = isOrgCrumb ? orgName! : bc.label;
             return {
-              key: bc.path ?? label,
+              // Two crumbs can link to the same page (the organization and "Workspaces" both open the list).
+              key: `${index}:${bc.path ?? label}`,
               title: bc.path ? <NavLink to={bc.path}>{label}</NavLink> : label,
             };
           })}

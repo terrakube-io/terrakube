@@ -1,28 +1,34 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral;
 
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutionException;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorBootstrapTokenService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorUnavailableException;
 import io.terrakube.api.plugin.security.encryption.EncryptionService;
 import io.terrakube.api.rs.job.Job;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
 import java.util.*;
 
 @Slf4j
 @Service
-@AllArgsConstructor
 public class EphemeralExecutorService {
 
+    private static final String DISPATCH_ID = "terrakube.io/dispatch-id";
+    private static final String PENDING_PREFIX = "pending:";
     private static final String NODE_SELECTOR = "EPHEMERAL_CONFIG_NODE_SELECTOR_TAGS";
     private static final String TOLERATIONS = "EPHEMERAL_CONFIG_TOLERATIONS";
     private static final String SERVICE_ACCOUNT = "EPHEMERAL_CONFIG_SERVICE_ACCOUNT";
@@ -49,35 +55,76 @@ public class EphemeralExecutorService {
     KubernetesClient kubernetesClient;
     EphemeralConfiguration ephemeralConfiguration;
     EncryptionService encryptionService;
+    ObjectMapper objectMapper;
+    ExecutorBootstrapTokenService bootstrapTokenService;
+    boolean bootstrapAuthEnabled;
+
+    public EphemeralExecutorService(
+            KubernetesClient kubernetesClient,
+            EphemeralConfiguration ephemeralConfiguration,
+            EncryptionService encryptionService,
+            ObjectMapper objectMapper) {
+        this(kubernetesClient, ephemeralConfiguration, encryptionService, objectMapper, null, false);
+    }
+
+    @Autowired
+    public EphemeralExecutorService(
+            KubernetesClient kubernetesClient,
+            EphemeralConfiguration ephemeralConfiguration,
+            EncryptionService encryptionService,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) ExecutorBootstrapTokenService bootstrapTokenService,
+            @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}") boolean bootstrapAuthEnabled) {
+        this.kubernetesClient = kubernetesClient;
+        this.ephemeralConfiguration = ephemeralConfiguration;
+        this.encryptionService = encryptionService;
+        this.objectMapper = objectMapper;
+        this.bootstrapTokenService = bootstrapTokenService;
+        this.bootstrapAuthEnabled = bootstrapAuthEnabled;
+    }
 
     public void send(Job job, ExecutorContext executorContext) throws ExecutionException {
-        final String jobName = String.format("job-%s-%s", job.getId(), System.currentTimeMillis());
-        log.info("Ephemeral Executor Image {}, Job: {}, Namespace: {}, NodeSelector: {}", ephemeralConfiguration.getImage(), jobName, ephemeralConfiguration.getNamespace(), ephemeralConfiguration.getNodeSelector());
+        final boolean useBootstrap = bootstrapAuthEnabled;
+        if (useBootstrap && bootstrapTokenService == null) throw new ExecutionException("Bootstrap service is required");
+        final String jobName = "job-" + job.getId() + "-" + (useBootstrap ? UUID.randomUUID() : System.currentTimeMillis());
+        log.info("Ephemeral Executor Image {}, Job: {}, Namespace: {}, NodeSelector: {}, BootstrapAuth: {}",
+                ephemeralConfiguration.getImage(), jobName, ephemeralConfiguration.getNamespace(),
+                ephemeralConfiguration.getNodeSelector(), useBootstrap);
         final List<EnvFromSource> executorEnvFromSources = new ArrayList<>();
         final List<String> validSecrets = new ArrayList<>();
-        if (!ephemeralConfiguration.isEmptyDirSecret()) {
-            log.warn("Ephemeral executor emptyDirSecret is disabled. InternalSecret and credentials will be exposed via container envFrom (/proc/1/environ), allowing code executed in the workspace to decrypt EphemeralJobData. Enable emptyDirSecret to protect credentials.");
-        }
-        if (ephemeralConfiguration.getSecret() != null) {
-            for (String secretName : ephemeralConfiguration.getSecret()) {
-                if (secretName == null) {
-                    continue;
-                }
-                String trimmed = secretName.trim();
-                if (trimmed.isEmpty()) {
-                    continue;
-                }
-                validSecrets.add(trimmed);
-                if (!ephemeralConfiguration.isEmptyDirSecret()) {
-                    SecretEnvSource secretEnvSource = new SecretEnvSource();
-                    secretEnvSource.setName(trimmed);
-                    EnvFromSource envFromSource = new EnvFromSource();
-                    envFromSource.setSecretRef(secretEnvSource);
-                    executorEnvFromSources.add(envFromSource);
+        if (!useBootstrap) {
+            if (!ephemeralConfiguration.isEmptyDirSecret()) {
+                log.warn("Ephemeral executor emptyDirSecret is disabled. InternalSecret and credentials will be exposed via container envFrom (/proc/1/environ), allowing code executed in the workspace to decrypt EphemeralJobData. Enable emptyDirSecret to protect credentials.");
+            }
+            if (ephemeralConfiguration.getSecret() != null) {
+                for (String secretName : ephemeralConfiguration.getSecret()) {
+                    if (secretName == null) {
+                        continue;
+                    }
+                    String trimmed = secretName.trim();
+                    if (trimmed.isEmpty()) {
+                        continue;
+                    }
+                    validSecrets.add(trimmed);
+                    if (!ephemeralConfiguration.isEmptyDirSecret()) {
+                        SecretEnvSource secretEnvSource = new SecretEnvSource();
+                        secretEnvSource.setName(trimmed);
+                        EnvFromSource envFromSource = new EnvFromSource();
+                        envFromSource.setSecretRef(secretEnvSource);
+                        executorEnvFromSources.add(envFromSource);
+                    }
                 }
             }
         }
 
+        final Set<String> addedConfigMaps = new LinkedHashSet<>();
+        if (ephemeralConfiguration.getConfigMap() != null) {
+            for (String configMapName : ephemeralConfiguration.getConfigMap()) {
+                addConfigMapEnvFrom(configMapName, addedConfigMaps, executorEnvFromSources);
+            }
+        }
+
+        Set<String> workspaceMaps = new LinkedHashSet<>();
         Optional<String> configMapEnvFromNames = Optional.ofNullable(
                 executorContext.getEnvironmentVariables().getOrDefault(ENVFROM_CONFIG_MAP, null));
         if (configMapEnvFromNames.isPresent()) {
@@ -86,11 +133,8 @@ public class EphemeralExecutorService {
                 if (trimmed.isEmpty()) {
                     continue;
                 }
-                ConfigMapEnvSource configMapEnvSource = new ConfigMapEnvSource();
-                configMapEnvSource.setName(trimmed);
-                EnvFromSource configMapEnvFrom = new EnvFromSource();
-                configMapEnvFrom.setConfigMapRef(configMapEnvSource);
-                executorEnvFromSources.add(configMapEnvFrom);
+                String allowedConfigMap = validateWorkspaceConfigMap(trimmed, ENVFROM_CONFIG_MAP);
+                if (!addedConfigMaps.contains(allowedConfigMap)) workspaceMaps.add(allowedConfigMap);
             }
         }
 
@@ -98,37 +142,77 @@ public class EphemeralExecutorService {
         executorFlagBatch.setName("EphemeralFlagBatch");
         executorFlagBatch.setValue("true");
 
-        EnvVar executorFlagBatchJsonContent = new EnvVar();
-        try {
-            executorFlagBatchJsonContent.setName("EphemeralJobData");
-            ObjectMapper mapper = new ObjectMapper();
-            String jobJson = mapper.writeValueAsString(executorContext);
-            String encryptedJobJson = encryptionService.encrypt(jobJson);
-            executorFlagBatchJsonContent.setValue(Base64.getEncoder().encodeToString(encryptedJobJson.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            log.error("Failed to encrypt ephemeral job data: {}", e.getMessage(), e);
-            throw new ExecutionException(e);
-        }
-
         final List<EnvVar> executorEnvVarFlags = new LinkedList<>();
         executorEnvVarFlags.add(executorFlagBatch);
-        executorEnvVarFlags.add(executorFlagBatchJsonContent);
-        if (ephemeralConfiguration.isEmptyDirSecret() && !validSecrets.isEmpty()) {
-            EnvVar secretsDirEnvVar = new EnvVar();
-            secretsDirEnvVar.setName("ExecutorSecretsDirectory");
-            secretsDirEnvVar.setValue("/etc/terrakube/secrets");
-            executorEnvVarFlags.add(secretsDirEnvVar);
+
+        if (useBootstrap) {
+            EnvVar bootstrapTokenEnv = new EnvVar();
+            bootstrapTokenEnv.setName("ExecutorBootstrapToken");
+            bootstrapTokenEnv.setValueFrom(new EnvVarSourceBuilder()
+                    .withNewSecretKeyRef().withName(jobName).withKey("token").withOptional(false)
+                    .endSecretKeyRef().build());
+            executorEnvVarFlags.add(bootstrapTokenEnv);
+
+            EnvVar bootstrapEnabledEnv = new EnvVar();
+            bootstrapEnabledEnv.setName("ExecutorBootstrapAuthEnabled");
+            bootstrapEnabledEnv.setValue("true");
+            executorEnvVarFlags.add(bootstrapEnabledEnv);
+        } else {
+            EnvVar executorFlagBatchJsonContent = new EnvVar();
+            try {
+                executorFlagBatchJsonContent.setName("EphemeralJobData");
+                String jobJson = objectMapper.writeValueAsString(executorContext);
+                String encryptedJobJson = encryptionService.encrypt(jobJson);
+                executorFlagBatchJsonContent.setValue(Base64.getEncoder().encodeToString(encryptedJobJson.getBytes(StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                log.error("Failed to encrypt ephemeral job data: {}", e.getMessage(), e);
+                throw new ExecutionException(e);
+            }
+            executorEnvVarFlags.add(executorFlagBatchJsonContent);
+            if (ephemeralConfiguration.isEmptyDirSecret() && !validSecrets.isEmpty()) {
+                EnvVar secretsDirEnvVar = new EnvVar();
+                secretsDirEnvVar.setName("ExecutorSecretsDirectory");
+                secretsDirEnvVar.setValue("/etc/terrakube/secrets");
+                executorEnvVarFlags.add(secretsDirEnvVar);
+            }
         }
 
-        Optional<String> additionalEnvVars=Optional.ofNullable(executorContext.getEnvironmentVariables().getOrDefault(EPHEMERAL_JOB_ENV_VARS, null));
+        Optional<String> additionalEnvVars = Optional.ofNullable(executorContext.getEnvironmentVariables().getOrDefault(EPHEMERAL_JOB_ENV_VARS, null));
 
         if (additionalEnvVars.isPresent()) {
+            Set<String> protectedEnvNames = new HashSet<>();
+            for (EnvVar existing : executorEnvVarFlags) {
+                if (existing.getName() != null) {
+                    protectedEnvNames.add(normalizeEnvKey(existing.getName()));
+                }
+            }
             Map<String, String> parsedEnvVars = parseKeyValueString(additionalEnvVars.get());
             for (Map.Entry<String, String> entry : parsedEnvVars.entrySet()) {
+                validateWorkspaceJobEnvVar(entry.getKey(), protectedEnvNames);
                 EnvVar envVar = new EnvVar();
                 envVar.setName(entry.getKey());
                 envVar.setValue(entry.getValue());
                 executorEnvVarFlags.add(envVar);
+            }
+        }
+
+        // Only platform-selected maps get unrestricted envFrom. Reference individual approved
+        // keys so changes to a workspace-selected map cannot introduce startup settings.
+        if (!workspaceMaps.isEmpty()) {
+            Set<String> protectedKeys = new HashSet<>();
+            executorEnvVarFlags.forEach(v -> protectedKeys.add(normalizeEnvKey(v.getName())));
+            List<String> allowed = ephemeralConfiguration.getAllowedJobEnvVars();
+            if (allowed == null || allowed.isEmpty()) {
+                throw new ExecutionException("Workspace environment ConfigMaps require allowed-job-env-vars");
+            }
+            for (String key : new LinkedHashSet<>(allowed)) {
+                if (key == null || key.isBlank() || protectedKeys.contains(normalizeEnvKey(key))) continue;
+                validateWorkspaceJobEnvVar(key, protectedKeys);
+                for (String map : workspaceMaps) {
+                    executorEnvVarFlags.add(new EnvVarBuilder().withName(key).withNewValueFrom()
+                            .withNewConfigMapKeyRef().withName(map).withKey(key).withOptional(true)
+                            .endConfigMapKeyRef().endValueFrom().build());
+                }
             }
         }
 
@@ -182,13 +266,17 @@ public class EphemeralExecutorService {
 
         Optional<String> serviceAccountInfo = Optional.ofNullable(
                 executorContext.getEnvironmentVariables().getOrDefault(SERVICE_ACCOUNT, null));
-        String serviceAccount = serviceAccountInfo
+        String requestedServiceAccount = serviceAccountInfo
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
-                .orElseGet(() -> {
-                    String configured = ephemeralConfiguration.getServiceAccountName();
-                    return (configured != null && !configured.isBlank()) ? configured.trim() : null;
-                });
+                .orElse(null);
+        String serviceAccount;
+        if (requestedServiceAccount != null) {
+            serviceAccount = resolveWorkspaceServiceAccount(requestedServiceAccount);
+        } else {
+            String configured = ephemeralConfiguration.getServiceAccountName();
+            serviceAccount = (configured != null && !configured.isBlank()) ? configured.trim() : null;
+        }
 
         // Volume and VolumeMount for ConfigMap if specified
         List<Volume> volumes = new ArrayList<>();
@@ -265,8 +353,18 @@ public class EphemeralExecutorService {
         Optional<String> configMapNameOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(CONFIG_MAP_NAME));
         Optional<String> configMapMountPathOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(CONFIG_MAP_PATH));
         if (configMapNameOpt.isPresent()) {
-            String configMapName = configMapNameOpt.get();
-            String mountPath = configMapMountPathOpt.orElse("/data");  // Default mount path if not specified
+            String configMapName = validateWorkspaceConfigMap(configMapNameOpt.get(), CONFIG_MAP_NAME);
+            String mountPath = configMapMountPathOpt.orElse("/data");
+            if ("/mnt/platform/bindings/ca-certificates".equals(mountPath)
+                    && configMapName.equals(ephemeralConfiguration.getTrustedCaConfigMap())) {
+                // This exact operator-selected certificate source is the only binding exception.
+            } else {
+                mountPath = validateMountPath(mountPath, CONFIG_MAP_PATH);
+                if (!mountPath.equals("/data") && !mountPath.startsWith("/data/")
+                        && !ephemeralConfiguration.getAllowedConfigMapMountPaths().contains(mountPath)) {
+                    throw new ExecutionException("ConfigMap destination is not permitted");
+                }
+            }
 
             // Define ConfigMap volume
             Volume configMapVolume = new Volume();
@@ -280,14 +378,24 @@ public class EphemeralExecutorService {
             VolumeMount configMapMount = new VolumeMount();
             configMapMount.setName("config-volume");
             configMapMount.setMountPath(mountPath);
+            configMapMount.setReadOnly(true);
             volumeMounts.add(configMapMount);
         }
 
         Optional<String> configPVCOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(TF_CACHE_DIR));
         if (configPVCOpt.isPresent()) {
-            String configPVCpath = configPVCOpt.get();
+            String configPVCpath = validateMountPath(configPVCOpt.get(), TF_CACHE_DIR);
+            if (volumeMounts.stream().anyMatch(m -> overlap(configPVCpath, m.getMountPath()))
+                    || (!configPVCpath.equals("/home/cnb/.terraform.d/plugin-cache")
+                    && !configPVCpath.equals("/opt/terrakube/cache")
+                    && !ephemeralConfiguration.getAllowedPluginCacheMountPaths().contains(configPVCpath))) {
+                throw new ExecutionException("Plugin cache destination is not permitted");
+            }
             String PluginVolumeName = "tf-plugin-volume";
-            String pvcClaimName = executorContext.getEnvironmentVariables().getOrDefault(PVC_CLAIM_NAME, "terrakube-plugin-pvc");
+            String requestedPvc = executorContext.getEnvironmentVariables().get(PVC_CLAIM_NAME);
+            String pvcClaimName = requestedPvc != null
+                    ? validateWorkspacePvcClaim(requestedPvc)
+                    : DEFAULT_PLUGIN_PVC_CLAIM;
 
             boolean pvcExists = kubernetesClient.persistentVolumeClaims()
                     .inNamespace(ephemeralConfiguration.getNamespace())
@@ -325,10 +433,20 @@ public class EphemeralExecutorService {
                         podSecurityContext.setFsGroup(Long.parseLong(entry.getValue()));
                         break;
                     case "runAsNonRoot":
-                        podSecurityContext.setRunAsNonRoot(Boolean.parseBoolean(entry.getValue()));
+                        boolean runAsNonRoot = Boolean.parseBoolean(entry.getValue());
+                        if (!runAsNonRoot) {
+                            throw new ExecutionException(new IllegalArgumentException(
+                                    "runAsNonRoot=false is not permitted in " + POD_SECURITY_CONTEXT));
+                        }
+                        podSecurityContext.setRunAsNonRoot(true);
                         break;
                     case "runAsUser":
-                        podSecurityContext.setRunAsUser(Long.parseLong(entry.getValue()));
+                        long runAsUser = Long.parseLong(entry.getValue());
+                        if (runAsUser <= 0) {
+                            throw new ExecutionException(new IllegalArgumentException(
+                                    "runAsUser <= 0 (root) is not permitted in " + POD_SECURITY_CONTEXT));
+                        }
+                        podSecurityContext.setRunAsUser(runAsUser);
                         break;
                     default:
                         throw new ExecutionException(new Throwable(String.format("Unknown value %s for %s", entry.getValue(), POD_SECURITY_CONTEXT)));
@@ -339,13 +457,19 @@ public class EphemeralExecutorService {
         Optional<String> configSecurityContext = Optional
                 .ofNullable(executorContext.getEnvironmentVariables().getOrDefault(SECURITY_CONTEXT, null));
         SecurityContext securityContext = new SecurityContext();
+        securityContext.setAllowPrivilegeEscalation(false);
         if (configSecurityContext.isPresent()) {
             log.info("Using custom security context");
             Map<String, String> securityContextData = parseKeyValueString(configSecurityContext.get());
             for (Map.Entry<String, String> entry : securityContextData.entrySet()) {
                 switch (entry.getKey()) {
                     case "allowPrivilegeEscalation":
-                        securityContext.setAllowPrivilegeEscalation(Boolean.parseBoolean(entry.getValue()));
+                        boolean allowEscalation = Boolean.parseBoolean(entry.getValue());
+                        if (allowEscalation) {
+                            throw new ExecutionException(new IllegalArgumentException(
+                                    "allowPrivilegeEscalation=true is not permitted in " + SECURITY_CONTEXT));
+                        }
+                        securityContext.setAllowPrivilegeEscalation(false);
                         break;
                     default:
                         throw new ExecutionException(new Throwable(String.format("Unknown values %s for %s", entry.getValue(), SECURITY_CONTEXT)));
@@ -409,6 +533,7 @@ public class EphemeralExecutorService {
                 .withNewTemplate()
                 .withNewSpec()
                 .withSecurityContext(podSecurityContext)
+                .withAutomountServiceAccountToken(ephemeralConfiguration.isAutomountServiceAccountToken())
                 .withNodeSelector(nodeSelectorInfo)
                 .withServiceAccountName(serviceAccount)
                 .withTolerations(tolerations)
@@ -429,7 +554,8 @@ public class EphemeralExecutorService {
                 .endTemplate()
                 .withTtlSecondsAfterFinished(ephemeralConfiguration.getTtlSecondsAfterFinished())
                 .withActiveDeadlineSeconds(ephemeralConfiguration.getActiveDeadlineSeconds())
-                .withBackoffLimit(ephemeralConfiguration.getBackoffLimit())
+                .withSuspend(useBootstrap ? Boolean.TRUE : null)
+                .withBackoffLimit(useBootstrap ? Integer.valueOf(0) : ephemeralConfiguration.getBackoffLimit())
                 .endSpec();
 
         if (!podAnnotations.isEmpty()) {
@@ -447,7 +573,13 @@ public class EphemeralExecutorService {
         io.fabric8.kubernetes.api.model.batch.v1.Job k8sJob = jobBuilder.build();
 
         try {
-            kubernetesClient.batch().v1().jobs().inNamespace(ephemeralConfiguration.getNamespace()).resource(k8sJob).serverSideApply();
+            if (useBootstrap) {
+                dispatchSuspended(k8sJob, executorContext);
+            } else {
+                kubernetesClient.batch().v1().jobs().inNamespace(ephemeralConfiguration.getNamespace()).resource(k8sJob).serverSideApply();
+            }
+        } catch (ExecutionException e) {
+            throw e;
         } catch (KubernetesClientException e) {
             if (isRetryable(e)) {
                 throw new ExecutorUnavailableException(e);
@@ -455,6 +587,170 @@ public class EphemeralExecutorService {
             throw new ExecutionException(e);
         } catch (Exception e) {
             throw new ExecutionException(e);
+        }
+    }
+
+    void dispatchSuspended(io.fabric8.kubernetes.api.model.batch.v1.Job manifest, ExecutorContext context)
+            throws ExecutionException {
+        String namespace = ephemeralConfiguration.getNamespace();
+        String name = manifest.getMetadata().getName();
+        String dispatchId = UUID.randomUUID().toString();
+        manifest.getMetadata().getAnnotations().put(DISPATCH_ID, dispatchId);
+        String key = namespace + "/" + name;
+        String pendingCreate = key + "/" + PENDING_PREFIX + dispatchId;
+        var jobs = kubernetesClient.batch().v1().jobs().inNamespace(namespace);
+        // Register before create so an API restart cannot strand a suspended Job.
+        bootstrapTokenService.track(pendingCreate);
+        io.fabric8.kubernetes.api.model.batch.v1.Job created;
+        try {
+            created = jobs.resource(manifest).create();
+        } catch (KubernetesClientException failure) {
+            if (failure.getCode() != 409) throw failure;
+            // Fabric8 can replay this same POST after losing the create response.
+            reconcileCreate(namespace, name, dispatchId, pendingCreate);
+            return;
+        }
+        String uid = Objects.requireNonNull(created.getMetadata().getUid());
+        String attempt = key + "/" + uid;
+        String token = null;
+        try {
+            bootstrapTokenService.track(attempt);
+            bootstrapTokenService.finish(pendingCreate);
+            context.setBootstrapAttempt(attempt);
+            token = bootstrapTokenService.stage(context);
+            var secret = new SecretBuilder().withNewMetadata().withName(name).withNamespace(namespace)
+                    .addNewOwnerReference().withApiVersion("batch/v1").withKind("Job")
+                    .withName(name).withUid(uid).endOwnerReference().endMetadata()
+                    .withImmutable(true).withType("Opaque").addToStringData("token", token).build();
+            // Do not surface client exceptions containing the Secret payload.
+            kubernetesClient.secrets().inNamespace(namespace).resource(secret).create();
+        } catch (Exception failure) {
+            var rejection = dispatchFailure("stage bootstrap Secret", name, failure);
+            try {
+                if (token != null) bootstrapTokenService.revoke(token);
+                jobs.resource(created).delete();
+                bootstrapTokenService.finish(attempt);
+            } catch (RuntimeException cleanup) {
+                throw uncertainDispatch(name, cleanup);
+            }
+            throw rejection;
+        }
+
+        // The Job controller may update status while we create the Secret. Resume only
+        // this Job, without depending on the resourceVersion returned by create.
+        var resume = objectMapper.createArrayNode();
+        resume.addObject().put("op", "test").put("path", "/metadata/uid").put("value", uid);
+        resume.addObject().put("op", "replace").put("path", "/spec/suspend").put("value", false);
+        try {
+            jobs.resource(created).patch(PatchContext.of(PatchType.JSON), resume.toString());
+        } catch (RuntimeException uncertain) {
+            try {
+                var observed = jobs.withName(name).get();
+                if (observed != null && uid.equals(observed.getMetadata().getUid())) {
+                    if (!Boolean.TRUE.equals(observed.getSpec().getSuspend())) return;
+                    // Use the observed resource version to avoid deleting a resumed job.
+                    jobs.resource(observed).lockResourceVersion(observed.getMetadata().getResourceVersion()).delete();
+                    bootstrapTokenService.revoke(token);
+                    bootstrapTokenService.finish(attempt);
+                    throw dispatchFailure("resume suspended Job", name, uncertain);
+                }
+            } catch (RuntimeException unavailable) {
+                throw uncertainDispatch(name, unavailable);
+            }
+            throw uncertainDispatch(name, uncertain);
+        }
+    }
+
+    private void reconcileCreate(String namespace, String name, String dispatchId, String pendingCreate)
+            throws ExecutionException {
+        try {
+            var observed = kubernetesClient.batch().v1().jobs().inNamespace(namespace).withName(name).get();
+            if (observed != null) {
+                var metadata = observed.getMetadata();
+                if (!dispatchId.equals(metadata.getAnnotations().get(DISPATCH_ID))) {
+                    bootstrapTokenService.finish(pendingCreate);
+                    throw new ExecutorUnavailableException("Unrelated Job already exists for " + name);
+                }
+                if (observed.getSpec().getSuspend() == null) {
+                    throw new IllegalStateException("Missing Job suspension state");
+                }
+                if (!observed.getSpec().getSuspend()) {
+                    bootstrapTokenService.finish(pendingCreate);
+                    return;
+                }
+                deleteSuspendedJob(namespace, name, metadata);
+            }
+            bootstrapTokenService.finish(pendingCreate);
+        } catch (RuntimeException uncertain) {
+            throw uncertainDispatch(name, uncertain);
+        }
+        throw new ExecutorUnavailableException("Retry suspended Job creation for " + name);
+    }
+
+    private void deleteSuspendedJob(String namespace, String name, ObjectMeta metadata) {
+        if (metadata.getUid() == null || metadata.getResourceVersion() == null) {
+            throw new IllegalStateException("Incomplete suspended Job metadata");
+        }
+        // Fabric8 lockResourceVersion alone omits the UID from DeleteOptions.
+        var options = new DeleteOptionsBuilder().withNewPreconditions()
+                .withUid(metadata.getUid()).withResourceVersion(metadata.getResourceVersion())
+                .endPreconditions().build();
+        kubernetesClient.raw("/apis/batch/v1/namespaces/" + namespace + "/jobs/" + name, "DELETE", options);
+    }
+
+    // Fabric8 exceptions may contain the Secret body. Never propagate the raw cause.
+    private ExecutionException dispatchFailure(String operation, String name, Exception failure) {
+        logDispatchFailure(operation, name, failure);
+        String message = "Could not " + operation + " for " + name;
+        return failure instanceof KubernetesClientException kube && isRetryable(kube)
+                ? new ExecutorUnavailableException(message) : new ExecutionException(message);
+    }
+
+    private ExecutorUnavailableException uncertainDispatch(String name, RuntimeException failure) {
+        logDispatchFailure("reconcile suspended Job", name, failure);
+        return new ExecutorUnavailableException("Unknown dispatch outcome for " + name, null, true);
+    }
+
+    private void logDispatchFailure(String operation, String name, Exception failure) {
+        log.warn("Could not {} for {} ({} HTTP status {})", operation, name,
+                failure.getClass().getSimpleName(),
+                failure instanceof KubernetesClientException kube ? kube.getCode() : "unavailable");
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
+    public void cleanAbandonedAttempts() {
+        if (!bootstrapAuthEnabled) return;
+        String namespace = ephemeralConfiguration.getNamespace();
+        for (Object raw : bootstrapTokenService.overdue()) {
+            String attempt = raw.toString();
+            if (!attempt.startsWith(namespace + "/")) continue;
+            String[] parts = attempt.substring(namespace.length() + 1).split("/", 2);
+            String name = parts[0];
+            if (!name.matches("job-[0-9]+-[0-9a-f-]{36}")) continue;
+            // Only one replica can take an overdue attempt. A successful claim already removed it.
+            if (!bootstrapTokenService.finish(attempt)) continue;
+            try {
+                var jobs = kubernetesClient.batch().v1().jobs().inNamespace(namespace);
+                var observed = jobs.withName(name).get();
+                if (observed == null) continue;
+                if (parts.length == 2 && parts[1].startsWith(PENDING_PREFIX)) {
+                    String dispatchId = parts[1].substring(PENDING_PREFIX.length());
+                    if (!dispatchId.equals(observed.getMetadata().getAnnotations().get(DISPATCH_ID))
+                            || !Boolean.TRUE.equals(observed.getSpec().getSuspend())) continue;
+                    deleteSuspendedJob(namespace, name, observed.getMetadata());
+                    continue;
+                }
+                if (parts.length == 2) {
+                    if (!parts[1].equals(observed.getMetadata().getUid())) continue;
+                } else if (!Boolean.TRUE.equals(observed.getSpec().getSuspend())) {
+                    // A create that timed out cannot have resumed an attempt by itself.
+                    continue;
+                }
+                jobs.resource(observed).lockResourceVersion(observed.getMetadata().getResourceVersion()).delete();
+            } catch (RuntimeException failure) {
+                bootstrapTokenService.track(attempt);
+                log.warn("Will retry abandoned Job cleanup for {}", name);
+            }
         }
     }
 
@@ -502,5 +798,267 @@ public class EphemeralExecutorService {
         }
 
         return result;
+    }
+
+    private String resolveWorkspaceServiceAccount(String requestedServiceAccount) throws ExecutionException {
+        if (ephemeralConfiguration.isAllowWorkspaceServiceAccountOverride()) {
+            log.warn("Workspace ServiceAccount override is enabled (io.terrakube.executor.ephemeral.allow-workspace-service-account-override=true); using requested ServiceAccount '{}'",
+                    requestedServiceAccount);
+            return requestedServiceAccount;
+        }
+        List<String> allowedServiceAccounts = ephemeralConfiguration.getAllowedServiceAccounts();
+        if (allowedServiceAccounts != null) {
+            for (String allowed : allowedServiceAccounts) {
+                if (allowed != null && allowed.trim().equals(requestedServiceAccount)) {
+                    return requestedServiceAccount;
+                }
+            }
+        }
+        throw new ExecutionException(new IllegalArgumentException(
+                "Workspace override of " + SERVICE_ACCOUNT + " ('" + requestedServiceAccount
+                        + "') is disabled by default; configure io.terrakube.executor.ephemeral.service-account-name or allowed-service-accounts"));
+    }
+
+    private String validateWorkspaceConfigMap(String requestedConfigMap, String sourceVar) throws ExecutionException {
+        String trimmed = requestedConfigMap != null ? requestedConfigMap.trim() : "";
+        if (trimmed.isEmpty()) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Blank ConfigMap name is not permitted in " + sourceVar));
+        }
+        if (ephemeralConfiguration.isAllowWorkspaceConfigMapOverride()) {
+            log.warn("Workspace ConfigMap override is enabled (io.terrakube.executor.ephemeral.allow-workspace-config-map-override=true); permitting ConfigMap '{}' from {}",
+                    trimmed, sourceVar);
+            return trimmed;
+        }
+        List<String> allowedConfigMaps = ephemeralConfiguration.getAllowedConfigMaps();
+        if (allowedConfigMaps != null) {
+            for (String allowed : allowedConfigMaps) {
+                if (allowed != null && allowed.trim().equals(trimmed)) {
+                    return trimmed;
+                }
+            }
+        }
+        throw new ExecutionException(new IllegalArgumentException(
+                "Workspace override of " + sourceVar + " ('" + trimmed
+                        + "') is disabled by default; configure io.terrakube.executor.ephemeral.allowed-config-maps"));
+    }
+
+    private String validateWorkspacePvcClaim(String rawPvcClaimName) throws ExecutionException {
+        if (rawPvcClaimName == null || rawPvcClaimName.isBlank()) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Blank PVC name is not permitted in " + PVC_CLAIM_NAME));
+        }
+        String trimmed = rawPvcClaimName.trim();
+        if (DEFAULT_PLUGIN_PVC_CLAIM.equals(trimmed)) {
+            return trimmed;
+        }
+        if (ephemeralConfiguration.isAllowWorkspacePvcOverride()) {
+            log.warn("Workspace PVC override is enabled (io.terrakube.executor.ephemeral.allow-workspace-pvc-override=true); attaching requested PVC '{}' from {}",
+                    trimmed, PVC_CLAIM_NAME);
+            return trimmed;
+        }
+        List<String> allowedPvcClaims = ephemeralConfiguration.getAllowedPvcClaims();
+        if (allowedPvcClaims != null) {
+            for (String allowed : allowedPvcClaims) {
+                if (allowed != null && allowed.trim().equals(trimmed)) {
+                    return trimmed;
+                }
+            }
+        }
+        throw new ExecutionException(new IllegalArgumentException(
+                "Workspace override of " + PVC_CLAIM_NAME + " ('" + trimmed
+                        + "') is disabled by default; configure io.terrakube.executor.ephemeral.allowed-pvc-claims"));
+    }
+
+    private static boolean overlap(String a, String b) {
+        return a.equals(b) || a.startsWith(b + "/") || b.startsWith(a + "/");
+    }
+
+    static String validateMountPath(String rawPath, String envVarName) throws ExecutionException {
+        if (rawPath == null || rawPath.isBlank()) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Blank mount path is not permitted in " + envVarName));
+        }
+        String trimmed = rawPath.trim();
+        if (!trimmed.startsWith("/") || trimmed.contains("\\")) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Mount path '" + trimmed + "' in " + envVarName + " must be an absolute POSIX path"));
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+                throw new ExecutionException(new IllegalArgumentException(
+                        "Mount path '" + trimmed + "' in " + envVarName + " must not contain whitespace or control characters"));
+            }
+        }
+        for (String segment : trimmed.split("/")) {
+            if ("..".equals(segment)) {
+                throw new ExecutionException(new IllegalArgumentException(
+                        "Mount path '" + trimmed + "' in " + envVarName + " must not contain '..' segments"));
+            }
+        }
+        String normalized = Paths.get(trimmed).normalize().toString();
+        if ("/".equals(normalized) || "/tmp".equals(normalized)) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Mounting over a system root is not permitted in " + envVarName));
+        }
+        for (String protectedPrefix : PROTECTED_MOUNT_PREFIXES) {
+            if (overlap(normalized, protectedPrefix)) {
+                throw new ExecutionException(new IllegalArgumentException(
+                        "Mount path '" + normalized + "' in " + envVarName
+                                + " targets protected path prefix '" + protectedPrefix + "'"));
+            }
+        }
+        return normalized;
+    }
+
+    private void validateWorkspaceJobEnvVar(String rawKey, Set<String> protectedEnvNames) throws ExecutionException {
+        if (rawKey == null || rawKey.isBlank()) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Blank environment variable name is not permitted in " + EPHEMERAL_JOB_ENV_VARS));
+        }
+        String normalized = normalizeEnvKey(rawKey);
+        if (protectedEnvNames.contains(normalized)) {
+            throw new ExecutionException(new IllegalArgumentException(
+                    "Environment variable '" + rawKey + "' cannot override platform-managed variable in " + EPHEMERAL_JOB_ENV_VARS));
+        }
+
+        if (isSensitiveEnvKey(normalized)) {
+            throw new ExecutionException("Reserved runtime variable");
+        }
+        if (isExplicitlyAllowlisted(normalized)) return;
+
+        if (PROXY_ENV_NAMES.contains(normalized) && ephemeralConfiguration.isAllowWorkspaceProxyEnvVars()) {
+            log.warn("Permitting proxy environment variable '{}' from {} because io.terrakube.executor.ephemeral.allow-workspace-proxy-env-vars=true",
+                    rawKey, EPHEMERAL_JOB_ENV_VARS);
+            return;
+        }
+
+        throw new ExecutionException(new IllegalArgumentException(
+                "Environment variable '" + rawKey + "' is not permitted in " + EPHEMERAL_JOB_ENV_VARS
+                        + "; configure io.terrakube.executor.ephemeral.allowed-job-env-vars to allow it"));
+    }
+
+    private static boolean isSensitiveEnvKey(String normalizedKey) {
+        for (String prefix : FORBIDDEN_ENV_PREFIXES) {
+            if (normalizedKey.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return FORBIDDEN_ENV_EXACT_NAMES.contains(normalizedKey);
+    }
+
+    private boolean isExplicitlyAllowlisted(String normalizedKey) {
+        List<String> allowlist = ephemeralConfiguration.getAllowedJobEnvVars();
+        if (allowlist == null || allowlist.isEmpty()) {
+            return false;
+        }
+        for (String entry : allowlist) {
+            if (entry != null && !entry.isBlank() && normalizeEnvKey(entry).equals(normalizedKey)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeEnvKey(String key) {
+        return key.trim().toUpperCase(Locale.ROOT).replaceAll("[_\\-.]", "");
+    }
+
+    private static final List<String> FORBIDDEN_ENV_PREFIXES = List.of(
+            "SERVICEBINDING", "TFCLI", "TFTOKEN", "JAVAHOME", "HOME", "TRUSTSTORE",
+            "JAVA", "JDK", "LD", "BPL", "LOADER", "CATALINA", "DYLD", "AZBUILDER",
+            "TERRAKUBE",
+            "IOTERRAKUBE",
+            "IOEXECUTOR",
+            "EXECUTOR",
+            "EPHEMERAL",
+            "INTERNALSECRET",
+            "TERRAFORMSTATE",
+            "AZURETERRAFORMSTATE",
+            "AWSTERRAFORMSTATE",
+            "AWSENDPOINT",
+            "GCPTERRAFORMSTATE",
+            "SPRING",
+            "SERVER",
+            "MANAGEMENT",
+            "LOGGING",
+            "BPE",
+            "BP"
+    );
+
+    private static final Set<String> FORBIDDEN_ENV_EXACT_NAMES = Set.of(
+            "LOGVIAAPI",
+            "CUSTOMTERRAFORMRELEASESURL",
+            "CUSTOMTOFURELEASESURL",
+            "TERRAFORMDOWNLOADRESPONSETIMEOUT",
+            "TERRAFORMRELEASESDOWNLOADTIMEOUT",
+            "TERRAFORMBINARYDOWNLOADTIMEOUT",
+            "AWSENABLEROLEAUTH",
+            "AWSINCLUDEBACKENDKEYS",
+            "AWSUSELOCKFILE",
+            "AWSENDPOINTREGION",
+            "AWSPATHSTYLEACCESS",
+            "AWSCHUNKEDENCODINGENABLED",
+            "AWSCHECKSUMVALIDATIONENABLED",
+            "INFRACOSTPRICINGAPIENDPOINT",
+            "INFRACOSTENABLEDASHBOARD",
+            "JAVATOOLOPTIONS",
+            "JAVAOPTIONS",
+            "JDKJAVAOPTIONS",
+            "JAVAOPTS",
+            "LDPRELOAD",
+            "LDLIBRARYPATH",
+            "PATH",
+            "CLASSPATH"
+    );
+
+    private static final String DEFAULT_PLUGIN_PVC_CLAIM = "terrakube-plugin-pvc";
+
+    private static final List<String> PROTECTED_MOUNT_PREFIXES = List.of(
+            "/mnt/platform",
+            "/home/cnb/.terraformrc",
+            "/home/cnb/.terraform.d/credentials.tfrc.json",
+            "/etc",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/lib",
+            "/lib64",
+            "/proc",
+            "/sys",
+            "/dev",
+            "/run",
+            "/var/run",
+            "/layers",
+            "/workspace",
+            "/cnb",
+            "/home/cnb/.ssh",
+            "/root"
+    );
+
+    private static final Set<String> PROXY_ENV_NAMES = Set.of(
+            "HTTPPROXY",
+            "HTTPSPROXY",
+            "ALLPROXY",
+            "NOPROXY"
+    );
+
+    private static void addConfigMapEnvFrom(
+            String rawConfigMapName,
+            Set<String> addedConfigMaps,
+            List<EnvFromSource> envFromSources) {
+        if (rawConfigMapName == null) {
+            return;
+        }
+        String trimmed = rawConfigMapName.trim();
+        if (trimmed.isEmpty() || !addedConfigMaps.add(trimmed)) {
+            return;
+        }
+        ConfigMapEnvSource configMapEnvSource = new ConfigMapEnvSource();
+        configMapEnvSource.setName(trimmed);
+        EnvFromSource configMapEnvFrom = new EnvFromSource();
+        configMapEnvFrom.setConfigMapRef(configMapEnvSource);
+        envFromSources.add(configMapEnvFrom);
     }
 }

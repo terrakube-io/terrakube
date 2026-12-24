@@ -22,16 +22,16 @@
         <mssql-jdbc.version>13.6.3.jre11</mssql-jdbc.version>
         <msal4j.version>1.26.1</msal4j.version>
         <lombok.version>1.18.48</lombok.version>
-        <semver4j.version>6.1.0</semver4j.version>
+        <semver4j.version>6.2.0</semver4j.version>
         <wiremock.version>4.4.3</wiremock.version>
-        <jgit.version>7.8.1.202611041320-r</jgit.version>
+        <jgit.version>8.0.0.202612020050-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
         <rest-assured.version>6.3.0</rest-assured.version>
         <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
-        <aws-sdk.version>2.60.1</aws-sdk.version>
-        <gcp-libraries-bom.version>26.95.0</gcp-libraries-bom.version>
+        <aws-sdk.version>2.61.0</aws-sdk.version>
+        <gcp-libraries-bom.version>26.96.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
         <commons-text.version>1.15.0</commons-text.version>
         <commons-collections4.version>4.6.0</commons-collections4.version>
@@ -65,6 +65,7 @@
                         </bindings>
                         <env>
                             <BP_OPENTELEMETRY_ENABLED>true</BP_OPENTELEMETRY_ENABLED>
+                            <BPE_DEFAULT_OTEL_INSTRUMENTATION_MICROMETER_ENABLED>true</BPE_DEFAULT_OTEL_INSTRUMENTATION_MICROMETER_ENABLED>
                             <BP_JVM_VERSION>25</BP_JVM_VERSION>
                             <!-- Paketo otherwise calculates -XX:MaxDirectMemorySize=10M, too small for Netty 4.2 (see docs/ops/jvm-direct-memory.md).
                                  Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
@@ -101,6 +102,10 @@
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                             <version>${lombok.version}</version>
+                        </path>
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
@@ -295,6 +300,11 @@
             <version>${commons-lang3.version}</version>
         </dependency>
         <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.28.0</version>
+        </dependency>
+        <dependency>
             <groupId>org.wiremock.integrations</groupId>
             <artifactId>wiremock-spring-boot</artifactId>
             <version>${wiremock.version}</version>
@@ -393,7 +403,7 @@
         <dependency>
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>
-            <version>10.11</version>
+            <version>10.11.1</version>
             <scope>compile</scope>
         </dependency>
         <dependency>

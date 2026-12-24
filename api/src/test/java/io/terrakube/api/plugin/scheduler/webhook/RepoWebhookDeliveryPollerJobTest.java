@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.webhook;
 
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
@@ -41,8 +42,11 @@ class RepoWebhookDeliveryPollerJobTest {
         // Constructed directly rather than via @InjectMocks: the constructor takes plain int/long
         // tuning values (batchSize, stuckProcessingThresholdMinutes) that @Value only resolves in
         // a real Spring context - @InjectMocks would silently default them to 0.
+        WebhookProperties webhookProperties = new WebhookProperties();
+        webhookProperties.getPoller().setBatchSize(200);
+        webhookProperties.getPoller().setStuckProcessingThresholdMinutes(5);
         subject = new RepoWebhookDeliveryPollerJob(repoWebhookDeliveryRepository, repoWebhookDispatchService,
-                repoWebhookDeliveryTransactions, 200, 5);
+                repoWebhookDeliveryTransactions, webhookProperties);
     }
 
     private RepoWebhookDelivery row() {

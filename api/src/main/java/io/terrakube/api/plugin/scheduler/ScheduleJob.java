@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryCalculator;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryDecision;
@@ -50,17 +51,17 @@ import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
 import org.quartz.SchedulerException;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
 import java.text.ParseException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -106,13 +107,9 @@ public class ScheduleJob implements org.quartz.Job {
     // How long a step stays claimed after it was handed to an executor. Longer than the lock on
     // purpose: it is what stops a second worker submitting the same step once the lock is gone.
     private static final Duration DISPATCH_CLAIM_TTL = Duration.ofMinutes(5);
-    private static final ScheduledExecutorService LOCK_RENEWAL = Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "execution-lock-renewal");
-        thread.setDaemon(true);
-        return thread;
-    });
 
     JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
 
     StepRepository stepRepository;
     TclService tclService;
@@ -157,6 +154,8 @@ public class ScheduleJob implements org.quartz.Job {
     // notification) a status change made here needs because it does not go through Elide. See #3727.
     InactiveJobsProperties inactiveJobsProperties;
     JobStatusChangeService jobStatusChangeService;
+    @Qualifier("executionLockRenewalScheduler")
+    TaskScheduler executionLockRenewalScheduler;
 
     @Override
     public void execute(JobExecutionContext jobExecutionContext) throws JobExecutionException {
@@ -231,8 +230,8 @@ public class ScheduleJob implements org.quartz.Job {
         // The work below can legitimately outlast the TTL (credential preparation, a slow executor
         // answer). Keep extending the lock while this worker owns it, so it can only expire if the
         // worker is gone or Redis is down, and then the lease is marked lost and nothing dispatches.
-        ScheduledFuture<?> renewal = LOCK_RENEWAL.scheduleAtFixedRate(lease::renew,
-                EXECUTION_LOCK_RENEW_INTERVAL.toMillis(), EXECUTION_LOCK_RENEW_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> renewal = executionLockRenewalScheduler.scheduleAtFixedRate(lease::renew,
+                Instant.now().plus(EXECUTION_LOCK_RENEW_INTERVAL), EXECUTION_LOCK_RENEW_INTERVAL);
         ExecutionLeaseContext.bind(lease);
         try {
             return work.getAsBoolean();
@@ -241,6 +240,13 @@ public class ScheduleJob implements org.quartz.Job {
             renewal.cancel(false);
             lease.release();
         }
+    }
+
+    private void saveTerminalStatus(Job job, JobStatus status) {
+        JobStatus before = job.getStatus();
+        job.setStatus(status);
+        jobRepository.save(job);
+        outcomes.afterWrite(job, before);
     }
 
     private boolean doRunExecution(Job job) {
@@ -254,8 +260,10 @@ public class ScheduleJob implements org.quartz.Job {
             InactiveJobsProperties.Expiry expiry = expired.get();
             log.error("Job {} is past its limit, closing it as {}: {}", jobId, expiry.finalStatus(), expiry.reason());
             try {
+                JobStatus before = job.getStatus();
                 expiry.applyTo(job);
                 jobRepository.save(job);
+                outcomes.afterWrite(job, before);
                 // Steps first: the failure summary in the notification is read from the step that failed.
                 updateJobStepsWithStatus(job.getId(), expiry.finalStatus());
                 jobStatusChangeService.afterStatusChanged(job);
@@ -271,8 +279,7 @@ public class ScheduleJob implements org.quartz.Job {
         if (job.getWorkspace() == null) {
             log.warn("Workspace does not exist anymore, cancelling job {}", jobId);
             try {
-                job.setStatus(JobStatus.cancelled);
-                jobRepository.save(job);
+                saveTerminalStatus(job, JobStatus.cancelled);
                 updateJobStepsWithStatus(job.getId(), JobStatus.cancelled);
             } catch (Exception e) {
                 log.error("Failed to cancel orphaned job {}: {}", jobId, e.getMessage(), e);
@@ -478,8 +485,7 @@ public class ScheduleJob implements org.quartz.Job {
                     break;
                 case disableWorkspace:
                     log.warn("Disable workspace {} updating status to COMPLETED", job.getId());
-                    job.setStatus(JobStatus.completed);
-                    jobRepository.save(job);
+                    saveTerminalStatus(job, JobStatus.completed);
                     jobNotificationTrigger.notifyStatusChanged(job);
                     log.warn("Disable workspace scheduler for {} {}", job.getWorkspace().getId(), job.getWorkspace().getName());
                     softDeleteService.disableWorkspaceSchedules(job.getWorkspace());
@@ -506,15 +512,13 @@ public class ScheduleJob implements org.quartz.Job {
                         jobRepository.save(job);
                         jobNotificationTrigger.notifyStatusChanged(job);
                     } else {
-                        job.setStatus(JobStatus.failed);
-                        jobRepository.save(job);
+                        saveTerminalStatus(job, JobStatus.failed);
                         jobNotificationTrigger.notifyStatusChanged(job);
                     }
                     break;
                 case yamlError:
                     log.error("Terrakube Template error, please verify the template definition");
-                    job.setStatus(JobStatus.failed);
-                    jobRepository.save(job);
+                    saveTerminalStatus(job, JobStatus.failed);
                     jobNotificationTrigger.notifyStatusChanged(job);
                     updateJobStepsWithStatus(job.getId(), JobStatus.failed);
                     updateJobStatusOnVcs(job, JobStatus.unknown);
@@ -807,6 +811,7 @@ public class ScheduleJob implements org.quartz.Job {
         if (jobRepository.failDispatched(job.getId(), stepUuid, new Date()) == 0) {
             return reconcileProgressedDispatch(job, stepId, true).orElse(true);
         }
+        outcomes.afterWrite(job.getVia(), JobStatus.failed);
         List<Step> jobSteps = stepRepository.findByJobId(job.getId());
         String logMessage = String.format(
             "Error when sending context to executor marking job %s as failed, step count %s",
@@ -921,9 +926,11 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
     private void failJobWithVariableValidationError(Job job, String failureMessage, String stepName) {
+        JobStatus before = job.getStatus();
         job.setStatus(JobStatus.failed);
         job.setOutput(failureMessage);
         jobRepository.save(job);
+        outcomes.afterWrite(job, before);
         jobNotificationTrigger.notifyStatusChanged(job);
 
         try {
@@ -974,7 +981,9 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
     void updateJobStatusOnVcs(Job job, JobStatus jobStatus) {
-        if (job.getVia().equals(JobVia.UI.getValue()) || job.getVia().equals(JobVia.CLI.getValue()) || job.getVia().equals(JobVia.SCHEDULE.getValue())) {
+        if (job.getVia().equals(JobVia.UI.getValue()) || job.getVia().equals(JobVia.CLI.getValue()) || job.getVia().equals(JobVia.SCHEDULE.getValue())
+                || JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())
+                || JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())) {
             return;
         }
 

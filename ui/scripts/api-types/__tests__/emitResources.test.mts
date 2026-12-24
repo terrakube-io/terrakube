@@ -22,6 +22,7 @@ const rel = (name: string, extra: Partial<RelationshipModel> = {}): Relationship
 const type = (name: string, extra: Partial<TypeModel> = {}): TypeModel => ({
   name,
   root: true,
+  idType: "string",
   attributes: [],
   relationships: [],
   ...extra,
@@ -86,6 +87,14 @@ test("an enum name that is not an identifier throws", () => {
         []
       ),
     /enum name is not a TypeScript identifier: "Widget-Status"/
+  );
+});
+
+test("an enum cannot shadow the generated field metadata export", () => {
+  const status = attr("status", { enumName: "API_FIELD_METADATA", enumValues: ["ON"] });
+  assert.throws(
+    () => emitResources(model([type("widget", { attributes: [status] })]), []),
+    /enum name conflicts with generated export: API_FIELD_METADATA/
   );
 });
 

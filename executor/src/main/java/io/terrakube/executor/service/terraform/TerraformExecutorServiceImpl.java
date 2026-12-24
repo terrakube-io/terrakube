@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.terraform;
 
+import io.terrakube.executor.service.workspace.AwsProviderConfigFiles;
 import com.diogonunes.jcolor.AnsiFormat;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +11,6 @@ import io.terrakube.executor.plugin.tfstate.ArtifactVerificationException;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.service.artifact.ArtifactPackagingService;
 import io.terrakube.executor.service.artifact.ArtifactRestoreService;
-import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.infracost.InfracostExecutorService;
 import io.terrakube.executor.service.infracost.InfracostResult;
 import io.terrakube.executor.service.executor.ExecutorJobResult;
@@ -42,6 +42,7 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 
 import java.io.BufferedReader;
+import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -73,6 +74,8 @@ import static io.terrakube.executor.service.workspace.SetupWorkspaceImpl.SSH_DIR
 public class TerraformExecutorServiceImpl implements TerraformExecutor {
 
     private static final String STEP_SEPARATOR = "***************************************";
+    // Variables the HTTP, S3, azurerm and gcs backends read their credentials from.
+    private static final List<String> BACKEND_CREDENTIAL_PREFIXES = List.of("TF_HTTP_", "AWS_", "ARM_", "GOOGLE_");
     // Was 2000ms: the structured panel could sit on stale (or, worse, entirely empty - see
     // lastFlush below) data for up to 2s at a time while resources were actively transitioning,
     // which reads as sluggish for anything that completes faster than that. Halved rather than
@@ -175,8 +178,9 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
     public File getTerraformWorkingDir(TerraformJob terraformJob, File workingDirectory) throws IOException {
         File terraformWorkingDir = workingDirectory;
         try {
-            if (!terraformJob.getBranch().equals("remote-content") || (terraformJob.getFolder() != null && !terraformJob.getFolder().split(",")[0].equals("/"))) {
-                terraformWorkingDir = new File(Path.of(workingDirectory.getCanonicalPath(), terraformJob.getFolder().split(",")[0]).toString());
+            String folder = terraformJob.firstFolder();
+            if (!terraformJob.getBranch().equals("remote-content") || !folder.equals("/")) {
+                terraformWorkingDir = new File(Path.of(workingDirectory.getCanonicalPath(), folder).toString());
                 if (!terraformWorkingDir.getCanonicalPath().startsWith(workingDirectory.getCanonicalPath())) {
                     throw new IOException(String.format("Invalid workspace folder path traversal attempt: %s", terraformJob.getFolder()));
                 }
@@ -264,7 +268,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                     TerraformClient jsonPlanClient = track(buildJsonEnabledPlanClient());
                     Consumer<String> guardedJsonLineConsumer = guardConsumer(jsonLineConsumer);
 
-                    try {
+                    try (var ignored = remoteStateConfig(terraformJob, planProcessData)) {
                         if (isDestroy) {
                             log.warn("Executor running a plan to destroy resources...");
                             exitCode = CommandExecutionTiming.execute(terraformJob, "plan", () -> jsonPlanClient.planDestroyDetailExitCode(
@@ -626,7 +630,9 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                         terraformProcessData.setTerraformEnvironmentVariables(applyEnvironment);
                     }
 
-                    execution = runJsonApply(terraformJob, terraformProcessData, applyOutput);
+                    try (var ignored = remoteStateConfig(terraformJob, terraformProcessData)) {
+                        execution = runJsonApply(terraformJob, terraformProcessData, applyOutput);
+                    }
 
                     handleTerraformStateChange(terraformJob, terraformWorkingDir, executorTempDirectory, applyOutput);
 
@@ -956,9 +962,10 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                 showTerraformMessage(terraformJob, "DESTROY", outputDestroy);
 
                 if (scriptBeforeSuccess) {
-                    execution = runJsonDestroy(terraformJob,
-                            getTerraformProcessData(terraformJob, terraformWorkingDir, executorTempDirectory),
-                            outputDestroy);
+                    var destroyData = getTerraformProcessData(terraformJob, terraformWorkingDir, executorTempDirectory);
+                    try (var ignored = remoteStateConfig(terraformJob, destroyData)) {
+                        execution = runJsonDestroy(terraformJob, destroyData, outputDestroy);
+                    }
 
                     handleTerraformStateChange(terraformJob, terraformWorkingDir, executorTempDirectory, outputDestroy);
                 }
@@ -1147,12 +1154,12 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         HashMap<String, String> backendCredentials = new HashMap<>();
         if (terraformJob.getEnvironmentVariables() != null) {
             terraformJob.getEnvironmentVariables().forEach((key, value) -> {
-                if (key.startsWith("TF_HTTP_")) {
+                if (BACKEND_CREDENTIAL_PREFIXES.stream().anyMatch(key::startsWith)) {
                     backendCredentials.put(key, value);
                 }
             });
         }
-        terraformProcessData.setTerraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(backendCredentials));
+        terraformProcessData.setTerraformEnvironmentVariables(AwsProviderConfigFiles.terraformEnvironment(terraformJob, backendCredentials));
         Boolean showJsonState = terraformClient.show(terraformProcessData,
                 getStringConsumer(jsonState), getStringConsumer(showError)).get();
         Boolean showRawState = terraformClient.statePull(terraformProcessData,
@@ -1352,6 +1359,25 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         return executeTerraformInit(terraformJob, executorTempDirectory, terraformWorkingDirectory, output, output);
     }
 
+    @Autowired
+    private io.terrakube.executor.service.workspace.security.WorkspaceSecurity workspaceSecurity;
+
+    private Closeable remoteStateConfig(TerraformJob job, TerraformProcessData data) throws IOException {
+        return commandConfig(data, workspaceSecurity == null ? null : workspaceSecurity.remoteStateCredentials(job));
+    }
+
+    private static Closeable commandConfig(TerraformProcessData data, Path credentials) {
+        if (credentials == null) return () -> {};
+        var original = data.getTerraformEnvironmentVariables();
+        var env = new HashMap<>(original);
+        env.put("TF_CLI_CONFIG_FILE", credentials.toString());
+        data.setTerraformEnvironmentVariables(env);
+        return () -> {
+            data.setTerraformEnvironmentVariables(original);
+            Files.deleteIfExists(credentials);
+        };
+    }
+
     private boolean executeTerraformInit(TerraformJob terraformJob, File executorTempDirectory, File terraformWorkingDirectory, Consumer<String> output,
                                          Consumer<String> errorOutput) throws IOException, ExecutionException, InterruptedException {
         if (terraformJob.isShowHeader()) {
@@ -1359,7 +1385,6 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         }
 
         TerraformProcessData terraformProcessData = getTerraformProcessData(terraformJob, terraformWorkingDirectory, executorTempDirectory);
-        terraformProcessData.setTerraformEnvironmentVariables(terraformProcessData.getTerraformEnvironmentVariables());
         terraformProcessData.setTerraformVariables(new HashMap<>());
 
         // Binary cache: try to restore from cloud storage before init triggers a download.
@@ -1367,24 +1392,27 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
 
         boolean initSuccessful;
 
-        if (terraformJob.isShowHeader()) {
-            initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, output, errorOutput).get());
-        } else {
-            // Remote operations (CLI-driven runs) keep init quiet on success, but the
-            // stream must still reach the step output when init fails; otherwise the
-            // error is only visible in the executor log and the client sees an empty
-            // step. Buffer the lines (stderr is merged into stdout via
-            // setRedirectErrorStream) and flush them on failure.
-            TextStringBuilder initOutput = new TextStringBuilder();
-            Consumer<String> quietOutput = s -> {
-                if (echoToServiceLog) {
-                    log.info(s);
+        var credentials = workspaceSecurity == null ? null : workspaceSecurity.initCredentials(terraformJob);
+        try (var ignored = commandConfig(terraformProcessData, credentials)) {
+            if (terraformJob.isShowHeader()) {
+                initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, output, errorOutput).get());
+            } else {
+                // Remote operations (CLI-driven runs) keep init quiet on success, but the
+                // stream must still reach the step output when init fails; otherwise the
+                // error is only visible in the executor log and the client sees an empty
+                // step. Buffer the lines (stderr is merged into stdout via
+                // setRedirectErrorStream) and flush them on failure.
+                TextStringBuilder initOutput = new TextStringBuilder();
+                Consumer<String> quietOutput = s -> {
+                    if (echoToServiceLog) {
+                        log.info(s);
+                    }
+                    initOutput.appendln(s);
+                };
+                initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, quietOutput, quietOutput).get());
+                if (!initSuccessful) {
+                    output.accept(initOutput.toString());
                 }
-                initOutput.appendln(s);
-            };
-            initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, quietOutput, quietOutput).get());
-            if (!initSuccessful) {
-                output.accept(initOutput.toString());
             }
         }
 
@@ -1543,6 +1571,9 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
      * downloaded by the library.
      */
     private void saveBinaryToCache(TerraformJob terraformJob) {
+        if (binaryCacheRecoveryService != null && binaryCacheRecoveryService.isApiBinaryCacheEnabled()) {
+            return;
+        }
         try {
             TerraformDownloader downloader = terraformClient.createTerraformDownloader();
             boolean tofu = terraformJob.isTofu();
@@ -1677,7 +1708,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         return TerraformProcessData.builder()
                 .terraformVersion(terraformJob.getTerraformVersion())
                 .terraformVariables(argumentVariables(terraformJob))
-                .terraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(environmentVariables))
+                .terraformEnvironmentVariables(AwsProviderConfigFiles.terraformEnvironment(terraformJob, environmentVariables))
                 .workingDirectory(terraformWorkingDir)
                 .refresh(terraformJob.isRefresh())
                 .refreshOnly(terraformJob.isRefreshOnly())

@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.context;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.terrakube.api.plugin.logs.LogsService;
 import io.terrakube.api.plugin.security.job.JobLogAccessService;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.streaming.StreamingService;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
+
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -40,6 +42,7 @@ class ContextSecurityTest {
     @Mock Authentication authentication;
     @Mock RedisTemplate<String, Object> redisTemplate;
     @Mock ValueOperations<String, Object> valueOperations;
+    @Mock LogsService logsService;
 
     private ContextController controller;
 
@@ -56,16 +59,16 @@ class ContextSecurityTest {
                 readService,
                 new ContextWriteService(jobRepository, new ContextWriteLock(redisTemplate), readService, sanitizer, storageTypeService,
                         storageMetrics, new ObjectMapper()),
-                properties,
                 null,
                 jobLogAccessService,
                 null,
                 new ObjectMapper(),
-                null);
+                null,
+                logsService);
     }
 
     @Test
-    void getContextReturns403WhenForbidden() {
+    void getContextReturns403WhenForbidden() throws IOException {
         when(jobLogAccessService.checkJobAccess(authentication, 1))
                 .thenReturn(JobLogAccessService.LogAccessResult.FORBIDDEN);
 
@@ -76,7 +79,7 @@ class ContextSecurityTest {
     }
 
     @Test
-    void getContextReturns404WhenNotFound() {
+    void getContextReturns404WhenNotFound() throws IOException {
         when(jobLogAccessService.checkJobAccess(authentication, 99))
                 .thenReturn(JobLogAccessService.LogAccessResult.NOT_FOUND);
 
@@ -87,7 +90,7 @@ class ContextSecurityTest {
     }
 
     @Test
-    void getContextReturns200WhenAllowed() {
+    void getContextReturns200WhenAllowed() throws IOException {
         when(jobLogAccessService.checkJobAccess(authentication, 1))
                 .thenReturn(JobLogAccessService.LogAccessResult.ALLOWED);
         when(storageTypeService.getContext(1)).thenReturn("{\"plan\":{}}");

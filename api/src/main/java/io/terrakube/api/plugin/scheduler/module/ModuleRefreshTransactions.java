@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
+import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.module.ModuleVersion;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -59,7 +60,7 @@ public class ModuleRefreshTransactions {
         return URL_USER_INFO.matcher(message).replaceAll("$1");
     }
 
-    static Date toSeconds(long epochMillis) {
+    public static Date toSeconds(long epochMillis) {
         return new Date(epochMillis - Math.floorMod(epochMillis, 1000L));
     }
 
@@ -108,7 +109,12 @@ public class ModuleRefreshTransactions {
     }
 
     public static boolean canRegisterWebhook(Module module) {
-        return module.getVcs() != null && WEBHOOK_VCS_TYPES.contains(module.getVcs().getVcsType());
+        return module.getVcs() != null
+                && WEBHOOK_VCS_TYPES.contains(module.getVcs().getVcsType())
+                && module.getOrganization() != null
+                && module.getOrganization().getId() != null
+                && module.getVcs().getOrganization() != null
+                && module.getOrganization().getId().equals(module.getVcs().getOrganization().getId());
     }
 
     /**
@@ -120,6 +126,7 @@ public class ModuleRefreshTransactions {
             return List.of();
         }
         return moduleRepository.findAllWithVcsTypeIn(WEBHOOK_VCS_TYPES).stream()
+                .filter(ModuleRefreshTransactions::canRegisterWebhook)
                 .filter(m -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize(m.getSource())))
                 .toList();
     }
@@ -133,14 +140,22 @@ public class ModuleRefreshTransactions {
         }
         // Read after this transaction has closed, so they must not stay lazy proxies.
         Hibernate.initialize(module.getVcs());
+        if (module.getVcs() != null) {
+            Hibernate.initialize(module.getVcs().getOrganization());
+        }
         Hibernate.initialize(module.getSsh());
-        return new ModuleRefreshTarget(module.getId(), module.getName(), module.getOrganization().getName(),
-                module.getSource(), module.getTagPrefix(), module.getVcs(), module.getSsh());
+        if (module.getSsh() != null) {
+            Hibernate.initialize(module.getSsh().getOrganization());
+        }
+        return new ModuleRefreshTarget(module.getId(), module.getName(), module.getOrganization().getId(),
+                module.getOrganization().getName(), module.getSource(), module.getTagPrefix(), module.getVcs(),
+                module.getSsh());
     }
 
     /**
-     * Inserts the versions that are new and schedules the next refresh. Writes nothing when the lease is no
-     * longer ours: the refresh outlived it, or the module was synced or changed meanwhile and claimed again.
+     * Inserts the versions that are new, points known versions at their current tag, deletes active versions whose
+     * tag is gone and schedules the next refresh. Writes nothing when the lease is no longer ours: the refresh
+     * outlived it, or the module was synced or changed meanwhile and claimed again.
      */
     @Transactional
     public void recordSuccess(UUID id, Date lease, Map<String, ModuleVersionNormalizer.NormalizedVersion> canonicalVersions,
@@ -180,17 +195,67 @@ public class ModuleRefreshTransactions {
                     module.getName());
         });
 
+        // A known version whose tag was recreated under another name (v1.0.0 -> 1.0.0) or moved keeps its row,
+        // pointed at the tag that exists now: the registry clones refs/tags/<git_tag> on an uncached download.
+        List<ModuleVersion> retaggedVersions = new ArrayList<>();
+        currentVersions.forEach(moduleVersion -> {
+            ModuleVersionNormalizer.NormalizedVersion normalized = canonicalVersions.get(moduleVersion.getVersion());
+            Ref ref = normalized != null ? tags.get(normalized.originalTag()) : null;
+            if (ref == null || ref.getObjectId() == null) {
+                return;
+            }
+            String commit = ref.getObjectId().getName();
+            if (normalized.originalTag().equals(moduleVersion.getGitTag()) && commit.equals(moduleVersion.getCommit())) {
+                return;
+            }
+            log.info("Updating version {} of module {} from tag {} ({}) to tag {} ({})", moduleVersion.getVersion(),
+                    module.getName(), moduleVersion.getGitTag(), moduleVersion.getCommit(), normalized.originalTag(), commit);
+            moduleVersion.setGitTag(normalized.originalTag());
+            moduleVersion.setCommit(commit);
+            retaggedVersions.add(moduleVersion);
+        });
+
+        // Active versions whose tag was deleted from the repository. Deprecated and removed versions are kept with
+        // their message, and a removed row also stops the version from being imported again.
+        List<ModuleVersion> staleVersions = currentVersions.stream()
+                .filter(moduleVersion -> moduleVersion.getStatus() == VersionStatus.active)
+                .filter(moduleVersion -> !canonicalVersions.containsKey(moduleVersion.getVersion()))
+                .filter(moduleVersion -> !tags.containsKey(storedTag(moduleVersion)))
+                .toList();
+
         List<ModuleVersion> allVersions = new ArrayList<>(currentVersions);
-        if (newVersions.isEmpty()) {
-            log.info("No new versions found for module {}", module.getName());
-        } else {
+        if (!staleVersions.isEmpty()) {
+            staleVersions.forEach(staleVersion -> log.info("Removing version {} (tag {}) from module {}: tag no longer exists",
+                    staleVersion.getVersion(), storedTag(staleVersion), module.getName()));
+            boolean noActiveVersionLeft = newVersions.isEmpty() && currentVersions.stream()
+                    .filter(moduleVersion -> moduleVersion.getStatus() == VersionStatus.active)
+                    .allMatch(staleVersions::contains);
+            if (noActiveVersionLeft) {
+                log.warn("Removing every active version of module {}: none of their tags exist in the repository anymore",
+                        module.getName());
+            }
+            moduleVersionRepository.deleteAll(staleVersions);
+            allVersions.removeAll(staleVersions);
+        }
+        if (!retaggedVersions.isEmpty()) {
+            moduleVersionRepository.saveAll(retaggedVersions);
+        }
+        if (!newVersions.isEmpty()) {
             moduleVersionRepository.saveAll(newVersions).forEach(allVersions::add);
+        }
+        if (newVersions.isEmpty() && staleVersions.isEmpty() && retaggedVersions.isEmpty()) {
+            log.info("No version changes found for module {}", module.getName());
         }
 
         Date lastTagDetectedAt = newVersions.isEmpty() ? module.getLastTagDetectedAt() : now;
         moduleRepository.finishRefresh(id, moduleRefreshProperties.nextRefresh(now, lastTagDetectedAt, false,
                 ThreadLocalRandom.current()::nextDouble), lastTagDetectedAt);
         moduleLatestVersion.recalculate(module, allVersions);
+    }
+
+    // Legacy rows have no git_tag and stored the raw tag as version.
+    private static String storedTag(ModuleVersion moduleVersion) {
+        return moduleVersion.getGitTag() != null ? moduleVersion.getGitTag() : moduleVersion.getVersion();
     }
 
     @Transactional

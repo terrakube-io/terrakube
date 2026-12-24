@@ -3,9 +3,7 @@ package io.terrakube.executor.service.logs;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.executor.logs")
@@ -42,6 +40,9 @@ public class ExecutorLogsProperties {
 
     /** With {@code io.executor.log-via-api=true}: the most bytes of lines sent to the API in one request. */
     private long apiBatchMaxBytes = 1_048_576L;
+
+    /** With {@code io.executor.log-via-api=true}: delay in milliseconds between background log flushes. */
+    private long apiFlushIntervalMs = 2000L;
 
     /**
      * How much of a step's console output is kept in memory for the saved output. Past it the output

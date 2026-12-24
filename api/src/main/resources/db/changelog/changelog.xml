@@ -172,4 +172,10 @@
     <include file="/db/changelog/local/changelog-2.35.0-provider-hosting.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-dispatch-error.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-workspace-drift-config.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-drift-notifications.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-boolean-null-backfill.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-evaluation-source.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-binary-inventory.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-drift-check-admission.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-drift-record-retry.xml"/>
 </databaseChangeLog>

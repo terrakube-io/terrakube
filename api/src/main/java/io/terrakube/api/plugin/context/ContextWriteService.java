@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +45,10 @@ public class ContextWriteService {
     private static final String POLICY_KEY = "policyEvaluation";
 
     /** {@code context} is the saved document, {@code null} when every entry was stale. */
-    public record PatchResult(List<String> applied, int skipped, String context) {
+    public record PatchResult(List<String> applied, int skipped, String context, ObjectNode document) {
+        public PatchResult(List<String> applied, int skipped, String context) {
+            this(applied, skipped, context, null);
+        }
     }
 
     public record ReplaceResult(String saved, boolean policyChanged) {
@@ -76,9 +80,9 @@ public class ContextWriteService {
             List<String> applied = ContextPatchApplier.apply(stored, patch);
             int skipped = patch.set().size() - applied.size();
             if (applied.isEmpty()) {
-                return new PatchResult(applied, skipped, null);
+                return new PatchResult(applied, skipped, null, null);
             }
-            return new PatchResult(applied, skipped, save(jobId, stored));
+            return new PatchResult(applied, skipped, save(jobId, stored), stored);
         } finally {
             contextWriteLock.release(jobId, token);
         }
@@ -107,9 +111,9 @@ public class ContextWriteService {
             List<String> applied = ContextPatchApplier.apply(stored, patch);
             int skipped = patch.set().size() - applied.size();
             if (applied.isEmpty()) {
-                return new PatchResult(applied, skipped, null);
+                return new PatchResult(applied, skipped, null, null);
             }
-            return new PatchResult(applied, skipped, save(jobId, stored));
+            return new PatchResult(applied, skipped, save(jobId, stored), stored);
         } finally {
             contextWriteLock.release(jobId, token);
         }
@@ -137,6 +141,14 @@ public class ContextWriteService {
                 stored = objectMapper.createObjectNode();
             }
             ContextPatchApplier.protectRevisions(stored, incoming);
+            List<String> keysToDrop = new ArrayList<>();
+            incoming.fieldNames().forEachRemaining(field -> {
+                int slash = field.indexOf('/');
+                if (slash > 0 && keptKeys.contains(field.substring(0, slash))) {
+                    keysToDrop.add(field);
+                }
+            });
+            keysToDrop.forEach(incoming::remove);
             for (String key : keptKeys) {
                 if (stored.has(key)) {
                     incoming.set(key, stored.get(key));

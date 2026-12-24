@@ -6,6 +6,7 @@ import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import io.terrakube.api.plugin.security.federated.FederatedTokenClaims;
 import io.terrakube.api.repository.FederatedRepository;
+
 import io.terrakube.api.repository.PatRepository;
 import io.terrakube.api.repository.TeamTokenRepository;
 import io.terrakube.api.rs.federated.Federated;
@@ -63,6 +64,8 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
     private TeamTokenRepository teamTokenRepository;
     private FederatedRepository federatedRepository;
     private StepRepository stepRepository;
+    private ObjectMapper objectMapper;
+
 
     // Avoids re-fetching issuer metadata from Dex on every request.
     @Builder.Default
@@ -190,6 +193,13 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
         if (jwtTypeInternal.equals(issuerType) && stepRepository != null) {
             decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                     new JwtTimestampValidator(),
+                    jwt -> {
+                        String purpose = jwt.getClaimAsString("executorPurpose");
+                        return "registry".equals(purpose) || "state".equals(purpose)
+                                ? org.springframework.security.oauth2.core.OAuth2TokenValidatorResult.failure(
+                                    new org.springframework.security.oauth2.core.OAuth2Error("invalid_token"))
+                                : org.springframework.security.oauth2.core.OAuth2TokenValidatorResult.success();
+                    },
                     new ActiveStepTokenValidator(stepRepository)
             ));
         }
@@ -218,7 +228,7 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
         }
         try {
             String payload = new String(Base64.getUrlDecoder().decode(chunksToken[1]), StandardCharsets.UTF_8);
-            return new ObjectMapper().readValue(payload, HashMap.class);
+            return objectMapper.readValue(payload, HashMap.class);
         } catch (JsonProcessingException | IllegalArgumentException ex) {
             log.debug("Unable to parse JWT claims: {}", ex.getMessage());
             return Collections.emptyMap();

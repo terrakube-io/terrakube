@@ -60,16 +60,8 @@ public class LogsServiceRedis implements ProcessLogs {
 
     @Override
     public void sendStructuredUpdate(Integer jobId, String stepId, String structuredJson) {
-        try {
-            Map<String, String> streamData = new LinkedHashMap();
-            streamData.put("jobId", String.valueOf(jobId));
-            streamData.put("stepId", stepId);
-            streamData.put("output", structuredJson);
-
-            redisTemplate.opsForStream().add(jobId + "-context", streamData, trimOptions());
-        } catch (Exception ex) {
-            log.error("Could not send structured update to Redis for Job {}: {}", jobId, ex.getMessage());
-        }
+        // No-op: the API's ContextController.patchContext publishes live updates to <jobId>-context
+        // directly when a patch is applied, preventing duplicate SSE events across transports.
     }
 
     @Override

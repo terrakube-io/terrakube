@@ -14,6 +14,8 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * NEVER modify a JPA `@Entity` field, table name, column definition, or relationship constraint without adding a corresponding Liquibase migration file.
 * Migration files must be created in `api/src/main/resources/db/changelog/local/changelog-<version>-<feature>.xml`.
 * Every new migration file MUST be registered in `api/src/main/resources/db/changelog/changelog.xml` using `<include file="/db/changelog/local/changelog-....xml"/>`.
+* When adding a `boolean` column to an existing table (especially when mapped to a primitive `boolean` field on a JPA/Elide entity), ALWAYS use the 3-step pattern: `<addColumn>` with `defaultValueBoolean`, an explicit `<update>` backfilling `WHERE <column> IS NULL`, and `<addNotNullConstraint>`.
+* NEVER edit a Liquibase changeset that has already shipped in a release or beta tag (breaks Liquibase MD5 checksum validation); create a new idempotent fixup migration file instead.
 * Whenever an Elide `@Entity` or Liquibase schema migration changes, regenerate `ui/src/domain/generated/resource-model.json` using `ResourceModelExportTest`, then `ui/src/domain/generated/apiResources.ts` and `apiPaths.ts` with `yarn api-types:generate` in `ui`, and commit all three (see [.agents/skills/terrakube-elide-api/SKILL.md](.agents/skills/terrakube-elide-api/SKILL.md)).
 
 ## 3. Ephemeral Executor (`io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral`)
@@ -79,6 +81,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * Guidelines: [.agents/skills/terrakube-ui/SKILL.md](.agents/skills/terrakube-ui/SKILL.md)
 
 ## 12. Security & Authorization Invariants
+* In bootstrap mode the API owns deployment secrets and the binary digest inventory. Enforce job, step and source bindings at the gateway. Keep zero-secret workers free of legacy Secrets in both dispatch modes. See [operator checks](docs/ops/zero-secret-executor.md).
 * All security-critical code across API and Executor modules must strictly adhere to the Security Invariants:
   - Fail closed by default on missing tickets, tokens, or security parameters (never allow missing input to bypass checks).
   - Classify all tokens via `InternalTokenClassifier` (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
@@ -93,6 +96,8 @@ For a structural overview of modules, packages, the end-to-end run execution pat
   - Spawning dynamic scripts (Groovy, Bash) must execute out-of-process via child JVM/process runners with host secrets (`InternalSecret`, Redis passwords, cloud credentials) stripped.
   - Temporary credential files (`~/.terraformrc`) must use short-lived tokens with `jti` (revoked live via DB `Step` status or `pat`/`team_token` checks) and be purged in post-execution `finally` blocks.
   - Entity fields containing workflow YAML or execution logic (`Job.tcl`, `Schedule.tcl`) must use `@Exclude` to prevent external template injection.
+  - Filters and sorts on a field with its own `@ReadPermission` are refused (`ProtectedFieldQueryGuard`, HTTP 400). Secret fields get their own `@ReadPermission`.
+  - A filter crosses a relationship only to a to-one `id` (exact match or null), into a join in `ProtectedFieldQueryGuard.SAME_VISIBILITY`, or along a path in `EXACT_MATCH_PATHS`. A sort never crosses a relationship.
   - Guidelines: [.agents/rules/security-authorization.md](.agents/rules/security-authorization.md)
 
 ## 13. Workspace Dependency Graph & Run Triggers (`io.terrakube.api.rs.workspace.trigger`, `io.terrakube.api.plugin.scheduler.trigger`)
@@ -116,6 +121,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * Guidelines: [.agents/skills/terrakube-templates/SKILL.md](.agents/skills/terrakube-templates/SKILL.md)
 
 ## 15. Internal Token Architecture & Microservice Access Controls (`io.terrakube.api.plugin.security.token`)
+* Bootstrap credentials also carry a purpose and absolute execution deadline. Restrict refresh to active service tokens. State, registry, script and remote credentials have different consumers. Never expose service credentials to hooks or pass an API bearer to a signed URL.
 * Tokens are classified into 5 discrete tiers (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
 * Internal machine tokens are barred from user group membership and platform superuser status.
 * Microservice permissions for Executor and Registry are partitioned using dedicated Elide checks (`IsExecutorService`, `IsRegistryService`), while `WORKSPACE_EXECUTOR` step tokens use UUID-scoped checks (`ExecutorReadJob`, `ExecutorReadJobStep`, `ExecutorReadHistory`).

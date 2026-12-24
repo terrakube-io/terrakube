@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet id="2-35-0-binary-inventory" author="terrakube">
+        <createTable tableName="binary_inventory">
+            <column name="cache_key" type="varchar(255)"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="object_identity" type="varchar(2048)"/>
+            <column name="digest" type="varchar(64)"/>
+            <column name="origin" type="varchar(32)"/>
+            <column name="checked_ms" type="bigint"/>
+            <column name="verified_ms" type="bigint"/>
+        </createTable>
+        <insert tableName="binary_inventory">
+            <column name="cache_key" value="!inventory"/>
+            <column name="origin" value="new"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

@@ -74,8 +74,7 @@ public class GcpTerraformStateImpl implements TerraformState {
 
     @NonNull TerrakubeClient terrakubeClient;
 
-    @Builder.Default
-    private TerraformStateMetadataService terraformStateMetadataService = new TerraformStateMetadataService(null);
+    private TerraformStateMetadataService terraformStateMetadataService;
 
     @NonNull
     StorageRetryMetrics storageRetryMetrics;

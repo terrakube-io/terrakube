@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,13 +23,16 @@ public class OpenIdConfigurationController {
     @Value("#{@publicUrls.issuerHost()}")
     String hostname;
 
-    @Value("${io.terrakube.dynamic.credentials.hostname}")
-    String overrideHostname;
+    @Autowired
+    DynamicCredentialSigner signingProvider;
 
-    @Value("${io.terrakube.dynamic.credentials.run-phase.enabled:true}")
-    boolean runPhaseEnabled = true;
+    final DynamicCredentialsProperties properties;
 
     OpenIdConfiguration openIdConfiguration;
+
+    public OpenIdConfigurationController(DynamicCredentialsProperties properties) {
+        this.properties = properties;
+    }
 
     @GetMapping(produces = "application/json")
     public ResponseEntity<OpenIdConfiguration> openIdConfigurationEndpoint() {
@@ -44,6 +48,7 @@ public class OpenIdConfigurationController {
         log.info("Loading default OpenId Configuration data...");
         OpenIdConfiguration openIdData = new OpenIdConfiguration();
 
+        String overrideHostname = properties.getHostname() != null ? properties.getHostname() : "";
         String issuer = String.format("https://%s", overrideHostname.isEmpty() ? hostname: overrideHostname);
 
         openIdData.setIssuer(issuer);
@@ -64,13 +69,13 @@ public class OpenIdConfigurationController {
         openIdData.getClaimsSupported().add("terrakube_workspace_name");
         openIdData.getClaimsSupported().add("terrakube_organization_name");
         openIdData.getClaimsSupported().add("terrakube_project_name");
-        if (runPhaseEnabled) {
+        if (properties.getRunPhase().isEnabled()) {
             openIdData.getClaimsSupported().add("terrakube_run_phase");
         }
         openIdData.getClaimsSupported().add("https://aws.amazon.com/tags");
 
         openIdData.setIdTokenSigningAlgValuesSupported(new ArrayList<>());
-        openIdData.getIdTokenSigningAlgValuesSupported().add(DynamicCredentialSigner.ALGORITHM.getName());
+        openIdData.getIdTokenSigningAlgValuesSupported().add(signingProvider.algorithm().getName());
 
         openIdData.setScopesSupported(new ArrayList<>());
 

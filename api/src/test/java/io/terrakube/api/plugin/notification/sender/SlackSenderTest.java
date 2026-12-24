@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.notification.sender;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import java.time.Duration;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -19,7 +20,7 @@ class SlackSenderTest {
 
     private WireMockServer wireMockServer;
     // block-private-destinations off: WireMock runs on localhost, which is a loopback address.
-    private final SlackSender sender = new SlackSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), new DestinationUrlValidator(false));
+    private final SlackSender sender = new SlackSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), validator(false));
 
     @BeforeEach
     void setUp() {
@@ -96,5 +97,11 @@ class SlackSenderTest {
             return e;
         }
         throw new AssertionError("expected NotificationDeliveryException to be thrown");
+    }
+
+    private static DestinationUrlValidator validator(boolean blockPrivateNetworks) {
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getSsrf().setBlockPrivateNetworks(blockPrivateNetworks);
+        return new DestinationUrlValidator(notificationProperties);
     }
 }

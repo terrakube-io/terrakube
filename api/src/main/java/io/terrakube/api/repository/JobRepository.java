@@ -25,6 +25,55 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface JobRepository extends JpaRepository<Job, Integer> {
+    interface StatusSummary {
+        JobStatus getStatus();
+        long getTotal();
+        Date getOldestUpdate();
+    }
+
+    @Query("""
+            select j.status as status, count(j) as total, min(j.updatedDate) as oldestUpdate
+              from job j join j.workspace w
+             where j.deleted = false and w.deleted = false
+             group by j.status
+            """)
+    List<StatusSummary> summarizeRetainedJobs();
+
+    interface ActionRun {
+        int getRunId();
+        UUID getWorkspaceId();
+        String getWorkspaceName();
+        JobStatus getStatus();
+        String getVia();
+        Date getLastUpdate();
+    }
+
+    // Select the latest retained run, not the latest failure. A newer pending run clears a failure.
+    @Query("""
+            select j.id as runId, w.id as workspaceId, w.name as workspaceName,
+                   j.status as status, j.via as via, j.updatedDate as lastUpdate
+              from job j join j.workspace w
+             where j.deleted = false and w.deleted = false
+               and (j.status = io.terrakube.api.rs.job.JobStatus.waitingApproval
+                    or (j.status = io.terrakube.api.rs.job.JobStatus.failed and not exists (
+                        select newer.id from job newer
+                         where newer.workspace = w and newer.deleted = false and newer.id > j.id)))
+            """)
+    List<ActionRun> findActionRuns();
+
+
+    @Query("""
+            select w.iacType, coalesce(j.resolvedTerraformVersion, w.terraformVersion),
+                   max(j.updatedDate), count(distinct w.id)
+              from job j join j.workspace w join j.step s
+             where j.updatedDate >= :cutoff and w.deleted = false
+               and (s.executionDurationMs is not null or s.status in
+                    (io.terrakube.api.rs.job.JobStatus.completed, io.terrakube.api.rs.job.JobStatus.noChanges))
+             group by w.iacType, coalesce(j.resolvedTerraformVersion, w.terraformVersion)
+             order by max(j.updatedDate) desc, count(distinct w.id) desc, w.iacType,
+                      coalesce(j.resolvedTerraformVersion, w.terraformVersion)
+            """)
+    List<Object[]> recentBinaries(@Param("cutoff") Date cutoff, Pageable page);
 
     /** Records what the plan of a run adds, changes and destroys, without writing back the rest of the run. */
     @Transactional
@@ -34,13 +83,6 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
                           @Param("add") int add,
                           @Param("change") int change,
                           @Param("destroy") int destroy);
-
-    /** Records whether a run was a drift check and what it found, without writing back the rest of the run. */
-    @Transactional
-    @Modifying
-    @Query("update job j set j.driftResult = :result where j.id = :id")
-    int updateDriftResult(@Param("id") int id,
-                          @Param("result") String result);
 
     /**
      * Atomically marks {@code driftResult} only when it has not been recorded yet, ensuring a failed drift check
@@ -180,6 +222,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     Optional<Job> findFirstByWorkspaceAndStatusInOrderByIdAsc(Workspace workspace, List<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceAndIdNotAndStatusInOrderByIdAsc(Workspace workspace, int jobId, Collection<JobStatus> jobStatuses);
     Optional<Job> findFirstByWorkspaceOrderByIdDesc(Workspace workspace);
+    Optional<Job> findFirstByWorkspaceAndViaAndTriggeredByJobIdIsNotNullOrderByIdDesc(Workspace workspace, String via);
     // The run before this one that changed last: when it changed is when the workspace queue let this one start.
     Optional<Job> findFirstByWorkspaceAndIdLessThanOrderByUpdatedDateDesc(Workspace workspace, int jobId);
 
@@ -214,7 +257,7 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     int clearPlanArtifactsLocation(@Param("jobId") int jobId);
 
     @Modifying(flushAutomatically = true)
-    @Query("update job j set j.status = :status where j.id = :jobId")
+    @Query("update job j set j.status = :status where j.id = :jobId and j.status <> :status")
     int updateStatusById(@Param("status") JobStatus status, @Param("jobId") int jobId);
 
     @Modifying(flushAutomatically = true)

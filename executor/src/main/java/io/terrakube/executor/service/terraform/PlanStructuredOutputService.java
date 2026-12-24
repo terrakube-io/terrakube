@@ -1,9 +1,9 @@
 package io.terrakube.executor.service.terraform;
 
+import io.terrakube.executor.service.workspace.AwsProviderConfigFiles;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.executor.configuration.ExecutorFlagsProperties;
-import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
 import io.terrakube.executor.service.terraform.spool.ContextSpoolService;
 import io.terrakube.executor.service.terraform.structured.StructuredOutputPersistenceQueue;
 import io.terrakube.executor.service.terraform.structured.StructuredSnapshot;
@@ -319,7 +319,7 @@ public class PlanStructuredOutputService {
                 // TerraformExecutorServiceImpl.loadTempEnvironmentVariables, and fails against
                 // any backend/provider that needs them even though the plan itself just
                 // succeeded in the same working directory.
-                .terraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(terraformJob.getEnvironmentVariables()))
+                .terraformEnvironmentVariables(AwsProviderConfigFiles.terraformEnvironment(terraformJob, terraformJob.getEnvironmentVariables()))
                 .build();
 
         boolean success = terraformClient.showPlanJson(terraformProcessData, (Consumer<String>) planOutput::append, (Consumer<String>) planErrorOutput::append).get();
@@ -354,7 +354,7 @@ public class PlanStructuredOutputService {
                 .workingDirectory(terraformWorkingDir)
                 .detailExitCode(true)
                 .tofu(terraformJob.isTofu())
-                .terraformEnvironmentVariables(InfracostEnvSanitizer.sanitizeForTerraform(terraformJob.getEnvironmentVariables()))
+                .terraformEnvironmentVariables(AwsProviderConfigFiles.terraformEnvironment(terraformJob, terraformJob.getEnvironmentVariables()))
                 .build();
 
         // showPlan's Consumer<String> is invoked once per line, same as plan()/apply()'s JSON line consumers.

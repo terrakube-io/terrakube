@@ -14,7 +14,7 @@ DynamicCredentialKmsKeyArn=arn:aws:kms:us-east-1:123456789012:key/12345678-1234-
 DynamicCredentialId=workload-2026-12
 ```
 
-Use the key ARN, not an alias. The API uses the AWS SDK default credential chain and the region in the ARN. Give only the API's AWS identity `kms:Sign` and `kms:GetPublicKey` on this key, with corresponding access in the key policy. Executors do not need these permissions; no PEM files are needed in KMS mode. The API still issues RS512 workload identity tokens for all configured providers, and publishes the matching KMS public key in JWKS.
+Use the key ARN, not an alias. The API uses the AWS SDK default credential chain and the region in the ARN. Give only the API's AWS identity `kms:Sign` and `kms:GetPublicKey` on this key, with corresponding access in the key policy. Executors do not need these permissions; no PEM files are needed in KMS mode. The API still issues RS512 workload identity tokens for all configured providers (`DynamicCredentialAlgorithm` must stay `RS512`), and publishes the matching KMS public key in JWKS.
 
 All API replicas must use the same key and `DynamicCredentialId` (the JWT key ID). Only one key is published at a time. For a cutover from PEM or a KMS key replacement, use a new key ID and coordinate the rollout with in-flight token expiry and verifier JWKS caches.
 
@@ -143,7 +143,7 @@ The following tags are sent as transitive principal tags:
 - `terrakube:org` - organization name
 - `terrakube:workspace` - workspace name
 - `terrakube:project` - project name (only when the workspace belongs to a project)
-- `terrakube:run_phase` - `"plan"` or `"apply"` (only when `ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE` is set to `"true"` on the workspace and the global `DynamicCredentialRunPhaseEnabled` kill switch is `true`)
+- `terrakube:run_phase` - `"plan"` or `"apply"` (when the instance enables run phases and the workspace sets `ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE=true` or enables the provider with `TFC_AWS_PROVIDER_AUTH=true` or `TFC_AWS_PROVIDER_AUTH_<tag>=true`)
 
 Two things are required in the role trust policy:
 
@@ -207,3 +207,64 @@ You can give plan steps a read-only IAM role while reserving write permissions f
    - **Apply role trust condition**: `"StringEquals": { "<host>:sub": "organization:<org>:workspace:<ws>:run_phase:apply" }` (or `"aws:RequestTag/terrakube:run_phase": "apply"` with `ENABLE_AWS_SESSION_TAGS=true`).
 
 Terrakube also injects `TERRAKUBE_RUN_PHASE` and `TF_VAR_terrakube_run_phase` (`"plan"` or `"apply"`) into every step of a workspace with dynamic credentials enabled. `terraformApply`, `terraformDestroy`, and `customScripts` steps that follow an apply or destroy step in the same flow receive `"apply"`; `terraformPlan`, `terraformPlanDestroy`, `policyEvaluation`, and pre-apply or standalone `customScripts` steps receive `"plan"`. Note that `TeamPlanJob` still allows users with plan-only rights to queue templates that include an apply step without approval; the separation protects plan steps of admin-controlled templates, and enforcement relies on the IAM trust policy.
+
+### Multiple AWS providers in one workspace
+
+Terrakube writes one AWS shared config file per enabled tag. The tag suffix in each workspace environment variable is the exact key in `var.tfc_aws_dynamic_credentials.aliases`. In this example, `hub` uses separate plan and apply roles, and `central_dev` uses one role for both phases.
+
+```dotenv
+TFC_AWS_PROVIDER_AUTH_hub=true
+TFC_AWS_PLAN_ROLE_ARN_hub=arn:aws:iam::111111111111:role/terraform-plan
+TFC_AWS_APPLY_ROLE_ARN_hub=arn:aws:iam::111111111111:role/terraform-apply
+TFC_AWS_PROVIDER_AUTH_central_dev=true
+TFC_AWS_RUN_ROLE_ARN_central_dev=arn:aws:iam::222222222222:role/terraform
+```
+
+Declare the workspace input and select a file for each provider. Regional providers for the same account can share a tag:
+
+```hcl
+variable "tfc_aws_dynamic_credentials" {
+  type = object({
+    default = object({ shared_config_file = string })
+    aliases = map(object({ shared_config_file = string }))
+  })
+}
+
+provider "aws" {
+  alias               = "hub"
+  region              = "us-east-1"
+  shared_config_files = [var.tfc_aws_dynamic_credentials.aliases["hub"].shared_config_file]
+  allowed_account_ids = ["111111111111"]
+}
+
+provider "aws" {
+  alias               = "hub_west"
+  region              = "us-west-2"
+  shared_config_files = [var.tfc_aws_dynamic_credentials.aliases["hub"].shared_config_file]
+  allowed_account_ids = ["111111111111"]
+}
+
+provider "aws" {
+  alias               = "central_dev"
+  region              = "us-east-2"
+  shared_config_files = [var.tfc_aws_dynamic_credentials.aliases["central_dev"].shared_config_file]
+  allowed_account_ids = ["222222222222"]
+}
+```
+
+An alias-only workspace needs only tagged auth flags. To configure a default provider as well, set `TFC_AWS_PROVIDER_AUTH=true`, configure its untagged role variables, and use `var.tfc_aws_dynamic_credentials.default.shared_config_file`. When both untagged flags are enabled, `TFC_AWS_PROVIDER_AUTH=true` selects the default identity and takes precedence over `ENABLE_DYNAMIC_CREDENTIALS_AWS=true`. An existing Terrakube workspace can keep its native AWS role and audience settings for the default entry while adding tagged aliases. The executor points the unaliased provider at the default config file, so its existing provider block continues to work. Each aliased provider selects its own file. For these runs Terraform and Bash/Groovy hooks (including custom scripts) use the generated AWS config and ignore ambient AWS credentials, profiles, and instance metadata.
+
+Auth flags accept `true` and `false` case-insensitively with optional surrounding whitespace. Tags are 1–128 ASCII letters, digits, or underscores and retain their case. The uppercase tag `TYPE` is reserved.
+
+Terrakube resolves each setting from its tag-specific variable, then from the corresponding `TFC_DEFAULT_AWS_*` variable. For each enabled tag it selects the current phase's role, falling back to the run role. When the instance disables run phases, it uses the run role. An enabled configuration with no matching role stops dispatch. To override the default audience of `aws.workload.identity`, set `TFC_AWS_WORKLOAD_IDENTITY_AUDIENCE_<tag>` for one configuration or `TFC_DEFAULT_AWS_WORKLOAD_IDENTITY_AUDIENCE` for all of them.
+
+Use the Terrakube OIDC issuer in each AWS account. Pin each role's trust policy to its configured audience and the workspace and phase as described above. Tagged configurations enable the phase suffix automatically when the instance enables run phases. For project-only subjects, use the workspace and phase request tags with `ENABLE_AWS_SESSION_TAGS=true`. Deploy the API and executor changes together.
+
+For example, with run phases enabled on the instance and workspace subjects, the same workspace can issue these OIDC subjects:
+
+| Configuration | Plan subject | Apply subject |
+| --- | --- | --- |
+| Native default with the phase suffix disabled | `organization:example:workspace:network` | `organization:example:workspace:network` |
+| Tagged AWS provider | `organization:example:workspace:network:run_phase:plan` | `organization:example:workspace:network:run_phase:apply` |
+
+Set `ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE=true` to include the phase suffix for the native default as well.

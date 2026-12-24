@@ -2,15 +2,23 @@ package io.terrakube.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.SignedJWT;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsProperties;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
+import io.terrakube.api.plugin.token.dynamic.TfcAwsCredentials;
 import io.terrakube.api.plugin.token.dynamic.JwksController;
 import io.terrakube.api.plugin.token.dynamic.PemDynamicCredentialSigner;
 import io.terrakube.api.plugin.token.dynamic.OpenIdConfigurationController;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.project.Project;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,15 +35,23 @@ import java.nio.file.Path;
 import java.security.*;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class DynamicCredentialsTests extends ServerApplicationTests {
+
+    @Autowired
+    DynamicCredentialsProperties dynamicCredentialsProperties;
 
     @Autowired
     DynamicCredentialsService dynamicCredentialsService;
@@ -79,6 +95,23 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         Files.writeString(privateKeyFile, privateKeyPem);
     }
 
+    private String boundHostname;
+    private String boundKid;
+    private int boundTtl;
+    private boolean boundRunPhase;
+    private boolean boundProjectInSubject;
+    private boolean boundProjectOnlySubject;
+
+    @AfterEach
+    void restoreProperties() {
+        dynamicCredentialsProperties.setHostname(boundHostname);
+        dynamicCredentialsProperties.setKid(boundKid);
+        dynamicCredentialsProperties.setTtl(boundTtl);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(boundRunPhase);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(boundProjectInSubject);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(boundProjectOnlySubject);
+    }
+
     @BeforeEach
     public void setup() {
         MockitoAnnotations.openMocks(this);
@@ -88,12 +121,20 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "jwkData", null);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "kid", "03446895-220d-47e1-9564-4eeaa3691b42");
-        ReflectionTestUtils.setField(dynamicCredentialsService, "dynamicCredentialTtl", 60);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", true);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", false);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", false);
-        ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", true);
+        ReflectionTestUtils.setField(openIdConfigurationController, "signingProvider", signer);
+        // The properties bean is shared by every test class in the cached context: restored in restoreProperties().
+        boundHostname = dynamicCredentialsProperties.getHostname();
+        boundKid = dynamicCredentialsProperties.getKid();
+        boundTtl = dynamicCredentialsProperties.getTtl();
+        boundRunPhase = dynamicCredentialsProperties.getRunPhase().isEnabled();
+        boundProjectInSubject = dynamicCredentialsProperties.getProjectInSubject().isEnabled();
+        boundProjectOnlySubject = dynamicCredentialsProperties.getProjectOnlySubject().isEnabled();
+        dynamicCredentialsProperties.setHostname("");
+        dynamicCredentialsProperties.setKid("03446895-220d-47e1-9564-4eeaa3691b42");
+        dynamicCredentialsProperties.setTtl(60);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(false);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(false);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
     }
 
@@ -156,6 +197,28 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertTrue(result.get("TERRAKUBE_GCP_CREDENTIALS_FILE").contains("access_token"));
     }
 
+    @Test
+    void anRs256SignerSignsTheGcpTokenAndAdvertisesRs256() throws Exception {
+        var signer = new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString(), JWSAlgorithm.RS256);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
+        ReflectionTestUtils.setField(openIdConfigurationController, "signingProvider", signer);
+
+        HashMap<String, String> envVariables = new HashMap<>();
+        envVariables.put("WORKLOAD_IDENTITY_AUDIENCE_GCP", "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/pool/providers/provider");
+        envVariables.put("WORKLOAD_IDENTITY_SERVICE_ACCOUNT_EMAIL", "sa@project.iam.gserviceaccount.com");
+        String credentials = dynamicCredentialsService.generateDynamicCredentialsGcp(createMockJob(), envVariables, null)
+                .get("TERRAKUBE_GCP_CREDENTIALS_FILE");
+        SignedJWT token = SignedJWT.parse(new ObjectMapper().readTree(credentials).get("access_token").asText());
+
+        assertEquals(JWSAlgorithm.RS256, token.getHeader().getAlgorithm());
+        assertTrue(token.verify(new RSASSAVerifier(signer.publicKey())));
+        given().when().get("/.well-known/jwks").then()
+                .body("keys[0].alg", org.hamcrest.Matchers.equalTo("RS256"));
+        given().when().get("/.well-known/openid-configuration").then()
+                .body("id_token_signing_alg_values_supported", org.hamcrest.Matchers.contains("RS256"));
+    }
+
     // GHSA-46v9-49r4-cgrj: the subject joins names with ':', so "prod:run_phase:apply" would get the subject of
     // prod's apply phase. A name with ':' in the subject gets no token from any provider.
     @Test
@@ -195,7 +258,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertFalse(outsideSubject.get("TERRAKUBE_AWS_CREDENTIALS_FILE").isEmpty(),
                 "the project name is only a claim here, so the token is issued");
 
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null), "project");
     }
 
@@ -460,6 +523,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void jwksSignalsUnavailableKeysWithoutCachingOrExposingTheFailure(boolean retryable) {
         var signer = org.mockito.Mockito.mock(io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner.class);
+        when(signer.algorithm()).thenReturn(JWSAlgorithm.RS512);
         when(signer.publicKey()).thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
                 "private failure details", null, retryable)).thenReturn(
                         new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString()).publicKey());
@@ -495,7 +559,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testOpenIdConfigurationOmitsRunPhaseClaimWhenDisabled() {
-        ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
 
         given()
@@ -527,7 +591,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     void testOpenIdConfigurationUsesOverrideHostname() {
         // Set override hostname
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
-        ReflectionTestUtils.setField(openIdConfigurationController, "overrideHostname", "custom.terrakube.io");
+        dynamicCredentialsProperties.setHostname("custom.terrakube.io");
 
         given()
                 .when()
@@ -674,7 +738,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testRunPhaseIsNullWhenDisabled() {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         for (FlowType flowType : FlowType.values()) {
             assertNull(dynamicCredentialsService.runPhase(flowType.name()));
         }
@@ -748,7 +812,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testKillSwitchSuppressesExplicitRunPhase() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         Job job = createMockJob();
 
         HashMap<String, String> envVariables = new HashMap<>();
@@ -765,6 +829,116 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertFalse(claims.has("terrakube_run_phase"));
         assertFalse(claims.get("sub").asText().contains(":run_phase:"));
         assertFalse(claims.get("https://aws.amazon.com/tags").get("principal_tags").has("terrakube:run_phase"));
+    }
+
+    @Test
+    void taggedAwsProvidersResolveRolesAndIssueTokensPerAudience() throws IOException {
+        Job job = createMockJob();
+        var env = Map.of(
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "false",
+                "TFC_AWS_PROVIDER_AUTH_hub", " TRUE ",
+                "TFC_AWS_PROVIDER_AUTH_central_dev", "true",
+                "TFC_AWS_PROVIDER_AUTH_unused", "false",
+                "TFC_AWS_PLAN_ROLE_ARN_hub", " arn:aws:iam::123456789012:role/hub-plan ",
+                "TFC_AWS_APPLY_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub-apply",
+                "TFC_DEFAULT_AWS_RUN_ROLE_ARN", " arn:aws:iam::123456789012:role/shared ",
+                "TFC_AWS_WORKLOAD_IDENTITY_AUDIENCE_hub", " hub-audience ",
+                "TFC_DEFAULT_AWS_WORKLOAD_IDENTITY_AUDIENCE", " shared-audience ");
+        var tags = TfcAwsCredentials.enabledTags(env);
+        assertEquals(Set.of("hub", "central_dev"), tags);
+        for (String phase : List.of("plan", "apply")) {
+            var identities = dynamicCredentialsService.generateTfcAwsCredentials(job, new HashMap<>(env), tags, phase);
+            assertEquals(tags, identities.keySet());
+            assertEquals("arn:aws:iam::123456789012:role/hub-" + phase, identities.get("hub").roleArn());
+            assertEquals("arn:aws:iam::123456789012:role/shared", identities.get("central_dev").roleArn());
+            var hub = decodeJwtClaims(identities.get("hub").token());
+            assertEquals("hub-audience", hub.get("aud").asText());
+            assertTrue(hub.get("sub").asText().endsWith(":run_phase:" + phase));
+            assertEquals("shared-audience", decodeJwtClaims(identities.get("central_dev").token()).get("aud").asText());
+        }
+    }
+
+    @Test
+    void taggedAwsProviderCoexistsWithNativeDefault() throws IOException {
+        var env = new HashMap<>(Map.of("ENABLE_DYNAMIC_CREDENTIALS_AWS", "true",
+                "WORKLOAD_IDENTITY_ROLE_AWS_PLAN", " arn:aws:iam::123456789012:role/native-plan ",
+                "WORKLOAD_IDENTITY_AUDIENCE_AWS", " native-audience ",
+                "TFC_AWS_PROVIDER_AUTH_production", "true", "TFC_AWS_RUN_ROLE_ARN_production", "arn:aws:iam::123456789012:role/production"));
+        var identities = dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), env, TfcAwsCredentials.enabledTags(env), "plan");
+        assertEquals("arn:aws:iam::123456789012:role/native-plan", identities.get("").roleArn());
+        assertEquals("arn:aws:iam::123456789012:role/production", identities.get("production").roleArn());
+        assertEquals("native-audience", decodeJwtClaims(identities.get("").token()).get("aud").asText());
+        assertFalse(env.containsKey("AWS_ROLE_ARN"));
+    }
+
+    @Test
+    void explicitUntaggedRoleTakesPrecedenceOverNativeDefault() {
+        String role = "arn:aws:iam::123456789012:role/default";
+        var env = new HashMap<>(Map.of("TFC_AWS_PROVIDER_AUTH", "true", "TFC_AWS_RUN_ROLE_ARN", role,
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true", "AWS_ROLE_ARN", "invalid"));
+        var identities = dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), env, TfcAwsCredentials.enabledTags(env), "apply");
+        assertEquals(role, identities.get("").roleArn());
+    }
+
+    @Test
+    void invalidNativeDefaultPreventsSigningValidAliases() {
+        var signer = mock(DynamicCredentialSigner.class);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        var env = new HashMap<>(Map.of("TFC_AWS_PROVIDER_AUTH_hub", "true",
+                "TFC_AWS_RUN_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub",
+                "ENABLE_DYNAMIC_CREDENTIALS_AWS", "true", "AWS_ROLE_ARN", "invalid"));
+        assertThrows(DynamicCredentialsException.class, () -> dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), env, TfcAwsCredentials.enabledTags(env), "plan"));
+        verifyNoInteractions(signer);
+    }
+
+    @Test
+    void taggedAwsProviderCannotInheritTheUntaggedProvidersRole() {
+        var signer = mock(DynamicCredentialSigner.class);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        var env = Map.of("TFC_AWS_PROVIDER_AUTH", "true", "TFC_AWS_RUN_ROLE_ARN", "arn:aws:iam::123456789012:role/default-role",
+                "TFC_AWS_PROVIDER_AUTH_hub", " TRUE ", "TFC_AWS_APPLY_ROLE_ARN_hub", "arn:aws:iam::123456789012:role/hub-apply");
+        assertThrows(DynamicCredentialsException.class, () -> dynamicCredentialsService.generateTfcAwsCredentials(
+                createMockJob(), new HashMap<>(env), TfcAwsCredentials.enabledTags(env), "plan"));
+        verifyNoInteractions(signer);
+    }
+
+    @Test
+    void taggedAwsRejectsInvalidFlagsAndNamesTheVariable() {
+        String prefix = "TFC_AWS_PROVIDER_AUTH_";
+        String longestTag = "a".repeat(128);
+        assertEquals(Set.of(longestTag), TfcAwsCredentials.enabledTags(Map.of(prefix + longestTag, "true")));
+        for (String tag : List.of("", "bad-tag", "TYPE", longestTag + "a")) {
+            for (String flag : List.of("true", "false", "yes")) {
+                var error = assertThrows(DynamicCredentialsException.class,
+                        () -> TfcAwsCredentials.enabledTags(Map.of(prefix + tag, flag)));
+                assertTrue(error.getMessage().startsWith("Invalid AWS dynamic credentials tag in " + prefix));
+            }
+        }
+        String key = "TFC_AWS_PROVIDER_AUTH_app";
+        assertTrue(assertThrows(DynamicCredentialsException.class,
+                () -> TfcAwsCredentials.enabledTags(Map.of(key, "yes"))).getMessage().contains(key));
+    }
+
+    @Test
+    void invalidTaggedRoleFailsBeforeDispatchWithoutEchoingItsValue() {
+        var env = new HashMap<>(Map.of("TFC_AWS_RUN_ROLE_ARN_app", "invalid-role"));
+        var failure = assertThrows(DynamicCredentialsException.class, () ->
+                dynamicCredentialsService.generateTfcAwsCredentials(createMockJob(), env, Set.of("app"), "plan"));
+        assertEquals("Invalid AWS IAM role ARN for tag app", failure.getMessage());
+    }
+
+    @Test
+    void taggedAwsUsesOnlyRunRoleWhenInstanceDisablesPhases() throws IOException {
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
+        String runRole = "arn:aws-us-gov:iam::123456789012:role/apps/run";
+        var env = new HashMap<>(Map.of("TFC_AWS_RUN_ROLE_ARN_app", runRole,
+                "TFC_AWS_PLAN_ROLE_ARN_app", "arn:aws-us-gov:iam::123456789012:role/apps/plan"));
+        var identity = dynamicCredentialsService.generateTfcAwsCredentials(createMockJob(), env, Set.of("app"), "plan").get("app");
+        assertEquals(runRole, identity.roleArn());
+        assertFalse(decodeJwtClaims(identity.token()).get("sub").asText().contains(":run_phase:"));
     }
 
     @Test
@@ -967,7 +1141,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         standaloneJob.setTcl(Base64.getEncoder().encodeToString(standaloneYaml.getBytes(StandardCharsets.UTF_8)));
         assertEquals("plan", dynamicCredentialsService.runPhase(standaloneJob, flow(FlowType.customScripts, 100)));
 
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         assertNull(dynamicCredentialsService.runPhase(applyJob, flow(FlowType.customScripts, 400)));
     }
 
@@ -994,7 +1168,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testSubjectIncludesProjectWhenEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1015,7 +1189,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testSubjectOmitsProjectWhenEnabledButWorkspaceHasNoProject() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         job.getWorkspace().setProject(null);
 
@@ -1034,7 +1208,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testSubjectIncludesProjectAndRunPhaseWhenBothEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1057,7 +1231,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testProjectOnlySubjectUsesOrgAndProjectWhenEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1077,8 +1251,8 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testProjectOnlySubjectOmitsWorkspaceAndRunPhaseEvenWhenBothEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1101,7 +1275,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testProjectOnlySubjectFallsBackToWorkspaceWhenNoProject() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(true);
         Job job = createMockJob();
         job.getWorkspace().setProject(null);
 

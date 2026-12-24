@@ -63,7 +63,6 @@ public class ProviderDocumentationService {
     private static final int MAX_TITLE = 255;
     private static final int MAX_SUBCATEGORY = 255;
     private static final int MAX_DESCRIPTION = 1024;
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<String, ProviderDocumentationKind> DIRECTORIES = Map.of(
             "resources", ProviderDocumentationKind.resource,
             "r", ProviderDocumentationKind.resource,
@@ -95,13 +94,15 @@ public class ProviderDocumentationService {
     private final ProviderPublishEventRecorder eventRecorder;
     private final ProviderPublishProperties properties;
     private final TransactionTemplate transaction;
+    private final ObjectMapper objectMapper;
 
     public ProviderDocumentationService(ProviderVersionRepository versionRepository,
                                         ProviderDocumentationRepository documentationRepository,
                                         ProviderDocumentationPageRepository pageRepository,
                                         ProviderPublishEventRecorder eventRecorder,
                                         ProviderPublishProperties properties,
-                                        PlatformTransactionManager transactionManager) {
+                                        PlatformTransactionManager transactionManager,
+                                        ObjectMapper objectMapper) {
         this.versionRepository = versionRepository;
         this.documentationRepository = documentationRepository;
         this.pageRepository = pageRepository;
@@ -109,6 +110,7 @@ public class ProviderDocumentationService {
         this.properties = properties;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.objectMapper = objectMapper;
     }
 
     /** The largest archive accepted, checked against Content-Length before anything is read. */
@@ -427,7 +429,7 @@ public class ProviderDocumentationService {
         return value == null || value.length() <= max ? value : value.substring(0, max);
     }
 
-    static String navigation(List<Page> pages) {
+    String navigation(List<Page> pages) {
         List<Map<String, String>> entries = new ArrayList<>();
         pages.stream()
                 .sorted(Comparator.comparing(Page::kind)
@@ -442,7 +444,7 @@ public class ProviderDocumentationService {
                     entries.add(entry);
                 });
         try {
-            return JSON.writeValueAsString(entries);
+            return objectMapper.writeValueAsString(entries);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }

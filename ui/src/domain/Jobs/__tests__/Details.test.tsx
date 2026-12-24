@@ -1487,4 +1487,143 @@ describe("DetailsJob Infracost estimation panel", () => {
     render(<DetailsJob jobId="1" />);
     expect((await screen.findAllByText("$188.25/mo")).length).toBeGreaterThanOrEqual(2);
   });
+
+  it("extracts nested data.infracost[stepId] produced by ContextPatchApplier", async () => {
+    const { extractInfracostFromContext } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const nestedPayload = {
+      infracost: {
+        "step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 40 },
+        "step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 275.5 },
+      },
+    };
+
+    expect(extractInfracostFromContext(nestedPayload, [step1, step2])?.totalMonthlyCost).toBe(275.5);
+    expect(extractInfracostFromContext(nestedPayload)?.totalMonthlyCost).toBe(275.5);
+  });
+
+  it("prefers executor-owned infracostSteps over legacy infracost and breaks ties deterministically", async () => {
+    const { extractInfracostFromContext } = await import("../infracostContext");
+    type StepArg = NonNullable<Parameters<typeof extractInfracostFromContext>[1]>[number];
+    const step1 = { id: "step-a", stepNumber: 100 } as StepArg;
+    const step2 = { id: "step-b", stepNumber: 200 } as StepArg;
+
+    const mixedPayload = {
+      infracost: { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 9999 },
+      "infracost/step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 8888 },
+      infracostSteps: {
+        "step-a": {
+          status: "SUCCESS" as const,
+          currency: "USD",
+          totalMonthlyCost: 111.1,
+          timeGenerated: "2026-12-10T10:00:00Z",
+        },
+        "step-b": {
+          status: "SUCCESS" as const,
+          currency: "USD",
+          totalMonthlyCost: 222.2,
+          timeGenerated: "2026-12-10T11:00:00Z",
+        },
+      },
+    };
+
+    expect(extractInfracostFromContext(mixedPayload, [step1, step2])?.totalMonthlyCost).toBe(222.2);
+    expect(extractInfracostFromContext(mixedPayload)?.totalMonthlyCost).toBe(222.2);
+
+    // Two-pass precedence: executor infracostSteps on lower step 100 wins over legacy infracost on higher step 200.
+    const step100WinsPayload = {
+      "infracost/step-b": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 9999 },
+      infracostSteps: {
+        "step-a": { status: "SUCCESS" as const, currency: "USD", totalMonthlyCost: 120.5 },
+      },
+    };
+    expect(extractInfracostFromContext(step100WinsPayload, [step1, step2])?.totalMonthlyCost).toBe(120.5);
+
+    // Forged flat "infracostSteps/<stepId>" keys are ignored both with and without steps.
+    const flatStepsPayload = {
+      "infracostSteps/step-a": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 300,
+        timeGenerated: "2026-12-10T12:00:00Z",
+      },
+      "infracostSteps/step-z": {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 150,
+        timeGenerated: "2026-12-10T09:00:00Z",
+      },
+    };
+    expect(extractInfracostFromContext(flatStepsPayload, [step1, step2])).toBeUndefined();
+    expect(extractInfracostFromContext(flatStepsPayload)).toBeUndefined();
+
+    // Direct payload written under data.infracostSteps (when executor had no stepId) returns payload rather than summary.
+    const directNoStepPayload = {
+      infracostSteps: {
+        status: "SUCCESS" as const,
+        currency: "USD",
+        totalMonthlyCost: 412.75,
+        summary: { totalDetectedResources: 3, totalSupportedResources: 3 },
+      },
+    };
+    const directResult = extractInfracostFromContext(directNoStepPayload);
+    expect(directResult?.status).toBe("SUCCESS");
+    expect(directResult?.totalMonthlyCost).toBe(412.75);
+  });
+});
+
+describe("DetailsJob links the run to version control", () => {
+  const sha = "2d75a3a9c1f04e8b7d6a5c4b3a291807f6e5d4c3";
+  const repo = "https://git.acme.internal/platform/infra";
+
+  beforeEach(() => {
+    useStructuredOutputStreamMock.mockReturnValue(null);
+  });
+
+  // A self-hosted GitHub Enterprise workspace: its hostname names no provider, its VCS connection does.
+  const mockRun = (job: Record<string, unknown>) =>
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/context/v1/")) return Promise.resolve({ data: {} });
+      if (url.includes("/vcs/vcs-1")) {
+        return Promise.resolve({ data: { data: { attributes: { name: "Acme GHE", vcsType: "GITHUB_ENTERPRISE" } } } });
+      }
+      if (url.includes("/workspace/ws-1")) {
+        return Promise.resolve({ data: { data: { relationships: { vcs: { data: { id: "vcs-1" } } } } } });
+      }
+      return Promise.resolve({
+        data: {
+          data: { id: "1", attributes: { status: "completed", commitId: sha, createdBy: "someone", ...job } },
+          included: [
+            {
+              id: "ws-1",
+              type: "workspace",
+              attributes: { source: "git@git.acme.internal:platform/infra.git", branch: "main" },
+            },
+            { id: "plan", type: "step", attributes: { name: "Plan", status: "completed", stepNumber: 1 } },
+          ],
+        },
+      });
+    });
+
+  it("links a webhook run's pull request and commit", async () => {
+    mockRun({ via: "Github", prNumber: 7 });
+    render(<DetailsJob jobId="1" />);
+
+    expect(await screen.findByRole("link", { name: "GitHub PR #7" })).toHaveAttribute("href", `${repo}/pull/7`);
+    // The "Pull request" fact links there too, and both the short and the full commit link to the commit.
+    expect(screen.getByRole("link", { name: "PR #7" })).toHaveAttribute("href", `${repo}/pull/7`);
+    for (const name of ["2d75a3a", sha]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", `${repo}/commit/${sha}`);
+    }
+  });
+
+  it("links a run queued in the UI to its commit through the workspace's VCS connection", async () => {
+    mockRun({ via: "UI" });
+    render(<DetailsJob jobId="1" />);
+
+    expect(await screen.findByRole("link", { name: "2d75a3a" })).toHaveAttribute("href", `${repo}/commit/${sha}`);
+  });
 });

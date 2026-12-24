@@ -73,6 +73,8 @@ public class RegistryAuthenticationManagerResolver implements AuthenticationMana
     @Builder.Default
     private java.util.function.Function<String, JwtDecoder> jwtDecoderFactory = JwtDecoders::fromIssuerLocation;
 
+    private ObjectMapper objectMapper;
+
     private Cache<FederatedCacheKey, List<FederatedConfig>> federatedCache;
     private Cache<String, ProviderManager> providerManagerCache;
     private Cache<String, Boolean> patRevocationCache;
@@ -408,7 +410,7 @@ public class RegistryAuthenticationManagerResolver implements AuthenticationMana
         Base64.Decoder decoder = Base64.getUrlDecoder();
         try {
             String payload = new String(decoder.decode(chunks[1]));
-            return new ObjectMapper().readValue(payload, HashMap.class);
+            return objectMapper.readValue(payload, HashMap.class);
         } catch (Exception e) {
             log.error("Error parsing JWT payload: {}", e.getMessage());
             return Collections.emptyMap();
@@ -455,7 +457,15 @@ public class RegistryAuthenticationManagerResolver implements AuthenticationMana
         byte[] secretBytes = Decoders.BASE64URL.decode(tokenSecret);
         SecretKey jwtTokenKey = Keys.hmacShaKeyFor(secretBytes);
         MacAlgorithm macAlgorithm = getMacAlgorithm(secretBytes.length);
-        return NimbusJwtDecoder.withSecretKey(jwtTokenKey).macAlgorithm(macAlgorithm).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtTokenKey).macAlgorithm(macAlgorithm).build();
+        if (!jwtInternal.equals(issuerType)) return decoder;
+        return raw -> {
+            Jwt jwt = decoder.decode(raw);
+            if (jwt.hasClaim("executorPurpose") && !"registry".equals(jwt.getClaimAsString("executorPurpose"))) {
+                throw new org.springframework.security.oauth2.jwt.BadJwtException("Credential is not intended for registry");
+            }
+            return jwt;
+        };
     }
 
     private MacAlgorithm getMacAlgorithm(int keyLengthBytes) {

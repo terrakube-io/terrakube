@@ -49,6 +49,10 @@ public class NotificationOutbox extends GenericAuditFields {
     @Enumerated(EnumType.STRING)
     private NotificationOutboxStatus status = NotificationOutboxStatus.PENDING;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "event_type", nullable = false)
+    private NotificationEventType eventType = NotificationEventType.JOB_STATUS;
+
     // The job status this row's payload was rendered for. Re-checked against the job's live
     // status when the row is claimed for delivery: if the job has since moved to a different
     // status, this notification described a state that no longer holds (e.g. a transient

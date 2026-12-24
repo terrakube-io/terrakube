@@ -4,7 +4,6 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
-import org.springframework.stereotype.Component;
 
 /**
  * Bounds on the run trigger dispatch engine. The defaults are deliberately conservative: a
@@ -12,7 +11,6 @@ import org.springframework.stereotype.Component;
  * legitimate topology, and both limits exist so that a mistake degrades loudly instead of
  * saturating the executors.
  */
-@Component
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "io.terrakube.run-trigger")

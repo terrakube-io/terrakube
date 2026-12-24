@@ -4,6 +4,7 @@ import "./styles/global.css";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { IconContext } from "react-icons";
 import { AuthProvider } from "react-oidc-context";
 import { mgr } from "./config/authConfig";
 import type { User } from "oidc-client-ts";
@@ -29,12 +30,17 @@ const onSigninCallback = (user: User | undefined): void => {
 
 clearQueriesOnSignOut(queryClient, mgr);
 
+// Every react-icons icon gets the class that styles/global.css aligns like antd's .anticon (see there).
+const reactIcons = { className: "react-icon" };
+
 // Shares the UserManager with axiosConfig/apiWrapper so removeUser() there updates this provider immediately.
 root.render(
   <React.StrictMode>
     <AuthProvider userManager={mgr} onSigninCallback={onSigninCallback}>
       <QueryClientProvider client={queryClient}>
-        <App />
+        <IconContext.Provider value={reactIcons}>
+          <App />
+        </IconContext.Provider>
       </QueryClientProvider>
     </AuthProvider>
   </React.StrictMode>

@@ -951,7 +951,9 @@ class NewSecurityChecksTest {
                 Workspace.class.getDeclaredField("projectRemoteState").getAnnotation(LifeCycleHookBinding.class));
 
         WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, mock(WorkspaceRepository.class),
-                mock(io.terrakube.api.repository.ProjectRepository.class), mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
+                mock(io.terrakube.api.repository.ProjectRepository.class),
+                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class),
+                mock(io.terrakube.api.repository.SshRepository.class));
         Organization organization = new Organization();
         organization.setName("org");
         Workspace workspace = new Workspace();
@@ -979,7 +981,9 @@ class NewSecurityChecksTest {
     void testProjectSharingRequiresProjectOnCreate() {
         WorkspaceRepository repo = mock(WorkspaceRepository.class);
         WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo,
-                mock(io.terrakube.api.repository.ProjectRepository.class), mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
+                mock(io.terrakube.api.repository.ProjectRepository.class),
+                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class),
+                mock(io.terrakube.api.repository.SshRepository.class));
         Organization organization = new Organization();
         organization.setName("org");
         Workspace workspace = new Workspace();
@@ -999,7 +1003,8 @@ class NewSecurityChecksTest {
         WorkspaceRepository repo = mock(WorkspaceRepository.class);
         var projects = mock(io.terrakube.api.repository.ProjectRepository.class);
         WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, repo, projects,
-                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
+                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class),
+                mock(io.terrakube.api.repository.SshRepository.class));
         Organization organization = new Organization();
         organization.setId(UUID.randomUUID());
         organization.setName("org");
@@ -1059,7 +1064,8 @@ class NewSecurityChecksTest {
         var guard = mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class);
         var projects = mock(io.terrakube.api.repository.ProjectRepository.class);
         WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null,
-                mock(WorkspaceRepository.class), projects, guard);
+                mock(WorkspaceRepository.class), projects, guard,
+                mock(io.terrakube.api.repository.SshRepository.class));
         Organization organization = new Organization();
         organization.setId(UUID.randomUUID());
         Project project = new Project();
@@ -1076,6 +1082,103 @@ class NewSecurityChecksTest {
         hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
                 workspace, requestScope, Optional.of(new ChangeSpec(null, "agent", null, null)));
         org.mockito.Mockito.verifyNoMoreInteractions(guard);
+    }
+
+    @Test
+    void validatesModuleSshKeyOwnershipOnCreateAndUpdate() throws NoSuchFieldException {
+        LifeCycleHookBinding[] moduleSshHooks = Workspace.class.getDeclaredField("moduleSshKey")
+                .getAnnotationsByType(LifeCycleHookBinding.class);
+        assertTrue(Arrays.stream(moduleSshHooks).anyMatch(binding ->
+                binding.operation() == LifeCycleHookBinding.Operation.UPDATE
+                        && binding.phase() == LifeCycleHookBinding.TransactionPhase.PRECOMMIT
+                        && binding.hook() == WorkspaceManageHook.class));
+
+        io.terrakube.api.repository.SshRepository sshRepo = mock(io.terrakube.api.repository.SshRepository.class);
+        WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, mock(WorkspaceRepository.class),
+                mock(io.terrakube.api.repository.ProjectRepository.class),
+                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class), sshRepo);
+
+        Organization orgA = new Organization();
+        orgA.setId(UUID.randomUUID());
+        Organization orgB = new Organization();
+        orgB.setId(UUID.randomUUID());
+
+        UUID foreignKeyId = UUID.randomUUID();
+        io.terrakube.api.rs.ssh.Ssh foreignKey = new io.terrakube.api.rs.ssh.Ssh();
+        foreignKey.setId(foreignKeyId);
+        foreignKey.setOrganization(orgB);
+        when(sshRepo.findById(foreignKeyId)).thenReturn(Optional.of(foreignKey));
+
+        UUID ownKeyId = UUID.randomUUID();
+        io.terrakube.api.rs.ssh.Ssh ownKey = new io.terrakube.api.rs.ssh.Ssh();
+        ownKey.setId(ownKeyId);
+        ownKey.setOrganization(orgA);
+        when(sshRepo.findById(ownKeyId)).thenReturn(Optional.of(ownKey));
+
+        UUID missingKeyId = UUID.randomUUID();
+        when(sshRepo.findById(missingKeyId)).thenReturn(Optional.empty());
+
+        Workspace workspace = new Workspace();
+        workspace.setOrganization(orgA);
+
+        // Foreign-org key -> 403 on CREATE and UPDATE
+        workspace.setModuleSshKey(foreignKeyId.toString());
+        ChangeSpec foreignChange = new ChangeSpec(null, "moduleSshKey", "", workspace.getModuleSshKey());
+        WorkspaceManagementException foreignUpdateEx = org.junit.jupiter.api.Assertions.assertThrows(
+                WorkspaceManagementException.class, () ->
+                        hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                                workspace, requestScope, Optional.of(foreignChange)));
+        org.junit.jupiter.api.Assertions.assertEquals(403, foreignUpdateEx.getStatus());
+        WorkspaceManagementException foreignCreateEx = org.junit.jupiter.api.Assertions.assertThrows(
+                WorkspaceManagementException.class, () ->
+                        hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                                workspace, requestScope, Optional.empty()));
+        org.junit.jupiter.api.Assertions.assertEquals(403, foreignCreateEx.getStatus());
+
+        // Missing key -> uniform 403 on CREATE and UPDATE (no existence oracle)
+        workspace.setModuleSshKey(missingKeyId.toString());
+        ChangeSpec missingChange = new ChangeSpec(null, "moduleSshKey", "", workspace.getModuleSshKey());
+        WorkspaceManagementException missingUpdateEx = org.junit.jupiter.api.Assertions.assertThrows(
+                WorkspaceManagementException.class, () ->
+                        hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                                workspace, requestScope, Optional.of(missingChange)));
+        org.junit.jupiter.api.Assertions.assertEquals(403, missingUpdateEx.getStatus());
+        WorkspaceManagementException missingCreateEx = org.junit.jupiter.api.Assertions.assertThrows(
+                WorkspaceManagementException.class, () ->
+                        hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                                workspace, requestScope, Optional.empty()));
+        org.junit.jupiter.api.Assertions.assertEquals(403, missingCreateEx.getStatus());
+
+        // Malformed UUID -> 400
+        workspace.setModuleSshKey("not-a-uuid");
+        ChangeSpec badChange = new ChangeSpec(null, "moduleSshKey", "", "not-a-uuid");
+        WorkspaceManagementException badEx = org.junit.jupiter.api.Assertions.assertThrows(
+                WorkspaceManagementException.class, () ->
+                        hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                                workspace, requestScope, Optional.of(badChange)));
+        org.junit.jupiter.api.Assertions.assertEquals(400, badEx.getStatus());
+
+        // Same-org key, blank, and null -> allowed
+        workspace.setModuleSshKey(ownKeyId.toString());
+        ChangeSpec ownChange = new ChangeSpec(null, "moduleSshKey", "", ownKeyId.toString());
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        workspace, requestScope, Optional.of(ownChange)));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.CREATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        workspace, requestScope, Optional.empty()));
+
+        workspace.setModuleSshKey("");
+        ChangeSpec clearChange = new ChangeSpec(null, "moduleSshKey", ownKeyId.toString(), "");
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        workspace, requestScope, Optional.of(clearChange)));
+
+        workspace.setModuleSshKey(null);
+        ChangeSpec nullChange = new ChangeSpec(null, "moduleSshKey", ownKeyId.toString(), null);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                hook.execute(LifeCycleHookBinding.Operation.UPDATE, LifeCycleHookBinding.TransactionPhase.PRECOMMIT,
+                        workspace, requestScope, Optional.of(nullChange)));
     }
 
     @Test
@@ -1114,12 +1217,16 @@ class NewSecurityChecksTest {
         org.junit.jupiter.api.Assertions.assertNotNull(
                 Workspace.class.getDeclaredField("project").getAnnotationsByType(LifeCycleHookBinding.class).length > 0
                         ? Boolean.TRUE : null);
-        org.junit.jupiter.api.Assertions.assertNotNull(
-                Workspace.class.getDeclaredField("deleted").getAnnotation(LifeCycleHookBinding.class));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                Arrays.stream(Workspace.class.getDeclaredField("deleted")
+                        .getAnnotationsByType(LifeCycleHookBinding.class))
+                        .anyMatch(binding -> binding.hook() == WorkspaceManageHook.class));
 
         WorkspaceRepository wsRepo = mock(WorkspaceRepository.class);
         WorkspaceManageHook hook = new WorkspaceManageHook(null, null, null, null, wsRepo,
-                mock(io.terrakube.api.repository.ProjectRepository.class), mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class));
+                mock(io.terrakube.api.repository.ProjectRepository.class),
+                mock(io.terrakube.api.plugin.execution.ExecutionModeGuard.class),
+                mock(io.terrakube.api.repository.SshRepository.class));
 
         Organization orgA = new Organization();
         orgA.setId(UUID.randomUUID());

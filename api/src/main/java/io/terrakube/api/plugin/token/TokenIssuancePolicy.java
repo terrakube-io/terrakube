@@ -4,7 +4,7 @@ import io.terrakube.api.plugin.security.federated.FederatedLookupService;
 import io.terrakube.api.plugin.security.federated.FederatedTokenClaims;
 import io.terrakube.api.repository.PatRepository;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
@@ -30,15 +30,14 @@ public class TokenIssuancePolicy {
 
     private static final String PAT_ISSUER = "Terrakube";
 
-    public TokenIssuancePolicy(@Value("${io.terrakube.token.issuer-uri}") String dexIssuerUri,
-                               @Value("${io.terrakube.token.max-days:0}") int maxDays,
+    @Autowired
+    public TokenIssuancePolicy(TokenProperties tokenProperties,
                                FederatedLookupService federatedLookupService,
-                               @Value("${io.terrakube.token.allow-pat-issuance:false}") boolean allowPatIssuance,
                                PatRepository patRepository) {
-        this.dexIssuerUri = dexIssuerUri;
-        this.maxDays = maxDays;
+        this.dexIssuerUri = tokenProperties.getIssuerUri();
+        this.maxDays = tokenProperties.getMaxDays();
         this.federatedLookupService = federatedLookupService;
-        this.allowPatIssuance = allowPatIssuance;
+        this.allowPatIssuance = tokenProperties.isAllowPatIssuance();
         this.patRepository = patRepository;
     }
 

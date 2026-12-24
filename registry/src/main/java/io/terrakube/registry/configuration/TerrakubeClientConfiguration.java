@@ -27,6 +27,14 @@ import java.util.concurrent.TimeUnit;
 @EnableConfigurationProperties(RestClientProperties.class)
 public class TerrakubeClientConfiguration {
 
+    private final ObjectMapper feignObjectMapper;
+
+    public TerrakubeClientConfiguration(ObjectMapper objectMapper) {
+        this.feignObjectMapper = objectMapper.copy();
+        this.feignObjectMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
+        this.feignObjectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    }
+
     @Bean
     public TerrakubeClient terrakubeClient(
             RestClientProperties restClientProperties,
@@ -72,13 +80,9 @@ public class TerrakubeClientConfiguration {
     private Feign.Builder buildFeignBuilder(
             RestClientProperties restClientProperties,
             RegistryTokenService registryTokenService) {
-        ObjectMapper objectMapper = new ObjectMapper();
-        objectMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
-        objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-
         Feign.Builder builder = Feign.builder()
-                .encoder(new JacksonEncoder(objectMapper))
-                .decoder(new JacksonDecoder(objectMapper))
+                .encoder(new JacksonEncoder(feignObjectMapper))
+                .decoder(new JacksonDecoder(feignObjectMapper))
                 .client(new Http2Client());
 
         if (restClientProperties.isEnableSecurity()) {

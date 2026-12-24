@@ -19,6 +19,10 @@
     {
       "name": "access",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "approveJob",
@@ -97,6 +101,9 @@
     {
       "name": "action",
       "root": true,
+      "idType": {
+        "kind": "string"
+      },
       "attributes": [
         {
           "name": "action",
@@ -210,6 +217,10 @@
     {
       "name": "address",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -266,6 +277,10 @@
     {
       "name": "agent",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "description",
@@ -304,6 +319,10 @@
     {
       "name": "announcement",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "active",
@@ -450,6 +469,10 @@
     {
       "name": "collection",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -487,7 +510,8 @@
         {
           "name": "priority",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -534,6 +558,10 @@
     {
       "name": "federated",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "audience",
@@ -572,6 +600,10 @@
     {
       "name": "federated_claim",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "claimKey",
@@ -602,6 +634,10 @@
     {
       "name": "github_app_token",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "appId",
@@ -684,6 +720,10 @@
     {
       "name": "globalvar",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "category",
@@ -751,6 +791,10 @@
     {
       "name": "history",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -804,7 +848,8 @@
         {
           "name": "serial",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -839,6 +884,10 @@
     {
       "name": "implementation",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "arch",
@@ -932,7 +981,8 @@
         {
           "name": "sizeBytes",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -991,6 +1041,10 @@
     {
       "name": "item",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "category",
@@ -1058,14 +1112,20 @@
     {
       "name": "job",
       "root": false,
+      "idType": {
+        "kind": "number",
+        "format": "int32"
+      },
       "attributes": [
         {
           "name": "applyDurationMs",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
-          "optional": false
+          "optional": false,
+          "computed": true
         },
         {
           "name": "approvalTeam",
@@ -1095,7 +1155,8 @@
         {
           "name": "cascadeDepth",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -1136,7 +1197,8 @@
         {
           "name": "dispatchFailureCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -1219,7 +1281,8 @@
         {
           "name": "planAdd",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -1227,7 +1290,8 @@
         {
           "name": "planChange",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -1243,7 +1307,8 @@
         {
           "name": "planDestroy",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -1251,10 +1316,12 @@
         {
           "name": "planDurationMs",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
-          "optional": false
+          "optional": false,
+          "computed": true
         },
         {
           "name": "prCommentError",
@@ -1267,7 +1334,8 @@
         {
           "name": "prNumber",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -1386,7 +1454,8 @@
         {
           "name": "triggeredByJobId",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -1428,7 +1497,8 @@
             }
           },
           "nullable": true,
-          "optional": true
+          "optional": true,
+          "computed": true
         },
         {
           "name": "variablesAsArguments",
@@ -1483,6 +1553,10 @@
     {
       "name": "module",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -1512,7 +1586,8 @@
         {
           "name": "downloadQuantity",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -1590,7 +1665,8 @@
             "kind": "string"
           },
           "nullable": true,
-          "optional": false
+          "optional": false,
+          "computed": true
         },
         {
           "name": "source",
@@ -1656,6 +1732,10 @@
     {
       "name": "module_version",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "commit",
@@ -1716,6 +1796,10 @@
     {
       "name": "notification_configuration",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "active",
@@ -1855,6 +1939,10 @@
     {
       "name": "notification_trigger",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -1871,6 +1959,19 @@
             "format": "rfc3339-seconds-utc"
           },
           "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "eventType",
+          "type": {
+            "kind": "enum",
+            "name": "NotificationEventType",
+            "values": [
+              "JOB_STATUS",
+              "DRIFT_DETECTED"
+            ]
+          },
+          "nullable": false,
           "optional": false
         },
         {
@@ -1894,7 +1995,7 @@
               "NeverExecuted"
             ]
           },
-          "nullable": false,
+          "nullable": true,
           "optional": false
         },
         {
@@ -1927,6 +2028,10 @@
     {
       "name": "organization",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "default_project_id",
@@ -2151,6 +2256,10 @@
     {
       "name": "policy_attachment",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -2217,6 +2326,10 @@
     {
       "name": "policy_evaluation",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -2238,7 +2351,8 @@
         {
           "name": "hardMandatoryViolations",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -2246,7 +2360,8 @@
         {
           "name": "passedRules",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -2254,7 +2369,8 @@
         {
           "name": "shadowHardViolations",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -2262,7 +2378,8 @@
         {
           "name": "shadowSoftViolations",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -2270,7 +2387,8 @@
         {
           "name": "softMandatoryViolations",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -2319,7 +2437,8 @@
         {
           "name": "warningRules",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -2349,6 +2468,10 @@
     {
       "name": "policy_exemption",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -2448,6 +2571,10 @@
     {
       "name": "policy_override",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -2521,6 +2648,10 @@
     {
       "name": "policy_set",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "branch",
@@ -2691,6 +2822,10 @@
     {
       "name": "policy_set_parameter",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -2763,6 +2898,10 @@
     {
       "name": "project",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -2893,6 +3032,10 @@
     {
       "name": "project_access",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "approveJob",
@@ -2971,11 +3114,16 @@
     {
       "name": "project_summary",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "attentionCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -2983,7 +3131,8 @@
         {
           "name": "cliDrivenCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -2991,7 +3140,8 @@
         {
           "name": "completedCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -2999,7 +3149,8 @@
         {
           "name": "compliantCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3015,7 +3166,8 @@
         {
           "name": "driftedCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3023,7 +3175,8 @@
         {
           "name": "exemptedCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3031,7 +3184,8 @@
         {
           "name": "failedCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3039,7 +3193,8 @@
         {
           "name": "hardViolationCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3047,7 +3202,8 @@
         {
           "name": "hasRun",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3064,7 +3220,8 @@
         {
           "name": "lockedCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3080,7 +3237,8 @@
         {
           "name": "neverRunCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3088,7 +3246,8 @@
         {
           "name": "nonCompliantCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3096,7 +3255,8 @@
         {
           "name": "noRunStatusCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3104,7 +3264,8 @@
         {
           "name": "organizationId",
           "type": {
-            "kind": "string"
+            "kind": "string",
+            "format": "uuid"
           },
           "nullable": true,
           "optional": false
@@ -3120,7 +3281,8 @@
         {
           "name": "queuedCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3128,7 +3290,8 @@
         {
           "name": "queuedJobCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3145,7 +3308,8 @@
         {
           "name": "runningCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3153,7 +3317,8 @@
         {
           "name": "softViolationCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3161,7 +3326,8 @@
         {
           "name": "teamCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3169,7 +3335,8 @@
         {
           "name": "vcsDrivenCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3177,7 +3344,8 @@
         {
           "name": "waitingApprovalCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3185,7 +3353,8 @@
         {
           "name": "workspaceCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -3209,6 +3378,10 @@
     {
       "name": "project_tag",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -3273,6 +3446,10 @@
     {
       "name": "provider",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -3367,6 +3544,10 @@
     {
       "name": "provider_documentation",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -3396,7 +3577,8 @@
         {
           "name": "pageCount",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -3404,7 +3586,8 @@
         {
           "name": "totalBytes",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": false,
           "optional": false
@@ -3445,6 +3628,10 @@
     {
       "name": "provider_documentation_page",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "content",
@@ -3518,6 +3705,10 @@
     {
       "name": "provider_publish_event",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "action",
@@ -3594,6 +3785,10 @@
     {
       "name": "provider_signing_key",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "algorithm",
@@ -3699,6 +3894,10 @@
     {
       "name": "reference",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "description",
@@ -3747,6 +3946,10 @@
     {
       "name": "runTrigger",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -3815,6 +4018,10 @@
     {
       "name": "schedule",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -3895,6 +4102,10 @@
     {
       "name": "ssh",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -3980,11 +4191,16 @@
     {
       "name": "step",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "deliveryRevision",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -4008,7 +4224,8 @@
         {
           "name": "deliveryTimestamp",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -4016,7 +4233,8 @@
         {
           "name": "executionDurationMs",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int64"
           },
           "nullable": true,
           "optional": false
@@ -4072,7 +4290,8 @@
         {
           "name": "stepNumber",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -4096,6 +4315,10 @@
     {
       "name": "tag",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -4152,6 +4375,10 @@
     {
       "name": "team",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "approveJob",
@@ -4278,6 +4505,10 @@
     {
       "name": "template",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -4358,6 +4589,10 @@
     {
       "name": "variable",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "category",
@@ -4433,6 +4668,10 @@
     {
       "name": "vcs",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "accessToken",
@@ -4611,6 +4850,10 @@
     {
       "name": "version",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -4723,6 +4966,10 @@
     {
       "name": "webhook",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",
@@ -4801,6 +5048,10 @@
     {
       "name": "webhook_event",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "branch",
@@ -4889,7 +5140,8 @@
         {
           "name": "priority",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -4940,6 +5192,10 @@
     {
       "name": "workspace",
       "root": true,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "allowRemoteApply",
@@ -4994,7 +5250,8 @@
         {
           "name": "currentMonthlyCost",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "decimal"
           },
           "nullable": true,
           "optional": false
@@ -5026,7 +5283,8 @@
         {
           "name": "driftAdd",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -5050,7 +5308,8 @@
         {
           "name": "driftChange",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -5058,7 +5317,8 @@
         {
           "name": "driftConsecutiveFailures",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": false,
           "optional": false
@@ -5074,7 +5334,8 @@
         {
           "name": "driftDestroy",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -5099,7 +5360,8 @@
         {
           "name": "driftJobId",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -5148,7 +5410,8 @@
             "kind": "string"
           },
           "nullable": true,
-          "optional": false
+          "optional": false,
+          "computed": true
         },
         {
           "name": "effectiveExecutionMode",
@@ -5161,7 +5424,8 @@
             ]
           },
           "nullable": true,
-          "optional": false
+          "optional": false,
+          "computed": true
         },
         {
           "name": "executionMode",
@@ -5299,7 +5563,8 @@
         {
           "name": "policyHardViolations",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -5307,7 +5572,8 @@
         {
           "name": "policySoftViolations",
           "type": {
-            "kind": "number"
+            "kind": "number",
+            "format": "int32"
           },
           "nullable": true,
           "optional": false
@@ -5480,6 +5746,10 @@
     {
       "name": "workspacetag",
       "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
       "attributes": [
         {
           "name": "createdBy",

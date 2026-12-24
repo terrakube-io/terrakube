@@ -114,6 +114,7 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "oauth_state_expiration")
     private Date oauthStateExpiration;
 
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     private Organization organization;
 

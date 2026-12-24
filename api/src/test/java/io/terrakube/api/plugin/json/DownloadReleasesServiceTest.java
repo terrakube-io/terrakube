@@ -73,7 +73,7 @@ class DownloadReleasesServiceTest {
      */
     @Test
     void repeatedDownloadsMustNotAccumulateHeaders() {
-        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder());
+        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper());
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/releases";
 
         for (int i = 0; i < 5; i++) {
@@ -92,8 +92,7 @@ class DownloadReleasesServiceTest {
 
     @Test
     void stalledResponseMustTimeOut() {
-        DownloadReleasesService service = new DownloadReleasesService(
-                WebClient.builder(), Duration.ofMillis(100), Duration.ofMillis(200));
+        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper(), Duration.ofMillis(100), Duration.ofMillis(200));
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/stalled";
 
         long startedAt = System.nanoTime();
@@ -114,7 +113,7 @@ class DownloadReleasesServiceTest {
             exchange.close();
         });
 
-        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder());
+        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper());
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/redirect-large-csp";
         File targetFile = new File(tempDir.toFile(), "large-csp-releases.json");
 
@@ -158,7 +157,7 @@ class DownloadReleasesServiceTest {
         page("/paged/2", "[{\"tag_name\":\"v1.8.0\"}]", "</paged/3>; rel=\"next\"");
         page("/paged/3", "[{\"tag_name\":\"v1.6.0\"}]", "<BASE/paged/1>; rel=\"first\"");
 
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder())
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper())
                 .downloadAllReleases(baseUrl() + "/paged/1", null);
 
         assertTrue(pages.complete());
@@ -169,7 +168,7 @@ class DownloadReleasesServiceTest {
     void singlePageWithoutLinkIsTheWholeList() {
         page("/mirror.json", "[{\"tag_name\":\"v1.6.0\"}]");
 
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder())
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper())
                 .downloadAllReleases(baseUrl() + "/mirror.json?X-Amz-Signature=abc", null);
 
         assertTrue(pages.complete());
@@ -181,7 +180,7 @@ class DownloadReleasesServiceTest {
         page("/limited/1", "[{\"tag_name\":\"v1.10.0\"}]", "<BASE/limited/2>; rel=\"next\"");
         page("/limited/2", 403, "{\"message\":\"API rate limit exceeded\"}");
 
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder())
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper())
                 .downloadAllReleases(baseUrl() + "/limited/1", null);
 
         assertFalse(pages.complete());
@@ -192,7 +191,7 @@ class DownloadReleasesServiceTest {
     void firstPageFailureThrows() {
         page("/down", 500, "oops");
 
-        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder());
+        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper());
         assertThrows(RuntimeException.class, () -> service.downloadAllReleases(baseUrl() + "/down", null));
     }
 
@@ -200,7 +199,7 @@ class DownloadReleasesServiceTest {
     void firstPageThatIsNotAnArrayThrows() {
         page("/object", "{\"message\":\"Not Found\"}");
 
-        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder());
+        DownloadReleasesService service = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper());
         assertThrows(RuntimeException.class, () -> service.downloadAllReleases(baseUrl() + "/object", null));
     }
 
@@ -217,7 +216,7 @@ class DownloadReleasesServiceTest {
         page("/origin/1", "[{\"tag_name\":\"v1.10.0\"}]",
                 "<http://localhost:" + server.getAddress().getPort() + "/other-origin>; rel=\"next\"");
 
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder())
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper())
                 .downloadAllReleases(baseUrl() + "/origin/1", "secret-token");
 
         assertFalse(pages.complete());
@@ -230,7 +229,7 @@ class DownloadReleasesServiceTest {
         page("/loop/1", "[{\"tag_name\":\"v1.10.0\"}]", "<BASE/loop/2>; rel=\"next\"");
         page("/loop/2", "[{\"tag_name\":\"v1.9.0\"}]", "<BASE/loop/1>; rel=\"next\"");
 
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder())
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper())
                 .downloadAllReleases(baseUrl() + "/loop/1", null);
 
         assertFalse(pages.complete());
@@ -248,7 +247,7 @@ class DownloadReleasesServiceTest {
             exchange.close();
         });
 
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder())
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper())
                 .downloadAllReleases(baseUrl() + "/endless?page=1", null);
 
         assertFalse(pages.complete());
@@ -272,8 +271,7 @@ class DownloadReleasesServiceTest {
         });
 
         long startedAt = System.nanoTime();
-        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(
-                WebClient.builder(), Duration.ofSeconds(5), Duration.ofMillis(500))
+        DownloadReleasesService.ReleasesPages pages = new DownloadReleasesService(WebClient.builder(), new com.fasterxml.jackson.databind.ObjectMapper(), Duration.ofSeconds(5), Duration.ofMillis(500))
                 .downloadAllReleases(baseUrl() + "/slow?page=1", null);
         long elapsedMillis = Duration.ofNanos(System.nanoTime() - startedAt).toMillis();
 

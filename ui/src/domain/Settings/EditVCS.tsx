@@ -1,20 +1,22 @@
-import { Form, Input, Spin, message } from "antd";
+import { Alert, Form, Input, Spin, Typography, message } from "antd";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
-import { VcsConnectionType, VcsTypeExtended } from "../types";
+import { VcsConnectionType, VcsType, VcsTypeExtended } from "../types";
+import type { VcsCallbackUrl } from "./useVcsCallbackUrl";
 import "./Settings.css";
 import "./components/ResourceCard.css";
 import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
 import { SettingsForm } from "@/components/settings/SettingsForm";
 import { IdField } from "@/components/settings/IdField";
 import {
-  getCallbackUrl,
   getClientIdName,
   getDocsUrl,
   getSecretIdName,
   getVcsTypeExtended,
+  usesAccessToken,
   usesFixedUrls,
+  usesOAuthFlow,
   validatePrivateKeyFormat,
   validateUrlFormat,
   vcsLabel,
@@ -24,6 +26,7 @@ type Props = {
   vcsId: string;
   setMode: (mode: "list" | "new" | "edit") => void;
   loadVCS: () => void;
+  callbackUrl: VcsCallbackUrl;
 };
 
 type EditVcsForm = {
@@ -33,13 +36,16 @@ type EditVcsForm = {
   clientId: string;
   clientSecret: string;
   privateKey: string;
+  accessToken: string;
 };
 
-export const EditVCS = ({ vcsId, setMode, loadVCS }: Props) => {
+export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
+  const { getCallbackUrl, loading: callbackLoading, error: callbackError } = callbackUrl;
   const { orgid } = useParams();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vcsTypeExtended, setVcsTypeExtended] = useState<VcsTypeExtended>(VcsTypeExtended.GITHUB);
+  const [vcsType, setVcsType] = useState<VcsType>(VcsType.GITHUB);
   const [connectionType, setConnectionType] = useState<VcsConnectionType>(VcsConnectionType.OAUTH);
   const [callbackId, setCallbackId] = useState(vcsId);
   const [form] = Form.useForm<EditVcsForm>();
@@ -52,6 +58,7 @@ export const EditVCS = ({ vcsId, setMode, loadVCS }: Props) => {
         const attrs = response.data.data.attributes;
         setVcsTypeExtended(getVcsTypeExtended(attrs.vcsType, attrs.connectionType, attrs.endpoint));
         setConnectionType(attrs.connectionType);
+        setVcsType(attrs.vcsType);
         setCallbackId(attrs.callback ?? vcsId);
         form.setFieldsValue({
           name: attrs.name,
@@ -60,6 +67,7 @@ export const EditVCS = ({ vcsId, setMode, loadVCS }: Props) => {
           clientId: attrs.clientId,
           clientSecret: "",
           privateKey: "",
+          accessToken: "",
         });
       })
       .catch((err) => {
@@ -69,14 +77,18 @@ export const EditVCS = ({ vcsId, setMode, loadVCS }: Props) => {
   }, [vcsId]);
 
   const fixedUrls = usesFixedUrls(vcsTypeExtended);
+  const accessToken = usesAccessToken(vcsType, connectionType);
 
   const onFinish = async (values: EditVcsForm) => {
     const attributes: Record<string, unknown> = {
       name: values.name,
       endpoint: fixedUrls ? undefined : values.endpoint,
       apiUrl: fixedUrls ? undefined : values.apiUrl,
-      clientId: values.clientId,
+      clientId: accessToken ? undefined : values.clientId,
     };
+    if (accessToken && values.accessToken) {
+      attributes.accessToken = values.accessToken;
+    }
     if (connectionType === VcsConnectionType.OAUTH && values.clientSecret) {
       attributes.clientSecret = values.clientSecret;
     }
@@ -117,14 +129,24 @@ export const EditVCS = ({ vcsId, setMode, loadVCS }: Props) => {
       />
       <SettingsForm form={form} onFinish={onFinish} saveLabel="Update VCS provider" saving={saving}>
         <IdField id="vcs-id" value={vcsId} copiedMessage="VCS provider ID copied" />
-        <IdField id="vcs-callback-url" label="Callback URL" value={getCallbackUrl(callbackId)} />
+        {usesOAuthFlow(vcsType, connectionType) &&
+          (callbackError ? (
+            <Alert type="error" title={callbackError} />
+          ) : callbackLoading ? (
+            <Typography.Text type="secondary">Loading callback URL...</Typography.Text>
+          ) : (
+            <IdField id="vcs-callback-url" label="Callback URL" value={getCallbackUrl(callbackId)} />
+          ))}
         <Form.Item name="name" label="Name" rules={[{ required: true, message: "Name is required" }]}>
           <Input />
         </Form.Item>
         <Form.Item
           name="clientId"
           label={getClientIdName(vcsTypeExtended, connectionType)}
-          rules={[{ required: true, message: `${getClientIdName(vcsTypeExtended, connectionType)} is required` }]}
+          hidden={accessToken}
+          rules={[
+            { required: !accessToken, message: `${getClientIdName(vcsTypeExtended, connectionType)} is required` },
+          ]}
         >
           <Input className="resource-mono" />
         </Form.Item>
@@ -153,9 +175,17 @@ export const EditVCS = ({ vcsId, setMode, loadVCS }: Props) => {
           <Input.Password className="resource-mono" autoComplete="new-password" />
         </Form.Item>
         <Form.Item
+          name="accessToken"
+          label="Access token"
+          hidden={!accessToken}
+          extra="Leave blank to keep the current token."
+        >
+          <Input.Password className="resource-mono" autoComplete="new-password" />
+        </Form.Item>
+        <Form.Item
           name="privateKey"
           label={getSecretIdName(vcsTypeExtended, connectionType)}
-          hidden={connectionType === VcsConnectionType.OAUTH}
+          hidden={connectionType === VcsConnectionType.OAUTH || accessToken}
           extra="Leave blank to keep the current private key."
           rules={[{ validator: validatePrivateKeyFormat }]}
         >

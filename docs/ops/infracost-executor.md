@@ -8,10 +8,10 @@ Operator configuration is bound through `InfracostExecutorProperties` (`io.terra
 
 | Property | Env / Placeholder | Default | Purpose |
 | --- | --- | --- | --- |
-| `io.terrakube.executor.infracost.default-version` | `${ExecutorInfracostVersion:0.10.50}` | `0.10.50` | Infracost CLI release version when `INFRACOST_VERSION` is not set. |
-| `io.terrakube.executor.infracost.timeout-seconds` | `${ExecutorInfracostTimeout:180}` | `180` | Shared deadline (seconds) covering binary resolution/download and `infracost breakdown` execution. |
-| `io.terrakube.executor.infracost.default-currency` | `${ExecutorInfracostCurrency:USD}` | `USD` | Default output currency when `INFRACOST_CURRENCY` is not set. |
-| `io.terrakube.executor.infracost.pricing-api-endpoint` | `${ExecutorInfracostPricingEndpoint:}` | `""` (empty) | Operator-only `INFRACOST_PRICING_API_ENDPOINT` override passed solely to the `infracost` CLI process. |
+| `io.terrakube.executor.infracost.default-version` | `${ExecutorInfracostDefaultVersion:0.10.50}` | `0.10.50` | Infracost CLI release version when `INFRACOST_VERSION` is not set. |
+| `io.terrakube.executor.infracost.timeout-seconds` | `${ExecutorInfracostTimeoutSeconds:180}` | `180` | Shared deadline (seconds) covering binary resolution/download and `infracost breakdown` execution. |
+| `io.terrakube.executor.infracost.default-currency` | `${ExecutorInfracostDefaultCurrency:USD}` | `USD` | Default output currency when `INFRACOST_CURRENCY` is not set. |
+| `io.terrakube.executor.infracost.pricing-api-endpoint` | `${ExecutorInfracostPricingApiEndpoint:}` | `""` (empty) | Operator-only `INFRACOST_PRICING_API_ENDPOINT` override passed solely to the `infracost` CLI process. |
 | `io.terrakube.executor.infracost.enable-dashboard` | `${ExecutorInfracostEnableDashboard:false}` | `false` | Operator-only `INFRACOST_ENABLE_DASHBOARD` setting passed solely to the `infracost` CLI process. |
 | `io.terrakube.executor.infracost.context-max-bytes` | `${ExecutorInfracostContextMaxBytes:49152}` | `49152` | Maximum JSON byte size persisted per step under `/context` before trimming the resource list. |
 | `io.terrakube.executor.infracost.max-context-resources` | `${ExecutorInfracostMaxContextResources:50}` | `50` | Soft cap on `resources` entries included in the step `/context` summary when trimming. |
@@ -46,14 +46,20 @@ When cost estimation runs, the `infracost breakdown` subprocess sends Terraform 
 
 For clusters without outbound access to `github.com` (or `pricing.api.infracost.io`), you can pre-bake the CLI binary using either approach:
 
-- **Bake onto `PATH` in the executor image**: Install `infracost` (e.g., `/usr/local/bin/infracost`) matching `io.terrakube.executor.infracost.default-version` (`ExecutorInfracostVersion`). `InfracostBinaryService` verifies `infracost --version` and uses it without touching state storage or GitHub Releases.
+- **Bake onto `PATH` in the executor image**: Install `infracost` (e.g., `/usr/local/bin/infracost`) matching `io.terrakube.executor.infracost.default-version` (`ExecutorInfracostDefaultVersion`). `InfracostBinaryService` verifies `infracost --version` and uses it without touching state storage or GitHub Releases.
 - **Pre-seed local or storage cache**: Populate `<user.home>/.terrakube/bin/infracost/<version>/<os>_<arch>/infracost` along with its `infracost.sha256` sidecar (or upload both objects to `infracost/<version>/<os>_<arch>/` in the state storage bucket).
 
-Pair pre-baked binaries with a self-hosted `io.terrakube.executor.infracost.pricing-api-endpoint` (`ExecutorInfracostPricingEndpoint`) if `pricing.api.infracost.io` is also unreachable.
+Pair pre-baked binaries with a self-hosted `io.terrakube.executor.infracost.pricing-api-endpoint` (`ExecutorInfracostPricingApiEndpoint`) if `pricing.api.infracost.io` is also unreachable.
+
+## Supported Deployments
+
+- **Persistent Executor Pods**: Configure `ExecutorInfracost*` environment variables on the executor Deployment/ConfigMap and supply `INFRACOST_API_KEY` via Organization, Workspace, or Global environment variables.
+- **Ephemeral Executor (Kubernetes Jobs)**: Supply operator-only `ExecutorInfracost*` settings (such as `ExecutorInfracostPricingEndpoint` and `ExecutorInfracostEnableDashboard`) via operator-managed pod defaults or `ephemeral.secret` (`emptyDirSecret` recommended). `EphemeralExecutorService` strips `ExecutorInfracost*`, `IO_TERRAKUBE_EXECUTOR_INFRACOST_*`, `INFRACOST_PRICING_API_ENDPOINT`, and `INFRACOST_ENABLE_DASHBOARD` from `EPHEMERAL_JOB_ENV_VARS` so workspace managers cannot redirect pricing traffic carrying an organization or global `INFRACOST_API_KEY`. Note that `EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP` is workspace-selectable; restrict ConfigMaps containing operator overrides via Kubernetes RBAC or admission policy if untrusted workspaces exist in the cluster. Keep `INFRACOST_API_KEY` inside encrypted `EphemeralJobData` so it is decrypted only inside the executor JVM and stripped from Terraform/Bash/Groovy/OPA child processes by `InfracostEnvSanitizer`.
+- **Local Devcontainer (`simple-finops`)**: Enable the demo Liquibase context to seed the `simple-finops` organization and configure `INFRACOST_API_KEY` at the organization/workspace level to test plan breakdowns, OPA cost guardrails, workspace spend tracking, and org/project rollups locally.
 
 ## OPA Integration & `/context` Payloads
 
 - **Local OPA input**: `InfracostExecutorServiceImpl` writes the full parsed summary (`infracost-opa-data.json`) in the working directory with numeric `BigDecimal` totals (`totalHourlyCost`, `totalMonthlyCost`, `diffTotalMonthlyCost`, `pastTotalMonthlyCost`) and per-resource entries for `data.infracost` evaluation.
-- **Step-scoped `/context` payload**: Cost summaries are written to Terrakube job context under `infracost/<stepId>`, bounded to `contextMaxBytes` / `maxContextResources` (marking `truncated: true` if trimmed so large plans do not blow job context size limits).
+- **Step-scoped `/context` payload**: Cost summaries are written by the executor to Terrakube job context under `infracostSteps/<stepId>` (preferred over legacy template-writable top-level `infracost`), bounded to `contextMaxBytes` / `maxContextResources` (marking `truncated: true` if trimmed so large plans do not blow job context size limits).
 - **Headless OPA (`policyEvaluation`)**: Both post-plan evaluation (`TerraformExecutorServiceImpl`) and standalone `policyEvaluation` steps (`OpaExecutorServiceImpl.evaluateJob`) invoke `InfracostExecutorService.evaluateCost(...)` when `INFRACOST_API_KEY` is configured, surfacing warnings to the step console via `[WARN] ...`.
 - **Hard-mandatory cost policies**: Because cost estimation fails open, a workspace user can set `INFRACOST_ENABLED=false` or configure an invalid `INFRACOST_API_KEY`, leaving `data.infracost` undefined or `data.infracost.status == "ERROR"`. Any hard-mandatory OPA cost policy meant to strictly enforce budgets must explicitly deny when `not data.infracost` or `data.infracost.status != "SUCCESS"`.

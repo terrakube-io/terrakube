@@ -3,19 +3,14 @@ package io.terrakube.api.plugin.scheduler.dispatchretry;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.context.annotation.PropertySource;
-import org.springframework.stereotype.Component;
 
 /**
  * Rollout flags for the bounded dispatch-retry/backoff budget covering pre-submission dispatch
  * failures (issues #3665/#3666 - today's only source: VCS access-token acquisition). Mirrors the
  * phased-rollout shape of {@link io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationProperties}.
  */
-@Component
 @Getter
 @Setter
-@PropertySource(value = "classpath:application.properties", ignoreResourceNotFound = true)
-@PropertySource(value = "classpath:application-${spring.profiles.active}.properties", ignoreResourceNotFound = true)
 @ConfigurationProperties(prefix = "io.terrakube.api.scheduler.dispatch-retry")
 public class DispatchRetryProperties {
 

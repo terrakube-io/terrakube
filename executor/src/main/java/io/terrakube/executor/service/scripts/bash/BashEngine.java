@@ -2,6 +2,7 @@ package io.terrakube.executor.service.scripts.bash;
 
 import com.diogonunes.jcolor.AnsiFormat;
 import io.terrakube.executor.service.infracost.InfracostEnvSanitizer;
+import io.terrakube.executor.service.workspace.AwsProviderConfigFiles;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.scripts.CommandExecution;
 import io.terrakube.executor.service.scripts.ScriptEngineService;
@@ -11,7 +12,10 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.filefilter.NotFileFilter;
 import org.apache.commons.io.filefilter.TrueFileFilter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
@@ -28,7 +32,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -46,15 +49,19 @@ public class BashEngine implements CommandExecution {
             "PATH", "HOME", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM"
     );
 
-    private final ExecutorService executor = Executors.newWorkStealingPool();
+    private final ExecutorService executor;
 
-    private String terrakubeApi;
+    private final String terrakubeApi;
 
-    private WorkspaceSecurity workspaceSecurity;
+    private final WorkspaceSecurity workspaceSecurity;
 
-    public BashEngine(WorkspaceSecurity workspaceSecurity, @Value("${io.terrakube.api.url}") String terrakubeApi) {
+    @Autowired
+    public BashEngine(WorkspaceSecurity workspaceSecurity,
+                      @Value("${io.terrakube.api.url}") String terrakubeApi,
+                      @Qualifier("processLauncherExecutor") ThreadPoolTaskExecutor processLauncherExecutor) {
         this.terrakubeApi = terrakubeApi;
         this.workspaceSecurity = workspaceSecurity;
+        this.executor = processLauncherExecutor.getThreadPoolExecutor();
     }
 
     @Override
@@ -71,7 +78,7 @@ public class BashEngine implements CommandExecution {
             FileUtils.writeStringToFile(bashScript, script, Charset.defaultCharset());
 
             ProcessLauncher processLauncher = setupBashProcess(terraformJob, terraformWorkingDir, bashScript, output, output);
-            Integer exitCode = processLauncher.launch().get();
+            Integer exitCode = CommandExecution.launch(processLauncher, terraformJob, workspaceSecurity);
             log.info("Exit code {}", exitCode);
             if(exitCode != 0) {
                 log.error("Script Exit Code {} \n Script \n {}", terraformJob.getJobId(), script);
@@ -158,6 +165,7 @@ public class BashEngine implements CommandExecution {
                 loadedTempEnvKeys,
                 terraformJob.getEnvironmentVariables() != null ? terraformJob.getEnvironmentVariables().keySet() : Collections.emptySet(),
                 terraformJob.getVariables() != null ? terraformJob.getVariables().keySet() : Collections.emptySet());
+        AwsProviderConfigFiles.applyAwsEnvironment(terraformJob, processLauncher::setEnvironmentVariable);
         processLauncher.setOrAppendEnvironmentVariable("PATH", workingDirectory.getAbsolutePath() + ScriptEngineService.TOOLS, ":");
 
         //Adding terraform to the process PATH

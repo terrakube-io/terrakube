@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
+import io.terrakube.api.rs.job.JobVia;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.security.NoSuchAlgorithmException;
@@ -32,8 +34,10 @@ import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.scheduler.ExecutionLease;
 import io.terrakube.api.plugin.scheduler.ExecutionLeaseContext;
+import io.terrakube.api.plugin.security.token.InternalTokenMintingService;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
+import io.terrakube.api.plugin.token.dynamic.TfcAwsCredentials;
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 import io.terrakube.api.repository.AddressRepository;
@@ -44,6 +48,7 @@ import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.VariableRepository;
 import io.terrakube.api.repository.VcsRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.collection.Reference;
 import io.terrakube.api.rs.collection.item.Item;
@@ -84,6 +89,12 @@ public class ExecutorService {
 
     @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
     boolean scopeToSingleRepo = true;
+
+    @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}")
+    boolean bootstrapAuthEnabled;
+
+    @Autowired(required = false)
+    InternalTokenMintingService internalTokenMintingService;
 
     @Autowired
     private JobVariablesService jobVariablesService;
@@ -127,6 +138,18 @@ public class ExecutorService {
         execute(job, stepId, flow, null);
     }
 
+    private UUID resolveWorkspaceOrganizationId(Job job) {
+        if (job != null && job.getWorkspace() != null && job.getWorkspace().getOrganization() != null
+                && job.getWorkspace().getOrganization().getId() != null) {
+            return job.getWorkspace().getOrganization().getId();
+        }
+        return job != null && job.getOrganization() != null ? job.getOrganization().getId() : null;
+    }
+
+    private boolean belongsToOrganization(Organization resourceOrg, UUID expectedOrgId) {
+        return expectedOrgId != null && resourceOrg != null && expectedOrgId.equals(resourceOrg.getId());
+    }
+
     /**
      * Dispatches one step. {@code persistentPoolAdmission} is only given for a job the scheduler let past
      * the global FIFO gate because it looked like an ephemeral run (see {@link #isEphemeralCandidate}). The
@@ -154,9 +177,13 @@ public class ExecutorService {
             executorContext.setShowHeader(true);
         }
 
+        UUID workspaceOrgId = resolveWorkspaceOrganizationId(job);
         log.info("Checking Variables");
         if (job.getWorkspace().getVcs() != null) {
             Vcs vcs = job.getWorkspace().getVcs();
+            if (!belongsToOrganization(vcs.getOrganization(), workspaceOrgId)) {
+                throw new ExecutionException("VCS does not belong to the workspace organization");
+            }
             executorContext.setVcsType(vcs.getVcsType().toString());
             executorContext.setConnectionType(vcs.getConnectionType().toString());
             executorContext.setExposeVcsTokenToScripts(
@@ -182,6 +209,9 @@ public class ExecutorService {
             log.info("Private Repository {}", executorContext.getVcsType());
         } else if (job.getWorkspace().getSsh() != null) {
             Ssh ssh = job.getWorkspace().getSsh();
+            if (!belongsToOrganization(ssh.getOrganization(), workspaceOrgId)) {
+                throw new ExecutionException("SSH does not belong to the workspace organization");
+            }
             executorContext.setVcsType(String.format("SSH~%s", ssh.getSshType().getFileName()));
             executorContext.setAccessToken(ssh.getPrivateKey());
             log.info("Private Repository using SSH private key");
@@ -197,7 +227,7 @@ public class ExecutorService {
         environmentVariables.put("organizationName", job.getOrganization().getName());
         splitWorkspaceVariablesByCategory(job, terraformVariables, environmentVariables);
 
-        environmentVariables = loadOtherEnvironmentVariables(job, flow, environmentVariables);
+        environmentVariables = loadOtherEnvironmentVariables(job, flow, environmentVariables, executorContext);
         terraformVariables = loadOtherTerraformVariables(job, flow, terraformVariables);
 
         if (job.getEncryptedVariables() != null) {
@@ -226,7 +256,9 @@ public class ExecutorService {
         executorContext.setMultiStepJob(stepRepository.countByJobId(job.getId()) > 1);
         executorContext.setType(flow.getType());
         executorContext.setIgnoreError(flow.isIgnoreError());
-        executorContext.setRequireSavedPlan(flow.isRequireSavedPlan());
+        executorContext.setRequireSavedPlan(flow.isRequireSavedPlan()
+                || (JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())
+                        && "terraformApply".equals(flow.getType())));
         executorContext.setTerraformVersion(terraformVersionFor(job));
         if (job.getOverrideSource() == null) {
             executorContext.setSource(job.getWorkspace().getSource());
@@ -281,10 +313,19 @@ public class ExecutorService {
         // being applied so a later UI "Run now" re-queues the last applied configuration.
         persistAppliedConfigurationSource(job, flow, executorContext.getSource());
 
-        if (job.getWorkspace().getModuleSshKey() != null) {
-            String moduleSshId = job.getWorkspace().getModuleSshKey();
-            Optional<Ssh> ssh = sshRepository.findById(UUID.fromString(moduleSshId));
+        String moduleSshId = job.getWorkspace().getModuleSshKey();
+        if (moduleSshId != null && !moduleSshId.isBlank()) {
+            UUID moduleSshUuid;
+            try {
+                moduleSshUuid = UUID.fromString(moduleSshId.trim());
+            } catch (IllegalArgumentException e) {
+                throw new ExecutionException("Invalid module SSH key identifier", e);
+            }
+            Optional<Ssh> ssh = sshRepository.findById(moduleSshUuid);
             if (ssh.isPresent()) {
+                if (!belongsToOrganization(ssh.get().getOrganization(), workspaceOrgId)) {
+                    throw new ExecutionException("Module SSH key does not belong to the workspace organization");
+                }
                 executorContext.setModuleSshKey(ssh.get().getPrivateKey());
             }
         }
@@ -296,11 +337,16 @@ public class ExecutorService {
                 .setFolder(job.getWorkspace().getFolder() != null ? job.getWorkspace().getFolder().split(",")[0] : "/");
         executorContext.setRefresh(job.isRefresh());
         executorContext.setRefreshOnly(job.isRefreshOnly());
-        if (policyResolutionService != null) {
+        // An observation has no apply to block or approve. Remediation always evaluates policies.
+        boolean observation = JobVia.WORKSPACE_DRIFT.getValue().equals(job.getVia())
+                && TclService.isDriftCheckFlow(job.getTcl());
+        if (policyResolutionService != null && !observation) {
             executorContext.setPolicyList(policyResolutionService.resolvePoliciesForJob(job));
             executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
+        executorContext.setUseApiStorageStreaming(
+                "true".equalsIgnoreCase(environmentVariables.get("TERRAKUBE_STORAGE_API_STREAMING")));
         sendClaimed(job, stepId, executorContext, persistentPoolAdmission);
     }
 
@@ -616,7 +662,7 @@ public class ExecutorService {
     }
 
     private HashMap<String, String> loadOtherEnvironmentVariables(Job job, Flow flow,
-            HashMap<String, String> workspaceEnvVariables) throws ExecutionException {
+            HashMap<String, String> workspaceEnvVariables, ExecutorContext executorContext) throws ExecutionException {
         if (flow.getInputsEnv() != null
                 || (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null)) {
             if (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null) {
@@ -636,8 +682,14 @@ public class ExecutorService {
             workspaceEnvVariables = loadDefault(job, Category.ENV, workspaceEnvVariables);
         }
 
+        Set<String> awsTags;
+        try {
+            awsTags = TfcAwsCredentials.enabledTags(workspaceEnvVariables);
+        } catch (DynamicCredentialsException e) {
+            throw new ExecutionException(e.getMessage(), e);
+        }
         var credentialEnvironment = workspaceEnvVariables;
-        boolean dynamicCredentials = DYNAMIC_CREDENTIALS_FLAGS.stream()
+        boolean dynamicCredentials = !awsTags.isEmpty() || DYNAMIC_CREDENTIALS_FLAGS.stream()
                 .anyMatch(flag -> DynamicCredentialFlags.isEnabled(credentialEnvironment, flag))
                 || DynamicCredentialsService.isVaultEnabled(credentialEnvironment);
         // Null when run-phase credentials are disabled globally or no dynamic credential provider is enabled.
@@ -663,7 +715,16 @@ public class ExecutorService {
                         workspaceEnvVariables, runPhase);
             }
 
-            if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+            if (!awsTags.isEmpty()) {
+                executorContext.setAwsProviderIdentities(dynamicCredentialsService.generateTfcAwsCredentials(
+                        job, workspaceEnvVariables, awsTags, runPhase));
+                // In multi-provider mode the SDK must read each provider's selected shared config.
+                if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
+                    workspaceEnvVariables.remove("ENABLE_DYNAMIC_CREDENTIALS_AWS");
+                    workspaceEnvVariables.remove("AWS_ROLE_ARN");
+                    workspaceEnvVariables.remove("AWS_WEB_IDENTITY_TOKEN_FILE");
+                }
+            } else if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AWS")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAws(job, workspaceEnvVariables,
                         runPhase);
             }
@@ -683,40 +744,53 @@ public class ExecutorService {
             log.warn(
                     "Found PRIVATE_EXTENSION_VCS_ID_AUTH, adding authentication information for private extension repository");
 
-            Optional<Vcs> vcs = vcsRepository
-                    .findById(UUID.fromString(workspaceEnvVariables.get("PRIVATE_EXTENSION_VCS_ID_AUTH")));
-            if (vcs.isPresent()) {
-                workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TYPE", vcs.get().getVcsType().toString());
-                workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN_TYPE",
-                        vcs.get().getConnectionType().toString());
+            String extensionVcsIdRaw = workspaceEnvVariables.get("PRIVATE_EXTENSION_VCS_ID_AUTH");
+            if (extensionVcsIdRaw != null && !extensionVcsIdRaw.isBlank()) {
+                UUID extensionVcsId;
+                try {
+                    extensionVcsId = UUID.fromString(extensionVcsIdRaw.trim());
+                } catch (IllegalArgumentException e) {
+                    throw new ExecutionException("Invalid VCS identifier for private extension repository", e);
+                }
 
-                if (vcs.get().getConnectionType() == VcsConnectionType.OAUTH) {
-                    workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", vcs.get().getAccessToken());
-                } else {
-                    if (toolsRepository == null || toolsRepository.isEmpty()) {
-                        log.error(
-                                "Missing tools repository configuration while configuring private extensions for job {} on workspace {}",
-                                job.getId(), job.getWorkspace().getName());
+                Optional<Vcs> vcs = vcsRepository.findById(extensionVcsId);
+                if (vcs.isPresent()) {
+                    if (!belongsToOrganization(vcs.get().getOrganization(), resolveWorkspaceOrganizationId(job))) {
+                        throw new ExecutionException(
+                                "VCS for private extension repository does not belong to the workspace organization");
+                    }
+                    workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TYPE", vcs.get().getVcsType().toString());
+                    workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN_TYPE",
+                            vcs.get().getConnectionType().toString());
+
+                    if (vcs.get().getConnectionType() == VcsConnectionType.OAUTH) {
+                        workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", vcs.get().getAccessToken());
                     } else {
-                        try {
-                            String accessToken = tokenService.getReadOnlyRepositoryAccessToken(toolsRepository, vcs.get());
-                            workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", accessToken);
-                        } catch (VcsTokenAcquisitionException | JsonProcessingException | NoSuchAlgorithmException
-                                | InvalidKeySpecException | URISyntaxException e) {
-                            // Fixed for consistency with the main workspace-token fetch above: a
-                            // failure here must stop dispatch rather than silently proceeding with
-                            // no private-extension-repo token. Not wired into the bounded
-                            // dispatch-retry budget (ScheduleJob) - this is a secondary env-var
-                            // lookup, not the primary dispatch path.
-                            throw new ExecutionException(String.format(
-                                    "Failed to fetch access token for private extension repository for job %d on workspace %s: %s",
-                                    job.getId(), job.getWorkspace().getName(),
-                                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
+                        if (toolsRepository == null || toolsRepository.isEmpty()) {
+                            log.error(
+                                    "Missing tools repository configuration while configuring private extensions for job {} on workspace {}",
+                                    job.getId(), job.getWorkspace().getName());
+                        } else {
+                            try {
+                                String accessToken = tokenService.getReadOnlyRepositoryAccessToken(toolsRepository, vcs.get());
+                                workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", accessToken);
+                            } catch (VcsTokenAcquisitionException | JsonProcessingException | NoSuchAlgorithmException
+                                    | InvalidKeySpecException | URISyntaxException e) {
+                                // Fixed for consistency with the main workspace-token fetch above: a
+                                // failure here must stop dispatch rather than silently proceeding with
+                                // no private-extension-repo token. Not wired into the bounded
+                                // dispatch-retry budget (ScheduleJob) - this is a secondary env-var
+                                // lookup, not the primary dispatch path.
+                                throw new ExecutionException(String.format(
+                                        "Failed to fetch access token for private extension repository for job %d on workspace %s: %s",
+                                        job.getId(), job.getWorkspace().getName(),
+                                        e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
+                            }
                         }
                     }
+                } else {
+                    log.error("VCS for private extension repository not found");
                 }
-            } else {
-                log.error("VCS for private extension repository not found");
             }
         }
 

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.notification.sender;
 
+import io.terrakube.api.plugin.notification.NotificationProperties;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.rs.notification.NotificationChannelType;
@@ -16,7 +17,7 @@ class TeamsSenderTest {
 
     private WireMockServer wireMockServer;
     // block-private-destinations off: WireMock runs on localhost, which is a loopback address.
-    private final TeamsSender sender = new TeamsSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), new DestinationUrlValidator(false));
+    private final TeamsSender sender = new TeamsSender(RestClientFactory.builder(RestClientFactory.noRedirects()).build(), validator(false));
 
     @BeforeEach
     void setUp() {
@@ -70,5 +71,11 @@ class TeamsSenderTest {
             return e;
         }
         throw new AssertionError("expected NotificationDeliveryException to be thrown");
+    }
+
+    private static DestinationUrlValidator validator(boolean blockPrivateNetworks) {
+        NotificationProperties notificationProperties = new NotificationProperties();
+        notificationProperties.getSsrf().setBlockPrivateNetworks(blockPrivateNetworks);
+        return new DestinationUrlValidator(notificationProperties);
     }
 }

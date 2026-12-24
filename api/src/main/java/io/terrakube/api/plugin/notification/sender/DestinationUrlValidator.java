@@ -6,7 +6,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 
-import org.springframework.beans.factory.annotation.Value;
+import io.terrakube.api.plugin.notification.NotificationProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 // Blocks the notification senders from being used as an SSRF pivot: destinationUrl is set by an
@@ -32,9 +33,9 @@ public class DestinationUrlValidator {
 
     private final boolean blockPrivateDestinations;
 
-    public DestinationUrlValidator(
-            @Value("${io.terrakube.notification.ssrf.blockPrivateNetworks:true}") boolean blockPrivateDestinations) {
-        this.blockPrivateDestinations = blockPrivateDestinations;
+    @Autowired
+    public DestinationUrlValidator(NotificationProperties notificationProperties) {
+        this.blockPrivateDestinations = notificationProperties.getSsrf().isBlockPrivateNetworks();
     }
 
     public void validate(String channelLabel, String rawUrl) {
@@ -63,13 +64,13 @@ public class DestinationUrlValidator {
             throw blocked(channelLabel, "destination host could not be resolved");
         }
         for (InetAddress address : addresses) {
-            if (isDisallowed(address)) {
+            if (isDisallowedAddress(address)) {
                 throw blocked(channelLabel, "destination resolves to a private/reserved address");
             }
         }
     }
 
-    private static boolean isDisallowed(InetAddress address) {
+    public static boolean isDisallowedAddress(InetAddress address) {
         if (address.isLoopbackAddress() || address.isLinkLocalAddress() || address.isSiteLocalAddress()
                 || address.isAnyLocalAddress() || address.isMulticastAddress()) {
             return true;

@@ -49,6 +49,36 @@ describe("WorkspaceStates", () => {
     expect(screen.getByLabelText("Drift")).toBeInTheDocument();
   });
 
+  it("labels drift check and remediation runs with their run status", () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <WorkspaceStates
+          orgId="org-1"
+          workspace={workspace()}
+          run={{ id: "4", status: "completed", via: "WorkspaceDrift", at: new Date().toISOString() }}
+          runLink={(id) => `/organizations/org-1/workspaces/ws-1/runs/${id}`}
+          onRunClick={jest.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByLabelText("Last run")).toHaveTextContent("Drift check · Applied");
+
+    rerender(
+      <MemoryRouter>
+        <WorkspaceStates
+          orgId="org-1"
+          workspace={workspace()}
+          run={{ id: "5", status: "failed", via: "WorkspaceDriftRemediate", at: new Date().toISOString() }}
+          runLink={(id) => `/organizations/org-1/workspaces/ws-1/runs/${id}`}
+          onRunClick={jest.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByLabelText("Last run")).toHaveTextContent("Drift remediation · Failed");
+  });
+
   it("has no drift card for a workspace that was never checked", () => {
     renderStates();
 

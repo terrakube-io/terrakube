@@ -117,4 +117,80 @@ describe("EstimatedSpendRollupCard", () => {
     rerender(<EstimatedSpendRollupCard workspaces={[]} costSortActive />);
     expect(screen.getByText("Showing only workspaces with a cost estimate")).toBeInTheDocument();
   });
+
+  it("prefers server-computed full rollup summary over current-page workspaces", () => {
+    render(
+      <EstimatedSpendRollupCard
+        workspaces={[
+          {
+            id: "ws-1",
+            name: "page-ws",
+            iacType: "terraform",
+            source: "",
+            currentMonthlyCost: 10,
+            costCurrency: "USD",
+          },
+        ]}
+        summary={{
+          organizationId: "org-1",
+          projectId: null,
+          totalWorkspaces: 25,
+          pricedWorkspaces: 12,
+          estimated: true,
+          currencyTotals: [
+            { currency: "USD", totalMonthlyCost: 2450.75, pricedCount: 10 },
+            { currency: "EUR", totalMonthlyCost: 310, pricedCount: 2 },
+          ],
+          projectTotals: [
+            {
+              projectId: "p1",
+              projectName: "Production",
+              pricedCount: 10,
+              currencyTotals: [{ currency: "USD", totalMonthlyCost: 2450.75, pricedCount: 10 }],
+            },
+            {
+              projectId: "p2",
+              projectName: "Europe",
+              pricedCount: 2,
+              currencyTotals: [{ currency: "EUR", totalMonthlyCost: 310, pricedCount: 2 }],
+            },
+          ],
+        }}
+        title="Estimated Organization Monthly Spend"
+        showProjectBreakdown
+      />
+    );
+
+    expect(screen.getByText("Estimated Organization Monthly Spend")).toBeInTheDocument();
+    expect(screen.getByText(/12 of 25 workspaces priced/i)).toBeInTheDocument();
+    expect(screen.getByText("$2,450.75/mo")).toBeInTheDocument();
+    expect(screen.getByText("€310.00/mo")).toBeInTheDocument();
+    expect(screen.getByText("USD (10 workspaces)")).toBeInTheDocument();
+    expect(screen.getByText("Production: $2,450.75/mo")).toBeInTheDocument();
+    expect(screen.getByText("Europe: €310.00/mo")).toBeInTheDocument();
+    expect(screen.queryByText(/All workspaces \(table filters not applied\)/i)).not.toBeInTheDocument();
+  });
+
+  it("explains when table filters are active alongside a server-wide rollup summary", () => {
+    render(
+      <EstimatedSpendRollupCard
+        workspaces={[]}
+        summary={{
+          organizationId: "org-1",
+          projectId: null,
+          totalWorkspaces: 10,
+          pricedWorkspaces: 4,
+          estimated: true,
+          currencyTotals: [{ currency: "USD", totalMonthlyCost: 500, pricedCount: 4 }],
+          projectTotals: [],
+        }}
+        costSortActive
+        filtersActive
+      />
+    );
+
+    expect(screen.getByText(/4 of 10 workspaces priced/i)).toBeInTheDocument();
+    expect(screen.getByText(/All workspaces \(table filters not applied\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Showing only workspaces with a cost estimate/i)).not.toBeInTheDocument();
+  });
 });

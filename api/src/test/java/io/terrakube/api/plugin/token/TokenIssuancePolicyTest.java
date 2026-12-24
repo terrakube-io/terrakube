@@ -59,11 +59,19 @@ class TokenIssuancePolicyTest {
     }
 
     private TokenIssuancePolicy policy(int maxDays) {
-        return new TokenIssuancePolicy(DEX_ISSUER, maxDays, federatedLookupService, false, patRepository);
+        return policy(maxDays, false);
     }
 
     private TokenIssuancePolicy patIssuancePolicy() {
-        return new TokenIssuancePolicy(DEX_ISSUER, 0, federatedLookupService, true, patRepository);
+        return policy(0, true);
+    }
+
+    private TokenIssuancePolicy policy(int maxDays, boolean allowPatIssuance) {
+        TokenProperties tokenProperties = new TokenProperties();
+        tokenProperties.setIssuerUri(DEX_ISSUER);
+        tokenProperties.setMaxDays(maxDays);
+        tokenProperties.setAllowPatIssuance(allowPatIssuance);
+        return new TokenIssuancePolicy(tokenProperties, federatedLookupService, patRepository);
     }
 
     private UUID storedPat(boolean deleted) {

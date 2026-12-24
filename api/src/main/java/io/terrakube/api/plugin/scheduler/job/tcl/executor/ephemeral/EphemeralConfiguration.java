@@ -5,22 +5,15 @@ import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.context.annotation.PropertySource;
-import org.springframework.context.annotation.PropertySources;
-import org.springframework.stereotype.Component;
 import org.springframework.validation.annotation.Validated;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-@Component
 @Validated
 @Getter
 @Setter
-@PropertySources({
-        @PropertySource(value = "classpath:application.properties", ignoreResourceNotFound = true),
-        @PropertySource(value = "classpath:application-${spring.profiles.active}.properties", ignoreResourceNotFound = true)
-})
 @ConfigurationProperties(prefix = "io.terrakube.executor.ephemeral")
 public class EphemeralConfiguration {
 
@@ -28,8 +21,33 @@ public class EphemeralConfiguration {
     private String image;
     private String serviceAccountName;
     private List<String> secret;
+    private List<String> configMap;
     private boolean emptyDirSecret = false;
     private String initSecretImage = "busybox:1.37.0";
+    private boolean automountServiceAccountToken = false;
+    private boolean allowWorkspaceServiceAccountOverride = false;
+    private List<String> allowedServiceAccounts;
+    private boolean allowWorkspaceProxyEnvVars = false;
+    private List<String> allowedJobEnvVars;
+    private List<String> allowedConfigMapMountPaths = new ArrayList<>();
+    private List<String> allowedPluginCacheMountPaths = new ArrayList<>();
+    private String trustedCaConfigMap;
+
+    @jakarta.annotation.PostConstruct
+    void validatePaths() throws Exception {
+        allowedConfigMapMountPaths = normalize(allowedConfigMapMountPaths, "allowedConfigMapMountPaths");
+        allowedPluginCacheMountPaths = normalize(allowedPluginCacheMountPaths, "allowedPluginCacheMountPaths");
+    }
+
+    private static List<String> normalize(List<String> paths, String setting) throws Exception {
+        List<String> result = new ArrayList<>();
+        for (String path : paths) result.add(EphemeralExecutorService.validateMountPath(path, setting));
+        return result;
+    }
+    private boolean allowWorkspaceConfigMapOverride = false;
+    private List<String> allowedConfigMaps;
+    private boolean allowWorkspacePvcOverride = false;
+    private List<String> allowedPvcClaims = new ArrayList<>();
     private Map<String, String> nodeSelector;
     /** Kubernetes rejects a Job whose activeDeadlineSeconds is not greater than zero. */
     @Positive

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.policy;
 
+import io.terrakube.api.plugin.policy.PolicyProperties;
 import io.terrakube.api.plugin.policy.PolicyResolutionService;
 import io.terrakube.api.plugin.execution.JobCreationWriter;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -19,7 +20,6 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
@@ -42,6 +42,7 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
     private final ScheduleJobService scheduleJobService;
     private final PolicyResolutionService policyResolutionService;
     private final PolicyDriftDispatchTransactions policyDriftDispatchTransactions;
+    @Autowired DestroyedWorkspaceCheck destroyedWorkspaceCheck;
     private final int batchSize;
     private final int maxJobsPerRun;
     private final int maxActiveJobs;
@@ -55,7 +56,8 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             PolicyResolutionService policyResolutionService,
             JobCreationWriter jobCreationWriter) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService), 50, 100, 5, 2, 12);
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
+                new PolicyProperties());
     }
 
     public PolicyDriftEvaluationJob(
@@ -65,7 +67,7 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             PolicyResolutionService policyResolutionService,
             PolicyDriftDispatchTransactions policyDriftDispatchTransactions) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                policyDriftDispatchTransactions, 50, 100, 5, 2, 12);
+                policyDriftDispatchTransactions, new PolicyProperties());
     }
 
     public PolicyDriftEvaluationJob(
@@ -77,7 +79,8 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             int batchSize,
             int maxJobsPerRun) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
-                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService), batchSize, maxJobsPerRun, 5, 2, 12);
+                new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
+                driftProperties(batchSize, maxJobsPerRun, 5, 2, 12));
     }
 
     public PolicyDriftEvaluationJob(
@@ -93,7 +96,18 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             int cooldownHours) {
         this(workspaceRepository, jobRepository, scheduleJobService, policyResolutionService,
                 new PolicyDriftDispatchTransactions(jobRepository, jobCreationWriter, scheduleJobService),
-                batchSize, maxJobsPerRun, maxActiveJobs, followUpDelayMinutes, cooldownHours);
+                driftProperties(batchSize, maxJobsPerRun, maxActiveJobs, followUpDelayMinutes, cooldownHours));
+    }
+
+    private static PolicyProperties driftProperties(int batchSize, int maxJobsPerRun, int maxActiveJobs,
+            int followUpDelayMinutes, int cooldownHours) {
+        PolicyProperties policyProperties = new PolicyProperties();
+        policyProperties.getDrift().setBatchSize(batchSize);
+        policyProperties.getDrift().setMaxJobsPerRun(maxJobsPerRun);
+        policyProperties.getDrift().setMaxActiveJobs(maxActiveJobs);
+        policyProperties.getDrift().setFollowUpDelayMinutes(followUpDelayMinutes);
+        policyProperties.getDrift().setCooldownHours(cooldownHours);
+        return policyProperties;
     }
 
     @Autowired
@@ -103,21 +117,17 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
             ScheduleJobService scheduleJobService,
             PolicyResolutionService policyResolutionService,
             PolicyDriftDispatchTransactions policyDriftDispatchTransactions,
-            @Value("${io.terrakube.policy.drift.batchSize:50}") int batchSize,
-            @Value("${io.terrakube.policy.drift.maxJobsPerRun:100}") int maxJobsPerRun,
-            @Value("${io.terrakube.policy.drift.maxActiveJobs:5}") int maxActiveJobs,
-            @Value("${io.terrakube.policy.drift.followUpDelayMinutes:2}") int followUpDelayMinutes,
-            @Value("${io.terrakube.policy.drift.cooldownHours:12}") int cooldownHours) {
+            PolicyProperties policyProperties) {
         this.workspaceRepository = workspaceRepository;
         this.jobRepository = jobRepository;
         this.scheduleJobService = scheduleJobService;
         this.policyResolutionService = policyResolutionService;
         this.policyDriftDispatchTransactions = policyDriftDispatchTransactions;
-        this.batchSize = batchSize;
-        this.maxJobsPerRun = maxJobsPerRun;
-        this.maxActiveJobs = maxActiveJobs;
-        this.followUpDelayMinutes = followUpDelayMinutes;
-        this.cooldownHours = cooldownHours;
+        this.batchSize = policyProperties.getDrift().getBatchSize();
+        this.maxJobsPerRun = policyProperties.getDrift().getMaxJobsPerRun();
+        this.maxActiveJobs = policyProperties.getDrift().getMaxActiveJobs();
+        this.followUpDelayMinutes = policyProperties.getDrift().getFollowUpDelayMinutes();
+        this.cooldownHours = policyProperties.getDrift().getCooldownHours();
     }
 
     @Override
@@ -201,6 +211,10 @@ public class PolicyDriftEvaluationJob implements org.quartz.Job {
                         continue;
                     }
 
+                    if (destroyedWorkspaceCheck.isEmptyAfterDestroy(workspace, lastCompletedJob.get())) {
+                        log.info("Skipping scheduled policy evaluation for empty workspace {} after destroy", workspace.getId());
+                        continue;
+                    }
                     policyDriftDispatchTransactions.dispatchDriftEvaluationJob(workspace, lastCompletedJob.get().getTerraformPlan());
                     dispatchedJobs++;
                     activeDriftJobs++;

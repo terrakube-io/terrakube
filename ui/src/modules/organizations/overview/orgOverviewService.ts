@@ -16,6 +16,11 @@ export type RecentRun = {
   status: string;
   at?: string;
   projectName?: string;
+  driftStatus?: "drifted" | "clean" | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
+  driftJobId?: number | null;
 };
 
 export type OrgOverview = { counts: OrgOverviewCounts; recent: RecentRun[] };
@@ -40,7 +45,7 @@ export async function loadOrgOverview(orgId: string): Promise<OrgOverview> {
           nonCompliant: workspace(first: "1", after: "0", filter: "policyComplianceStatus=='NON_COMPLIANT'") { ${total} }
           projects: project(first: "1", after: "0") { ${total} }
           recent: workspace(first: $first, after: "0", sort: "-lastJobDate", filter: "lastJobStatus!='NeverExecuted'") {
-            edges { node { id name lastJobStatus lastJobDate project { edges { node { name } } } } }
+            edges { node { id name lastJobStatus lastJobDate driftStatus driftAdd driftChange driftDestroy driftJobId project { edges { node { name } } } } }
           }
         } } }
       }`,
@@ -71,6 +76,11 @@ export async function loadOrgOverview(orgId: string): Promise<OrgOverview> {
       status: edge.node.lastJobStatus,
       at: edge.node.lastJobDate ?? undefined,
       projectName: edge.node.project?.edges?.[0]?.node?.name ?? undefined,
+      driftStatus: edge.node.driftStatus ?? null,
+      driftAdd: edge.node.driftAdd ?? null,
+      driftChange: edge.node.driftChange ?? null,
+      driftDestroy: edge.node.driftDestroy ?? null,
+      driftJobId: edge.node.driftJobId ?? null,
     })),
   };
 }

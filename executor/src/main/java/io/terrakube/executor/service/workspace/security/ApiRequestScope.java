@@ -71,8 +71,13 @@ public final class ApiRequestScope {
 
     /** Runs a call to the API on behalf of one job, for a request whose path does not name it. */
     public static <T> T callForJob(String organizationId, String jobId, Supplier<T> call) {
+        return callForJob(organizationId, jobId, null, call);
+    }
+
+    /** Runs a call to the API on behalf of one job and step, for a request whose path does not name it. */
+    public static <T> T callForJob(String organizationId, String jobId, String stepId, Supplier<T> call) {
         Scope previous = EXPLICIT.get();
-        EXPLICIT.set(new Scope(organizationId, jobId, null));
+        EXPLICIT.set(new Scope(organizationId, jobId, stepId));
         try {
             return call.get();
         } finally {

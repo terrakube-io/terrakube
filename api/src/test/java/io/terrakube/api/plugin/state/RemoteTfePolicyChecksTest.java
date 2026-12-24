@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.execution.WorkspaceBranchPolicy;
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
+
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -85,7 +88,9 @@ class RemoteTfePolicyChecksTest {
                 historyRepository, templateRepository, scheduleJobService, "https://localhost", storageTypeService,
                 stepRepository, redisTemplate, 1, tagRepository, workspaceTagRepository, teamTokenService,
                 archiveRepository, accessRepository, encryptionService, addressRepository, projectRepository,
-                variableRepository, globalVarRepository, rbacService, jobNotificationTrigger, null
+                variableRepository, globalVarRepository, rbacService, jobNotificationTrigger, null,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(WorkspaceBranchPolicy.class), mock(JobOutcomeMetrics.class)
         );
         remoteTfeService.setPolicyApprovalGuard(Mockito.mock(PolicyApprovalGuard.class));
         remoteTfeService.setPolicyEvaluationRepository(policyEvaluationRepository);

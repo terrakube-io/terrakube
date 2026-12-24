@@ -1,12 +1,13 @@
 package io.terrakube.executor.service.opa;
 
+import io.terrakube.executor.configuration.OpaProperties;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
 import io.terrakube.executor.service.common.BinaryPlatformUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +15,11 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -27,12 +33,15 @@ public class OpaBinaryService {
     private final TerraformState terraformState;
     private final RedisTemplate<String, Object> redisTemplate;
     private final String defaultOpaVersion;
+    private final ConcurrentMap<String, ReentrantLock> versionLocks = new ConcurrentHashMap<>();
+    private ApiBinaryCacheClient apiBinaryCacheClient;
 
     @Autowired
     public OpaBinaryService(
             TerraformState terraformState,
             @Autowired(required = false) RedisTemplate<String, Object> redisTemplate,
-            @Value("${io.terrakube.executor.opa.default-version:1.20.2}") String defaultOpaVersion) {
+            OpaProperties opaProperties) {
+        String defaultOpaVersion = opaProperties.getDefaultVersion();
         this.terraformState = terraformState;
         this.redisTemplate = redisTemplate;
         this.defaultOpaVersion = (defaultOpaVersion != null && !defaultOpaVersion.isBlank())
@@ -41,7 +50,12 @@ public class OpaBinaryService {
     }
 
     public OpaBinaryService(TerraformState terraformState, RedisTemplate<String, Object> redisTemplate) {
-        this(terraformState, redisTemplate, DEFAULT_OPA_VERSION);
+        this(terraformState, redisTemplate, new OpaProperties());
+    }
+
+    @Autowired(required = false)
+    public void setApiBinaryCacheClient(ApiBinaryCacheClient apiBinaryCacheClient) {
+        this.apiBinaryCacheClient = apiBinaryCacheClient;
     }
 
     public String normalizeAndValidateVersion(String version) {
@@ -68,44 +82,61 @@ public class OpaBinaryService {
         String arch = resolveArchitecture();
         String binaryFileName = "windows".equals(os) ? "opa.exe" : "opa";
 
-        // 1. Local Cache: ~/.terrakube/bin/opa/<version>/<os>_<arch>/opa
-        String userHome = FileUtils.getUserDirectoryPath();
-        String localCachePath = String.format("%s/.terrakube/bin/opa/%s/%s_%s/%s", userHome, effectiveVersion, os, arch, binaryFileName);
-        File localBinary = new File(FilenameUtils.separatorsToSystem(localCachePath));
-
-        if (localBinary.exists() && localBinary.canExecute()) {
-            log.info("Found cached OPA binary locally: {}", localBinary.getAbsolutePath());
-            return localBinary;
-        }
-
-        // Ensure parent directory exists
+        ReentrantLock lock = versionLocks.computeIfAbsent(
+                effectiveVersion + ":" + os + "_" + arch, key -> new ReentrantLock());
+        lock.lock();
         try {
-            FileUtils.forceMkdirParent(localBinary);
-        } catch (IOException e) {
-            log.warn("Failed to create directory for OPA binary: {}", e.getMessage());
-        }
+            // 1. Local Cache: ~/.terrakube/bin/opa/<version>/<os>_<arch>/opa
+            String userHome = FileUtils.getUserDirectoryPath();
+            String localCachePath = String.format("%s/.terrakube/bin/opa/%s/%s_%s/%s", userHome, effectiveVersion, os, arch, binaryFileName);
+            File localBinary = new File(FilenameUtils.separatorsToSystem(localCachePath));
 
-        // 2. Cloud Storage Cache
-        log.info("Attempting to download OPA binary version {} ({}_{}) from cloud storage", effectiveVersion, os, arch);
-        if (terraformState.downloadOpaBinary(effectiveVersion, os, arch, localBinary)) {
-            if (localBinary.setExecutable(true, true)) {
-                log.info("Restored OPA binary version {} from cloud storage", effectiveVersion);
+            if (localBinary.exists() && localBinary.canExecute()) {
+                log.info("Found cached OPA binary locally: {}", localBinary.getAbsolutePath());
                 return localBinary;
             }
+
+            // Ensure parent directory exists
+            try {
+                FileUtils.forceMkdirParent(localBinary);
+            } catch (IOException e) {
+                log.warn("Failed to create directory for OPA binary: {}", e.getMessage());
+            }
+
+            // 2. Cloud Storage Cache (or read-only API binary cache when enabled)
+            if (apiBinaryCacheClient != null && apiBinaryCacheClient.isEnabled()) {
+                log.info("Downloading verified OPA binary version {} ({}_{}) via API binary cache", effectiveVersion, os, arch);
+                Optional<ApiBinaryCacheClient.DownloadedBinary> downloaded = apiBinaryCacheClient.downloadVerifiedBinary(
+                        "opa", effectiveVersion, os, arch, localBinary, Instant.now().plusSeconds(180));
+                if (downloaded.isPresent()) {
+                    return downloaded.get().file();
+                }
+                throw new IllegalStateException("API binary cache did not provide OPA binary version " + effectiveVersion);
+            }
+
+            log.info("Attempting to download OPA binary version {} ({}_{}) from cloud storage", effectiveVersion, os, arch);
+            if (terraformState.downloadOpaBinary(effectiveVersion, os, arch, localBinary)) {
+                if (localBinary.setExecutable(true, true)) {
+                    log.info("Restored OPA binary version {} from cloud storage", effectiveVersion);
+                    return localBinary;
+                }
+            }
+
+            // 3. Upstream Download & Advisory Redis Lock
+            log.info("Downloading OPA binary version {} ({}_{}) from upstream", effectiveVersion, os, arch);
+            downloadUpstreamOpaBinary(effectiveVersion, os, arch, localBinary);
+
+            if (!localBinary.setExecutable(true, true)) {
+                log.warn("Failed to mark OPA binary as executable: {}", localBinary.getAbsolutePath());
+            }
+
+            // Advisory upload to cloud storage
+            uploadOpaBinaryWithLock(effectiveVersion, os, arch, localBinary);
+
+            return localBinary;
+        } finally {
+            lock.unlock();
         }
-
-        // 3. Upstream Download & Advisory Redis Lock
-        log.info("Downloading OPA binary version {} ({}_{}) from upstream", effectiveVersion, os, arch);
-        downloadUpstreamOpaBinary(effectiveVersion, os, arch, localBinary);
-
-        if (!localBinary.setExecutable(true, true)) {
-            log.warn("Failed to mark OPA binary as executable: {}", localBinary.getAbsolutePath());
-        }
-
-        // Advisory upload to cloud storage
-        uploadOpaBinaryWithLock(effectiveVersion, os, arch, localBinary);
-
-        return localBinary;
     }
 
     private void downloadUpstreamOpaBinary(String version, String os, String arch, File targetFile) {

@@ -19,6 +19,8 @@ import io.terrakube.api.rs.notification.NotificationMessageStyle;
 @Component
 public class SlackPayloadBuilder implements NotificationPayloadBuilder {
 
+    private static final String SECTION = "section";
+
     private final ObjectMapper objectMapper;
 
     public SlackPayloadBuilder(ObjectMapper objectMapper) {
@@ -32,7 +34,8 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
 
     @Override
     public String build(NotificationContext context) {
-        String statusLabel = statusLabel(context.jobStatus());
+        boolean isDrift = context.driftSummary() != null;
+        String statusLabel = isDrift ? "⚠️ Drift Detected" : statusLabel(context.jobStatus());
 
         if (context.messageStyle() == NotificationMessageStyle.SIMPLE) {
             return buildCompactPayload(context, statusLabel);
@@ -55,13 +58,7 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
                 "type", "context",
                 "elements", List.of(Map.of("type", "mrkdwn", "text", contextText.toString()))));
 
-        if (context.jobStatus() == JobStatus.failed && context.failureReason() != null
-                && !context.failureReason().isBlank()) {
-            blocks.add(Map.of(
-                    "type", "section",
-                    "text", Map.of("type", "mrkdwn", "text", "*Failure reason:* " + context.failureReason())));
-        }
-
+        appendDetails(blocks, context);
         appendCostBlock(blocks, context.costSummary());
 
         if (context.runUrl() != null && !context.runUrl().isBlank()) {
@@ -69,7 +66,7 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
                     "type", "actions",
                     "elements", List.of(Map.of(
                             "type", "button",
-                            "text", Map.of("type", "plain_text", "text", "View Run"),
+                            "text", Map.of("type", "plain_text", "text", isDrift ? "View Drift Plan" : "View Run"),
                             "url", context.runUrl()))));
         }
 
@@ -88,7 +85,7 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
         // legacy "attachments" wrapper - a bare top-level "blocks" array (what chat.postMessage
         // renders edge-to-edge) has no color affordance at all.
         Map<String, Object> attachment = new java.util.LinkedHashMap<>();
-        attachment.put("color", statusColor(context.jobStatus()));
+        attachment.put("color", isDrift ? "#f59e0b" : statusColor(context.jobStatus()));
         attachment.put("blocks", blocks);
 
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
@@ -111,6 +108,25 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
             return objectMapper.writeValueAsString(payload);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to render Slack payload", e);
+        }
+    }
+
+    private static void appendDetails(List<Map<String, Object>> blocks, NotificationContext context) {
+        if (context.driftSummary() != null) {
+            StringBuilder driftText = new StringBuilder()
+                    .append("*Drifted resources:* ")
+                    .append(context.driftSummary().formattedCounts());
+            if (context.driftSummary().firstSeen() != null) {
+                driftText.append("\n*First seen:* ").append(context.driftSummary().firstSeen().toInstant());
+            }
+            blocks.add(Map.of(
+                    "type", SECTION,
+                    "text", Map.of("type", "mrkdwn", "text", driftText.toString())));
+        } else if (context.jobStatus() == JobStatus.failed && context.failureReason() != null
+                && !context.failureReason().isBlank()) {
+            blocks.add(Map.of(
+                    "type", SECTION,
+                    "text", Map.of("type", "mrkdwn", "text", "*Failure reason:* " + context.failureReason())));
         }
     }
 
@@ -173,7 +189,7 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
             costText.append(" _(").append(unpriced).append(" unpriced resource(s))_");
         }
         return Map.of(
-                "type", "section",
+                "type", SECTION,
                 "text", Map.of("type", "mrkdwn", "text", costText.toString()));
     }
 
@@ -182,8 +198,15 @@ public class SlackPayloadBuilder implements NotificationPayloadBuilder {
     // the visible-duplicate-line behavior when blocks are present, so the simplest way to avoid
     // it here is to not use blocks at all, since there's nothing more to say than the one line.
     private String buildCompactPayload(NotificationContext context, String statusLabel) {
+        String text = context.workspaceName() + " - " + statusLabel;
+        if (context.driftSummary() != null) {
+            text += " (" + context.driftSummary().formattedCounts() + ")";
+            if (context.runUrl() != null && !context.runUrl().isBlank()) {
+                text += " <" + context.runUrl() + "|View Drift Plan>";
+            }
+        }
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
-        payload.put("text", context.workspaceName() + " - " + statusLabel);
+        payload.put("text", text);
         payload.put("username", context.workspaceName());
         try {
             return objectMapper.writeValueAsString(payload);
