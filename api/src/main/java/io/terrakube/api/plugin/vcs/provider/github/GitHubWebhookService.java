@@ -18,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.stereotype.Service;
 import io.terrakube.api.plugin.vcs.TokenService;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.plugin.vcs.WebhookServiceBase;
 import io.terrakube.api.rs.job.Job;
@@ -44,17 +45,18 @@ public class GitHubWebhookService extends WebhookServiceBase {
 
     private final ObjectMapper objectMapper;
     private final TokenService tokenService;
+    private final WebhookProperties webhookProperties;
 
     @Value("${io.terrakube.hostname}")
     private String hostname;
     @Value("${io.terrakube.ui.url}")
     private String uiUrl;
-    @Value("${io.terrakube.webhook.insecure-ssl:1}")
-    private String insecureSsl;
 
-    public GitHubWebhookService(ObjectMapper objectMapper, TokenService tokenService) {
+    public GitHubWebhookService(ObjectMapper objectMapper, TokenService tokenService,
+            WebhookProperties webhookProperties) {
         this.objectMapper = objectMapper;
         this.tokenService = tokenService;
+        this.webhookProperties = webhookProperties;
     }
 
     public WebhookResult processWebhook(String jsonPayload, Map<String, String> headers, String token, Vcs vcs) {
@@ -389,7 +391,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
         } else {
             body = "{\"name\":\"web\",\"active\":true,\"events\":[" + events + "],\"config\":{\"url\":\""
                     + webhookUrl
-                    + "\",\"secret\":\"" + secret + "\",\"content_type\":\"json\",\"insecure_ssl\":\"" + insecureSsl + "\"}}";
+                    + "\",\"secret\":\"" + secret + "\",\"content_type\":\"json\",\"insecure_ssl\":\"" + webhookProperties.getInsecureSsl() + "\"}}";
         }
 
         ResponseEntity<String> response = callGitHubApi(workspace.getVcs(), ownerAndRepo, body, apiUrl,
@@ -574,7 +576,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
 
         String body = "{\"name\":\"web\",\"active\":true,\"events\":[" + events + "],\"config\":{\"url\":\""
                 + webhookUrl
-                + "\",\"secret\":\"" + repoWebhook.getWebhookSecret() + "\",\"content_type\":\"json\",\"insecure_ssl\":\"" + insecureSsl + "\"}}";
+                + "\",\"secret\":\"" + repoWebhook.getWebhookSecret() + "\",\"content_type\":\"json\",\"insecure_ssl\":\"" + webhookProperties.getInsecureSsl() + "\"}}";
         ResponseEntity<String> response = callGitHubApi(repoWebhook.getVcs(), ownerAndRepo, body, hooksUrl, HttpMethod.POST);
         if (response != null && (response.getStatusCode().value() == 201 || response.getStatusCode().value() == 200)) {
             try {
