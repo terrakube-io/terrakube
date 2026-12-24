@@ -438,7 +438,7 @@ describe("WorkspaceDetails", () => {
     });
 
     const tag = await screen.findByRole("link", { name: /^Drifted/ });
-    expect(tag).toHaveAttribute("href", "/organizations/org-1/workspaces/ws-1/runs/9");
+    expect(tag).toHaveAttribute("href", "/organizations/test-org/workspaces/sample-workspace/runs/9");
   });
 
   it("does not mark a workspace that has no drift", async () => {

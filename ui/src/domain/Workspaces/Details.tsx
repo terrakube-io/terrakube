@@ -1,3 +1,4 @@
+import { useNamedWorkspacePath } from "@/modules/navigation/workspaceAddress";
 import { apiUrl } from "@/config/apiUrls";
 import { ApprovalAttribution } from "@/components/display/ApprovalAttribution";
 import {
@@ -153,19 +154,13 @@ type Props = {
   settingsSection?: string;
 };
 
-type Params = {
-  id: string;
-  runid: string;
-  orgid: string;
-};
-
 export const WorkspaceDetails = ({
   setOrganizationName,
   setWorkspaceManageState,
   selectedTab,
   settingsSection,
 }: Props) => {
-  const { id, runid, orgid } = useParams<Params>();
+  const { id, runid, orgid } = useParams<"id" | "orgid" | "runid">();
   if (orgid !== null && orgid !== undefined && orgid !== "") {
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
   }
@@ -217,7 +212,13 @@ export const WorkspaceDetails = ({
   const [projectName, setProjectName] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
 
-  const runLink = (jobid: string) => `/organizations/${organizationId}/workspaces/${id}/runs/${jobid}`;
+  const workspacePath = useNamedWorkspacePath(
+    organizationId,
+    id,
+    organizationNameLocal,
+    workspace?.id === id ? workspace?.attributes.name : undefined
+  );
+  const runLink = (jobid: string) => `${workspacePath}/runs/${jobid}`;
 
   const getOutputValueFromState = (outputName: string): string => {
     const outputValue = (contextState as any)?.values?.outputs?.[outputName];
@@ -574,7 +575,7 @@ export const WorkspaceDetails = ({
               setProjectName(null);
               setProjectId(null);
             }
-            setOrganizationNameLocal(sessionStorage.getItem(ORGANIZATION_NAME)!);
+            setOrganizationNameLocal(organization?.attributes.name);
             setWorkspaceName(response.data.data.attributes.name);
             setExecutionMode(
               response.data.data.attributes.effectiveExecutionMode ??
@@ -599,7 +600,7 @@ export const WorkspaceDetails = ({
       });
   };
 
-  const workspaceSettingsPath = `/organizations/${organizationId}/workspaces/${id}/settings`;
+  const workspaceSettingsPath = `${workspacePath}/settings`;
 
   const [lockModal, lockModalContext] = Modal.useModal();
 
@@ -726,7 +727,7 @@ export const WorkspaceDetails = ({
                   <div className="latest-run-header">
                     <Typography.Title level={3}>{runCardTitle}</Typography.Title>
                     {jobs && jobs.length > 0 && (
-                      <Link to={`/organizations/${organizationId}/workspaces/${id}/runs`}>
+                      <Link to={`${workspacePath}/runs`}>
                         View all runs <ArrowRightOutlined aria-hidden />
                       </Link>
                     )}
@@ -812,7 +813,7 @@ export const WorkspaceDetails = ({
                       </dl>
                       {currentRun && currentRun.queuedBehind.length > 0 && (
                         <p className="latest-run-queued">
-                          <Link to={`/organizations/${organizationId}/workspaces/${id}/runs`}>
+                          <Link to={`${workspacePath}/runs`}>
                             {currentRun.queuedBehind.length === 1
                               ? "1 more run queued behind this one"
                               : `${currentRun.queuedBehind.length} more runs queued behind this one`}
@@ -919,7 +920,7 @@ export const WorkspaceDetails = ({
                   <li>
                     <ThunderboltOutlined aria-hidden />
                     <span className="workspace-rail-label">Execution mode:</span>
-                    <Link to={`/organizations/${organizationId}/workspaces/${id}/settings/general`}>
+                    <Link to={`${workspacePath}/settings/general`}>
                       {executionMode === "..." ? "..." : executionMode.charAt(0).toUpperCase() + executionMode.slice(1)}
                     </Link>
                   </li>
@@ -1120,10 +1121,10 @@ export const WorkspaceDetails = ({
       : origin?.kind === "inbox"
         ? [{ label: "Inbox", path: origin.path }]
         : [{ label: "Workspaces", path: `/organizations/${organizationId}/workspaces` }]),
-    { label: workspaceName, path: `/organizations/${organizationId}/workspaces/${id}` },
+    { label: workspaceName, path: workspacePath },
     ...(activeKey === TAB_SETTINGS && settingsSection
       ? [
-          { label: "Settings", path: `/organizations/${organizationId}/workspaces/${id}/settings/general` },
+          { label: "Settings", path: `${workspacePath}/settings/general` },
           { label: WORKSPACE_SETTINGS_SECTION_LABELS[settingsSection] ?? "General" },
         ]
       : [{ label: WORKSPACE_SECTION_LABELS[activeKey ?? TAB_OVERVIEW] ?? "Overview" }]),
@@ -1265,9 +1266,7 @@ export const WorkspaceDetails = ({
                   {workspace.attributes.driftStatus === "drifted" && (
                     <Tag color="warning" className="workspace-status-drift">
                       {workspace.attributes.driftJobId != null ? (
-                        <Link
-                          to={`/organizations/${organizationId}/workspaces/${id}/runs/${workspace.attributes.driftJobId}`}
-                        >
+                        <Link to={`${workspacePath}/runs/${workspace.attributes.driftJobId}`}>
                           Drifted {shortAgo(workspace.attributes.driftFirstSeen)}
                         </Link>
                       ) : (
