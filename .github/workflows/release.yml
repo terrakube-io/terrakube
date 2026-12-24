@@ -86,21 +86,18 @@ jobs:
       
           IMAGE_ID="$(docker images executortemp -q)"
           docker tag "$IMAGE_ID" "azbuilder/executor:${VERSION}"
-          docker tag "$IMAGE_ID" azbuilder/executor:latest
           docker push "azbuilder/executor:${VERSION}"
 
     - name: Tag and Push API Images
       run: |
         IMAGE_ID="$(docker images "api-server:${VERSION}" -q)"
         docker tag "$IMAGE_ID" "azbuilder/api-server:${VERSION}"
-        docker tag "$IMAGE_ID" azbuilder/api-server:latest
         docker push "azbuilder/api-server:${VERSION}"
 
     - name: Tag and Push Registry Images
       run: |
         IMAGE_ID="$(docker images "open-registry:${VERSION}" -q)"
         docker tag "$IMAGE_ID" "azbuilder/open-registry:${VERSION}"
-        docker tag "$IMAGE_ID" azbuilder/open-registry:latest
         docker push "azbuilder/open-registry:${VERSION}"
 
   merge:
@@ -119,35 +116,13 @@ jobs:
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-    - name: Create and Push Multi-Platform Images
+    - name: Create and push versioned multi-platform images
+      shell: bash
       run: |
-        # API
-        docker buildx imagetools create \
-          --tag "azbuilder/api-server:${VERSION}" \
-          --tag azbuilder/api-server:latest \
-          "azbuilder/api-server:${VERSION}" \
-          "azbuilder/api-server:${VERSION}-arm"
-
-        # Registry
-        docker buildx imagetools create \
-          --tag "azbuilder/open-registry:${VERSION}" \
-          --tag azbuilder/open-registry:latest \
-          "azbuilder/open-registry:${VERSION}" \
-          "azbuilder/open-registry:${VERSION}-arm"
-
-        # Executor
-        docker buildx imagetools create \
-          --tag "azbuilder/executor:${VERSION}" \
-          --tag azbuilder/executor:latest \
-          "azbuilder/executor:${VERSION}" \
-          "azbuilder/executor:${VERSION}-arm"
-
-        # UI
-        docker buildx imagetools create \
-          --tag "azbuilder/terrakube-ui:${VERSION}" \
-          --tag azbuilder/terrakube-ui:latest \
-          "azbuilder/terrakube-ui:${VERSION}" \
-          "azbuilder/terrakube-ui:${VERSION}-arm"
+        for image in api-server open-registry executor terrakube-ui; do
+          ref="azbuilder/$image:$VERSION"
+          docker buildx imagetools create --tag "$ref" "$ref" "$ref-arm"
+        done
 
     - name: Delete ARM Images
       shell: bash
@@ -181,3 +156,56 @@ jobs:
       env:
         USERNAME: ${{ secrets.DOCKER_USER }}
         PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+
+  promote-latest:
+    needs: merge
+    if: github.event.release.prerelease == false && github.event.release.draft == false
+    permissions:
+      contents: read
+    # Serialize just the alias update across release branches. Every version still builds.
+    concurrency:
+      group: docker-hub-latest
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Login to Docker Hub
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        username: ${{ secrets.DOCKER_USER }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Promote the newest stable release to latest
+      shell: bash
+      env:
+        VERSION: ${{ github.event.release.tag_name }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # Compare version numbers, since a maintenance release can be published later.
+        newest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+          jq -ser '
+            [.[][] | select(.draft == false and .prerelease == false)
+             | .tag_name | select(test("^v?[0-9]+[.][0-9]+[.][0-9]+$"))]
+            | max_by(ltrimstr("v") | split(".") | map(tonumber))')"
+        if [[ "$VERSION" != "$newest" ]]; then
+          echo "Keeping $VERSION versioned only. The newest stable release is $newest."
+          exit 0
+        fi
+
+        # Check all four indexes before changing any alias. Promote exactly the digests we checked.
+        images=(api-server open-registry executor terrakube-ui)
+        declare -A digests
+        for image in "${images[@]}"; do
+          echo "Checking azbuilder/$image:$VERSION"
+          digests[$image]="$(docker buildx imagetools inspect "azbuilder/$image:$VERSION" --format '{{json .Manifest}}' |
+            jq -er '
+              select(["amd64", "arm64"] -
+                [.manifests[].platform | select(.os == "linux") | .architecture] == [])
+              | .digest | select(test("^sha256:[a-f0-9]{64}$"))')"
+        done
+        for image in "${images[@]}"; do
+          docker buildx imagetools create --tag "azbuilder/$image:latest" "azbuilder/$image@${digests[$image]}"
+        done
