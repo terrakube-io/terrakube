@@ -1176,6 +1176,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
                   jobId={jobId}
                   organizationId={organizationId || job.data.relationships?.organization?.data?.id}
                   workspaceId={job.data.relationships?.workspace?.data?.id}
+                  workspaceName={workspaceName}
                   status={attributes.status}
                   approvalTeam={attributes.approvalTeam}
                   canApprove={canApprove}

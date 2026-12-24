@@ -72,31 +72,50 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
     editId: undefined,
   });
 
+  const isLocked = Boolean(lockedScope);
+  const lockedWorkspaceName = lockedScope?.workspaceName?.trim() || "";
+  const hasLockedWorkspaceName = Boolean(lockedWorkspaceName);
+
   useEffect(() => {
-    if (visible && organizationId) {
-      setLoadingRefs(true);
-      Promise.all([
-        axiosInstance
-          .get(`organization/${organizationId}/policySet`)
-          .then((res) => res.data?.data || [])
-          .catch(() => []),
-        axiosInstance
-          .get(`organization/${organizationId}/workspace?fields[workspace]=name`)
-          .then((res) => res.data?.data || [])
-          .catch(() => []),
-        axiosInstance
-          .get(`organization/${organizationId}/project`)
-          .then((res) => res.data?.data || [])
-          .catch(() => []),
-      ])
-        .then(([sets, wsList, projList]) => {
-          setPolicySets(sets);
-          setWorkspaces(wsList);
-          setProjects(projList);
-        })
-        .finally(() => setLoadingRefs(false));
+    if (!visible || !organizationId) {
+      setLoadingRefs(false);
+      return;
     }
-  }, [visible, organizationId]);
+
+    let cancelled = false;
+    setLoadingRefs(true);
+    Promise.all([
+      axiosInstance
+        .get(`organization/${organizationId}/policySet`)
+        .then((res) => res.data?.data || [])
+        .catch(() => []),
+      hasLockedWorkspaceName
+        ? Promise.resolve([])
+        : axiosInstance
+            .get(`organization/${organizationId}/workspace?fields[workspace]=name`)
+            .then((res) => res.data?.data || [])
+            .catch(() => []),
+      isLocked
+        ? Promise.resolve([])
+        : axiosInstance
+            .get(`organization/${organizationId}/project`)
+            .then((res) => res.data?.data || [])
+            .catch(() => []),
+    ])
+      .then(([sets, wsList, projList]) => {
+        if (cancelled) return;
+        setPolicySets(sets);
+        setWorkspaces(wsList);
+        setProjects(projList);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRefs(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, organizationId, isLocked, hasLockedWorkspaceName]);
 
   useEffect(() => {
     const prev = prevInitRef.current;
@@ -301,11 +320,15 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
           <Form.Item name="workspaceId" label="Workspace" rules={[{ required: true, message: "Choose a workspace" }]}>
             <Select
               placeholder="Choose a workspace"
-              loading={loadingRefs}
+              loading={loadingRefs && !hasLockedWorkspaceName}
               showSearch
               optionFilterProp="label"
               disabled={Boolean(lockedScope) || mode === "edit"}
-              options={workspaces.map((ws) => ({ value: ws.id, label: ws.attributes?.name || ws.id }))}
+              options={
+                hasLockedWorkspaceName && lockedScope
+                  ? [{ value: lockedScope.workspaceId, label: lockedWorkspaceName }]
+                  : workspaces.map((ws) => ({ value: ws.id, label: ws.attributes?.name || ws.id }))
+              }
             />
           </Form.Item>
         )}

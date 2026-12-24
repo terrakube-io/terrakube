@@ -665,4 +665,43 @@ describe("PolicyChecksOutput", () => {
     expect(screen.getByRole("switch", { name: "Never expires" })).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByText("Expires on")).not.toBeInTheDocument();
   });
+
+  it("passes workspaceName into PolicyExemptionModal lockedScope so workspaces and projects are not fetched", async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/teams/permissions/organization/")) {
+        return Promise.resolve({ data: { managePolicies: true } });
+      }
+      if (url.includes("/policySet")) {
+        return Promise.resolve({ data: { data: [{ id: "ps-1", attributes: { name: "security-baseline" } }] } });
+      }
+      return Promise.resolve({ data: { data: [] } });
+    });
+
+    render(
+      <PolicyChecksOutput
+        policyEvaluation={sampleEvaluation}
+        jobId="123"
+        organizationId="org-123"
+        workspaceId="ws-1"
+        workspaceName="prod-network"
+      />
+    );
+
+    const addExemptionBtn = screen.getByTestId("add-exemption-no_public_ssh");
+    await waitFor(() => {
+      expect(addExemptionBtn).not.toBeDisabled();
+    });
+
+    getMock.mockClear();
+    fireEvent.click(addExemptionBtn);
+
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith("organization/org-123/policySet");
+    });
+
+    expect(screen.getByText("prod-network")).toBeInTheDocument();
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(getMock).not.toHaveBeenCalledWith("organization/org-123/workspace?fields[workspace]=name");
+    expect(getMock).not.toHaveBeenCalledWith("organization/org-123/project");
+  });
 });
