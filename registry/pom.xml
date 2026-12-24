@@ -31,7 +31,7 @@
         <sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
         </sonar.coverage.jacoco.xmlReportPaths>
         <!--BUILDPACK DATA-->
-        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.241</buildpack.builder>
+        <buildpack.builder>paketobuildpacks/ubuntu-noble-builder:0.0.245</buildpack.builder>
         <buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
         <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.5</buildpack.telemetry>
     </properties>
@@ -58,6 +58,9 @@
                                  Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
                             <BPE_DELIM_JAVA_TOOL_OPTIONS xml:space="preserve"> </BPE_DELIM_JAVA_TOOL_OPTIONS>
                             <BPE_PREPEND_JAVA_TOOL_OPTIONS>-XX:MaxDirectMemorySize=64M</BPE_PREPEND_JAVA_TOOL_OPTIONS>
+                            <!-- Default to a UTF-8 locale so the JVM sets sun.jnu.encoding=UTF-8 for non-ASCII filenames during JGit checkouts.
+                                 Paketo's BPE_DEFAULT_ prefix allows an explicit runtime LC_ALL to take precedence. -->
+                            <BPE_DEFAULT_LC_ALL>C.UTF-8</BPE_DEFAULT_LC_ALL>
                         </env>
                     </image>
                 </configuration>
