@@ -66,6 +66,8 @@ type Props = {
   approvalTeam?: string;
   /** The `approveJob` permission of the current user; without it override and discard are disabled. */
   canApprove?: boolean;
+  /** True once the evaluation shown has been overridden; no override is offered again. */
+  overridden?: boolean;
   onOverrideSuccess?: () => void;
   onRejectSuccess?: () => void;
 };
@@ -80,6 +82,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
   status,
   approvalTeam,
   canApprove = false,
+  overridden = false,
   onOverrideSuccess,
   onRejectSuccess,
 }) => {
@@ -555,7 +558,9 @@ export const PolicyChecksOutput: React.FC<Props> = ({
 
   const hasSoftViolations = stats.soft > 0;
   const isWaitingApproval = status === "waitingApproval" || status === undefined;
-  const canOverride = hasSoftViolations && isWaitingApproval;
+  // An overridden evaluation stays overridden at every later approval gate of the run (a TCL
+  // approval step after the plan), where the soft violations are still listed here.
+  const canOverride = hasSoftViolations && isWaitingApproval && !overridden;
 
   // Results with nothing in them stay out of the way; "All" and the selected one always show.
   const chips: { key: PolicyFilter; label: string; icon: React.ReactNode; count: number }[] = [
@@ -569,6 +574,14 @@ export const PolicyChecksOutput: React.FC<Props> = ({
 
   return (
     <div className="policy-checks">
+      {overridden && hasSoftViolations && (
+        <div className="policy-checks-decision" role="status" data-testid="policy-overridden-note">
+          <span>
+            <strong>Overridden.</strong> The soft-mandatory violations of this evaluation were overridden; the run can
+            continue without another policy override.
+          </span>
+        </div>
+      )}
       {canOverride && (
         <div className="policy-checks-decision" role="region" aria-label="Policy decision">
           <span>

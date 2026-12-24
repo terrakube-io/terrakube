@@ -13,11 +13,13 @@ window._env_ = {
 
 const patchMock = jest.fn();
 const contextGetMock = jest.fn();
+const graphqlPostMock = jest.fn();
 
 jest.mock("../../../../config/axiosConfig", () => ({
   __esModule: true,
   default: { patch: (...args: unknown[]) => patchMock(...args) },
   axiosAuxiliary: { get: (...args: unknown[]) => contextGetMock(...args) },
+  axiosGraphQL: { post: (...args: unknown[]) => graphqlPostMock(...args) },
 }));
 
 const planOutput = (actions: string[][]) => ({
@@ -58,6 +60,7 @@ describe("CurrentRunApproval", () => {
       data: { policyEvaluation: { softMandatoryViolations: 0 }, planStructuredOutput: planOutput([["create"]]) },
     });
     patchMock.mockResolvedValue({});
+    graphqlPostMock.mockResolvedValue({ data: { data: { organization: { edges: [] } } } });
   });
 
   it("offers Approve and Discard to users with the approve permission", async () => {
@@ -98,6 +101,51 @@ describe("CurrentRunApproval", () => {
       expect(screen.getByTestId("current-run-discard")).toBeEnabled();
     }
   );
+
+  it("offers Approve once the soft-mandatory violations were overridden", async () => {
+    contextGetMock.mockResolvedValue({ data: { policyEvaluation: { softMandatoryViolations: 1 } } });
+    graphqlPostMock.mockResolvedValue({
+      data: {
+        data: {
+          organization: {
+            edges: [
+              {
+                node: {
+                  job: {
+                    edges: [
+                      {
+                        node: {
+                          id: "7",
+                          policyEvaluation: {
+                            edges: [
+                              {
+                                node: {
+                                  id: "eval-1",
+                                  hardMandatoryViolations: 0,
+                                  softMandatoryViolations: 1,
+                                  step: { edges: [] },
+                                  override: { edges: [{ node: { id: "override-1" } }] },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    renderApproval();
+
+    await ready();
+    expect(screen.queryByText(/cannot be approved from here/)).toBeNull();
+    expect(screen.getByTestId("current-run-approve")).toBeEnabled();
+  });
 
   it("does not offer approval while the policy result cannot be read, and keeps Discard", async () => {
     jest.useFakeTimers();

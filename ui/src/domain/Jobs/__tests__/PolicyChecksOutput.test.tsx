@@ -278,6 +278,23 @@ describe("PolicyChecksOutput", () => {
     expect(screen.queryByLabelText("Filter policy results")).not.toBeInTheDocument();
   });
 
+  it("hides the override banner and says Overridden once the evaluation was already overridden", () => {
+    render(
+      <PolicyChecksOutput
+        policyEvaluation={sampleEvaluation}
+        jobId="123"
+        status="waitingApproval"
+        canApprove
+        overridden
+      />
+    );
+
+    expect(screen.queryByTestId("override-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("reject-button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Policy decision" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("policy-overridden-note")).toHaveTextContent(/Overridden/);
+  });
+
   it("hides override and reject buttons when status is approved, rejected, or completed", () => {
     const { rerender } = render(
       <PolicyChecksOutput policyEvaluation={sampleEvaluation} jobId="123" status="waitingApproval" />
