@@ -2,6 +2,7 @@ import { Button, Card, Tag, Typography } from "antd";
 import { SwapOutlined } from "@ant-design/icons";
 import { StatusBadge } from "@/components/display/OverviewCards/OverviewCards";
 import { useEffect, useState } from "react";
+import type { RunLink } from "@/modules/navigation/workspaceAddress";
 import { Link } from "react-router-dom";
 import { Workspace } from "@/domain/types";
 import { shortAgo } from "@/modules/projects/projectHealth";
@@ -13,7 +14,15 @@ import "./WorkspaceDrift.css";
 const HISTORY = 6;
 
 /** What the last drift check found, and the checks before it. Nothing for a workspace that was never checked. */
-export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; workspace: Workspace }) {
+export default function WorkspaceDrift({
+  orgId,
+  workspace,
+  runLink,
+}: {
+  orgId: string;
+  workspace: Workspace;
+  runLink: RunLink;
+}) {
   const { driftStatus, driftFirstSeen, driftLastChecked, driftJobId } = workspace.attributes;
   const [checks, setChecks] = useState<DriftCheck[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -67,9 +76,7 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
               </>
             )}
           </span>
-          {driftJobId != null && (
-            <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${driftJobId}`}>View plan</Link>
-          )}
+          {driftJobId != null && <Link {...runLink(String(driftJobId))}>View plan</Link>}
         </div>
         {checks && checks.length > 1 && (
           <div className="workspace-drift-bar">
@@ -124,7 +131,7 @@ export default function WorkspaceDrift({ orgId, workspace }: { orgId: string; wo
                     )}
                   </td>
                   <td>
-                    <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${check.id}`}>Plan</Link>
+                    <Link {...runLink(check.id)}>Plan</Link>
                   </td>
                 </tr>
               ))}

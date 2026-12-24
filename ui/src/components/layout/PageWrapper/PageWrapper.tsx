@@ -23,6 +23,7 @@ type Props = {
   breadcrumbs?: {
     label: string;
     path?: string;
+    mask?: string;
   }[];
   actions?: React.ReactNode;
   width?: PageWidth;
@@ -70,7 +71,13 @@ export default function PageWrapper({
             const label = isOrgCrumb ? orgName! : bc.label;
             return {
               key: bc.path ?? label,
-              title: bc.path ? <NavLink to={bc.path}>{label}</NavLink> : label,
+              title: bc.path ? (
+                <NavLink to={bc.path} mask={bc.mask}>
+                  {label}
+                </NavLink>
+              ) : (
+                label
+              ),
             };
           })}
         />

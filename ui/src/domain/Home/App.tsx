@@ -307,9 +307,11 @@ const AppLayout = () => {
                   />
                 ) : (
                   <ErrorBoundary key={currentPageKey} resetKey={location.pathname}>
-                    <Outlet
-                      context={{ organizationName: currentOrgName, setOrganizationName, setWorkspaceManageState }}
-                    />
+                    <WorkspaceAddressBoundary>
+                      <Outlet
+                        context={{ organizationName: currentOrgName, setOrganizationName, setWorkspaceManageState }}
+                      />
+                    </WorkspaceAddressBoundary>
                   </ErrorBoundary>
                 )}
                 <Footer className="app-footer">
@@ -327,11 +329,7 @@ const AppLayout = () => {
 const routes: RouteObject[] = [
   {
     path: "/",
-    element: (
-      <WorkspaceAddressBoundary>
-        <AppLayout />
-      </WorkspaceAddressBoundary>
-    ),
+    element: <AppLayout />,
     children: [
       {
         path: "/",

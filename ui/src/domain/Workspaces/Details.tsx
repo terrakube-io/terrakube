@@ -1,4 +1,4 @@
-import { useNamedWorkspacePath } from "@/modules/navigation/workspaceAddress";
+import { useWorkspaceLink } from "@/modules/navigation/workspaceAddress";
 import { apiUrl } from "@/config/apiUrls";
 import { ApprovalAttribution } from "@/components/display/ApprovalAttribution";
 import {
@@ -211,13 +211,13 @@ export const WorkspaceDetails = ({
   const [projectName, setProjectName] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
 
-  const workspacePath = useNamedWorkspacePath(
+  const workspaceLink = useWorkspaceLink(
     organizationId,
     id,
     organizationNameLocal,
     workspace?.id === id ? workspace?.attributes.name : undefined
   );
-  const runLink = (jobid: string) => `${workspacePath}/runs/${jobid}`;
+  const runLink = (jobid: string) => workspaceLink(`/runs/${jobid}`);
 
   const getOutputValueFromState = (outputName: string): string => {
     const outputValue = (contextState as any)?.values?.outputs?.[outputName];
@@ -599,7 +599,7 @@ export const WorkspaceDetails = ({
       });
   };
 
-  const workspaceSettingsPath = `${workspacePath}/settings`;
+  const workspaceSettingsLink = workspaceLink("/settings");
 
   const [lockModal, lockModalContext] = Modal.useModal();
 
@@ -716,7 +716,7 @@ export const WorkspaceDetails = ({
                   <div className="latest-run-header">
                     <Typography.Title level={3}>{runCardTitle}</Typography.Title>
                     {jobs && jobs.length > 0 && (
-                      <Link to={`${workspacePath}/runs`}>
+                      <Link {...workspaceLink("/runs")}>
                         View all runs <ArrowRightOutlined aria-hidden />
                       </Link>
                     )}
@@ -726,7 +726,7 @@ export const WorkspaceDetails = ({
                       <div className="latest-run-title">
                         <Typography.Title level={4}>
                           <Link
-                            to={runLink(latestJob.id)}
+                            {...runLink(latestJob.id)}
                             onClick={() => changeJob(latestJob.id)}
                             title={latestJob.title}
                           >
@@ -802,7 +802,7 @@ export const WorkspaceDetails = ({
                       </dl>
                       {currentRun && currentRun.queuedBehind.length > 0 && (
                         <p className="latest-run-queued">
-                          <Link to={`${workspacePath}/runs`}>
+                          <Link {...workspaceLink("/runs")}>
                             {currentRun.queuedBehind.length === 1
                               ? "1 more run queued behind this one"
                               : `${currentRun.queuedBehind.length} more runs queued behind this one`}
@@ -823,7 +823,7 @@ export const WorkspaceDetails = ({
                         </div>
                       )}
                       <div className="latest-run-actions">
-                        <LinkButton to={runLink(latestJob.id)} onClick={() => changeJob(latestJob.id)}>
+                        <LinkButton {...runLink(latestJob.id)} onClick={() => changeJob(latestJob.id)}>
                           See details
                         </LinkButton>
                       </div>
@@ -909,7 +909,7 @@ export const WorkspaceDetails = ({
                   <li>
                     <ThunderboltOutlined aria-hidden />
                     <span className="workspace-rail-label">Execution mode:</span>
-                    <Link to={`${workspacePath}/settings/general`}>
+                    <Link {...workspaceLink("/settings/general")}>
                       {executionMode === "..." ? "..." : executionMode.charAt(0).toUpperCase() + executionMode.slice(1)}
                     </Link>
                   </li>
@@ -1026,6 +1026,7 @@ export const WorkspaceDetails = ({
           <Suspense fallback={<LoadingFallback />}>
             <States
               history={history}
+              runLink={runLink}
               setStateDetailsVisible={setStateDetailsVisible}
               stateDetailsVisible={stateDetailsVisible}
               workspace={workspace}
@@ -1099,6 +1100,10 @@ export const WorkspaceDetails = ({
     if (!id || !organizationId || !projectId || origin?.kind !== "project" || originIsThisProject) return;
     rememberWorkspaceOrigin(id, projectOrigin(organizationId, projectId));
   }, [id, organizationId, projectId, origin, originIsThisProject]);
+  const workspaceCrumb = (label: string, suffix = "") => {
+    const { to, mask } = workspaceLink(suffix);
+    return { label, path: to, mask };
+  };
   const pageBreadcrumbs = [
     { label: organizationNameLocal ?? "", path: `/organizations/${organizationId}/workspaces` },
     ...(origin?.kind === "project" && projectName && projectId
@@ -1109,10 +1114,10 @@ export const WorkspaceDetails = ({
       : origin?.kind === "inbox"
         ? [{ label: "Inbox", path: origin.path }]
         : [{ label: "Workspaces", path: `/organizations/${organizationId}/workspaces` }]),
-    { label: workspaceName, path: workspacePath },
+    workspaceCrumb(workspaceName),
     ...(activeKey === TAB_SETTINGS && settingsSection
       ? [
-          { label: "Settings", path: `${workspacePath}/settings/general` },
+          workspaceCrumb("Settings", "/settings/general"),
           { label: WORKSPACE_SETTINGS_SECTION_LABELS[settingsSection] ?? "General" },
         ]
       : [{ label: WORKSPACE_SECTION_LABELS[activeKey ?? TAB_OVERVIEW] ?? "Overview" }]),
@@ -1231,7 +1236,7 @@ export const WorkspaceDetails = ({
               </Paragraph>
             )}
             {isSettings ? null : workspace.attributes?.description === "" ? (
-              <Link className="workspace-button" to={workspaceSettingsPath} onClick={() => setActiveKey(TAB_SETTINGS)}>
+              <Link className="workspace-button" {...workspaceSettingsLink} onClick={() => setActiveKey(TAB_SETTINGS)}>
                 Add workspace description
               </Link>
             ) : (
@@ -1254,7 +1259,7 @@ export const WorkspaceDetails = ({
                   {workspace.attributes.driftStatus === "drifted" && (
                     <Tag color="warning" className="workspace-status-drift">
                       {workspace.attributes.driftJobId != null ? (
-                        <Link to={`${workspacePath}/runs/${workspace.attributes.driftJobId}`}>
+                        <Link {...runLink(String(workspace.attributes.driftJobId))}>
                           Drifted {shortAgo(workspace.attributes.driftFirstSeen)}
                         </Link>
                       ) : (
@@ -1279,7 +1284,7 @@ export const WorkspaceDetails = ({
                     <Typography.Text>
                       {getIaCNameById(workspace.attributes?.iacType)}{" "}
                       <Link
-                        to={workspaceSettingsPath}
+                        {...workspaceSettingsLink}
                         onClick={() => setActiveKey(TAB_SETTINGS)}
                         className="workspace-button"
                       >

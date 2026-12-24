@@ -16,7 +16,7 @@ const renderStates = (props: Partial<React.ComponentProps<typeof WorkspaceStates
       <WorkspaceStates
         orgId="org-1"
         workspace={workspace()}
-        runLink={(id) => `/organizations/org-1/workspaces/ws-1/runs/${id}`}
+        runLink={(id) => ({ to: `/organizations/org-1/workspaces/ws-1/runs/${id}` })}
         onRunClick={jest.fn()}
         {...props}
       />

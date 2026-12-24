@@ -5,6 +5,7 @@ import VcsRunRef, { JobViaRef } from "./VcsRunRef";
 import runVcsLinks from "../utils/runVcsLinks";
 import { FieldTimeOutlined, WarningOutlined } from "@ant-design/icons";
 import { FiGitCommit } from "react-icons/fi";
+import type { RunLink } from "@/modules/navigation/workspaceAddress";
 import { Link, useParams } from "react-router-dom";
 import { FlatJob, JobStatus } from "../../../domain/types";
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -49,7 +50,7 @@ type Props = {
   vcsType?: string;
   jobs: FlatJob[];
   onRunClick: (id: string) => void;
-  runLink: (id: string) => string;
+  runLink: RunLink;
   /** Shows an Approve button on a run that waits for approval. Where the person may not approve, leave it off. */
   canApprove?: boolean;
   /** The policy result of each run by id, for the runs that were evaluated. Rows without one show nothing. */
@@ -315,7 +316,7 @@ export default function RunList({
                     <div className="run-row-body">
                       <div className="run-row-title">
                         <Link
-                          to={runLink(item.id)}
+                          {...runLink(item.id)}
                           onClick={() => onRunClick(item.id)}
                           className="run-row-link"
                           title={item.title}

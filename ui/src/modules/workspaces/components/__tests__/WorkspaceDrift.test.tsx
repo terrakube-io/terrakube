@@ -16,7 +16,11 @@ const workspace = (attributes: Partial<Workspace["attributes"]>): Workspace =>
 const renderDrift = (ws: Workspace) =>
   render(
     <MemoryRouter>
-      <WorkspaceDrift orgId="org-1" workspace={ws} />
+      <WorkspaceDrift
+        orgId="org-1"
+        workspace={ws}
+        runLink={(id) => ({ to: `/organizations/org-1/workspaces/ws-1/runs/${id}` })}
+      />
     </MemoryRouter>
   );
 

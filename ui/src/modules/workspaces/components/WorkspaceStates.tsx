@@ -1,5 +1,6 @@
 import { Card, Typography } from "antd";
 import { ClockCircleOutlined, SafetyOutlined } from "@ant-design/icons";
+import type { RunLink } from "@/modules/navigation/workspaceAddress";
 import { Link } from "react-router-dom";
 import PolicyStatusTag from "@/components/display/PolicyStatusTag";
 import { StatusBadge, Tone } from "@/components/display/OverviewCards/OverviewCards";
@@ -14,7 +15,7 @@ type Props = {
   workspace: Workspace;
   /** The run the overview is about: the current one, or the latest. Absent for a workspace that never ran. */
   run?: { id: string; status: string; at?: string };
-  runLink: (id: string) => string;
+  runLink: RunLink;
   onRunClick: (id: string) => void;
 };
 
@@ -35,7 +36,7 @@ export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunC
           <strong>{status ? status.label : "No runs yet"}</strong>
           {run && (
             <span>
-              <Link to={runLink(run.id)} onClick={() => onRunClick(run.id)}>
+              <Link {...runLink(run.id)} onClick={() => onRunClick(run.id)}>
                 #{run.id}
               </Link>
               {run.at && <Typography.Text type="secondary"> · {shortAgo(run.at)}</Typography.Text>}
@@ -43,7 +44,7 @@ export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunC
           )}
         </span>
       </Card>
-      <WorkspaceDrift orgId={orgId} workspace={workspace} />
+      <WorkspaceDrift orgId={orgId} workspace={workspace} runLink={runLink} />
       <Card className="overview-card overview-state" role="region" aria-label="Policy">
         <StatusBadge tone={policyTone(workspace.attributes?.policyComplianceStatus)}>
           <SafetyOutlined />
