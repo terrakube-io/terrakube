@@ -2,7 +2,11 @@ package io.terrakube.api.plugin.scheduler;
 
 import io.terrakube.api.plugin.vcs.OAuthRecoverySweep;
 import org.junit.jupiter.api.Test;
+import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobExecutionException;
+import org.quartz.SchedulerException;
 import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SimpleTrigger;
@@ -17,6 +21,45 @@ import static org.mockito.Mockito.*;
 class OAuthRecoverySchedulerTest {
     private final Scheduler scheduler = mock(Scheduler.class);
     private final OAuthRecoveryScheduler registration = new OAuthRecoveryScheduler(scheduler, true);
+
+    @Test
+    void interruptedCleanupRetriesAndProtectsUnrelatedJobClasses() throws Exception {
+        var legacy = JobBuilder.newJob(ScheduleVcs.class).withIdentity("TerrakubeV2_Vcs_callback").build();
+        var unrelated = JobBuilder.newJob(ScheduleJob.class).withIdentity("TerrakubeV2_Vcs_unrelated").build();
+        var detail = JobBuilder.newJob(OAuthRecoveryScheduler.SweepJob.class)
+                .withIdentity(JOB).usingJobData("dispatched", "true").build();
+        var context = mock(JobExecutionContext.class);
+        when(context.getScheduler()).thenReturn(scheduler);
+        when(context.getJobDetail()).thenReturn(detail);
+        when(scheduler.getJobKeys(any())).thenReturn(java.util.Set.of(legacy.getKey(), unrelated.getKey()));
+        when(scheduler.getJobDetail(legacy.getKey())).thenReturn(legacy);
+        when(scheduler.getJobDetail(unrelated.getKey())).thenReturn(unrelated);
+        when(scheduler.deleteJob(legacy.getKey())).thenThrow(new SchedulerException("down")).thenReturn(true);
+        var sweep = mock(OAuthRecoverySweep.class);
+        when(sweep.scan()).thenReturn(true);
+        var job = new OAuthRecoveryScheduler.SweepJob(sweep);
+        assertThatThrownBy(() -> job.execute(context)).isInstanceOf(JobExecutionException.class);
+        assertThat(detail.getJobDataMap().containsKey("cleaned")).isFalse();
+        job.execute(context);
+        job.execute(context);
+        verify(scheduler, times(2)).deleteJob(legacy.getKey());
+        verify(scheduler, never()).deleteJob(unrelated.getKey());
+    }
+
+    @Test
+    void approvalRequiresCurrentRolloutAndPod(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        registration.rollout = "release";
+        registration.pod = "pod";
+        registration.approval = dir.resolve("approved");
+        assertThat(registration.approved()).isFalse();
+        for (String stale : java.util.List.of("old\npod", "release\nold")) {
+            java.nio.file.Files.writeString(registration.approval, stale);
+            assertThat(registration.approved()).isFalse();
+        }
+        java.nio.file.Files.writeString(registration.approval, "release\nother\npod");
+        assertThat(registration.approved()).isTrue();
+    }
 
     @Test
     void oneRepeatingTriggerStartsImmediatelyAndCatchesUpAfterDowntime() throws Exception {
@@ -62,7 +105,7 @@ class OAuthRecoverySchedulerTest {
     }
 
     @Test
-    void quartzDelegatesToSpringWorkerPool() {
+    void quartzDelegatesToSpringWorkerPool() throws Exception {
         var sweep = mock(OAuthRecoverySweep.class);
         new OAuthRecoveryScheduler.SweepJob(sweep).execute(null);
         verify(sweep).scan();

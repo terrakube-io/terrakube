@@ -65,6 +65,20 @@ class TokenServiceRefreshTaskTest {
     }
 
     @Test
+    void activeGlobalJobReplacesIndividualSchedules() throws Exception {
+        when(scheduleVcsService.globalActive()).thenReturn(true);
+        assertTrue(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        verify(scheduleVcsService, never()).createTask(anyString(), anyString());
+    }
+
+    @Test
+    void callbackRacingActivationRemovesLateSchedule() throws Exception {
+        when(scheduleVcsService.globalActive()).thenReturn(false, true);
+        assertTrue(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        verify(scheduleVcsService).deleteTask(vcs.getId().toString());
+    }
+
+    @Test
     void reconnectingDropsTheJobKeyedByTheCustomCallbackId() throws Exception {
         vcs.setCallback("legacy-callback");
         when(vcsRepository.findAllByCallback("legacy-callback")).thenReturn(List.of(vcs));

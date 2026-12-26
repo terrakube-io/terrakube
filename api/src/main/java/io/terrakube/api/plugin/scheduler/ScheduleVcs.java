@@ -84,6 +84,17 @@ public class ScheduleVcs implements org.quartz.Job {
             }
         }
 
-        recovery.refresh(vcs.getId(), "quartz");
+        // Keep the original cadence while 2.34 replicas can still acquire these triggers.
+        try {
+            if (OAuthRecoveryScheduler.active(jobExecutionContext.getScheduler())) {
+                if (jobExecutionContext.getJobDetail().getKey().getName().startsWith(ScheduleVcsService.PREFIX)) {
+                    deleteJob(jobExecutionContext);
+                }
+                return;
+            }
+        } catch (SchedulerException e) {
+            throw new JobExecutionException(e);
+        }
+        recovery.refresh(vcs.getId(), "legacy");
     }
 }

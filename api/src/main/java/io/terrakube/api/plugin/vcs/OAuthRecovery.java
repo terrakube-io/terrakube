@@ -79,7 +79,7 @@ public class OAuthRecovery implements OAuthTokenReader {
         String claim = UUID.randomUUID().toString();
         Vcs snapshot = transaction.execute(tx -> {
             Vcs v = repository.lockForRefresh(id).orElse(null);
-            if (v != null && due(v)) {
+            if (v != null && due(v, "legacy".equals(trigger))) {
                 v.setRefreshClaim(claim);
                 // Provider calls time out within 30 seconds. A dead worker cannot block renewal forever.
                 v.setRefreshAfter(Date.from(clock.instant().plusSeconds(90)));
@@ -133,11 +133,11 @@ public class OAuthRecovery implements OAuthTokenReader {
                 "trigger", trigger, "outcome", outcome).increment();
     }
 
-    private boolean due(Vcs v) {
+    private boolean due(Vcs v, boolean legacy) {
         return supported(v) && hasText(v.getRefreshToken())
                 && (v.getRefreshAfter() == null || !v.getRefreshAfter().toInstant().isAfter(clock.instant()))
                 && (v.getStatus() == VcsStatus.ERROR || (v.getStatus() == VcsStatus.COMPLETED
-                && (!usable(v) || !v.getTokenExpiration().toInstant().isAfter(clock.instant().plus(WINDOW)))));
+                && (legacy || !usable(v) || !v.getTokenExpiration().toInstant().isAfter(clock.instant().plus(WINDOW)))));
     }
 
     private record Result(String access, String refresh, Date expiration, boolean revoked, long retryAfter) {}

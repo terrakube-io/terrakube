@@ -45,8 +45,10 @@ class ScheduleVcsTest {
         for (VcsStatus status : List.of(VcsStatus.COMPLETED, VcsStatus.ERROR, VcsStatus.PENDING)) {
             UUID id = UUID.randomUUID();
             doReturn(Optional.of(vcs(id, status))).when(vcsRepository).findById(id);
-            subject().execute(jobExecutionContext(id));
-            verify(recovery).refresh(id, "quartz");
+            var context = jobExecutionContext(id);
+            doReturn(mock(Scheduler.class)).when(context).getScheduler();
+            subject().execute(context);
+            verify(recovery).refresh(id, "legacy");
         }
     }
 

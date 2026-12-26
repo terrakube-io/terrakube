@@ -31,10 +31,10 @@ public class OAuthRecoverySweep {
 
     // Quartz calls this singleton on the elected pod. Lease only the short query and enqueue phase. Each worker must still
     // claim its connection in the database because earlier workers and per-connection jobs can overlap.
-    public void scan() {
+    public boolean scan() {
         int available = capacity.availablePermits();
-        if (available == 0) return;
-        ExecutionLease.acquireVcsSweep(redis).ifPresent(lease -> {
+        if (available == 0) return false;
+        return ExecutionLease.acquireVcsSweep(redis).map(lease -> {
             try {
                 Instant now = Instant.now();
                 var ids = repository.dueForRefresh(Date.from(now), Date.from(now.plus(OAuthRecovery.WINDOW)),
@@ -51,10 +51,11 @@ public class OAuthRecoverySweep {
                         }
                     });
                 }
+                return true;
             } finally {
                 lease.release();
             }
-        });
+        }).orElse(false);
     }
 
     @PreDestroy

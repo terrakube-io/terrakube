@@ -142,7 +142,10 @@ public class TokenService {
         String id = vcs.getId().toString();
         String callback = vcs.getCallback();
         try {
+            if (scheduleVcsService.globalActive()) return;
             scheduleVcsService.createTask(cronExpression, id);
+            // The first successful sweep may have switched modes during the callback.
+            if (scheduleVcsService.globalActive()) scheduleVcsService.deleteTask(id);
             if (callback != null && !callback.isBlank() && !callback.equals(id) && namesOnly(callback, vcs)) {
                 scheduleVcsService.deleteTask(callback);
             }

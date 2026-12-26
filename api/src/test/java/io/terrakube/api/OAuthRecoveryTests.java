@@ -62,6 +62,18 @@ class OAuthRecoveryTests extends ServerApplicationTests {
                 """).withFixedDelay(delay)));
     }
 
+    @Test
+    void legacyCronStillRenewsBeforeTheNextHourlyFireDuringRollout() {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
+        v.setTokenExpiration(new Date(System.currentTimeMillis() + 1_800_000));
+        vcsRepository.save(v);
+        stubSuccess(0);
+        recovery.refresh(v.getId(), "sweep");
+        assertThat(latest().getAccessToken()).isEqualTo("old");
+        recovery.refresh(v.getId(), "legacy");
+        assertThat(latest().getAccessToken()).isEqualTo("new");
+    }
+
     @ParameterizedTest
     @EnumSource(value = VcsType.class, names = {"GITLAB", "BITBUCKET", "AZURE_DEVOPS"})
     void recoversExistingErrorAndSkipsHealthyConnection(VcsType type) {
@@ -72,7 +84,7 @@ class OAuthRecoveryTests extends ServerApplicationTests {
         assertThat(latest().getStatus()).isEqualTo(VcsStatus.COMPLETED);
         assertThat(latest().getRefreshToken()).isEqualTo("rotated");
         assertThat(latest().getTokenExpiration()).isAfter(new Date());
-        recovery.refresh(v.getId(), "quartz");
+        recovery.refresh(v.getId(), "sweep");
         assertThat(recovery.accessToken(latest())).isEqualTo("new");
         wireMockServer.verify(1, postRequestedFor(anyUrl()));
     }
@@ -96,7 +108,7 @@ class OAuthRecoveryTests extends ServerApplicationTests {
         stubSuccess(800);
         var sweep = CompletableFuture.runAsync(() -> recovery.refresh(v.getId(), "sweep"));
         await().atMost(Duration.ofSeconds(5)).until(() -> latest().getRefreshClaim() != null);
-        recovery.refresh(v.getId(), "quartz");
+        recovery.refresh(v.getId(), "sweep");
         wireMockServer.stubFor(get(urlPathEqualTo("/groups")).willReturn(okJson("[]")));
         assertThatThrownBy(() -> discovery.listGroups(v)).isInstanceOf(OAuthUnavailableException.class);
         wireMockServer.verify(0, getRequestedFor(anyUrl()));
@@ -144,7 +156,7 @@ class OAuthRecoveryTests extends ServerApplicationTests {
         v.setTokenExpiration(new Date(System.currentTimeMillis() + 120_000));
         vcsRepository.save(v);
         wireMockServer.stubFor(post(anyUrl()).willReturn(serverError()));
-        recovery.refresh(v.getId(), "quartz");
+        recovery.refresh(v.getId(), "sweep");
         assertThat(recovery.accessToken(latest())).isEqualTo("old");
         assertThat(latest().getRefreshAfter()).isNotNull();
         wireMockServer.verify(1, postRequestedFor(anyUrl()));
