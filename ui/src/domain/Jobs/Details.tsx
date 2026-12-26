@@ -198,11 +198,15 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     [storedPolicyEvaluations, policyEvaluation]
   );
   const hasPolicyBlockingViolations = useMemo(() => {
+    const contextBlocks = hasBlockingPolicyViolations(policyEvaluation);
+    // The context's block stays in place until a stored override matches the step the context
+    // names. Evaluations read for an earlier plan say nothing about a later plan's new violation,
+    // and they are all that is left when the refresh for the later plan fails.
+    if (contextBlocks && !policyOverridden) return true;
     // The API's approval guard decides from the stored evaluations; agree with it whenever they
     // could be read, and fall back to the context alone when they could not.
-    const storedBlock = hasUnresolvedPolicyBlock(storedPolicyEvaluations);
-    return storedBlock ?? hasBlockingPolicyViolations(policyEvaluation);
-  }, [storedPolicyEvaluations, policyEvaluation]);
+    return hasUnresolvedPolicyBlock(storedPolicyEvaluations) ?? contextBlocks;
+  }, [storedPolicyEvaluations, policyEvaluation, policyOverridden]);
   const [contextAvailability, setContextAvailability] = useState<ContextAvailability>("pending");
   // Sticky: once a persisted context has been seen, a later transient 503 does not un-see it.
   const [contextEverPersisted, setContextEverPersisted] = useState(false);
