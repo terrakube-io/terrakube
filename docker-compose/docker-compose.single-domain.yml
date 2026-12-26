@@ -4,6 +4,7 @@
 #
 # Routing follows docs/single-domain/route-table.yaml (most specific first):
 #   /.well-known/{terraform.json,openid-configuration,jwks} -> API
+#   /.well-known/oauth-{protected-resource,authorization-server}/api/mcp -> API
 #   /api/private-registry/                                  -> registry
 #   /api/, /webhook/, /callback/, /access-token/            -> API
 #   /dex/                                                   -> Dex
@@ -20,7 +21,7 @@ services:
       TerraformLoginApiUrl: ""
     labels:
       traefik.http.routers.terrakube-api-https.rule: >-
-        Host(`terrakube.${DOMAIN}`) && (Path(`/.well-known/terraform.json`) || Path(`/.well-known/openid-configuration`) || Path(`/.well-known/jwks`) || PathPrefix(`/api/`) || PathPrefix(`/webhook/`) || PathPrefix(`/callback/`) || PathPrefix(`/access-token/`))
+        Host(`terrakube.${DOMAIN}`) && (Path(`/.well-known/terraform.json`) || Path(`/.well-known/openid-configuration`) || Path(`/.well-known/jwks`) || Path(`/.well-known/oauth-protected-resource/api/mcp`) || Path(`/.well-known/oauth-authorization-server/api/mcp`) || PathPrefix(`/api/`) || PathPrefix(`/webhook/`) || PathPrefix(`/callback/`) || PathPrefix(`/access-token/`))
       traefik.http.routers.terrakube-api-https.priority: 100
       traefik.http.routers.terrakube-api-http.rule: Host(`terrakube.${DOMAIN}`) && PathPrefix(`/api/`)
       traefik.http.routers.terrakube-api-http.priority: 100

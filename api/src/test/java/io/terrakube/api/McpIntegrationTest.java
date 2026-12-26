@@ -16,42 +16,68 @@ import static org.mockito.Mockito.*;
 class McpIntegrationTest extends ServerApplicationTests {
     @MockitoBean DexExchangeClient dex;
     private static final String HOST = "localhost:8080";
-    private static final String URL = "https://" + HOST + "/mcp";
+    private static final String ORIGIN = "https://" + HOST;
+
+    String prefix() {
+        return "";
+    }
     private static final String CALLBACK = "http://127.0.0.1:32133/callback";
     private static final String COOKIE = "__Host-tk_mcp";
 
     private Response call(String token, String method, Map<String,Object> params) {
         return given().header("Host",HOST).header("Authorization","Bearer " + token)
             .contentType("application/json").accept("application/json, text/event-stream")
-            .body(Map.of("jsonrpc","2.0","id",1,"method",method,"params",params)).post("/mcp");
+            .body(Map.of("jsonrpc","2.0","id",1,"method",method,"params",params)).post(prefix() + "/mcp");
     }
 
     @Test
     void brokerAndServlet() {
-        given().header("Host",HOST).post("/mcp").then().statusCode(401);
+        String path = prefix() + "/mcp";
+        String resource = ORIGIN + path;
+        String broker = ORIGIN + prefix() + "/mcp-oauth";
+        String metadata = "/.well-known/oauth-protected-resource" + path;
+        String challenge = given().header("Host",HOST).post(path).then().statusCode(401)
+            .extract().header("WWW-Authenticate");
+        assertThat(challenge).contains("resource_metadata=\"" + ORIGIN + metadata + "\"");
+        var protectedResource = given().header("Host",HOST).get(metadata).then().statusCode(200)
+            .extract().jsonPath();
+        assertThat(protectedResource.getString("resource")).isEqualTo(resource);
+        assertThat(protectedResource.getList("authorization_servers")).containsExactly(resource);
+        var server = given().header("Host",HOST).get("/.well-known/oauth-authorization-server" + path)
+            .then().statusCode(200).extract().jsonPath();
+        assertThat(server.getString("issuer")).isEqualTo(resource);
+        assertThat(server.getString("registration_endpoint")).isEqualTo(broker + "/register");
+        assertThat(server.getString("authorization_endpoint")).isEqualTo(broker + "/authorize");
+        assertThat(server.getString("token_endpoint")).isEqualTo(broker + "/token");
+        assertThat(server.getString("revocation_endpoint")).isEqualTo(broker + "/revoke");
+        String other = prefix().isEmpty() ? "/api/mcp" : "/mcp";
+        given().header("Host",HOST).get("/.well-known/oauth-protected-resource" + other).then().statusCode(404);
+        given().header("Host",HOST).get("/.well-known/oauth-authorization-server" + other).then().statusCode(404);
         var identity = new DexExchangeClient.Grant(new DexIdentity("test@terrakube.io","Test",List.of("TERRAKUBE_DEVELOPERS")),"subject","upstream");
         when(dex.buildAuthorizeRedirect(anyString(),anyString(),anyString(),eq(true))).thenAnswer(inv -> "https://dex.test/"+inv.getArgument(0));
         when(dex.exchange(anyString(),anyString(),anyString())).thenReturn(identity);
         when(dex.refresh("upstream")).thenReturn(identity);
         String client = given().header("Host",HOST).contentType("application/json")
-            .body(Map.of("redirect_uris",List.of(CALLBACK))).post("/mcp-oauth/register").then()
+            .body(Map.of("redirect_uris",List.of(CALLBACK))).post(prefix() + "/mcp-oauth/register").then()
             .statusCode(201).extract().path("client_id");
         String verifier = PkceUtil.generateCodeVerifier();
         var start = given().header("Host",HOST).redirects().follow(false).queryParams(Map.of("client_id",client,
-            "redirect_uri",CALLBACK,"state","s","response_type","code","resource",URL,
+            "redirect_uri",CALLBACK,"state","s","response_type","code","resource",resource,
             "code_challenge_method","S256","code_challenge",PkceUtil.codeChallengeS256(verifier)))
-            .get("/mcp-oauth/authorize").then().statusCode(302).extract();
+            .get(prefix() + "/mcp-oauth/authorize").then().statusCode(302).extract();
         var consent = given().header("Host",HOST).cookie(COOKIE,start.cookie(COOKIE))
             .queryParam("state",start.header("Location").substring("https://dex.test/".length()))
-            .queryParam("code","dex").get("/mcp-oauth/callback").then().statusCode(200).extract();
+            .queryParam("code","dex").get(prefix() + "/mcp-oauth/callback").then().statusCode(200).extract();
+        verify(dex).exchange(eq("dex"), anyString(), eq(broker + "/callback"));
+        assertThat(consent.asString()).contains("action=\"" + broker + "/consent\"");
         String csrf = consent.asString().split("name=\"csrf\" value=\"")[1].split("\"")[0];
         var approved = given().header("Host",HOST).header("Origin","https://"+HOST).redirects().follow(false)
             .cookie(COOKIE,consent.cookie(COOKIE)).formParam("csrf",csrf).formParam("decision","approve")
-            .post("/mcp-oauth/consent").then().statusCode(303).extract();
+            .post(prefix() + "/mcp-oauth/consent").then().statusCode(303).extract();
         var form = Map.of("client_id",client,"redirect_uri",CALLBACK,"grant_type","authorization_code",
-            "code",approved.header("Location").split("code=")[1],"code_verifier",verifier,"resource",URL);
-        var issued = given().header("Host",HOST).formParams(form).post("/mcp-oauth/token").then().statusCode(200).extract();
-        given().header("Host",HOST).formParams(form).post("/mcp-oauth/token").then().statusCode(400);
+            "code",approved.header("Location").split("code=")[1],"code_verifier",verifier,"resource",resource);
+        var issued = given().header("Host",HOST).formParams(form).post(prefix() + "/mcp-oauth/token").then().statusCode(200).extract();
+        given().header("Host",HOST).formParams(form).post(prefix() + "/mcp-oauth/token").then().statusCode(400);
         String token = issued.path("access_token");
         given().auth().oauth2(token).get("/api/v1/organization").then().statusCode(401);
         call(generatePAT("TERRAKUBE_DEVELOPERS"),"tools/list",Map.of()).then().statusCode(401);
@@ -70,11 +96,11 @@ class McpIntegrationTest extends ServerApplicationTests {
         var outsider = new DexExchangeClient.Grant(new DexIdentity("test@terrakube.io","Test",List.of("UNASSIGNED")),"subject","rotated");
         when(dex.refresh("upstream")).thenReturn(outsider);
         var refresh = Map.of("client_id",client,"grant_type","refresh_token","refresh_token",issued.<String>path("refresh_token"));
-        String rotated = given().header("Host",HOST).formParams(refresh).post("/mcp-oauth/token").then()
+        String rotated = given().header("Host",HOST).formParams(refresh).post(prefix() + "/mcp-oauth/token").then()
             .statusCode(200).extract().path("access_token");
         assertThat(call(rotated,"tools/call",args).asString()).doesNotContain(simple);
         assertThat(call(rotated,"tools/call",workspaces).asString()).doesNotContain(nativeIds.toArray(String[]::new));
-        given().header("Host",HOST).formParams(refresh).post("/mcp-oauth/token").then().statusCode(400);
+        given().header("Host",HOST).formParams(refresh).post(prefix() + "/mcp-oauth/token").then().statusCode(400);
         call(token,"tools/list",Map.of()).then().statusCode(401);
     }
 }

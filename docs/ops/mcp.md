@@ -20,6 +20,8 @@ api:
     existingSecret: terrakube-mcp
 ```
 
+   Docker Compose reads `MCP_ENABLED`, `MCP_SECRET` and optional `MCP_METADATA_URLS` from the environment. Use a dedicated random base64 key of at least 32 bytes. The bundled Dex configurations include the localhost callbacks. Adjust the redirect URI when using a custom domain.
+
 4. Route `/mcp`, `/mcp-oauth/*`, `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server/mcp` to the API. Preserve Host and Authorization. Restrict public registration and authorization request rates and body sizes at ingress. Keep OAuth callback query strings and authorization headers out of access logs.
 5. Add the server and complete browser consent. A custom Origin is rejected. Use the native client. For a local CA use Codex's CA configuration, never disable verification.
 
@@ -29,6 +31,26 @@ codex mcp login terrakube
 ```
 
 Check `/mcp` in Codex. Use `codex mcp logout terrakube` to remove local credentials. To invalidate a session on the server, POST its access or refresh token as the form parameter `token` to `/mcp-oauth/revoke` over TLS. Disable MCP and roll out all API replicas to remove these endpoints. Replacing the dedicated key invalidates existing grants and registrations. Schedule a coordinated restart and have clients register again.
+
+## Single domain
+
+Use the same enablement and key settings as above. Set `TerrakubePublicUrl` to the shared HTTPS origin and leave `TerrakubeHostname` unset. Register `https://<host>/api/mcp-oauth/callback` on the broker's Dex client. Route these paths to the API without rewriting them.
+
+| Purpose | Public path |
+|---|---|
+| Streamable HTTP, resource and issuer | `/api/mcp` |
+| Registration, consent, callback, token and revocation | `/api/mcp-oauth/*` |
+| Protected resource metadata | `/.well-known/oauth-protected-resource/api/mcp` |
+| Authorization server metadata | `/.well-known/oauth-authorization-server/api/mcp` |
+
+The [shared route table](../single-domain/route-table.yaml) covers the API prefix and both exact discovery routes. Check that the deployed chart or proxy includes them. An unauthenticated POST to `/api/mcp` should return 401 and advertise the protected resource metadata URL. Both discovery URLs should return JSON. A UI page usually means the proxy is missing an exact route.
+
+```sh
+codex mcp add terrakube-single --url https://<host>/api/mcp
+codex mcp login terrakube-single
+```
+
+Ask Codex to list organizations using only `terrakube-single`. Check that the response matches the signed-in account.
 
 ## Local devcontainer
 

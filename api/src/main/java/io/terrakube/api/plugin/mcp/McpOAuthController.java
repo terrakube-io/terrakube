@@ -20,6 +20,8 @@ class McpOAuthController {
     private final ConsentPageRenderer pages;
     private final DexExchangeClient dex;
     private static final String COOKIE = "__Host-tk_mcp";
+    static final String RESOURCE_METADATA = "/.well-known/oauth-protected-resource";
+    static final String SERVER_METADATA = "/.well-known/oauth-authorization-server";
     private static final String PREFIX = "/mcp-oauth";
     private static final List<String> SCOPE = List.of("mcp:read");
     private static final List<String> GRANTS = List.of("authorization_code","refresh_token");
@@ -30,13 +32,13 @@ class McpOAuthController {
     record Code(Request request, Grant grant) {}
     record Refresh(String session, String client, String subject, String upstream, long expires) {}
 
-    @GetMapping("/.well-known/oauth-protected-resource/mcp")
+    @GetMapping({RESOURCE_METADATA + "/mcp", RESOURCE_METADATA + "/api/mcp"})
     Map<String,Object> resource() {
         return Map.of("resource",grants.resource,"authorization_servers",List.of(grants.resource),
             "scopes_supported",SCOPE,"bearer_methods_supported",List.of("header"));
     }
 
-    @GetMapping("/.well-known/oauth-authorization-server/mcp")
+    @GetMapping({SERVER_METADATA + "/mcp", SERVER_METADATA + "/api/mcp"})
     Map<String,Object> metadata() {
         String url = grants.base + PREFIX;
         return Map.ofEntries(Map.entry("issuer",grants.resource),Map.entry("authorization_endpoint",url+"/authorize"),

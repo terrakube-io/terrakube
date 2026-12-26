@@ -20,13 +20,15 @@ Trace discovery and the bearer challenge in `McpSecurity`, client registration i
 
 Keep `application.properties` and `application-demo.properties` aligned. For devcontainer redirects change both the Dex template and the generated example under `scripts/{template,setup}/devcontainer`. Check the configured public API URL including any path prefix. Keep keys, consent URLs, tokens and raw traces out of commits.
 
+For single-domain changes, keep `/api/mcp` and `/api/mcp-oauth/*` behind the canonical forward. OAuth discovery inserts the well-known prefix **before** the full resource path. Keep both exact paths in `docs/single-domain/route-table.yaml`, the Helm chart copy, and both Traefik rules. Run `python3 scripts/check-route-table.py` and verify discovery through ingress as well as the servlet.
+
 ## Verify
 
 Regenerate the shared JSON first when the schema changed. Then regenerate both consumers following the operator guide. Inspect the diff for tool renames, added fields, newly permitted filters and accidental schema changes. Run the following without update flags to detect stale artifacts.
 
 ```sh
 mvn -pl api -am test -Dsurefire.failIfNoSpecifiedTests=false \
-  '-Dtest=Mcp*Test,ResourceModel*Test,*Login*Test,DexExchangeClientTest,OAuthBrokerPrefixTest,RemoteStateScopeTest'
+  '-Dtest=Mcp*Test,RouteTableDriftTests,ResourceModel*Test,*Login*Test,DexExchangeClientTest,OAuthBrokerPrefixTest,RemoteStateScopeTest'
 (cd ui && yarn api-types:test)
 ```
 

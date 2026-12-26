@@ -20,29 +20,38 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 
+import static io.terrakube.api.plugin.mcp.McpOAuthController.RESOURCE_METADATA;
+import static io.terrakube.api.plugin.mcp.McpOAuthController.SERVER_METADATA;
+
 @Configuration(proxyBeanMethods = false)
 class McpSecurity {
     @Bean
     @Order(-1)
     SecurityFilterChain mcpChain(HttpSecurity http, ObjectProvider<McpGrants> provider) throws Exception {
         var grants = provider.getIfAvailable();
-        return http.securityMatcher("/mcp","/mcp-oauth/**","/.well-known/oauth-protected-resource/mcp",
-                "/.well-known/oauth-authorization-server/mcp")
+        // RFC 9728 and RFC 8414 insert the discovery prefix before the entire resource path.
+        URI resource = grants == null ? null : URI.create(grants.resource);
+        return http.securityMatcher("/mcp", "/mcp-oauth/**",
+                RESOURCE_METADATA + "/mcp", RESOURCE_METADATA + "/api/mcp",
+                SERVER_METADATA + "/mcp", SERVER_METADATA + "/api/mcp")
             .csrf(c -> c.disable())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .addFilterBefore(new OncePerRequestFilter() {
                 @Override
                 protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
                         throws ServletException, IOException {
-                    if (grants == null) {
+                    String path = req.getServletPath();
+                    if (grants == null || (path.startsWith("/.well-known/")
+                            && !path.equals(RESOURCE_METADATA + resource.getPath())
+                            && !path.equals(SERVER_METADATA + resource.getPath()))) {
                         res.setStatus(404);
                         return;
                     }
-                    URI base = URI.create(grants.base);
+
                     String origin = req.getHeader("Origin");
-                    boolean mcp = "/mcp".equals(req.getServletPath());
-                    if (!base.getAuthority().equalsIgnoreCase(req.getHeader("Host"))
-                            || (mcp && origin != null && !origin.equals("https://" + base.getAuthority()))) {
+                    boolean mcp = "/mcp".equals(path);
+                    if (!resource.getAuthority().equalsIgnoreCase(req.getHeader("Host"))
+                            || (mcp && origin != null && !origin.equals("https://" + resource.getAuthority()))) {
                         res.setStatus(403);
                         return;
                     }
@@ -55,8 +64,8 @@ class McpSecurity {
                             var jwt = grants.verify(header.substring(7));
                             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,List.of()));
                         } catch (Exception invalid) {
-                            res.setHeader("WWW-Authenticate","Bearer resource_metadata=\"" + grants.base
-                                + "/.well-known/oauth-protected-resource/mcp\", scope=\"mcp:read\"");
+                            res.setHeader("WWW-Authenticate","Bearer resource_metadata=\"" + resource.resolve(RESOURCE_METADATA + resource.getPath())
+                                + "\", scope=\"mcp:read\"");
                             res.setStatus(401);
                             return;
                         }

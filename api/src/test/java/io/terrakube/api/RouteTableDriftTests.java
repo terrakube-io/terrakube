@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import jakarta.servlet.ServletContext;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
@@ -20,6 +22,10 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * Keeps docs/single-domain/route-table.yaml aligned with the endpoints the API serves: every served
  * path must sit under one of the api entry's served_roots, and every listed root must be served.
  */
+@TestPropertySource(properties = {
+    "io.terrakube.mcp.enabled=true",
+    "io.terrakube.mcp.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+})
 class RouteTableDriftTests extends ServerApplicationTests {
 
     private static final Path TABLE = Path.of("..", "docs", "single-domain", "route-table.yaml");
@@ -32,11 +38,18 @@ class RouteTableDriftTests extends ServerApplicationTests {
     @Autowired
     Environment environment;
 
+    @Autowired
+    ServletContext servletContext;
+
     @Test
     void routeTableMatchesServedEndpoints() throws IOException {
         List<String> roots = servedRoots(Files.readAllLines(TABLE), "api");
         Set<String> served = new TreeSet<>();
         handlerMapping.getHandlerMethods().keySet().forEach(info -> served.addAll(info.getPatternValues()));
+        // The MCP SDK registers a servlet outside Spring MVC.
+        servletContext.getServletRegistrations().values().stream()
+            .filter(registration -> registration.getMappings().contains("/mcp"))
+            .forEach(registration -> served.addAll(registration.getMappings()));
         for (String property : List.of("elide.json-api.path", "elide.graphql.path", "elide.api-docs.path",
                 "spring.graphql.websocket.path")) {
             String value = environment.getProperty(property);
