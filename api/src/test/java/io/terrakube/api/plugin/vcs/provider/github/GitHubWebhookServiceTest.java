@@ -1,7 +1,9 @@
 package io.terrakube.api.plugin.vcs.provider.github;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.patch;
 import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -47,18 +49,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 
 import io.terrakube.api.plugin.vcs.TokenService;
+import io.terrakube.api.plugin.vcs.WebhookProperties;
 import io.terrakube.api.plugin.vcs.WebhookResult;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.webhook.RepoWebhook;
+import io.terrakube.api.rs.webhook.Webhook;
+import io.terrakube.api.rs.webhook.WebhookEvent;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.rs.workspace.Workspace;
 
 public class GitHubWebhookServiceTest {
 
-    private final GitHubWebhookService subject = new GitHubWebhookService(new ObjectMapper(), null);
+    private final GitHubWebhookService subject = new GitHubWebhookService(new ObjectMapper(), null, new WebhookProperties());
 
     @Nested
     class WebhookRunAuthor {
@@ -291,7 +296,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
             subjectWithRestTemplate.setWebhookRestTemplate(
                     new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
 
@@ -401,7 +406,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService, new WebhookProperties());
             subjectWithRestTemplate.setWebhookRestTemplate(new RestTemplate());
 
             wireMockServer.stubFor(post(urlPathMatching("/repos/owner/repo/statuses/.*"))
@@ -444,6 +449,7 @@ public class GitHubWebhookServiceTest {
         WireMockServer wireMockServer;
         GitHubWebhookService subjectWithRestTemplate;
         RepoWebhook repoWebhook;
+        final WebhookProperties properties = new WebhookProperties();
 
         @BeforeEach
         void setUp() throws Exception {
@@ -451,7 +457,7 @@ public class GitHubWebhookServiceTest {
             wireMockServer.start();
             TokenService tokenService = mock(TokenService.class);
             when(tokenService.getAccessToken(any(String[].class), any())).thenReturn("test-token");
-            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService);
+            subjectWithRestTemplate = new GitHubWebhookService(new ObjectMapper(), tokenService, properties);
             subjectWithRestTemplate.setWebhookRestTemplate(
                     new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
 
@@ -478,7 +484,7 @@ public class GitHubWebhookServiceTest {
             TokenService failing = mock(TokenService.class);
             when(failing.getAccessToken(any(String[].class), any()))
                     .thenThrow(new io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException("no token", null, false));
-            GitHubWebhookService noToken = new GitHubWebhookService(new ObjectMapper(), failing);
+            GitHubWebhookService noToken = new GitHubWebhookService(new ObjectMapper(), failing, new WebhookProperties());
             noToken.setWebhookRestTemplate(new RestTemplate(new HttpComponentsClientHttpRequestFactory()));
             repoWebhook.setRemoteHookId("111");
 
@@ -562,12 +568,47 @@ public class GitHubWebhookServiceTest {
         }
 
         @Test
+        void verifiesTlsWhenCreatingAWorkspaceWebhook() {
+            Workspace workspace = new Workspace();
+            workspace.setId(UUID.randomUUID());
+            workspace.setOrganization(new Organization());
+            workspace.setSource(repoWebhook.getRepositoryUrl());
+            workspace.setVcs(repoWebhook.getVcs());
+            Webhook webhook = new Webhook();
+            webhook.setId(UUID.randomUUID());
+            WebhookEvent event = new WebhookEvent();
+            event.setEvent(WebhookEventType.PUSH);
+            webhook.setEvents(List.of(event));
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":444}")));
+
+            assertEquals("444", subjectWithRestTemplate.createOrUpdateWebhook(workspace, webhook));
+            wireMockServer.verify(postRequestedFor(urlEqualTo(HOOKS))
+                    .withRequestBody(matchingJsonPath("$.config.insecure_ssl", equalTo("0"))));
+        }
+
+        @Test
+        void sendsExplicitTlsOptOutWhenCreatingARepoWebhook() {
+            properties.setInsecureSsl("1");
+            wireMockServer.stubFor(post(urlEqualTo(HOOKS))
+                    .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                            .withBody("{\"id\":555}")));
+
+            assertEquals("555", sync());
+            wireMockServer.verify(postRequestedFor(urlEqualTo(HOOKS))
+                    .withRequestBody(matchingJsonPath("$.config.insecure_ssl", equalTo("1"))));
+        }
+
+        @Test
         void createsTheHookWhenNoneIsStored() {
             wireMockServer.stubFor(post(urlEqualTo(HOOKS))
                     .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
                             .withBody("{\"id\":333}")));
 
             assertEquals("333", sync());
+            wireMockServer.verify(postRequestedFor(urlEqualTo(HOOKS))
+                    .withRequestBody(matchingJsonPath("$.config.insecure_ssl", equalTo("0"))));
 
             wireMockServer.verify(0, patchRequestedFor(urlPathMatching(HOOKS + "/.*")));
         }
