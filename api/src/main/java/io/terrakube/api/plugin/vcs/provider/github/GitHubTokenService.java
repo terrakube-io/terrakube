@@ -25,6 +25,7 @@ import java.util.Map;
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -209,7 +210,18 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
             gitHubAppToken.setExpiresAt(installationToken.expiresAt());
         }
 
-        gitHubAppToken = gitHubAppTokenRepository.save(gitHubAppToken);
+        try {
+            gitHubAppToken = gitHubAppTokenRepository.saveAndFlush(gitHubAppToken);
+        } catch (DataIntegrityViolationException e) {
+            GitHubAppToken existingToken = gitHubAppTokenRepository.findByAppIdAndOwner(vcs.getClientId(),
+                    ownerAndRepo[0]);
+            if (existingToken == null) {
+                throw e;
+            }
+            log.info("Token for user/organization {} and vcs {} was saved by a concurrent request, reusing it",
+                    ownerAndRepo[0], vcs.getId());
+            return existingToken;
+        }
         log.info("Successfully saved token for user/organization {} and vcs {}", ownerAndRepo[0], vcs.getId());
         // Schedule a job to refresh the token every 55 minutes
         try {

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-github-app-token-unique" author="terrakube">
+        <!-- Every row refreshes its own token, so any one row of a duplicate group can be kept. -->
+        <delete tableName="github_app_token">
+            <where>id NOT IN (SELECT MIN(id) FROM github_app_token GROUP BY app_id, owner)</where>
+        </delete>
+        <!-- Replaced by the index behind the unique constraint. -->
+        <dropIndex tableName="github_app_token" indexName="index_app_id_owner"/>
+        <addUniqueConstraint tableName="github_app_token" columnNames="app_id, owner"
+            constraintName="uk_github_app_token_app_id_owner"/>
+    </changeSet>
+</databaseChangeLog>
