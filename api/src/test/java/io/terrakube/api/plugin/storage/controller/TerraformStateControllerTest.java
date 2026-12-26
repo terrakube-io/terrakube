@@ -160,7 +160,7 @@ class TerraformStateControllerTest {
     }
 
     @Test
-    void updateHttpBackendState_RejectsPayloadExceedingLimitWith413_StreamedWithoutContentLength() throws IOException {
+    void updateHttpBackendState_RejectsPayloadExceedingLimitWith413_StreamedWithoutContentLength() {
         when(stateService.authorizeHttpBackendAccess(AUTH_HEADER, ORG_ID, WS_ID, true))
                 .thenReturn(StateService.HttpBackendAccessResult.allowed("100", "step-1"));
         ReflectionTestUtils.setField(controller, "maxStateSizeBytes", 50L);
@@ -175,8 +175,11 @@ class TerraformStateControllerTest {
         };
         request.setContent(oversized);
 
-        ResponseEntity<Void> response = controller.updateHttpBackendState(request, AUTH_HEADER, null, ORG_ID, WS_ID);
+        TerraformStateController.PayloadTooLargeException thrown = assertThrows(
+                TerraformStateController.PayloadTooLargeException.class,
+                () -> controller.updateHttpBackendState(request, AUTH_HEADER, null, ORG_ID, WS_ID));
 
+        ResponseEntity<Void> response = new TerraformStateExceptionHandler().handlePayloadTooLarge(thrown);
         assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, response.getStatusCode());
         verify(storageTypeService, never()).saveCurrentTerraformState(anyString(), anyString(), any());
     }

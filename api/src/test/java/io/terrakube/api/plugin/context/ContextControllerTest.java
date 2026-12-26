@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.terrakube.api.plugin.logs.LogsService;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.streaming.StreamingService;
@@ -18,7 +19,11 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.io.IOException;
 import java.security.Principal;
@@ -29,7 +34,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -61,6 +70,12 @@ class ContextControllerTest {
         return authenticatedUser;
     }
 
+    private MockMvc mockMvc(ContextController controller) {
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new ContextExceptionHandler(new ContextProperties()))
+                .build();
+    }
+
     private ContextController controller(StorageTypeService storageTypeService, JobRepository jobRepository) {
         return controller(storageTypeService, jobRepository, new SimpleMeterRegistry());
     }
@@ -83,12 +98,14 @@ class ContextControllerTest {
         ContextSanitizer sanitizer = new ContextSanitizer(new ObjectMapper());
         ContextWriteService writeService = new ContextWriteService(jobRepository, new ContextWriteLock(redisTemplate), readService,
                 sanitizer, storageTypeService, storageMetrics, new ObjectMapper());
-        return new ContextController(sanitizer, streamingService, readService, writeService, properties,
-                policyEvaluationService, jobLogAccessService, authenticatedUser(), new ObjectMapper(), planSummaryRecorder);
+        return new ContextController(sanitizer, streamingService, readService, writeService,
+                policyEvaluationService, jobLogAccessService, authenticatedUser(), new ObjectMapper(), planSummaryRecorder, logsService);
     }
 
     // Null unless a test sets it, which is how the controller is built without a recorder.
     private PlanSummaryRecorder planSummaryRecorder;
+
+    private LogsService logsService = Mockito.mock(LogsService.class);
 
     /** A storage mock whose reads return the last saved context, so successive writes build on each other. */
     private StorageTypeService inMemoryStorage(String initialContext) {
@@ -191,10 +208,10 @@ class ContextControllerTest {
     }
 
     @Test
-    void patchRejectsInvalidPayloadsBeforeTakingTheLock() {
+    void patchRejectsInvalidPayloadsBeforeTakingTheLock() throws Exception {
         StorageTypeService storageTypeService = inMemoryStorage(null);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
-        ContextController controller = controller(storageTypeService, jobRepository);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository));
         long future = (System.currentTimeMillis() + 20_000) * ContextPatchApplier.REVISION_EPOCH_SCALE;
         StringBuilder oversized = new StringBuilder("{\"revision\":1,\"set\":{");
         for (int i = 0; i <= ContextPatchApplier.MAX_ENTRIES; i++) {
@@ -219,61 +236,68 @@ class ContextControllerTest {
                 "{\"revision\":1,\"set\":{\"/b\":1}}",
                 "{\"revision\":1,\"set\":{\"contextRevisions\":{}}}",
                 "{\"revision\":1,\"set\":{\"contextRevisions/a\":1}}"}) {
-            assertEquals(HttpStatus.BAD_REQUEST, controller.patchContext(1, patch).getStatusCode(), patch);
+            MvcResult res = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
+                    .contentType(MediaType.APPLICATION_JSON).content(patch)).andReturn();
+            assertEquals(HttpStatus.BAD_REQUEST.value(), res.getResponse().getStatus(), patch);
         }
         Mockito.verifyNoInteractions(jobRepository, storageTypeService, redisTemplate);
     }
 
     @Test
-    void patchForMissingJobReturnsNotFound() throws IOException {
+    void patchForMissingJobReturnsNotFound() throws Exception {
         StorageTypeService storageTypeService = inMemoryStorage(null);
-        ContextController controller = controller(storageTypeService, Mockito.mock(JobRepository.class));
+        MockMvc mvc = mockMvc(controller(storageTypeService, mock(JobRepository.class)));
 
-        ResponseEntity<String> response = controller.patchContext(1, "{\"revision\":1,\"set\":{\"a\":1}}");
+        MvcResult res = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"set\":{\"a\":1}}")).andReturn();
 
-        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND.value(), res.getResponse().getStatus());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
     @Test
-    void patchForTerminalJobReturnsConflict() throws IOException {
+    void patchForTerminalJobReturnsConflict() throws Exception {
         StorageTypeService storageTypeService = inMemoryStorage(null);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
         Job job = Mockito.mock(Job.class);
         when(job.getStatus()).thenReturn(JobStatus.failed);
         when(jobRepository.findById(1)).thenReturn(Optional.of(job));
-        ContextController controller = controller(storageTypeService, jobRepository);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository));
 
-        ResponseEntity<String> response = controller.patchContext(1, "{\"revision\":1,\"set\":{\"a\":1}}");
+        MvcResult res = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"set\":{\"a\":1}}")).andReturn();
 
-        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT.value(), res.getResponse().getStatus());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
     @Test
-    void writesFailWithoutWritingWhenTheStoredContextCannotBeRead() throws IOException {
+    void writesFailWithoutWritingWhenTheStoredContextCannotBeRead() throws Exception {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         when(storageTypeService.getContext(1)).thenThrow(new RuntimeException("apiCallTimeout"));
-        ContextController controller = controller(storageTypeService, runningJob());
+        MockMvc mvc = mockMvc(controller(storageTypeService, runningJob()));
 
-        ResponseEntity<String> patched = controller.patchContext(1, "{\"revision\":1,\"set\":{\"a\":1}}");
-        ResponseEntity<String> replaced = controller.saveContext(1, "{\"a\":1}");
+        MvcResult patched = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"set\":{\"a\":1}}")).andReturn();
+        MvcResult replaced = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"a\":1}")).andReturn();
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, patched.getStatusCode());
-        assertEquals("5", patched.getHeaders().getFirst("Retry-After"));
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, replaced.getStatusCode());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), patched.getResponse().getStatus());
+        assertEquals("5", patched.getResponse().getHeader("Retry-After"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), replaced.getResponse().getStatus());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
     @Test
-    void patchFailsWithoutWritingWhenTheStoredContextIsMalformed() throws IOException {
+    void patchFailsWithoutWritingWhenTheStoredContextIsMalformed() throws Exception {
         for (String malformed : new String[]{"{\"truncated\":", "[]"}) {
             StorageTypeService storageTypeService = inMemoryStorage(malformed);
-            ContextController controller = controller(storageTypeService, runningJob());
+            MockMvc mvc = mockMvc(controller(storageTypeService, runningJob()));
 
-            ResponseEntity<String> response = controller.patchContext(1, "{\"revision\":1,\"set\":{\"a\":1}}");
+            MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"set\":{\"a\":1}}")).andReturn();
 
-            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode(), malformed);
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), response.getResponse().getStatus(), malformed);
             verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
         }
     }
@@ -290,20 +314,22 @@ class ContextControllerTest {
     }
 
     @Test
-    void legacySaveRejectsANonObjectBody() throws IOException {
+    void legacySaveRejectsANonObjectBody() throws Exception {
         StorageTypeService storageTypeService = inMemoryStorage(null);
         JobRepository jobRepository = runningJob();
-        ContextController controller = controller(storageTypeService, jobRepository);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository));
 
         for (String body : new String[]{"[]", "\"text\"", "1", "null"}) {
-            assertEquals(HttpStatus.BAD_REQUEST, controller.saveContext(1, body).getStatusCode(), body);
+            MvcResult res = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+            assertEquals(HttpStatus.BAD_REQUEST.value(), res.getResponse().getStatus(), body);
         }
         verify(jobRepository, never()).findById(Mockito.anyInt());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
     @Test
-    void legacySaveRunsThePolicyHookOnlyWhenPolicyEvaluationChanges() {
+    void legacySaveRunsThePolicyHookOnlyWhenPolicyEvaluationChanges() throws IOException {
         StorageTypeService storageTypeService = inMemoryStorage(null);
         ContextController controller = controller(storageTypeService, runningJob());
 
@@ -322,22 +348,25 @@ class ContextControllerTest {
     }
 
     @Test
-    void writeLockFailureReturnsServiceUnavailableWithRetryAfter() throws IOException {
+    void writeLockFailureReturnsServiceUnavailableWithRetryAfter() throws Exception {
         StorageTypeService storageTypeService = inMemoryStorage(null);
         Mockito.doThrow(new RedisConnectionFailureException("Redis down"))
                 .when(valueOperations).setIfAbsent(Mockito.anyString(), Mockito.any(), Mockito.any(Duration.class));
-        ContextController controller = controller(storageTypeService, runningJob());
+        MockMvc mvc = mockMvc(controller(storageTypeService, runningJob()));
 
-        ResponseEntity<String> response = controller.patchContext(1, "{\"revision\":1,\"set\":{\"a\":1}}");
+        MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1/patch")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"set\":{\"a\":1}}")).andReturn();
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
-        assertEquals("5", response.getHeaders().getFirst("Retry-After"));
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, controller.saveContext(1, "{\"a\":1}").getStatusCode());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), response.getResponse().getStatus());
+        assertEquals("5", response.getResponse().getHeader("Retry-After"));
+        MvcResult saveRes = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"a\":1}")).andReturn();
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), saveRes.getResponse().getStatus());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
     @Test
-    void policyHookRunsOnlyWhenAPatchAppliesPolicyEvaluation() {
+    void policyHookRunsOnlyWhenAPatchAppliesPolicyEvaluation() throws IOException {
         StorageTypeService storageTypeService = inMemoryStorage(null);
         ContextController controller = controller(storageTypeService, runningJob());
 
@@ -368,29 +397,31 @@ class ContextControllerTest {
     }
 
     @Test
-    void rejectsInvalidJsonPayloads() throws IOException {
+    void rejectsInvalidJsonPayloads() throws Exception {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
-        ContextController controller = controller(storageTypeService, jobRepository);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository));
 
-        ResponseEntity<String> response = controller.saveContext(1, "{");
+        MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON).content("{")).andReturn();
 
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST.value(), response.getResponse().getStatus());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
     @Test
-    void rejectsContextWritesForTerminalFailureJobs() throws IOException {
+    void rejectsContextWritesForTerminalFailureJobs() throws Exception {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
         Job job = Mockito.mock(Job.class);
         when(job.getStatus()).thenReturn(JobStatus.cancelled);
         when(jobRepository.findById(1)).thenReturn(Optional.of(job));
-        ContextController controller = controller(storageTypeService, jobRepository);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository));
 
-        ResponseEntity<String> response = controller.saveContext(1, "{}");
+        MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn();
 
-        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT.value(), response.getResponse().getStatus());
         verify(storageTypeService, never()).saveContext(Mockito.anyInt(), Mockito.anyString());
     }
 
@@ -588,24 +619,25 @@ class ContextControllerTest {
     }
 
     @Test
-    void storageReadFailureReturnsServiceUnavailableNotFiveHundred() throws IOException {
+    void storageReadFailureReturnsServiceUnavailableNotFiveHundred() throws Exception {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
         when(storageTypeService.getContext(9)).thenThrow(new RuntimeException("apiCallTimeout"));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        ContextController controller = controller(storageTypeService, jobRepository, registry);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository, registry));
 
-        ResponseEntity<String> response = controller.getContext(9, uiPrincipal);
+        MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/context/v1/9")
+                .principal(uiPrincipal)).andReturn();
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
-        assertTrue(response.getBody().contains("\"state\":\"UNAVAILABLE\""));
-        assertEquals("5", response.getHeaders().getFirst("Retry-After"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), response.getResponse().getStatus());
+        assertTrue(response.getResponse().getContentAsString().contains("\"state\":\"UNAVAILABLE\""));
+        assertEquals("5", response.getResponse().getHeader("Retry-After"));
         assertEquals(1.0, registry.get("terrakube.api.context.storage.failures")
                 .tag("operation", "read").counter().count());
     }
 
     @Test
-    void missingContextReturnsPendingNotEmptyPlan() {
+    void missingContextReturnsPendingNotEmptyPlan() throws IOException {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
         when(storageTypeService.getContext(4)).thenReturn(null);
@@ -677,7 +709,7 @@ class ContextControllerTest {
     }
 
     @Test
-    void storageWriteFailureReturnsServiceUnavailableNotFiveHundred() throws IOException {
+    void storageWriteFailureReturnsServiceUnavailableNotFiveHundred() throws Exception {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
         Job job = Mockito.mock(Job.class);
@@ -686,11 +718,12 @@ class ContextControllerTest {
         when(storageTypeService.saveContext(Mockito.eq(1), Mockito.anyString()))
                 .thenThrow(new RuntimeException("S3 unavailable"));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        ContextController controller = controller(storageTypeService, jobRepository, registry);
+        MockMvc mvc = mockMvc(controller(storageTypeService, jobRepository, registry));
 
-        ResponseEntity<String> response = controller.saveContext(1, "{\"planStructuredOutput\":{}}");
+        MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"planStructuredOutput\":{}}")).andReturn();
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE.value(), response.getResponse().getStatus());
         assertEquals(1.0, registry.get("terrakube.api.context.storage.failures")
                 .tag("operation", "write").counter().count());
     }
@@ -801,5 +834,93 @@ class ContextControllerTest {
         JsonNode afterLegacyNullJson = new ObjectMapper().readTree(afterPatchLegacyNull.getBody());
         assertFalse(afterLegacyNullJson.has("infracost"));
         assertEquals(150.0, afterLegacyNullJson.path("infracostSteps").path("step-1").path("totalMonthlyCost").asDouble());
+    }
+
+    @Test
+    void patchPublishesLiveContextUpdateWhenStructuredOutputIsApplied() throws IOException {
+        StorageTypeService storageTypeService = inMemoryStorage("{}");
+        JobRepository jobRepository = runningJob();
+        logsService = Mockito.mock(LogsService.class);
+        ContextController controller = controller(storageTypeService, jobRepository);
+
+        ResponseEntity<String> response = controller.patchContext(1,
+                "{\"revision\":10,\"set\":{\"planStructuredOutput/s1\":[{\"address\":\"null_resource.a\"}],\"jobDiagnostics/s1\":[]}}");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        verify(logsService).publishContextUpdate(Mockito.eq(1), Mockito.eq("s1"),
+                Mockito.argThat(json -> json.contains("\"phase\":\"plan\"")
+                        && json.contains("\"null_resource.a\"")
+                        && json.contains("\"jobDiagnostics\"")));
+    }
+
+    @Test
+    void patchSucceedsEvenWhenLiveContextPublicationFails() throws IOException {
+        StorageTypeService storageTypeService = inMemoryStorage("{}");
+        JobRepository jobRepository = runningJob();
+        logsService = Mockito.mock(LogsService.class);
+        Mockito.doThrow(new RuntimeException("redis down"))
+                .when(logsService).publishContextUpdate(Mockito.anyInt(), Mockito.anyString(), Mockito.anyString());
+        ContextController controller = controller(storageTypeService, jobRepository);
+
+        ResponseEntity<String> response = controller.patchContext(1,
+                "{\"revision\":10,\"set\":{\"applyStructuredOutput/s1\":[]}}");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("{\"applied\":1,\"skipped\":0}", response.getBody());
+    }
+
+    @Test
+    void patchSanitizesSensitiveValuesInPublishedLiveContextUpdateAndPreservesExistingChangesOnDiagnosticsPatch()
+            throws IOException {
+        StorageTypeService storageTypeService = inMemoryStorage("{}");
+        JobRepository jobRepository = runningJob();
+        logsService = Mockito.mock(LogsService.class);
+        ContextController controller = controller(storageTypeService, jobRepository);
+
+        controller.patchContext(1,
+                "{\"revision\":10,\"set\":{\"planStructuredOutput/s1\":[{\"address\":\"aws_db.main\","
+                        + "\"after\":{\"password\":\"super-secret\"},\"afterSensitive\":{\"password\":true}}]}}");
+
+        verify(logsService).publishContextUpdate(Mockito.eq(1), Mockito.eq("s1"),
+                Mockito.argThat(json -> !json.contains("super-secret")
+                        && json.contains("\"password\":null")
+                        && json.contains("\"phase\":\"plan\"")));
+
+        Mockito.reset(logsService);
+        controller.patchContext(1,
+                "{\"revision\":11,\"set\":{\"jobDiagnostics/s1\":[{\"severity\":\"warning\",\"summary\":\"warn\"}]}}");
+
+        verify(logsService).publishContextUpdate(Mockito.eq(1), Mockito.eq("s1"),
+                Mockito.argThat(json -> json.contains("aws_db.main")
+                        && !json.contains("super-secret")
+                        && json.contains("\"summary\":\"warn\"")));
+    }
+
+    @Test
+    void aRequestSpringMvcRefusesIsNotAnsweredAsARetryable503() throws Exception {
+        StorageTypeService storageTypeService = inMemoryStorage(null);
+        MockMvc mvc = mockMvc(controller(storageTypeService, mock(JobRepository.class)));
+
+        // A job id that is not a number.
+        MvcResult notANumber = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/context/v1/abc"))
+                .andReturn();
+        assertEquals(HttpStatus.BAD_REQUEST.value(), notANumber.getResponse().getStatus());
+        assertNull(notANumber.getResponse().getHeader("Retry-After"));
+
+        // No body.
+        MvcResult noBody = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/context/v1/1")
+                .contentType(MediaType.APPLICATION_JSON)).andReturn();
+        assertEquals(HttpStatus.BAD_REQUEST.value(), noBody.getResponse().getStatus());
+        Mockito.verifyNoInteractions(storageTypeService);
+    }
+
+    @Test
+    void aRefusedAccessIsLeftToSpringSecurity() {
+        ContextExceptionHandler handler = new ContextExceptionHandler(new ContextProperties());
+        org.springframework.security.access.AccessDeniedException denied =
+                new org.springframework.security.access.AccessDeniedException("denied");
+
+        assertSame(denied, assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> handler.handleUnavailable(denied)));
     }
 }

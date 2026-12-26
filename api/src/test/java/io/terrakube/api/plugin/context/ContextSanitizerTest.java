@@ -51,4 +51,17 @@ class ContextSanitizerTest {
         assertTrue(sanitized.contains("\"noChangePlan\":{\"planStepId\":\"step-1\"}"), sanitized);
         assertTrue(sanitized.contains("\"planStructuredOutput\":{\"step-1\":[]}"), sanitized);
     }
+
+    @Test
+    void redactsSensitiveValuesInsideLiveChangesKey() throws Exception {
+        String context = "{\"changes\":{\"step-1\":[{\"address\":\"random_password.db\","
+                + "\"before\":{\"result\":\"old-secret\"},\"beforeSensitive\":{\"result\":true},"
+                + "\"after\":{\"result\":\"new-secret\"},\"afterSensitive\":{\"result\":true}}]}}";
+
+        String sanitized = subject().sanitize(context);
+
+        assertTrue(sanitized.contains("\"result\":null"), sanitized);
+        assertEquals(-1, sanitized.indexOf("old-secret"));
+        assertEquals(-1, sanitized.indexOf("new-secret"));
+    }
 }

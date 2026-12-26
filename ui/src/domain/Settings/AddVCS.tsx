@@ -26,6 +26,7 @@ import {
   getDocsUrl,
   getSecretIdName,
   getVcsType,
+  usesAccessToken,
   usesFixedUrls,
   usesOAuthFlow,
   validatePrivateKeyFormat,
@@ -53,6 +54,7 @@ type CreateVcsForm = {
   clientId: string;
   clientSecret: string;
   privateKey: string;
+  accessToken: string;
   endpoint: string;
   apiUrl: string;
 };
@@ -111,6 +113,18 @@ const PROVIDERS: { key: string; label: string; icon: React.ReactNode; choices: C
         connectionType: OAUTH,
         label: "GitLab Enterprise Edition",
         help: "A self-managed GitLab instance.",
+      },
+      {
+        vcs: VcsTypeExtended.GITLAB,
+        connectionType: STANDALONE,
+        label: "GitLab.com with an access token",
+        help: "Acts as a service account, group or project instead of the user who connects it.",
+      },
+      {
+        vcs: VcsTypeExtended.GITLAB_ENTERPRISE,
+        connectionType: STANDALONE,
+        label: "Self-managed GitLab with an access token",
+        help: "For a self-managed GitLab instance, any edition.",
       },
     ],
   },
@@ -219,6 +233,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
   const isGithubFamily = getVcsType(vcsType) === VcsType.GITHUB;
   const oauth = connectionType === OAUTH;
   const usesOAuth = usesOAuthFlow(getVcsType(vcsType), connectionType);
+  const accessToken = usesAccessToken(getVcsType(vcsType), connectionType);
   const canConnect = usesOAuth && !!callbackUrl;
   const showSecret = oauth && vcsType !== VcsTypeExtended.AZURE_DEVOPS;
 
@@ -238,6 +253,39 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
       case "GITLAB":
       case "GITLAB_ENTERPRISE":
       case "GITLAB_COMMUNITY":
+        if (accessToken) {
+          return (
+            <SettingsSection
+              maxWidth="100%"
+              title={`Create an access token on ${label}`}
+              description={
+                <>
+                  Create a{" "}
+                  <ExternalLink href="https://docs.gitlab.com/user/profile/service_accounts/">
+                    service account
+                  </ExternalLink>
+                  , group or project access token with these values. A personal access token also works, but stops
+                  working when its user leaves.
+                </>
+              }
+            >
+              <Form.Item label="Role">
+                Maintainer on the repositories, to register webhooks. Developer is enough without them.
+              </Form.Item>
+              <Form.Item label="Scopes">
+                <Typography.Text code>api</Typography.Text>
+              </Form.Item>
+              <Form.Item label="Expiration">
+                Terrakube does not renew the token. Before it expires, edit this provider and enter a new one.
+              </Form.Item>
+              <Form.Item label="Security">
+                Unlike an OAuth token, which GitLab expires after two hours, this one works until its expiration date or
+                until you revoke it. Give it access only to the groups or projects Terrakube needs, and rotate it
+                regularly.
+              </Form.Item>
+            </SettingsSection>
+          );
+        }
         return (
           <SettingsSection
             maxWidth="100%"
@@ -358,7 +406,9 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
   const credentialsHelp = () => {
     switch (getVcsType(vcsType)) {
       case VcsType.GITLAB:
-        return "After you save the application, GitLab shows its application ID and secret.";
+        return accessToken
+          ? "GitLab shows the token only once, right after you create it."
+          : "After you save the application, GitLab shows its application ID and secret.";
       case VcsType.BITBUCKET:
         return "After you save, open the new consumer under OAuth consumers to see its key and secret.";
       case VcsType.AZURE_SP_MI:
@@ -383,6 +433,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
           clientId: values.clientId,
           clientSecret: getVcsType(vcsType) != "AZURE_SP_MI" ? values.clientSecret : "12345",
           privateKey: values.privateKey,
+          accessToken: values.accessToken,
           callback: uuid,
           endpoint: values.endpoint,
           apiUrl: values.apiUrl,
@@ -491,6 +542,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
               <Typography.Text>
                 {label}
                 {isGithubFamily && (oauth ? " (OAuth app)" : " (GitHub App)")}
+                {accessToken && " (access token)"}
               </Typography.Text>
               <Button type="link" size="small" onClick={() => setCurrent(0)}>
                 Change provider
@@ -509,9 +561,11 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
             >
               <Input placeholder={label} />
             </Form.Item>
-            <Form.Item name="clientId" label={getClientIdName(vcsType, connectionType)} rules={[{ required: true }]}>
-              <Input className="resource-mono" placeholder={oauth ? "824ff023a7136981f322" : "970081"} />
-            </Form.Item>
+            {!accessToken && (
+              <Form.Item name="clientId" label={getClientIdName(vcsType, connectionType)} rules={[{ required: true }]}>
+                <Input className="resource-mono" placeholder={oauth ? "824ff023a7136981f322" : "970081"} />
+              </Form.Item>
+            )}
             <Form.Item
               name="endpoint"
               label="HTTPS URL"
@@ -536,6 +590,11 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
                 label={getSecretIdName(vcsType, connectionType)}
                 rules={[{ required: true }]}
               >
+                <Input.Password className="resource-mono" autoComplete="off" />
+              </Form.Item>
+            )}
+            {accessToken && (
+              <Form.Item name="accessToken" label="Access token" rules={[{ required: true }]}>
                 <Input.Password className="resource-mono" autoComplete="off" />
               </Form.Item>
             )}

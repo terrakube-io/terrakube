@@ -13,8 +13,10 @@ import io.terrakube.api.plugin.softdelete.SoftDeleteService;
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.vcs.WebhookService;
 import io.terrakube.api.repository.GlobalVarRepository;
+import io.terrakube.api.repository.SshRepository;
 import io.terrakube.api.repository.WebhookRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.validation.ResourceNameValidator;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.workspace.Workspace;
@@ -38,6 +40,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
     WorkspaceRepository workspaceRepository;
     ProjectRepository projectRepository;
     ExecutionModeGuard executionModeGuard;
+    SshRepository sshRepository;
 
     @Override
     public void execute(LifeCycleHookBinding.Operation operation,
@@ -64,7 +67,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             String fieldName = optional.get().getFieldName();
                             if ("name".equals(fieldName)) {
                                 validateWorkspaceNameConflict(workspace);
-                            } else if ("agent".equals(fieldName) || "vcs".equals(fieldName) || "ssh".equals(fieldName) || "project".equals(fieldName) || "organization".equals(fieldName)) {
+                            } else if ("agent".equals(fieldName) || "vcs".equals(fieldName) || "ssh".equals(fieldName) || "moduleSshKey".equals(fieldName) || "project".equals(fieldName) || "organization".equals(fieldName)) {
                                 validateWorkspaceRelationships(workspace);
                             } else if ("globalRemoteState".equals(fieldName) || "projectRemoteState".equals(fieldName)) {
                                 validateStateSharing(workspace);
@@ -223,6 +226,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                         "SSH does not belong to the workspace organization");
             }
         }
+        validateModuleSshKey(workspace, orgId);
         if (workspace.getProject() != null) {
             // Creation and project/organization changes lock before flush; unchanged assignments
             // cannot move across organizations while the workspace remains attached.
@@ -231,6 +235,26 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                 throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                         "Project does not belong to the workspace organization");
             }
+        }
+    }
+
+    private void validateModuleSshKey(Workspace workspace, UUID orgId) {
+        String moduleSshKey = workspace.getModuleSshKey();
+        if (moduleSshKey == null || moduleSshKey.isBlank()) {
+            return;
+        }
+        UUID moduleSshUuid;
+        try {
+            moduleSshUuid = UUID.fromString(moduleSshKey.trim());
+        } catch (IllegalArgumentException e) {
+            throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
+                    "Invalid module SSH key identifier");
+        }
+        Optional<Ssh> ssh = sshRepository.findById(moduleSshUuid);
+        UUID sshOrgId = ssh.map(Ssh::getOrganization).map(org -> org.getId()).orElse(null);
+        if (sshOrgId == null || !orgId.equals(sshOrgId)) {
+            throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
+                    "Module SSH key does not belong to the workspace organization");
         }
     }
 }

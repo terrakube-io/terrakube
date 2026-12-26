@@ -52,6 +52,8 @@ import static org.mockito.Mockito.when;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 
 class JobTests extends ServerApplicationTests {
+    @Autowired
+    private io.micrometer.core.instrument.MeterRegistry meters;
 
     @Autowired
     PolicyEvaluationRepository policyEvaluationRepository;
@@ -327,6 +329,8 @@ class JobTests extends ServerApplicationTests {
     public void jobCancellationRequiresManageJobPermission() {
         devsManageJobs(true);
         String jobId = createJob(jobDefinition("2db36f7c-f549-4341-a789-315d47eb061d"));
+        var cancelled = meters.get("terrakube.job.outcomes").tags("trigger", "UI", "outcome", "cancelled").counter();
+        double initial = cancelled.count();
 
         given()
                 .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"), "Content-Type", "application/vnd.api+json")
@@ -336,6 +340,7 @@ class JobTests extends ServerApplicationTests {
                 .then()
                 .assertThat()
                 .statusCode(HttpStatus.NO_CONTENT.value());
+        assertEquals(initial + 1, cancelled.count());
 
         devsManageJobs(false);
 
@@ -347,6 +352,7 @@ class JobTests extends ServerApplicationTests {
                 .then()
                 .assertThat()
                 .statusCode(HttpStatus.FORBIDDEN.value());
+        assertEquals(initial + 1, cancelled.count());
     }
 
     @Test

@@ -108,7 +108,9 @@ describe("WorkspaceDetails", () => {
 
   const WORKSPACE_FIELDS =
     "fields[workspace]=allowRemoteApply,branch,costCurrency,costUpdatedAt,createdBy,createdDate,currentMonthlyCost," +
-    "defaultTemplate,deleted,description,driftFirstSeen,driftJobId,driftLastChecked,driftStatus,executionMode,folder," +
+    "defaultTemplate,deleted,description,driftAdd,driftAutoPaused,driftAutoRemediate,driftChange,driftConsecutiveFailures," +
+    "driftCron,driftDestroy,driftDetectionEnabled,driftFirstSeen,driftJobId,driftLastChecked,driftScheduleMode,driftStatus," +
+    "driftTimezone,executionMode,folder," +
     "inheritExecutionMode,inheritAgent,effectiveExecutionMode,effectiveAgentId," +
     "globalRemoteState,iacType,lastJobDate,lastJobStatus,lockDescription,locked,moduleSshKey,name," +
     "policyComplianceStatus,policyHardViolations,policySoftViolations,projectRemoteState,requireApproveToApply," +

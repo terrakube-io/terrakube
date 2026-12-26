@@ -46,6 +46,13 @@ describe("deleteProjectWithContents", () => {
     service.deleteProject.mockResolvedValue(undefined);
   });
 
+  it("refuses an incomplete preflight before any mutations", async () => {
+    await expect(deleteProjectWithContents("org", "p1", { ...preflight, failed: ["policy sets"] })).rejects.toThrow();
+    expect(list).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.detachCollectionFromProject).not.toHaveBeenCalled();
+  });
+
   it("moves workspaces out page by page, removes what points at the project, then deletes it", async () => {
     list
       .mockResolvedValueOnce(pageOf(["w1", "w2"]))
@@ -196,6 +203,23 @@ describe("ProjectDeleteDialog", () => {
     expect(await screen.findByText(/policy sets could not be read/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "payments-prod" } });
     expect(screen.getByRole("button", { name: "Move to Unassigned, then delete" })).toBeDisabled();
+  });
+
+  it("retries failed reads and requires fresh confirmation before moving workspaces", async () => {
+    service.getDeletePreflight.mockRejectedValueOnce(new Error("page failed"));
+    renderDialog();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText(/policy sets, variable collections, and default tags could not be read/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing attached")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "payments-prod" } });
+    fireEvent.click(retry);
+    expect(await screen.findByText("2 attachments, 1 exemption would be removed")).toBeInTheDocument();
+    expect(service.getDeletePreflight).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Move to Unassigned, then delete" })).toBeDisabled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.deleteProject).not.toHaveBeenCalled();
   });
 
   it("blocks moving the workspaces when the person cannot manage policies or collections", async () => {

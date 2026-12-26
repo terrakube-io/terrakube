@@ -10,8 +10,10 @@ import io.terrakube.api.rs.job.JobStatus;
 import com.yahoo.elide.annotation.CreatePermission;
 import com.yahoo.elide.annotation.DeletePermission;
 import com.yahoo.elide.annotation.Include;
+import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.annotation.ReadPermission;
 import com.yahoo.elide.annotation.UpdatePermission;
+import io.terrakube.api.rs.hooks.notification.NotificationTriggerValidationHook;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -33,12 +35,18 @@ import lombok.Setter;
 @CreatePermission(expression = "team manage notification trigger")
 @UpdatePermission(expression = "team manage notification trigger")
 @DeletePermission(expression = "team manage notification trigger")
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = NotificationTriggerValidationHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = NotificationTriggerValidationHook.class)
 @Entity(name = "notification_trigger")
 public class NotificationTrigger extends GenericAuditFields {
     @Id
     @JdbcTypeCode(Types.VARCHAR)
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+
+    @Column(name = "event_type", nullable = false)
+    @Enumerated(EnumType.STRING)
+    private NotificationEventType eventType = NotificationEventType.JOB_STATUS;
 
     @Column(name = "job_status")
     @Enumerated(EnumType.STRING)

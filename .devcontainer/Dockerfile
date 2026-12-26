@@ -1,5 +1,5 @@
 # dev-17-bookworm
-FROM mcr.microsoft.com/devcontainers/java:dev-25-bookworm@sha256:5215444e23a338d58cb4651b29707a796f9a3a5d8f1d14e1cc714de9bf302c1a
+FROM mcr.microsoft.com/devcontainers/java:dev-25-bookworm@sha256:b899149c1e553ea1e05c592732e37bf99ed2b0027af3e674844344d7c09bcc00
 
 # Install necessary packages
 RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \

@@ -138,14 +138,20 @@ class OnlineModeServiceImplTest {
     }
 
     @Test
-    void anAsyncPoolRejectionReleasesTheGateRestoresReadinessAndReturns503() {
+    void anAsyncPoolRejectionReleasesTheGateRestoresReadinessAndReturns503() throws Exception {
         ExecutorCapacityGate gate = new ExecutorCapacityGate();
         doThrow(new TaskRejectedException("pool exhausted")).when(executorJob).createJob(Mockito.any());
         OnlineModeServiceImpl subject = new OnlineModeServiceImpl(executorJob, gate, eventPublisher, terrakubeClient);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(subject)
+                .setControllerAdvice(new ExecutorExceptionHandler())
+                .build();
 
-        ResponseEntity<TerraformJob> response = subject.terraformJob(job());
+        mockMvc.perform(post("/api/v1/terraform-rs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"organizationId\":\"org\",\"workspaceId\":\"workspace\",\"jobId\":\"job-1\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string(""));
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertEquals(2, publishedEvents.size());
         assertEquals(ReadinessState.REFUSING_TRAFFIC, stateAt(0));
         assertEquals(ReadinessState.ACCEPTING_TRAFFIC, stateAt(1));
@@ -464,5 +470,25 @@ class OnlineModeServiceImplTest {
         assertEquals(ReadinessState.REFUSING_TRAFFIC, liveReadiness.get(),
                 "Busy pod must remain REFUSING_TRAFFIC after admitting a concurrent job");
         verify(executorJob, times(1)).createJob(admittedJob);
+    }
+
+    @Test
+    void releasesCapacityGateWhenTokenManagerRegisterThrowsAfterAcquire() {
+        ExecutorCapacityGate gate = new ExecutorCapacityGate();
+        io.terrakube.executor.service.workspace.security.ExecutorTokenManager tokenManager =
+                mock(io.terrakube.executor.service.workspace.security.ExecutorTokenManager.class);
+        OnlineModeServiceImpl subject = new OnlineModeServiceImpl(executorJob, gate, eventPublisher, terrakubeClient);
+        subject.setExecutorTokenManager(tokenManager);
+
+        TerraformJob job = job();
+        job.setExecutorServiceToken("svc-token");
+        doThrow(new IllegalStateException("missing workspace token")).when(tokenManager).register(job);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> subject.terraformJob(job));
+
+        // Capacity gate must be released so subsequent jobs are accepted cleanly
+        assertTrue(gate.tryAcquire(), "Capacity gate leaked after register() failure");
+        gate.release();
+        verify(tokenManager, times(1)).clear();
     }
 }

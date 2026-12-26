@@ -5,6 +5,9 @@ description: Comprehensive architecture, configuration options, and execution li
 
 # Terrakube Ephemeral Executor Guide
 
+In bootstrap mode create a suspended Job with no retries, stage the context, then create a Job-owned immutable Secret and resume. Check the required secretKeyRef, failed staging, expiry cleanup and a long-running successful claim. Only legacy workers copy deployment secrets. Platform-approved ConfigMaps and PVCs need separate path checks. The CA binding requires the named trusted ConfigMap. See [the rollout guide](../../../docs/ops/zero-secret-executor.md) for mode-specific defaults. Legacy examples below assume bootstrap is disabled.
+
+
 The Ephemeral Executor runs each job/step in an isolated, on-demand Kubernetes `batch/v1` `Job` rather than dispatching tasks to a long-running persistent executor service over HTTP.
 
 ---

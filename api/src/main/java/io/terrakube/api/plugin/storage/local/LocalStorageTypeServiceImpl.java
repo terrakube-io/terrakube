@@ -8,12 +8,14 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.BoundedInputStream;
+import io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException;
 import io.terrakube.api.plugin.storage.StepOutputPartsReader;
 import io.terrakube.api.plugin.storage.StorageRetryMetrics;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.storage.UploadSpool;
 import io.terrakube.api.plugin.storage.model.ByteRange;
+import io.terrakube.api.plugin.storage.model.PresignedUrl;
 import io.terrakube.api.plugin.storage.model.StepOutputPart;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 
@@ -23,10 +25,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 @Slf4j
 @AllArgsConstructor
@@ -137,6 +142,14 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
         return BoundedInputStream.builder().setInputStream(in).setMaxCount(length).get();
     }
 
+
+    @Override
+    public Optional<InputStream> openPlan(String org, String ws, String job, String step, boolean json) throws java.io.IOException {
+        String key = String.format("state/%s/%s/%s/%s/terraformLibrary.tfPlan", org, ws, job, step) + (json ? ".json" : "");
+        Path path = resolveSafeLocalTarget(key);
+        return Files.exists(path) ? Optional.of(Files.newInputStream(path)) : Optional.empty();
+    }
+
     @Override
     public byte[] getTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId) {
         log.info("Searching: /.terraform-spring-boot/local/state/{}/{}/{}/{}/terraformLibrary.tfPlan", organizationId, workspaceId, jobId, stepId);
@@ -192,6 +205,57 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
         byte[] data = terraformState.getBytes(StandardCharsets.UTF_8);
         writeFile(newStateFile, data);
         writeFile(newRawStateFile, data);
+    }
+
+    @Override
+    public void saveTerraformStateJsonHistory(
+            String organizationId, String workspaceId, String historyId, Path file, long contentLength) {
+        String newStateFileJson = String.format("state/%s/%s/state/%s.json", organizationId, workspaceId, historyId);
+        log.info("newFileJson (write-once): {}", newStateFileJson);
+        saveFileWriteOnce(resolveSafeLocalTarget(newStateFileJson), file);
+    }
+
+    @Override
+    public void saveRawStateHistory(
+            String organizationId, String workspaceId, String historyId, Path file, long contentLength) {
+        String newRawStateFile = String.format("state/%s/%s/state/%s.raw.json", organizationId, workspaceId, historyId);
+        log.info("newRawFilename (write-once): {}", newRawStateFile);
+        saveFileWriteOnce(resolveSafeLocalTarget(newRawStateFile), file);
+    }
+
+    private void saveFileWriteOnce(Path target, Path source) {
+        if (Files.exists(target)) {
+            throw new StateHistoryAlreadyExistsException("State history snapshot already exists: " + target.getFileName());
+        }
+        try {
+            Files.createDirectories(target.getParent());
+            Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
+            try {
+                Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+                boolean created = Boolean.TRUE.equals(storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> {
+                    try {
+                        moveIntoPlaceWriteOnce(temporary, target);
+                        return true;
+                    } catch (FileAlreadyExistsException e) {
+                        return false;
+                    }
+                }));
+                if (!created) {
+                    throw new StateHistoryAlreadyExistsException(
+                            "State history snapshot already exists: " + target.getFileName());
+                }
+                log.info(WRITE_COMPLETED, target);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to write state history " + target.getFileName(), e);
+        }
+    }
+
+    private static Path moveIntoPlaceWriteOnce(Path temporary, Path target) throws IOException {
+        // Link a fully written sibling atomically. Existing targets can never be replaced.
+        return Files.createLink(target, temporary);
     }
 
     @Override
@@ -491,5 +555,238 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
             log.warn("Error probing spooled context patch in local storage: {}", e.getMessage());
             return false;
         }
+    }
+
+    private Path resolveSafeLocalTarget(String relativeUnderLocalRoot) {
+        Path base = registryBase();
+        Path target = base.resolve(relativeUnderLocalRoot).normalize();
+        if (!target.startsWith(base) || target.equals(base)) {
+            throw new IllegalArgumentException("Storage path escapes local root: " + relativeUnderLocalRoot);
+        }
+        return target;
+    }
+
+    private void saveStreamAtomically(Path target, String spoolId, InputStream content) {
+        try {
+            Files.createDirectories(target.getParent());
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to create storage directory for " + spoolId, e);
+        }
+        Path spooled = UploadSpool.spool(spoolId, content, target.getParent());
+        try {
+            storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> moveIntoPlace(spooled, target));
+            log.info(WRITE_COMPLETED, target);
+        } finally {
+            UploadSpool.delete(spooled);
+        }
+    }
+
+    private static String artifactRelativePath(String organizationId, String workspaceId, int jobId, String stepId) {
+        if (stepId != null && !stepId.isBlank()) {
+            return String.format("plan-artifacts/%s/%s/%d/%s/plan-artifacts.tar.gz",
+                    organizationId, workspaceId, jobId, stepId.trim());
+        }
+        return String.format("plan-artifacts/%s/%s/%d/plan-artifacts.tar.gz", organizationId, workspaceId, jobId);
+    }
+
+    @Override
+    public void saveTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId,
+                                  InputStream content, long contentLength) {
+        String rel = String.format("state/%s/%s/%s/%s/terraformLibrary.tfPlan", organizationId, workspaceId, jobId, stepId);
+        saveStreamAtomically(resolveSafeLocalTarget(rel), "plan-" + jobId + "-" + stepId, content);
+    }
+
+    @Override
+    public void saveTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId,
+                                      InputStream content, long contentLength) {
+        String rel = String.format("state/%s/%s/%s/%s/terraformLibrary.tfPlan.json", organizationId, workspaceId, jobId, stepId);
+        saveStreamAtomically(resolveSafeLocalTarget(rel), "plan-json-" + jobId + "-" + stepId, content);
+    }
+
+    @Override
+    public byte[] getTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId) {
+        String rel = String.format("state/%s/%s/%s/%s/terraformLibrary.tfPlan.json", organizationId, workspaceId, jobId, stepId);
+        Path target = resolveSafeLocalTarget(rel);
+        if (!Files.exists(target)) {
+            return new byte[0];
+        }
+        return storageRetryMetrics.withRetry("local", "read", () -> Files.readAllBytes(target));
+    }
+
+    @Override
+    public void saveStepOutput(String organizationId, String jobId, String stepId,
+                               InputStream content, long contentLength) {
+        String rel = String.format("output/%s/%s/%s.tfoutput", organizationId, jobId, stepId);
+        saveStreamAtomically(resolveSafeLocalTarget(rel), "output-" + jobId + "-" + stepId, content);
+    }
+
+    @Override
+    public void saveStepOutputPart(String organizationId, String jobId, String stepId, int partNumber,
+                                   InputStream content, long contentLength) {
+        String partName = StorageTypeService.formatOutputPartName(partNumber);
+        String rel = String.format("output/%s/%s/%s.parts/%s", organizationId, jobId, stepId, partName);
+        saveStreamAtomically(resolveSafeLocalTarget(rel), "output-part-" + jobId + "-" + stepId + "-" + partNumber, content);
+    }
+
+    @Override
+    public void deleteStepOutputPart(String organizationId, String jobId, String stepId, int partNumber) {
+        String partName = StorageTypeService.formatOutputPartName(partNumber);
+        String rel = String.format("output/%s/%s/%s.parts/%s", organizationId, jobId, stepId, partName);
+        Path target = resolveSafeLocalTarget(rel);
+        storageRetryMetrics.withRetry("local", "delete", () -> {
+            Files.deleteIfExists(target);
+            return null;
+        });
+    }
+
+    @Override
+    public void deleteStepOutputParts(String organizationId, String jobId, String stepId) {
+        String rel = String.format("output/%s/%s/%s.parts", organizationId, jobId, stepId);
+        Path folder = resolveSafeLocalTarget(rel);
+        if (Files.exists(folder)) {
+            FileUtils.deleteQuietly(folder.toFile());
+        }
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateArtifactUploadUrl(String organizationId, String workspaceId,
+                                                            int jobId, Duration ttl) {
+        return Optional.empty();
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateArtifactDownloadUrl(String organizationId, String workspaceId,
+                                                              int jobId, Duration ttl) {
+        return Optional.empty();
+    }
+
+    @Override
+    public void saveJobArtifactsStream(String organizationId, String workspaceId, int jobId,
+                                       InputStream content, long contentLength) {
+        saveJobArtifactsStream(organizationId, workspaceId, jobId, null, content, contentLength);
+    }
+
+    @Override
+    public void saveJobArtifactsStream(String organizationId, String workspaceId, int jobId, String stepId,
+                                       InputStream content, long contentLength) {
+        Path target = resolveSafeLocalTarget(artifactRelativePath(organizationId, workspaceId, jobId, stepId));
+        saveStreamAtomically(target, "artifacts-" + jobId, content);
+    }
+
+    @Override
+    public Optional<InputStream> openJobArtifactsStream(String organizationId, String workspaceId, int jobId) {
+        return openJobArtifactsStream(organizationId, workspaceId, jobId, null);
+    }
+
+    @Override
+    public Optional<InputStream> openJobArtifactsStream(String organizationId, String workspaceId,
+                                                          int jobId, String stepId) {
+        Path target = resolveSafeLocalTarget(artifactRelativePath(organizationId, workspaceId, jobId, stepId));
+        if (!Files.isRegularFile(target) && stepId != null && !stepId.isBlank()) {
+            target = resolveSafeLocalTarget(artifactRelativePath(organizationId, workspaceId, jobId, null));
+        }
+        if (!Files.isRegularFile(target)) {
+            return Optional.empty();
+        }
+        Path finalTarget = target;
+        return storageRetryMetrics.withRetry("local", "read", () -> Optional.of(Files.newInputStream(finalTarget)));
+    }
+
+    private static String binaryRelativePath(String tool, String version, String os, String arch) {
+        return String.format("tfbinary/%s/%s/%s_%s/%s", tool, version, os, arch, tool);
+    }
+
+    private static String binaryChecksumRelativePath(String tool, String version, String os, String arch) {
+        return binaryRelativePath(tool, version, os, arch) + ".sha256";
+    }
+
+    private void copyFileAtomically(Path source, Path target) {
+        try {
+            Files.createDirectories(target.getParent());
+            Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".part");
+            try {
+                Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+                storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> moveIntoPlace(temporary, target));
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to store cached binary " + target.getFileName(), e);
+        }
+    }
+
+    @Override
+    public void inventoryBinaries(java.util.function.Consumer<String> accept) {
+        Path root = resolveSafeLocalTarget("tfbinary");
+        if (Files.notExists(root)) return;
+        try (var paths = Files.walk(root, 4)) {
+            paths.filter(p -> Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    .forEach(p -> accept.accept(root.relativize(p).toString().replace(java.io.File.separatorChar, '/')));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public Optional<String> binaryIdentity(String key) {
+        try {
+            var attrs = Files.readAttributes(resolveSafeLocalTarget("tfbinary/" + key),
+                    java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile()) return Optional.empty();
+            return Optional.of(attrs.fileKey() + ":" + attrs.lastModifiedTime() + ":" + attrs.size());
+        } catch (java.nio.file.NoSuchFileException e) {
+            return Optional.empty();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public boolean cachedBinaryExists(String tool, String version, String os, String arch) {
+        Path bin = resolveSafeLocalTarget(binaryRelativePath(tool, version, os, arch));
+        Path sum = resolveSafeLocalTarget(binaryChecksumRelativePath(tool, version, os, arch));
+        return Files.isRegularFile(bin) && Files.isRegularFile(sum);
+    }
+
+    @Override
+    public void saveCachedBinary(String tool, String version, String os, String arch, Path file, String sha256) {
+        Path bin = resolveSafeLocalTarget(binaryRelativePath(tool, version, os, arch));
+        Path sum = resolveSafeLocalTarget(binaryChecksumRelativePath(tool, version, os, arch));
+        copyFileAtomically(file, bin);
+        try {
+            Path tempSum = Files.createTempFile(sum.getParent(), sum.getFileName().toString(), ".part");
+            try {
+                Files.writeString(tempSum, sha256, StandardCharsets.UTF_8);
+                storageRetryMetrics.withRetry("local", WRITE_OPERATION, () -> moveIntoPlace(tempSum, sum));
+            } finally {
+                Files.deleteIfExists(tempSum);
+            }
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to write cached binary checksum for " + tool, e);
+        }
+    }
+
+    @Override
+    public Optional<String> getCachedBinaryChecksum(String tool, String version, String os, String arch) {
+        Path sum = resolveSafeLocalTarget(binaryChecksumRelativePath(tool, version, os, arch));
+        if (!Files.isRegularFile(sum)) {
+            return Optional.empty();
+        }
+        String content = storageRetryMetrics.withRetry("local", "read", () -> Files.readString(sum, StandardCharsets.UTF_8)).trim();
+        return content.isEmpty() ? Optional.empty() : Optional.of(content);
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateBinaryDownloadUrl(String tool, String version, String os, String arch, Duration ttl) {
+        return Optional.empty();
+    }
+
+    @Override
+    public Optional<InputStream> openCachedBinaryStream(String tool, String version, String os, String arch) {
+        Path bin = resolveSafeLocalTarget(binaryRelativePath(tool, version, os, arch));
+        if (!Files.isRegularFile(bin)) {
+            return Optional.empty();
+        }
+        return storageRetryMetrics.withRetry("local", "read", () -> Optional.of(Files.newInputStream(bin)));
     }
 }

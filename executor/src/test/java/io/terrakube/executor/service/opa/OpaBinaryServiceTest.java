@@ -2,6 +2,7 @@ package io.terrakube.executor.service.opa;
 
 import io.terrakube.executor.configuration.OpaProperties;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
 import org.apache.commons.io.FileUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +17,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -27,9 +35,15 @@ class OpaBinaryServiceTest {
     private RedisTemplate<String, Object> redisTemplate;
     private ValueOperations<String, Object> valueOperations;
     private OpaBinaryService opaBinaryService;
+    private String originalUserHome;
+
+    @TempDir
+    Path tempHomeDir;
 
     @BeforeEach
     void setUp() {
+        originalUserHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempHomeDir.toString());
         terraformState = Mockito.mock(TerraformState.class);
         redisTemplate = Mockito.mock(RedisTemplate.class);
         valueOperations = Mockito.mock(ValueOperations.class);
@@ -40,9 +54,11 @@ class OpaBinaryServiceTest {
 
     @AfterEach
     void tearDown() {
-        // Clean up any test artifacts under ~/.terrakube/bin/opa/test-version
-        File testCacheDir = new File(FileUtils.getUserDirectoryPath(), ".terrakube/bin/opa/test-version");
-        FileUtils.deleteQuietly(testCacheDir);
+        if (originalUserHome != null) {
+            System.setProperty("user.home", originalUserHome);
+        } else {
+            System.clearProperty("user.home");
+        }
     }
 
     @Test
@@ -168,5 +184,72 @@ class OpaBinaryServiceTest {
         OpaProperties opaProperties = new OpaProperties();
         opaProperties.setDefaultVersion(defaultVersion);
         return opaProperties;
+    }
+
+    @Test
+    void testGetOpaBinary_ReadOnlyViaApiBinaryCacheNeverUploads() throws IOException {
+        ApiBinaryCacheClient apiClient = mock(ApiBinaryCacheClient.class);
+        when(apiClient.isEnabled()).thenReturn(true);
+        when(apiClient.downloadVerifiedBinary(eq("opa"), eq("9.9.6"), anyString(), anyString(), any(File.class), any(Instant.class)))
+                .thenAnswer(inv -> {
+                    File target = inv.getArgument(4);
+                    FileUtils.writeStringToFile(target, "api-opa", StandardCharsets.UTF_8);
+                    assertTrue(target.setExecutable(true, true));
+                    return Optional.of(new ApiBinaryCacheClient.DownloadedBinary(target, "deadbeef"));
+                });
+        opaBinaryService.setApiBinaryCacheClient(apiClient);
+
+        File resolved = opaBinaryService.getOpaBinary("9.9.6");
+        try {
+            assertTrue(resolved.exists());
+            verify(terraformState, never()).downloadOpaBinary(anyString(), anyString(), anyString(), any());
+            verify(terraformState, never()).saveOpaBinary(anyString(), anyString(), anyString(), any());
+        } finally {
+            FileUtils.deleteQuietly(resolved.getParentFile().getParentFile());
+        }
+    }
+
+    @Test
+    void testGetOpaBinary_ConcurrentCallsSerializedByPerVersionLock() throws Exception {
+        ApiBinaryCacheClient apiClient = mock(ApiBinaryCacheClient.class);
+        when(apiClient.isEnabled()).thenReturn(true);
+        AtomicInteger downloadCalls = new AtomicInteger(0);
+        when(apiClient.downloadVerifiedBinary(eq("opa"), eq("9.9.5"), anyString(), anyString(), any(File.class), any(Instant.class)))
+                .thenAnswer(inv -> {
+                    downloadCalls.incrementAndGet();
+                    Thread.sleep(60);
+                    File target = inv.getArgument(4);
+                    FileUtils.writeStringToFile(target, "api-opa-concurrent", StandardCharsets.UTF_8);
+                    assertTrue(target.setExecutable(true, true));
+                    return Optional.of(new ApiBinaryCacheClient.DownloadedBinary(target, "deadbeef"));
+                });
+        opaBinaryService.setApiBinaryCacheClient(apiClient);
+
+        int threads = 6;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        File[] resolved = new File[threads];
+        try {
+            for (int i = 0; i < threads; i++) {
+                final int idx = i;
+                pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    resolved[idx] = opaBinaryService.getOpaBinary("9.9.5");
+                    return null;
+                });
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            go.countDown();
+            pool.shutdown();
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+            assertEquals(1, downloadCalls.get(), "Per-version lock must serialize concurrent downloads of the same version");
+        } finally {
+            pool.shutdownNow();
+            if (resolved[0] != null) {
+                FileUtils.deleteQuietly(resolved[0].getParentFile().getParentFile());
+            }
+        }
     }
 }

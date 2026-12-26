@@ -92,6 +92,14 @@ export const NotificationChannelType = literal({
 
 export type NotificationChannelType = (typeof NotificationChannelType)[keyof typeof NotificationChannelType];
 
+/** The values the API serialises for the `NotificationEventType` Java enum. */
+export const NotificationEventType = literal({
+  JOB_STATUS: "JOB_STATUS",
+  DRIFT_DETECTED: "DRIFT_DETECTED",
+});
+
+export type NotificationEventType = (typeof NotificationEventType)[keyof typeof NotificationEventType];
+
 /** The values the API serialises for the `NotificationMessageStyle` Java enum. */
 export const NotificationMessageStyle = literal({
   DETAILED: "DETAILED",
@@ -911,7 +919,8 @@ export const API_FIELDS = literal({
       id: f("id", "uuid"),
       createdBy: f("createdBy", "string", "nullable"),
       createdDate: f("createdDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
-      jobStatus: f("jobStatus", { enum: JobStatus }),
+      eventType: f("eventType", { enum: NotificationEventType }),
+      jobStatus: f("jobStatus", { enum: JobStatus }, "nullable"),
       updatedBy: f("updatedBy", "string", "nullable"),
       updatedDate: f("updatedDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
     }),

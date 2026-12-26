@@ -1,7 +1,13 @@
 // Compile-time checks run by tsconfig.node.json; the runtime schema is exercised in committedTypes.test.mts.
 import type { AttributeName } from "../../../src/domain/api/schemaTypes.ts";
 import type { ResourceAttributes } from "../../../src/domain/api/resourceSchema.ts";
-import type { API_FIELDS, ApiAttributes, ApiTypeName, JobStatus } from "../../../src/domain/generated/apiResources.ts";
+import type {
+  API_FIELDS,
+  ApiAttributes,
+  ApiTypeName,
+  JobStatus,
+  NotificationEventType,
+} from "../../../src/domain/generated/apiResources.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Expect<T extends true> = T;
@@ -48,3 +54,10 @@ export type JobAttributeChecks = [
   Expect<Equal<typeof JobStatus.pending, "pending">>,
   Expect<Equal<Pick<ApiAttributes["job"], keyof JobFields>, JobFields>>,
 ];
+
+export type NotificationTriggerChecks = Expect<
+  Equal<
+    Pick<ApiAttributes["notification_trigger"], "eventType" | "jobStatus">,
+    { eventType: NotificationEventType; jobStatus: JobStatus | null }
+  >
+>;

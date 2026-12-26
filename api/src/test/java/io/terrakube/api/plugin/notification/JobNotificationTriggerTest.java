@@ -252,4 +252,22 @@ class JobNotificationTriggerTest {
 
         verifyNoInteractions(notificationDispatchService);
     }
+
+    @Test
+    void enqueue_ignoresDriftDetectedTriggerEvenIfJobStatusSet() {
+        Job job = jobWithStatus(JobStatus.completed);
+        NotificationConfiguration config = new NotificationConfiguration();
+        config.setId(UUID.randomUUID());
+        config.setChannelType(NotificationChannelType.SLACK);
+        NotificationTrigger driftTrigger = new NotificationTrigger();
+        driftTrigger.setEventType(io.terrakube.api.rs.notification.NotificationEventType.DRIFT_DETECTED);
+        driftTrigger.setJobStatus(JobStatus.completed);
+        config.setTriggers(List.of(driftTrigger));
+        when(notificationConfigResolver.resolve(job.getWorkspace())).thenReturn(List.of(config));
+
+        List<UUID> ids = subject.enqueue(job);
+
+        assertThat(ids).isEmpty();
+        verifyNoInteractions(notificationOutboxRepository);
+    }
 }

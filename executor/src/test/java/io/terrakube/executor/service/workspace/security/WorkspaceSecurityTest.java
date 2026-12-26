@@ -22,6 +22,7 @@ import java.util.Date;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -214,5 +215,37 @@ class WorkspaceSecurityTest {
         assertTrue(terraformrcFile.exists());
         workspaceSecurity.cleanTerraformCredentials();
         assertFalse(terraformrcFile.exists());
+    }
+
+    @Test
+    void temporaryConfigsSeparateRegistryAndRemoteStateEvenOnOneHost() throws Exception {
+        var job = new io.terrakube.executor.service.mode.TerraformJob();
+        job.setWorkspaceId("ws");
+        job.setJobId("42");
+        job.setStepId("step");
+        var manager = org.mockito.Mockito.mock(ExecutorTokenManager.class);
+        org.mockito.Mockito.when(manager.runnerToken("registry", "ws", "42", "step")).thenReturn("registry-only");
+        org.mockito.Mockito.when(manager.runnerToken("remote-state-read", "ws", "42", "step")).thenReturn("read-only");
+        var singleHost = mirrorSecurity("", "https://public.example.com:9443", false, "");
+        for (var security : java.util.List.of(workspaceSecurity, singleHost)) {
+            assertNull(security.remoteStateCredentials(job));
+            security.setBootstrapAuthEnabled(true);
+            security.setExecutorTokenManager(manager);
+            var init = security.initCredentials(job);
+            var read = security.remoteStateCredentials(job);
+            try {
+                String registry = java.nio.file.Files.readString(init);
+                String state = java.nio.file.Files.readString(read);
+                assertTrue(registry.contains("registry-only"));
+                assertFalse(registry.contains("read-only"));
+                assertTrue(state.contains("read-only"));
+                assertFalse(state.contains("registry-only"));
+                assertTrue(state.contains(security == singleHost ? "public.example.com:9443" : "api.example.com"));
+                assertFalse(state.contains("registry.example.com"));
+            } finally {
+                java.nio.file.Files.deleteIfExists(init);
+                java.nio.file.Files.deleteIfExists(read);
+            }
+        }
     }
 }

@@ -36,6 +36,13 @@ async function listWorkspaces(organizationId: string): Promise<ApiResponse<ListW
                       lastJobDate
                       locked
                       policyComplianceStatus
+                      driftStatus
+                      driftAdd
+                      driftChange
+                      driftDestroy
+                      driftJobId
+                      driftDetectionEnabled
+                      driftAutoPaused
                       currentMonthlyCost
                       costCurrency
                       costUpdatedAt
@@ -102,6 +109,13 @@ async function listWorkspaces(organizationId: string): Promise<ApiResponse<ListW
       terraformVersion: element.node.terraformVersion,
       locked: element.node.locked,
       policyComplianceStatus: element.node.policyComplianceStatus,
+      driftStatus: element.node.driftStatus ?? null,
+      driftAdd: element.node.driftAdd ?? null,
+      driftChange: element.node.driftChange ?? null,
+      driftDestroy: element.node.driftDestroy ?? null,
+      driftJobId: element.node.driftJobId ?? null,
+      driftDetectionEnabled: element.node.driftDetectionEnabled ?? false,
+      driftAutoPaused: element.node.driftAutoPaused ?? false,
       currentMonthlyCost: element.node.currentMonthlyCost != null ? Number(element.node.currentMonthlyCost) : null,
       costCurrency: element.node.costCurrency ?? null,
       costUpdatedAt: element.node.costUpdatedAt ?? null,
@@ -154,7 +168,7 @@ function tagPairExpression({ tagId, value }: WorkspaceTagFilter): string {
   return value ? `${key};workspaceTag.value==${quoteRsql(value)}` : key;
 }
 
-type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus" | "drift">;
+type WorkspaceFilterOverrides = Pick<WorkspacePageRequest, "status" | "policyStatus" | "drift" | "driftStatus">;
 
 function workspaceFilter(
   request: WorkspacePageRequest,
@@ -164,6 +178,7 @@ function workspaceFilter(
   const status = overrides.status ?? request.status;
   const policyStatus = overrides.policyStatus ?? request.policyStatus;
   const drift = overrides.drift ?? request.drift;
+  const driftStatus = overrides.driftStatus ?? request.driftStatus;
   const search = request.search?.trim();
   return combineFilters(
     search ? `(name=ini=${quoteRsql(`*${search}*`)},description=ini=${quoteRsql(`*${search}*`)})` : undefined,
@@ -188,6 +203,17 @@ function workspaceFilter(
         : `policyComplianceStatus==${quoteRsql(policyStatus)}`
       : undefined,
     drift ? "driftStatus==drifted" : undefined,
+    driftStatus && driftStatus !== "All"
+      ? driftStatus === "drifted"
+        ? "driftStatus=='drifted'"
+        : driftStatus === "clean"
+          ? "driftStatus=='clean'"
+          : driftStatus === "enabled"
+            ? "driftDetectionEnabled==true"
+            : driftStatus === "auto_paused"
+              ? "driftAutoPaused==true"
+              : undefined
+      : undefined,
     // PostgreSQL sorts NULLs first on DESC; exclude unpriced workspaces when sorting by cost
     request.sort === "cost_desc" || request.sort === "cost_asc" ? "currentMonthlyCost=isnull=false" : undefined
   );
@@ -195,6 +221,7 @@ function workspaceFilter(
 
 const STATUS_COUNT_KEYS = ["waitingApproval", "failed", "pending", "queue", "running", "completed", "NeverExecuted"];
 const POLICY_COUNT_KEYS = ["COMPLIANT", "NON_COMPLIANT", "EXEMPTED", "UNKNOWN"];
+const DRIFT_COUNT_KEYS = ["drifted", "clean", "enabled", "auto_paused"];
 
 // Workspace is annotated @Paginate(maxPageSize = 10000) on the API side; asking for more is rejected.
 const TAG_MATCH_PAGE_SIZE = 10000;
@@ -304,6 +331,7 @@ function failedPage(response: ApiResponse<unknown>): ApiResponse<WorkspacePageRe
       pageInfo: { hasNextPage: false, totalRecords: 0 },
       statusCounts: {},
       policyCounts: {},
+      driftCounts: {},
     },
   };
 }
@@ -334,6 +362,17 @@ async function listWorkspacePage(
             workspaceFilter(request, { policyStatus: key }, tagExpression),
           ])
         ),
+        ...(request.driftStatus !== undefined
+          ? {
+              driftAll: workspaceFilter(request, { driftStatus: "All" }, tagExpression),
+              ...Object.fromEntries(
+                DRIFT_COUNT_KEYS.map((key) => [
+                  `drift_${key}`,
+                  workspaceFilter(request, { driftStatus: key }, tagExpression),
+                ])
+              ),
+            }
+          : {}),
       }
     : {};
   const countAliases = Object.keys(countFilters);
@@ -368,6 +407,12 @@ async function listWorkspacePage(
                   locked
                   driftStatus
                   policyComplianceStatus
+                  driftAdd
+                  driftChange
+                  driftDestroy
+                  driftJobId
+                  driftDetectionEnabled
+                  driftAutoPaused
                   currentMonthlyCost
                   costCurrency
                   costUpdatedAt
@@ -420,8 +465,14 @@ async function listWorkspacePage(
     lastStatus: node.lastJobStatus,
     lastRun: node.lastJobDate,
     locked: node.locked,
-    driftStatus: node.driftStatus,
     policyComplianceStatus: node.policyComplianceStatus,
+    driftStatus: node.driftStatus ?? null,
+    driftAdd: node.driftAdd ?? null,
+    driftChange: node.driftChange ?? null,
+    driftDestroy: node.driftDestroy ?? null,
+    driftJobId: node.driftJobId ?? null,
+    driftDetectionEnabled: node.driftDetectionEnabled ?? false,
+    driftAutoPaused: node.driftAutoPaused ?? false,
     currentMonthlyCost: node.currentMonthlyCost != null ? Number(node.currentMonthlyCost) : null,
     costCurrency: node.costCurrency ?? null,
     costUpdatedAt: node.costUpdatedAt ?? null,
@@ -447,6 +498,14 @@ async function listWorkspacePage(
         All: count("policyAll"),
         ...Object.fromEntries(POLICY_COUNT_KEYS.map((key) => [key, count(`policy_${key}`)])),
       },
+      ...(request.driftStatus !== undefined
+        ? {
+            driftCounts: {
+              All: count("driftAll"),
+              ...Object.fromEntries(DRIFT_COUNT_KEYS.map((key) => [key, count(`drift_${key}`)])),
+            },
+          }
+        : {}),
     },
   };
 }

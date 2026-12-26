@@ -16,6 +16,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import io.terrakube.api.plugin.notification.DriftNotificationService;
+import io.terrakube.api.plugin.notification.payload.DriftNotificationSummary;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
@@ -202,6 +204,20 @@ class DriftCheckServiceTest {
     }
 
     @Test
+    void completedAutoRemediationClearsDriftedStatusToClean() {
+        workspace.setDriftStatus("drifted");
+        Job remediate = check(30, 0, 0, 0);
+        remediate.setVia(JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue());
+        remediate.setTcl(flow("terraformPlan", "terraformApply"));
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        service.record(30);
+
+        verify(workspaceRepository).updateDrift(eq(workspace.getId()), eq("clean"), isNull(), any(Date.class),
+                eq(30), eq(0), eq(0), eq(0));
+    }
+
+    @Test
     void aRunWithNoChangesIsASuccessfulCheckToo() {
         Job job = check(7, 0, 0, 0);
         job.setStatus(JobStatus.noChanges);
@@ -361,6 +377,19 @@ class DriftCheckServiceTest {
         service.record(21);
 
         verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(workspaceRepository, never()).backfillDriftCounts(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void concurrentRecordThatLosesAtomicClaimWithWorkspaceDriftCountsBackfillsWorkspace() {
+        Job job = check(22, 1, 2, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        when(jobRepository.markDriftResultIfUnset(22, "drift")).thenReturn(0);
+
+        service.record(22);
+
+        verify(workspaceRepository, never()).updateDrift(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(workspaceRepository).backfillDriftCounts(workspace.getId(), 22, 1, 2, 0);
     }
 
     @Test
@@ -372,5 +401,99 @@ class DriftCheckServiceTest {
         service.recordFailure(16);
 
         verify(workspaceRepository, never()).recordDriftCheckFailure(any(), any(Integer.class), any(Integer.class));
+    }
+
+    @Test
+    void aDriftedWorkspaceDriftRunTriggersAutoRemediationWhenEnabled() {
+        WorkspaceDriftDispatchService dispatchService = mock(WorkspaceDriftDispatchService.class);
+        DriftCheckService serviceWithRemediation = new DriftCheckService(
+                jobRepository, workspaceRepository, 5, dispatchService);
+
+        workspace.setDriftAutoRemediate(true);
+        Job job = check(17, 0, 1, 0);
+        job.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        serviceWithRemediation.record(17);
+
+        verify(dispatchService).dispatchAutoRemediateIfEligible(workspace, 17);
+    }
+
+    @Test
+    void driftNotificationFiresOnTransitionAndCountChangesOnly() {
+        DriftNotificationService notificationService = mock(DriftNotificationService.class);
+        DriftCheckService serviceWithNotifs = new DriftCheckService(
+                jobRepository, workspaceRepository, 5, null, notificationService);
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        // 1. clean (0/0/0) -> drifted (1/0/0): notifies strictly via state transition
+        workspace.setDriftStatus("clean");
+        workspace.setDriftAdd(0);
+        workspace.setDriftChange(0);
+        workspace.setDriftDestroy(0);
+        Job firstDrift = check(18, 1, 0, 0);
+        serviceWithNotifs.record(18);
+        verify(workspaceRepository).lockForUpdate(workspace.getId());
+        verify(notificationService).notifyDriftDetected(eq(firstDrift), eq(workspace), any(DriftNotificationSummary.class));
+
+        // 2. already drifted with identical counts: does NOT notify again
+        workspace.setDriftStatus("drifted");
+        workspace.setDriftFirstSeen(firstDrift.getCreatedDate());
+        workspace.setDriftAdd(5);
+        workspace.setDriftChange(0);
+        workspace.setDriftDestroy(0);
+        Job sameDrift = check(19, 5, 0, 0);
+        serviceWithNotifs.record(19);
+        verify(notificationService, never()).notifyDriftDetected(eq(sameDrift), any(), any());
+
+        // 3. partial remediation (~5 -> ~3): does NOT re-notify
+        Job partialRemediation = check(20, 3, 0, 0);
+        serviceWithNotifs.record(20);
+        verify(notificationService, never()).notifyDriftDetected(eq(partialRemediation), any(), any());
+
+        // 4. already drifted and null-count fallback arrives: does NOT re-notify
+        Job nullCountsAlreadyDrifted = check(21, 0, 0, 0);
+        nullCountsAlreadyDrifted.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        nullCountsAlreadyDrifted.setPlanAdd(null);
+        nullCountsAlreadyDrifted.setPlanChanges(true);
+        serviceWithNotifs.record(21);
+        verify(notificationService, never()).notifyDriftDetected(eq(nullCountsAlreadyDrifted), any(), any());
+
+        // 5. already drifted and counts increase (5 -> 6): notifies again
+        Job increasedDrift = check(22, 6, 1, 0);
+        serviceWithNotifs.record(22);
+        verify(notificationService).notifyDriftDetected(eq(increasedDrift), eq(workspace), any(DriftNotificationSummary.class));
+
+        // 6. clean -> drifted via no-counts fallback: notifies
+        workspace.setDriftStatus("clean");
+        workspace.setDriftFirstSeen(null);
+        Job fallbackTransition = check(23, 0, 0, 0);
+        fallbackTransition.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        fallbackTransition.setPlanAdd(null);
+        fallbackTransition.setPlanChanges(true);
+        serviceWithNotifs.record(23);
+        verify(notificationService).notifyDriftDetected(eq(fallbackTransition), eq(workspace), any(DriftNotificationSummary.class));
+
+        // 7. drifted -> clean: does NOT notify
+        workspace.setDriftStatus("drifted");
+        Job backToClean = check(24, 0, 0, 0);
+        serviceWithNotifs.record(24);
+        verify(notificationService, never()).notifyDriftDetected(eq(backToClean), any(), any());
+
+        // 8. stale updateDrift == 0: does NOT notify
+        workspace.setDriftStatus("clean");
+        when(workspaceRepository.updateDrift(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(0);
+        Job stale = check(25, 1, 0, 0);
+        serviceWithNotifs.record(25);
+        verify(notificationService, never()).notifyDriftDetected(eq(stale), any(), any());
+
+        // 9. backfill on WORKSPACE_DRIFT never notifies again
+        workspace.setDriftJobId(26);
+        workspace.setDriftAdd(null);
+        Job backfill = check(26, 1, 2, 0);
+        backfill.setVia(JobVia.WORKSPACE_DRIFT.getValue());
+        backfill.setDriftResult("drift");
+        serviceWithNotifs.record(26);
+        verify(notificationService, never()).notifyDriftDetected(eq(backfill), any(), any());
     }
 }

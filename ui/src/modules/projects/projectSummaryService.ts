@@ -354,6 +354,11 @@ export type ProjectWorkspaceBrief = {
   lastJobStatus: string;
   lastJobDate?: string;
   policyComplianceStatus?: string;
+  driftStatus?: string | null;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
+  driftJobId?: number | null;
 };
 
 export type AttentionWorkspace = ProjectWorkspaceBrief;
@@ -369,7 +374,7 @@ async function listProjectWorkspaceBriefs(
     query: `query ($orgId: String!, $first: StringOrInt, $filter: String) {
       organization(ids: [$orgId]) {
         edges { node { workspace(first: $first, after: "0", sort: "-lastJobDate", filter: $filter) {
-          edges { node { id name lastJobStatus lastJobDate policyComplianceStatus } }
+          edges { node { id name lastJobStatus lastJobDate policyComplianceStatus driftStatus driftAdd driftChange driftDestroy driftJobId } }
         } } }
       }
     }`,
@@ -396,6 +401,11 @@ async function listProjectWorkspaceBriefs(
       lastJobStatus: edge.node.lastJobStatus,
       lastJobDate: edge.node.lastJobDate ?? undefined,
       policyComplianceStatus: edge.node.policyComplianceStatus ?? undefined,
+      driftStatus: edge.node.driftStatus ?? null,
+      driftAdd: edge.node.driftAdd ?? null,
+      driftChange: edge.node.driftChange ?? null,
+      driftDestroy: edge.node.driftDestroy ?? null,
+      driftJobId: edge.node.driftJobId ?? null,
     })),
   };
 }

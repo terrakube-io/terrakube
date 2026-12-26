@@ -85,10 +85,9 @@ public class LogsServiceApi implements ProcessLogs {
 
     @Override
     public void sendStructuredUpdate(Integer jobId, String stepId, String structuredJson) {
-        // No-op: this transport (io.executor.log-via-api=true) has no Redis stream to push to.
-        // Structured output still reaches the UI via the existing poll-based /context/v1 GET/POST
-        // path (ApplyStructuredOutputService/PlanStructuredOutputService), unaffected by this -
-        // it just doesn't get the new live-push latency improvement in this deployment mode.
+        // No-op: live <jobId>-context SSE updates are published server-side by
+        // ContextController.patchContext(...) when structured output patches are persisted, so
+        // the executor does not need to push structured updates over Redis in LogViaApi=true mode.
     }
 
     // Best effort: if the API still refuses the batch after the client's retries, the lines are
@@ -103,9 +102,9 @@ public class LogsServiceApi implements ProcessLogs {
         }
     }
 
-    // The scheduler thread is shared (it also refreshes the job heartbeat), so it skips a round
-    // instead of queueing behind a flush that is already sending these lines.
-    @Scheduled(fixedDelay = 5000)  // Send logs every 5 seconds
+    // Runs on the default taskScheduler (isolated from watchdogTaskScheduler) and skips a round
+    // instead of queueing behind a manual flush() that is already sending these lines.
+    @Scheduled(fixedDelayString = "${io.terrakube.executor.logs.apiFlushIntervalMs:2000}")
     public void sendBatchedLogs() {
         if (!sendLock.tryLock()) {
             return;

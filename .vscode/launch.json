@@ -25,14 +25,14 @@
         {
             "type": "java",
             "name": "Run Executor",
+            "preLaunchTask": "setup-secret",
             "request": "launch",
             "cwd": "${workspaceFolder}",
             "mainClass": "io.terrakube.executor.ExecutorApplication",
             "projectName": "executor",
             "args": "-Xmx512m -Xms256m",
             "vmArgs": "-Dcom.sun.management.jmxremote.port=45557 -Dcom.sun.management.jmxremote.rmi.port=45557 -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false",
-            "envFile": "${workspaceFolder}/.envExecutor",
-            "preLaunchTask": "setup-secret"
+            "envFile": "${workspaceFolder}/.envExecutor"
         },
         {
             "type": "node",

@@ -17,6 +17,7 @@ import io.terrakube.executor.service.status.JobCancelledBeforeStartException;
 import io.terrakube.executor.service.status.UpdateJobStatus;
 import io.terrakube.executor.service.terraform.ContextRevision;
 import io.terrakube.executor.service.terraform.TerraformExecutor;
+import io.terrakube.executor.service.workspace.security.ExecutorTokenManager;
 import io.terrakube.executor.service.workspace.security.JobContextHolder;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.springframework.boot.availability.AvailabilityChangeEvent;
@@ -58,6 +59,12 @@ public class ExecutorJobImpl implements ExecutorJob {
     WorkspaceSecurity workspaceSecurity;
     private ExecutorLogsProperties logsProperties = new ExecutorLogsProperties();
     private StepOutputArchiveService stepOutputArchiveService;
+    private ExecutorTokenManager executorTokenManager;
+
+    @Autowired(required = false)
+    void setExecutorTokenManager(ExecutorTokenManager executorTokenManager) {
+        this.executorTokenManager = executorTokenManager;
+    }
 
     @Autowired(required = false)
     void setStepOutputArchiveService(StepOutputArchiveService stepOutputArchiveService) {
@@ -112,7 +119,7 @@ public class ExecutorJobImpl implements ExecutorJob {
             ApplicationEventPublisher eventPublisher,
             JobExecutionWatchdog jobExecutionWatchdog,
             ExecutorCapacityGate executorCapacityGate,
-            RedisTemplate<String, Object> redisTemplate,
+            @Autowired(required = false) RedisTemplate<String, Object> redisTemplate,
             @Autowired(required = false) OpaExecutorService opaExecutorService,
             @Autowired(required = false) ProcessLogs logsService) {
         this(setupWorkspace, terraformExecutor, updateJobStatus, executorFlagsProperties,
@@ -131,7 +138,7 @@ public class ExecutorJobImpl implements ExecutorJob {
             ApplicationEventPublisher eventPublisher,
             JobExecutionWatchdog jobExecutionWatchdog,
             ExecutorCapacityGate executorCapacityGate,
-            RedisTemplate<String, Object> redisTemplate,
+            @Autowired(required = false) RedisTemplate<String, Object> redisTemplate,
             @Autowired(required = false) OpaExecutorService opaExecutorService,
             @Autowired(required = false) ProcessLogs logsService,
             @Autowired(required = false) WorkspaceSecurity workspaceSecurity) {
@@ -202,7 +209,15 @@ public class ExecutorJobImpl implements ExecutorJob {
             }
             // After executeJob, so the structured-output drain has already minted every revision.
             ContextRevision.end(terraformJob.getJobId(), terraformJob.getExecutionEpoch());
-            JobContextHolder.clear();
+            // Flush buffered logs and delete the API heartbeat while JobContextHolder and
+            // ExecutorTokenManager still hold active credentials for API calls.
+            if (logsService != null) {
+                try {
+                    logsService.flush();
+                } catch (Exception e) {
+                    log.warn("Failed to flush logs for job {}: {}", terraformJob.getJobId(), e.getMessage());
+                }
+            }
             if (workspaceSecurity != null) {
                 workspaceSecurity.cleanTerraformCredentials();
             }
@@ -214,7 +229,15 @@ public class ExecutorJobImpl implements ExecutorJob {
                 log.error(e.getMessage());
             }
 
-            jobExecutionWatchdog.markFree();
+            try {
+                jobExecutionWatchdog.markFree();
+            } catch (Exception e) {
+                log.error("Failed to mark watchdog free: {}", e.getMessage());
+            }
+            JobContextHolder.clear();
+            if (executorTokenManager != null) {
+                executorTokenManager.clear();
+            }
             if (executorFlagsProperties.isEphemeral()) {
                 executorCapacityGate.release();
                 shutdownService.shutdownApplication();
@@ -242,6 +265,9 @@ public class ExecutorJobImpl implements ExecutorJob {
     // one Redis round-trip instead of its own 30s interval. Channel name is duplicated as a
     // literal in ExecutorAvailabilityListener (api module has no shared module with this one).
     private void publishExecutorAvailable() {
+        if (redisTemplate == null) {
+            return;
+        }
         try {
             redisTemplate.convertAndSend("terrakube:executor-available", "");
         } catch (DataAccessException e) {

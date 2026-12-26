@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.storage.gcp;
 
 import com.google.api.gax.paging.Page;
 import com.google.cloud.storage.*;
+import io.terrakube.api.plugin.storage.model.PresignedUrl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -12,14 +13,18 @@ import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -358,5 +363,127 @@ class GcpStorageTypeServiceImplTest {
 
         gcpStorageTypeService.deleteCurrentTerraformState("org1", "ws1");
         verify(storage).delete(BlobId.of(bucketName, key));
+    }
+
+    @Test
+    void savesReadsAndDeletesPlanPlanJsonAndOutputs() throws IOException {
+        gcpStorageTypeService.saveTerraformPlan("org1", "ws1", "10", "step1",
+                new ByteArrayInputStream("plan".getBytes(StandardCharsets.UTF_8)), 4);
+        gcpStorageTypeService.saveTerraformPlanJson("org1", "ws1", "10", "step1",
+                new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2);
+        gcpStorageTypeService.saveStepOutput("org1", "10", "step1",
+                new ByteArrayInputStream("out".getBytes(StandardCharsets.UTF_8)), 3);
+        gcpStorageTypeService.saveStepOutputPart("org1", "10", "step1", 1,
+                new ByteArrayInputStream("part".getBytes(StandardCharsets.UTF_8)), 4);
+
+        verify(storage).createFrom(argThat((BlobInfo b) ->
+                "tfstate/org1/ws1/10/step1/terraformLibrary.tfPlan".equals(b.getBlobId().getName())), any(Path.class));
+        verify(storage).createFrom(argThat((BlobInfo b) ->
+                "tfstate/org1/ws1/10/step1/terraformLibrary.tfPlan.json".equals(b.getBlobId().getName())), any(Path.class));
+        verify(storage).createFrom(argThat((BlobInfo b) ->
+                "tfoutput/org1/10/step1.tfoutput".equals(b.getBlobId().getName())), any(Path.class));
+        verify(storage).createFrom(argThat((BlobInfo b) ->
+                "tfoutput/org1/10/step1.parts/000001.part".equals(b.getBlobId().getName())), any(Path.class));
+
+        when(storage.get(BlobId.of(bucketName, "tfstate/org1/ws1/10/step1/terraformLibrary.tfPlan.json"))).thenReturn(blob);
+        when(blob.getContent()).thenReturn("{\"v\":1}".getBytes(StandardCharsets.UTF_8));
+        assertEquals("{\"v\":1}", new String(gcpStorageTypeService.getTerraformPlanJson("org1", "ws1", "10", "step1"), StandardCharsets.UTF_8));
+
+        gcpStorageTypeService.deleteStepOutputPart("org1", "10", "step1", 1);
+        verify(storage).delete(BlobId.of(bucketName, "tfoutput/org1/10/step1.parts/000001.part"));
+    }
+
+    @Test
+    void generatesSignedUrlsFallsBackOnErrorAndStreamsArtifacts() throws Exception {
+        when(storage.signUrl(any(BlobInfo.class), anyLong(), any(TimeUnit.class), any(Storage.SignUrlOption[].class)))
+                .thenReturn(URI.create("https://storage.googleapis.com/signed").toURL());
+
+        Optional<PresignedUrl> uploadUrl = gcpStorageTypeService.generateArtifactUploadUrl("org1", "ws1", 12, Duration.ofMinutes(15));
+        assertTrue(uploadUrl.isPresent());
+        assertEquals("PUT", uploadUrl.get().method());
+        assertEquals("application/gzip", uploadUrl.get().headers().get("Content-Type"));
+
+        Optional<PresignedUrl> downloadUrl = gcpStorageTypeService.generateArtifactDownloadUrl("org1", "ws1", 12, Duration.ofMinutes(15));
+        assertTrue(downloadUrl.isPresent());
+        assertEquals("GET", downloadUrl.get().method());
+
+        when(storage.signUrl(any(BlobInfo.class), anyLong(), any(TimeUnit.class), any(Storage.SignUrlOption[].class)))
+                .thenThrow(new IllegalStateException("No signing key"));
+        assertTrue(gcpStorageTypeService.generateArtifactUploadUrl("org1", "ws1", 12, Duration.ofMinutes(15)).isEmpty());
+
+        gcpStorageTypeService.saveJobArtifactsStream("org1", "ws1", 12,
+                new ByteArrayInputStream("tar".getBytes(StandardCharsets.UTF_8)), 3);
+        verify(storage).createFrom(argThat((BlobInfo b) ->
+                "plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz".equals(b.getBlobId().getName())), any(Path.class));
+
+        when(storage.get(BlobId.of(bucketName, "plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz"))).thenReturn(blob);
+        when(blob.exists()).thenReturn(true);
+        com.google.cloud.ReadChannel reader = mock(com.google.cloud.ReadChannel.class);
+        when(blob.reader()).thenReturn(reader);
+        assertTrue(gcpStorageTypeService.openJobArtifactsStream("org1", "ws1", 12).isPresent());
+
+        when(storage.get(BlobId.of(bucketName, "plan-artifacts/org1/ws1/99/plan-artifacts.tar.gz"))).thenReturn(null);
+        assertTrue(gcpStorageTypeService.openJobArtifactsStream("org1", "ws1", 99).isEmpty());
+    }
+
+    @Test
+    void cachesVerifiesAndServesBinariesReadOnly() throws Exception {
+        Path binFile = Files.createTempFile("gcp-bin-", ".tmp");
+        try {
+            Files.writeString(binFile, "binary-data");
+            gcpStorageTypeService.saveCachedBinary("terraform", "1.9.5", "linux", "amd64", binFile, "abc123");
+            verify(storage).createFrom(argThat((BlobInfo b) ->
+                    "tfbinary/terraform/1.9.5/linux_amd64/terraform".equals(b.getBlobId().getName())), eq(binFile));
+            verify(storage).create(argThat((BlobInfo b) ->
+                    "tfbinary/terraform/1.9.5/linux_amd64/terraform.sha256".equals(b.getBlobId().getName())), eq("abc123".getBytes(StandardCharsets.UTF_8)));
+        } finally {
+            Files.deleteIfExists(binFile);
+        }
+
+        Blob binBlob = mock(Blob.class);
+        Blob sumBlob = mock(Blob.class);
+        when(binBlob.exists()).thenReturn(true);
+        when(sumBlob.exists()).thenReturn(true);
+        when(sumBlob.getContent()).thenReturn("abc123".getBytes(StandardCharsets.UTF_8));
+        when(storage.get(BlobId.of(bucketName, "tfbinary/terraform/1.9.5/linux_amd64/terraform"))).thenReturn(binBlob);
+        when(storage.get(BlobId.of(bucketName, "tfbinary/terraform/1.9.5/linux_amd64/terraform.sha256"))).thenReturn(sumBlob);
+
+        assertTrue(gcpStorageTypeService.cachedBinaryExists("terraform", "1.9.5", "linux", "amd64"));
+        assertEquals(Optional.of("abc123"), gcpStorageTypeService.getCachedBinaryChecksum("terraform", "1.9.5", "linux", "amd64"));
+
+        when(storage.signUrl(any(BlobInfo.class), anyLong(), any(TimeUnit.class), any(Storage.SignUrlOption[].class)))
+                .thenReturn(URI.create("https://storage.googleapis.com/bin-signed").toURL());
+        assertEquals("https://storage.googleapis.com/bin-signed",
+                gcpStorageTypeService.generateBinaryDownloadUrl("terraform", "1.9.5", "linux", "amd64", Duration.ofMinutes(15))
+                        .orElseThrow().url());
+    }
+
+    @Test
+    void writesWriteOnceStateHistoryWithoutTouchingLiveStateAndThrowsConflictOnDuplicate() throws Exception {
+        Path stateFile = Files.createTempFile("gcp-state-", ".json");
+        try {
+            Files.writeString(stateFile, "{\"version\":4}");
+            gcpStorageTypeService.saveTerraformStateJsonHistory("org1", "ws1", "hist-1", stateFile, 13L);
+            gcpStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-1", stateFile, 13L);
+
+            verify(storage).createFrom(argThat((BlobInfo b) ->
+                    "tfstate/org1/ws1/state/hist-1.json".equals(b.getBlobId().getName())),
+                    eq(stateFile), eq(Storage.BlobWriteOption.doesNotExist()));
+            verify(storage).createFrom(argThat((BlobInfo b) ->
+                    "tfstate/org1/ws1/state/hist-1.raw.json".equals(b.getBlobId().getName())),
+                    eq(stateFile), eq(Storage.BlobWriteOption.doesNotExist()));
+            verify(storage, never()).createFrom(argThat((BlobInfo b) ->
+                    b != null && "tfstate/org1/ws1/terraform.tfstate".equals(b.getBlobId().getName())), any(Path.class));
+
+            when(storage.createFrom(argThat((BlobInfo b) ->
+                    b != null && "tfstate/org1/ws1/state/hist-dup.raw.json".equals(b.getBlobId().getName())),
+                    eq(stateFile), any(Storage.BlobWriteOption[].class)))
+                    .thenThrow(new StorageException(412, "Precondition Failed"));
+
+            assertThrows(io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException.class,
+                    () -> gcpStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-dup", stateFile, 13L));
+        } finally {
+            Files.deleteIfExists(stateFile);
+        }
     }
 }

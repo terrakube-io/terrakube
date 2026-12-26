@@ -140,6 +140,7 @@ const WORKSPACE_SETTINGS_SECTION_LABELS: Record<string, string> = {
   sshkey: "SSH key",
   webhook: "Webhook",
   notifications: "Notifications",
+  drift: "Drift detection",
   "state-shared": "State shared",
   "team-access": "Team access",
   advanced: "Destruction and deletion",
@@ -702,9 +703,19 @@ export const WorkspaceDetails = ({
               <WorkspaceStates
                 orgId={organizationId}
                 workspace={workspace}
-                run={latestJob ? { id: latestJob.id, status: latestJob.status, at: latestJob.updatedDate } : undefined}
+                run={
+                  latestJob
+                    ? { id: latestJob.id, status: latestJob.status, at: latestJob.updatedDate, via: latestJob.via }
+                    : undefined
+                }
                 runLink={runLink}
                 onRunClick={changeJob}
+                canCheckDrift={
+                  planJob &&
+                  (!workspace.attributes?.driftAutoRemediate ||
+                    workspace.attributes.requireApproveToApply ||
+                    approveJob)
+                }
               />
               {workspace.attributes.source === "empty" &&
               workspace.attributes.branch === "remote-content" &&
@@ -1079,6 +1090,7 @@ export const WorkspaceDetails = ({
               orgTemplates={orgTemplates}
               manageWorkspace={manageWorkspace}
               planJob={planJob}
+              approveJob={approveJob}
               onWorkspaceUpdate={() => loadWorkspace(false)}
               activeSection={settingsSection || "general"}
             />

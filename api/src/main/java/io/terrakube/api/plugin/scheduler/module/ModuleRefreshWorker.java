@@ -62,6 +62,7 @@ public class ModuleRefreshWorker {
 
         Map<String, Ref> rawRepoTags;
         try {
+            validateRelationshipOwnership(module);
             rawRepoTags = moduleRefreshMetrics.timeLsRemote(
                     () -> getVersionFromRepository(module.source(), module.vcs(), module.ssh()));
         } catch (Exception e) {
@@ -138,6 +139,26 @@ public class ModuleRefreshWorker {
             }
         });
         return canonicalVersions;
+    }
+
+    private void validateRelationshipOwnership(ModuleRefreshTarget module) {
+        UUID orgId = module.organizationId();
+        if (module.vcs() != null) {
+            UUID vcsOrgId = module.vcs().getOrganization() != null
+                    ? module.vcs().getOrganization().getId()
+                    : null;
+            if (orgId == null || vcsOrgId == null || !orgId.equals(vcsOrgId)) {
+                throw new IllegalStateException("VCS does not belong to the module organization");
+            }
+        }
+        if (module.ssh() != null) {
+            UUID sshOrgId = module.ssh().getOrganization() != null
+                    ? module.ssh().getOrganization().getId()
+                    : null;
+            if (orgId == null || sshOrgId == null || !orgId.equals(sshOrgId)) {
+                throw new IllegalStateException("SSH does not belong to the module organization");
+            }
+        }
     }
 
     private Map<String, Ref> getVersionFromRepository(String source, Vcs vcs, Ssh ssh)

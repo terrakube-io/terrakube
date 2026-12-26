@@ -1,12 +1,15 @@
 package io.terrakube.api.plugin.workspace;
 
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronization;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.JobVia;
 import io.terrakube.api.rs.workspace.Workspace;
-import lombok.RequiredArgsConstructor;
+import io.terrakube.api.plugin.scheduler.drift.DriftRecordingService;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -23,15 +26,24 @@ import java.util.Optional;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class WorkspaceJobStatusService {
 
     private final JobRepository jobRepository;
     private final WorkspaceRepository workspaceRepository;
 
-    // Set by Spring, and not part of the constructor, so a service built by hand without it simply records no drift.
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private io.terrakube.api.plugin.scheduler.drift.DriftCheckService driftCheckService;
+    private final DriftRecordingService driftRecording;
+
+    public WorkspaceJobStatusService(JobRepository jobRepository, WorkspaceRepository workspaceRepository) {
+        this(jobRepository, workspaceRepository, null);
+    }
+
+    @Autowired
+    public WorkspaceJobStatusService(JobRepository jobRepository, WorkspaceRepository workspaceRepository,
+            DriftRecordingService driftRecording) {
+        this.jobRepository = jobRepository;
+        this.workspaceRepository = workspaceRepository;
+        this.driftRecording = driftRecording;
+    }
 
     /** What the workspace shows: the status, and since when. */
     public record Shown(JobStatus status, Date date) {
@@ -112,33 +124,30 @@ public class WorkspaceJobStatusService {
 
     /** A scheduled or automated drift plan is a drift check. Failed workspace drift runs increment failure tracking. */
     private void recordDrift(Job changed) {
-        if (driftCheckService == null) {
+        if (driftRecording == null) {
             return;
         }
-        if (changed.getStatus() == JobStatus.failed) {
-            if (changed.getDriftResult() != null || !JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())) {
-                return;
-            }
-            try {
-                driftCheckService.recordFailure(changed.getId());
-            } catch (RuntimeException e) {
-                log.warn("Could not record the drift failure of job {}: {}", changed.getId(), e.getMessage());
-            }
+        boolean failure = changed.getStatus() == JobStatus.failed;
+        boolean drift = JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia());
+        if (failure ? !drift : changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
             return;
         }
-        if (changed.getStatus() != JobStatus.completed && changed.getStatus() != JobStatus.noChanges) {
-            return;
-        }
-        boolean allowBackfill = changed.getDriftResult() != null
-                && JobVia.WORKSPACE_DRIFT.getValue().equals(changed.getVia())
-                && changed.getPlanAdd() != null;
+        boolean allowBackfill = !failure && drift && changed.getPlanAdd() != null;
         if (changed.getDriftResult() != null && !allowBackfill) {
             return;
         }
-        try {
-            driftCheckService.record(changed.getId());
-        } catch (RuntimeException e) {
-            log.warn("Could not record the drift check of job {}: {}", changed.getId(), e.getMessage());
+        int jobId = changed.getId();
+        // The reconciliation transaction still owns the job lock. A REQUIRES_NEW reader
+        // must wait for commit to see the terminal status, and never run on rollback.
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    driftRecording.recordOrQueue(jobId, failure);
+                }
+            });
+        } else {
+            driftRecording.recordOrQueue(jobId, failure);
         }
     }
 }

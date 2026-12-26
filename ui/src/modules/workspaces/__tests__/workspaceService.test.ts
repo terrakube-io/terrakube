@@ -159,6 +159,22 @@ describe("workspaceService.listWorkspaces", () => {
 describe("workspaceService.listWorkspacePage", () => {
   beforeEach(() => mockApiPost.mockReset());
 
+  it.each([
+    ["clean", "driftStatus=='clean'"],
+    ["drifted", "driftStatus=='drifted'"],
+    ["auto_paused", "driftAutoPaused==true"],
+  ])("applies the %s drift filter", async (driftStatus, expected) => {
+    mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
+    await workspaceService.listWorkspacePage({
+      organizationId: "org",
+      first: 20,
+      after: 0,
+      sort: "name_asc",
+      driftStatus,
+    });
+    expect(mockApiPost.mock.calls[0][1].variables.filter).toContain(expected);
+  });
+
   it("filters by drift and counts the drifted workspaces only when the list asks for it", async () => {
     mockApiPost.mockResolvedValue({ isError: false, responseCode: 200, data: {} });
     const request = { organizationId: "org", first: 20, after: 0, sort: "name_asc" as const, projectId: "p1" };

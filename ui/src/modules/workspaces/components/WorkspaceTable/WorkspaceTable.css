@@ -84,8 +84,12 @@
 }
 
 .workspace-col-status {
-  width: 130px;
+  width: 150px;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 
 .workspace-col-policy {
@@ -105,7 +109,6 @@
   color: var(--tk-text-secondary);
   white-space: nowrap;
 }
-
 .workspace-col-cost {
   width: 120px;
   flex-shrink: 0;

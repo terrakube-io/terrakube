@@ -11,7 +11,7 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.project.Project;
 import lombok.RequiredArgsConstructor;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -31,7 +31,7 @@ public class ProjectOrganizationChangeHook implements LifeCycleHook<Project> {
         }
         guard.lockOrganizations(source, project.getOrganization());
         if (workspaces.countLiveByProject(project.getId().toString()) != 0) {
-            throw new WorkspaceManagementException(HttpStatus.SC_CONFLICT,
+            throw new WorkspaceManagementException(HttpStatus.CONFLICT.value(),
                     "A project with workspaces cannot be moved to another organization");
         }
     }

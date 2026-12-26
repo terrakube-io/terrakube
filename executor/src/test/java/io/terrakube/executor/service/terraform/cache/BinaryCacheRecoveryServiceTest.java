@@ -2,6 +2,7 @@ package io.terrakube.executor.service.terraform.cache;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -10,6 +11,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -332,5 +336,47 @@ class BinaryCacheRecoveryServiceTest {
         assertTrue(binary.canExecute());
         verify(terraformState, never()).downloadTerraformBinary(anyString(), anyBoolean(), anyString(), anyString(), any());
         assertEquals(0, meterRegistry.find("terrakube.executor.binary.cache.invalid").counters().size());
+    }
+
+    @Test
+    void resolveUsesReadOnlyApiBinaryCacheWhenEnabledWithoutCallingTerraformStateDownload() throws Exception {
+        ApiBinaryCacheClient apiClient = mock(ApiBinaryCacheClient.class);
+        when(apiClient.isEnabled()).thenReturn(true);
+        when(apiClient.downloadVerifiedBinary(eq("terraform"), eq("1.9.5"), anyString(), anyString(), any(File.class), any(Instant.class)))
+                .thenAnswer(inv -> {
+                    File target = inv.getArgument(4);
+                    writeBytes(target, "#!/bin/sh\necho terraform".getBytes());
+                    assertTrue(target.setExecutable(true, true));
+                    return Optional.of(new ApiBinaryCacheClient.DownloadedBinary(target, "abc"));
+                });
+
+        subject.setApiBinaryCacheClient(apiClient);
+        assertTrue(subject.isApiBinaryCacheEnabled());
+
+        BinaryCacheRecoveryService.Resolution resolution = subject.resolve("1.9.5", false);
+
+        assertTrue(resolution.alreadyAvailable());
+        verify(terraformState, never()).downloadTerraformBinary(anyString(), anyBoolean(), anyString(), anyString(), any());
+        verify(terraformState, never()).saveTerraformBinary(anyString(), anyBoolean(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void resolveFailsClosedWhenApiBinaryCacheThrowsOrReturnsEmpty() throws Exception {
+        ApiBinaryCacheClient apiClient = mock(ApiBinaryCacheClient.class);
+        when(apiClient.isEnabled()).thenReturn(true);
+        when(apiClient.downloadVerifiedBinary(eq("terraform"), eq("1.9.9"), anyString(), anyString(), any(File.class), any(Instant.class)))
+                .thenThrow(new IllegalStateException("Cached terraform v1.9.9 SHA-256 mismatch"));
+
+        subject.setApiBinaryCacheClient(apiClient);
+
+        BinaryCacheRecoveryException mismatch = assertThrows(BinaryCacheRecoveryException.class,
+                () -> subject.resolve("1.9.9", false));
+        assertTrue(mismatch.getMessage().contains("SHA-256 mismatch"));
+        verify(terraformState, never()).downloadTerraformBinary(anyString(), anyBoolean(), anyString(), anyString(), any());
+
+        when(apiClient.downloadVerifiedBinary(eq("terraform"), eq("1.9.10"), anyString(), anyString(), any(File.class), any(Instant.class)))
+                .thenReturn(Optional.empty());
+        assertThrows(BinaryCacheRecoveryException.class, () -> subject.resolve("1.9.10", false));
+        verify(terraformState, never()).downloadTerraformBinary(anyString(), anyBoolean(), anyString(), anyString(), any());
     }
 }

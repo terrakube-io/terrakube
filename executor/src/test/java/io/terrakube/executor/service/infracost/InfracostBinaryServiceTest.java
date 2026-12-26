@@ -2,6 +2,7 @@ package io.terrakube.executor.service.infracost;
 
 import com.sun.net.httpserver.HttpServer;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
@@ -382,5 +383,28 @@ class InfracostBinaryServiceTest {
 
     private static String sha256Hex(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    }
+
+    @Test
+    void testGetInfracostBinary_ReadOnlyViaApiBinaryCacheNeverUploads() throws Exception {
+        ApiBinaryCacheClient apiClient = mock(ApiBinaryCacheClient.class);
+        when(apiClient.isEnabled()).thenReturn(true);
+        byte[] content = "#!/bin/sh\necho infracost".getBytes(StandardCharsets.UTF_8);
+        String sha = sha256Hex(content);
+        when(apiClient.downloadVerifiedBinary(eq("infracost"), eq("0.10.99"), anyString(), anyString(), any(File.class), any(Instant.class)))
+                .thenAnswer(inv -> {
+                    File target = inv.getArgument(4);
+                    Files.write(target.toPath(), content);
+                    assertTrue(target.setExecutable(true, true));
+                    return Optional.of(new ApiBinaryCacheClient.DownloadedBinary(target, sha));
+                });
+        service.setApiBinaryCacheClient(apiClient);
+
+        File resolved = service.getInfracostBinary("0.10.99", Instant.now().plusSeconds(30));
+
+        assertTrue(resolved.exists());
+        verify(terraformState, never()).downloadInfracostBinary(anyString(), anyString(), anyString(), any());
+        verify(terraformState, never()).saveInfracostBinary(anyString(), anyString(), anyString(), any());
+        verify(terraformState, never()).saveInfracostChecksum(anyString(), anyString(), anyString(), anyString());
     }
 }

@@ -3,7 +3,13 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Domain, FieldSpec } from "../../../src/domain/api/resourceSchema.ts";
-import { API_FIELDS, API_SCHEMA, ExecutionMode, JobStatus } from "../../../src/domain/generated/apiResources.ts";
+import {
+  API_FIELDS,
+  API_SCHEMA,
+  ExecutionMode,
+  JobStatus,
+  NotificationEventType,
+} from "../../../src/domain/generated/apiResources.ts";
 import { readModel, type TypeDescriptorJson } from "../lib/modelJson.mts";
 import { MODEL_FILE, RESOURCES_FILE } from "../lib/paths.mts";
 import { renderResources } from "../lib/renderResources.mts";
@@ -108,4 +114,10 @@ test("field specs retain enum references, date precision and independent respons
   assert.equal(Object.hasOwn(API_FIELDS.notification_configuration.bind(describeField), "signingSecret"), false);
   assert.deepEqual(API_FIELDS.job.selectOnly.planDurationMs, ["int64", "nullable", "computed"]);
   assert.deepEqual(API_FIELDS.job.selectOnly.variables, [{ map: "string" }, "nullable", "optional", "computed"]);
+});
+
+test("notification triggers require an event type and allow a null job status", () => {
+  const trigger = API_FIELDS.notification_trigger.bind(describeField);
+  assert.deepEqual(trigger.eventType.spec, [{ enum: NotificationEventType }]);
+  assert.deepEqual(trigger.jobStatus.spec, [{ enum: JobStatus }, "nullable"]);
 });

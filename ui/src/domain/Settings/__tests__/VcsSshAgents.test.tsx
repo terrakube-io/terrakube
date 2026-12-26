@@ -281,6 +281,38 @@ describe("VCS providers", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   });
 
+  const gitlabToken = () =>
+    provider({ name: "corp-gitlab", vcsType: "GITLAB", connectionType: "STANDALONE", clientId: null });
+
+  it("does not offer to connect a GitLab provider with an access token", async () => {
+    get.mockResolvedValueOnce({ data: { data: [gitlabToken()] } });
+    renderList();
+
+    expect(await screen.findByRole("heading", { name: "VCS providers (1)" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Connect to/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Not connected")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["keeps", "", undefined],
+    ["replaces", "glpat-new", "glpat-new"],
+  ])("%s the access token of a GitLab provider when the field is '%s'", async (_, typed, sent) => {
+    get.mockResolvedValueOnce({ data: { data: gitlabToken() } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    expect(await screen.findByDisplayValue("corp-gitlab")).toBeVisible();
+    expect(screen.getByLabelText("Application ID")).not.toBeVisible();
+    expect(screen.getByLabelText("Access token")).toHaveAttribute("type", "password");
+
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes.accessToken).toBe(sent);
+  });
+
   it("refuses to delete a provider that workspaces still use, with the count", async () => {
     const errorSpy = jest.spyOn(message, "error");
     get.mockResolvedValueOnce({ data: { data: [provider({ status: "COMPLETED" })] } });
@@ -395,6 +427,39 @@ describe("Add VCS provider", () => {
     // Secrets are typed into a password field.
     expect(screen.getByLabelText("Secret")).toHaveAttribute("type", "password");
     expect(screen.getByRole("button", { name: "Add and connect" })).toHaveClass("ant-btn-primary");
+  });
+
+  it("adds a GitLab connection with an access token, without the OAuth flow", async () => {
+    renderAdd();
+    fireEvent.click(screen.getByRole("radio", { name: "GitLab" }));
+    fireEvent.click(screen.getByRole("radio", { name: /GitLab.com with an access token/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByRole("heading", { name: "Create an access token on GitLab" })).toBeVisible();
+    expect(screen.getByText(/works until its expiration date or until you revoke it/)).toBeVisible();
+    expect(screen.queryByLabelText("Redirect URI")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Application ID")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Access token")).toHaveAttribute("type", "password");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "gitlab" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "glpat-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add VCS provider" }));
+
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    expect(axiosInstance.post).toHaveBeenCalledWith(
+      "organization/org-1/vcs",
+      {
+        data: {
+          type: "vcs",
+          attributes: expect.objectContaining({
+            vcsType: "GITLAB",
+            connectionType: "STANDALONE",
+            accessToken: "glpat-1",
+            apiUrl: "https://gitlab.com/api/v4",
+          }),
+        },
+      },
+      expect.anything()
+    );
   });
 
   it("waits for callback configuration before adding and connecting an OAuth provider", async () => {

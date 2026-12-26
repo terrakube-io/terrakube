@@ -5,10 +5,13 @@ import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import reactor.netty.http.client.HttpClient;
+import reactor.netty.http.client.HttpClientRequest;
+import reactor.netty.http.client.HttpClientResponse;
 import reactor.netty.resources.ConnectionProvider;
 
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 
 /**
  * Creates Reactor Netty clients with the API's standard outbound transport limits.
@@ -46,6 +49,13 @@ public final class ReactorNettyWebClientFactory {
 
     public static ReactorClientHttpConnector redirectingConnector(Duration responseTimeout) {
         return new ReactorClientHttpConnector(httpClient(DEFAULT_CONNECT_TIMEOUT, responseTimeout).followRedirect(true));
+    }
+
+    public static ReactorClientHttpConnector safeRedirectingConnector(
+            Duration responseTimeout,
+            BiPredicate<HttpClientRequest, HttpClientResponse> redirectPredicate) {
+        return new ReactorClientHttpConnector(
+                httpClient(DEFAULT_CONNECT_TIMEOUT, responseTimeout).followRedirect(redirectPredicate));
     }
 
     public static ReactorClientHttpConnector compressedConnector(Duration responseTimeout) {
