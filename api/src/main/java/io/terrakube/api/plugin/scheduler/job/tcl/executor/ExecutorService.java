@@ -764,7 +764,7 @@ public class ExecutorService {
                             vcs.get().getConnectionType().toString());
 
                     if (vcs.get().getConnectionType() == VcsConnectionType.OAUTH) {
-                        workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", vcs.get().getAccessToken());
+                        workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", tokenService.currentToken(vcs.get()));
                     } else {
                         if (toolsRepository == null || toolsRepository.isEmpty()) {
                             log.error(

@@ -51,7 +51,7 @@ class TokenServiceRefreshTaskTest {
         gitLabTokenService = mock(GitLabTokenService.class);
         scheduleVcsService = mock(ScheduleVcsService.class);
         tokenService = new TokenService(vcsRepository, mock(GitHubTokenService.class), mock(BitbucketTokenService.class),
-                gitLabTokenService, mock(AzDevOpsTokenService.class), scheduleVcsService);
+                gitLabTokenService, mock(AzDevOpsTokenService.class), scheduleVcsService, Vcs::getAccessToken);
 
         vcs = new Vcs();
         vcs.setId(UUID.randomUUID());

@@ -8,9 +8,7 @@ import java.text.ParseException;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.quartz.SchedulerException;
@@ -53,6 +51,12 @@ public class TokenService {
     AzDevOpsTokenService azDevOpsTokenService;
     ScheduleVcsService scheduleVcsService;
 
+    OAuthTokenReader recovery;
+
+    public String currentToken(Vcs vcs) {
+        return recovery.accessToken(vcs);
+    }
+
     /** Whether the provider gave a token for the code, and where to send the browser then (may be empty). */
     public record ConnectResult(boolean connected, String redirectUrl) {
     }
@@ -86,6 +90,9 @@ public class TokenService {
         if (token.refreshCron() != null) {
             vcs.setRefreshToken(token.refreshToken());
             vcs.setTokenExpiration(token.expiration());
+            vcs.setRefreshClaim(null);
+            vcs.setRefreshAfter(null);
+            vcs.setRefreshFailures(null);
             scheduleRefresh(token.refreshCron(), vcs);
         }
         vcs.setStatus(VcsStatus.COMPLETED);
@@ -156,60 +163,12 @@ public class TokenService {
         }
     }
 
-    public Map refreshAccessToken(String vcsId, VcsType vcsType, Date tokenExpiration, String clientId,
-            String clientSecret, String refreshToken, String callback, String endpoint) {
-        Map<String, Object> tokenInformation = new HashMap<>();
-        log.info("Renew Token before: {} {}", tokenExpiration, vcsId);
-
-        switch (vcsType) {
-            case BITBUCKET:
-                try {
-                    BitBucketToken bitBucketToken = bitbucketTokenService.refreshAccessToken(clientId, clientSecret,
-                            refreshToken, endpoint);
-                    tokenInformation.put("accessToken", bitBucketToken.getAccess_token());
-                    tokenInformation.put("refreshToken", bitBucketToken.getRefresh_token());
-                    tokenInformation.put("tokenExpiration",
-                            new Date(System.currentTimeMillis() + bitBucketToken.getExpires_in() * 1000));
-                } catch (TokenException e) {
-                    log.error(e.getMessage());
-                }
-                break;
-            case GITLAB:
-                try {
-                    GitLabToken gitLabToken = gitLabTokenService.refreshAccessToken(vcsId, clientId, clientSecret,
-                            refreshToken, callback, endpoint);
-                    tokenInformation.put("accessToken", gitLabToken.getAccess_token());
-                    tokenInformation.put("refreshToken", gitLabToken.getRefresh_token());
-                    tokenInformation.put("tokenExpiration",
-                            new Date(System.currentTimeMillis() + gitLabToken.getExpires_in() * 1000));
-                } catch (TokenException e) {
-                    log.error(e.getMessage());
-                }
-                break;
-            case AZURE_DEVOPS:
-                try {
-                    AzDevOpsToken azDevOpsToken = azDevOpsTokenService.refreshAccessToken(vcsId, clientSecret,
-                            refreshToken, callback, endpoint);
-                    tokenInformation.put("accessToken", azDevOpsToken.getAccess_token());
-                    tokenInformation.put("refreshToken", azDevOpsToken.getRefresh_token());
-                    tokenInformation.put("tokenExpiration",
-                            new Date(System.currentTimeMillis() + azDevOpsToken.getExpires_in() * 1000));
-                } catch (TokenException e) {
-                    log.error(e.getMessage());
-                }
-                break;
-            default:
-                break;
-        }
-        return tokenInformation;
-    }
-    
     // Get the access token for access to the supplied repository, ownerAndRepo is
     // an array of the owner and the repository name
     public String getAccessToken(String[] ownerAndRepo, Vcs vcs)
             throws JsonMappingException, JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException,
             VcsTokenAcquisitionException {
-        String token = vcs.getAccessToken();
+        String token = currentToken(vcs);
         // If the token is already set, return it, normally this is oAuth token
         if (token!=null && !token.isEmpty()) return token;
         
@@ -237,7 +196,7 @@ public class TokenService {
             log.info("Getting access token for repository {} using vcs id: {}", gitPath, vcs.getId());
         }
 
-        String token = vcs.getAccessToken();
+        String token = currentToken(vcs);
         // If the token is already set, return it, normally this is oAuth token
         if (token != null && !token.isEmpty()) return token;
 

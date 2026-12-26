@@ -66,6 +66,15 @@ class ExecutionLeaseRedisIntegrationTest {
     }
 
     @Test
+    void sweepLeaseIsExclusiveAndIndependentOfJobDispatch() {
+        ExecutionLease sweep = ExecutionLease.acquireVcsSweep(redisTemplate).orElseThrow();
+        assertThat(ExecutionLease.acquireVcsSweep(redisTemplate)).isEmpty();
+        acquire(12345).orElseThrow().release();
+        sweep.release();
+        ExecutionLease.acquireVcsSweep(redisTemplate).orElseThrow().release();
+    }
+
+    @Test
     void onlyOneWorkerHoldsTheLockAndReleaseFreesIt() {
         ExecutionLease first = acquire(100).orElseThrow();
 

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.*;
 import io.terrakube.api.repository.JobRepository;
@@ -13,9 +14,9 @@ import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
-import lombok.AllArgsConstructor;
+
 import lombok.Getter;
-import lombok.Setter;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.Git;
@@ -33,20 +34,20 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.*;
 
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Service
 @Getter
-@Setter
 @Slf4j
 public class TclService {
+    private final OAuthTokenReader tokens;
 
     private static final String IMPORT_DIRECTORY = "%s/.terraform-spring-boot/importCommands/%s";
 
-    JobRepository jobRepository;
+    private final JobRepository jobRepository;
     private final JobOutcomeMetrics outcomes;
-    StepRepository stepRepository;
-    TemplateRepository templateRepository;
-    VcsRepository vcsRepository;
+    private final StepRepository stepRepository;
+    private final TemplateRepository templateRepository;
+    private final VcsRepository vcsRepository;
 
     @Transactional
     public Job initJobConfiguration(Job job) {
@@ -271,13 +272,13 @@ public class TclService {
                 }
                 break;
             case "AZURE_DEVOPS", "AZURE_SP_MI":
-                importCredentialProvider = new UsernamePasswordCredentialsProvider("dummy", vcs.getAccessToken());
+                importCredentialProvider = new UsernamePasswordCredentialsProvider("dummy", tokens.accessToken(vcs));
                 break;
             case "GITLAB":
-                importCredentialProvider = new UsernamePasswordCredentialsProvider("oauth2", vcs.getAccessToken());
+                importCredentialProvider = new UsernamePasswordCredentialsProvider("oauth2", tokens.accessToken(vcs));
                 break;
             case "BITBUCKET":
-                importCredentialProvider = new UsernamePasswordCredentialsProvider("x-token-auth", vcs.getAccessToken());
+                importCredentialProvider = new UsernamePasswordCredentialsProvider("x-token-auth", tokens.accessToken(vcs));
                 break;
             default:
                 importCredentialProvider = null;

@@ -1,0 +1,179 @@
+package io.terrakube.api;
+
+import io.terrakube.api.plugin.vcs.OAuthRecovery;
+import io.terrakube.api.plugin.vcs.discovery.gitlab.GitLabRepositoryDiscoveryService;
+import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.vcs.VcsStatus;
+import io.terrakube.api.rs.vcs.VcsType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+
+import java.time.Duration;
+import java.util.Date;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
+
+class OAuthRecoveryTests extends ServerApplicationTests {
+    @Autowired OAuthRecovery recovery;
+    @Autowired GitLabRepositoryDiscoveryService discovery;
+    private Vcs connection;
+
+    private Vcs store(VcsType type, VcsStatus status) {
+        Vcs v = new Vcs();
+        v.setName("recovery-" + UUID.randomUUID());
+        v.setDescription("OAuth recovery test");
+        v.setOrganization(organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow());
+        v.setClientId("client");
+        v.setClientSecret("secret");
+        v.setEndpoint(wireMockServer.baseUrl());
+        v.setApiUrl(wireMockServer.baseUrl());
+        v.setVcsType(type);
+        v.setAccessToken("old");
+        v.setRefreshToken("original");
+        v.setTokenExpiration(new Date(0));
+        v.setStatus(status);
+        connection = vcsRepository.save(v);
+        return connection;
+    }
+
+    @AfterEach
+    void cleanup() {
+        wireMockServer.resetAll();
+        if (connection != null) vcsRepository.deleteById(connection.getId());
+    }
+
+    private Vcs latest() {
+        return vcsRepository.findById(connection.getId()).orElseThrow();
+    }
+
+    private void stubSuccess(int delay) {
+        wireMockServer.stubFor(post(anyUrl()).willReturn(okJson("""
+                {"access_token":"new","refresh_token":"rotated","expires_in":3600}
+                """).withFixedDelay(delay)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = VcsType.class, names = {"GITLAB", "BITBUCKET", "AZURE_DEVOPS"})
+    void recoversExistingErrorAndSkipsHealthyConnection(VcsType type) {
+        Vcs v = store(type, VcsStatus.ERROR);
+        stubSuccess(0);
+        assertThat(vcsRepository.dueForRefresh(new Date(), new Date(), PageRequest.of(0, 100))).contains(v.getId());
+        assertThat(recovery.accessToken(v)).isEqualTo("new");
+        assertThat(latest().getStatus()).isEqualTo(VcsStatus.COMPLETED);
+        assertThat(latest().getRefreshToken()).isEqualTo("rotated");
+        assertThat(latest().getTokenExpiration()).isAfter(new Date());
+        recovery.refresh(v.getId(), "quartz");
+        assertThat(recovery.accessToken(v)).isEqualTo("new");
+        wireMockServer.verify(1, postRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void requestAndQuartzReuseInFlightStartupRefresh() throws Exception {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
+        stubSuccess(800);
+        var sweep = CompletableFuture.runAsync(() -> recovery.refresh(v.getId(), "sweep"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> latest().getRefreshClaim() != null);
+        recovery.refresh(v.getId(), "quartz");
+        wireMockServer.stubFor(get(urlPathEqualTo("/groups")).willReturn(okJson("[]")));
+        discovery.listGroups(v);
+        wireMockServer.verify(getRequestedFor(urlPathEqualTo("/groups")).withHeader("Authorization", equalTo("Bearer new")));
+        sweep.get(5, TimeUnit.SECONDS);
+        wireMockServer.verify(1, postRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void backsOffRateLimitsWithoutLosingRefreshToken() {
+        Vcs v = store(VcsType.BITBUCKET, VcsStatus.COMPLETED);
+        wireMockServer.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(429).withHeader("Retry-After", "120")));
+        recovery.refresh(v.getId(), "sweep");
+        assertThat(latest().getRefreshAfter()).isAfter(new Date(System.currentTimeMillis() + 110_000));
+        assertThat(latest().getRefreshFailures()).isEqualTo(1);
+        assertThat(latest().getRefreshToken()).isEqualTo("original");
+        assertThat(latest().getStatus()).isEqualTo(VcsStatus.COMPLETED);
+        assertThatThrownBy(() -> recovery.accessToken(v)).hasMessageContaining("temporarily");
+        wireMockServer.verify(1, postRequestedFor(anyUrl()));
+        Vcs retry = latest();
+        retry.setRefreshAfter(new Date(0));
+        vcsRepository.save(retry);
+        stubSuccess(0);
+        recovery.refresh(v.getId(), "sweep");
+        assertThat(latest().getRefreshAfter()).isNull();
+        assertThat(latest().getRefreshFailures()).isNull();
+        assertThat(latest().getAccessToken()).isEqualTo("new");
+    }
+
+    @Test
+    void missingRefreshTokenRequiresReconnectWithoutContactingProvider() {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.ERROR);
+        v.setRefreshToken(null);
+        vcsRepository.save(v);
+        assertThatThrownBy(() -> recovery.accessToken(v)).hasMessageContaining("Reconnect");
+        assertThat(vcsRepository.dueForRefresh(new Date(), new Date(), PageRequest.of(0, 100)))
+                .doesNotContain(v.getId());
+        wireMockServer.verify(0, postRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void temporaryOutageKeepsStillValidCredential() {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
+        v.setTokenExpiration(new Date(System.currentTimeMillis() + 120_000));
+        vcsRepository.save(v);
+        wireMockServer.stubFor(post(anyUrl()).willReturn(serverError()));
+        recovery.refresh(v.getId(), "quartz");
+        assertThat(recovery.accessToken(latest())).isEqualTo("old");
+        assertThat(latest().getRefreshAfter()).isNotNull();
+        wireMockServer.verify(1, postRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void invalidGrantRequiresReconnectAndStopsRetries() {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
+        wireMockServer.stubFor(post(anyUrl()).willReturn(badRequest().withBody("{\"error\":\"invalid_grant\"}")));
+        assertThatThrownBy(() -> recovery.accessToken(v)).hasMessageContaining("Reconnect");
+        recovery.refresh(v.getId(), "sweep");
+        assertThat(latest().getStatus()).isEqualTo(VcsStatus.ERROR);
+        assertThat(latest().getRefreshToken()).isNull();
+        wireMockServer.verify(1, postRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void lateResponseCannotOverwriteAReconnect() throws Exception {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
+        stubSuccess(1000);
+        var sweep = CompletableFuture.runAsync(() -> recovery.refresh(v.getId(), "sweep"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> latest().getRefreshClaim() != null);
+        Vcs reconnected = latest();
+        reconnected.setRefreshClaim(null);
+        reconnected.setRefreshAfter(null);
+        reconnected.setAccessToken("reconnected");
+        reconnected.setRefreshToken("replacement");
+        reconnected.setTokenExpiration(new Date(System.currentTimeMillis() + 3600_000));
+        vcsRepository.save(reconnected);
+        sweep.get(5, TimeUnit.SECONDS);
+        assertThat(latest().getAccessToken()).isEqualTo("reconnected");
+        assertThat(latest().getRefreshToken()).isEqualTo("replacement");
+    }
+
+    @Test
+    void abandonedClaimExpiresButPendingCredentialsNeverRefresh() {
+        Vcs v = store(VcsType.AZURE_DEVOPS, VcsStatus.PENDING);
+        recovery.refresh(v.getId(), "sweep");
+        wireMockServer.verify(0, postRequestedFor(anyUrl()));
+        v.setStatus(VcsStatus.COMPLETED);
+        v.setRefreshClaim("lost");
+        v.setRefreshAfter(new Date(0));
+        vcsRepository.save(v);
+        stubSuccess(0);
+        assertThat(recovery.accessToken(v)).isEqualTo("new");
+        assertThat(latest().getRefreshClaim()).isNull();
+    }
+}

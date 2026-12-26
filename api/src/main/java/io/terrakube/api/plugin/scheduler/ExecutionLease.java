@@ -58,14 +58,14 @@ public class ExecutionLease {
     }
 
     private final RedisTemplate<String, Object> redisTemplate;
-    private final int jobId;
+    private final String jobId;
     private final String token;
     private final Duration lockTtl;
     private final Duration claimTtl;
     private final AtomicBoolean lost = new AtomicBoolean(false);
     private final AtomicBoolean released = new AtomicBoolean(false);
 
-    private ExecutionLease(RedisTemplate<String, Object> redisTemplate, int jobId, Duration lockTtl, Duration claimTtl) {
+    private ExecutionLease(RedisTemplate<String, Object> redisTemplate, String jobId, Duration lockTtl, Duration claimTtl) {
         this.redisTemplate = redisTemplate;
         this.jobId = jobId;
         this.token = UUID.randomUUID().toString();
@@ -75,6 +75,16 @@ public class ExecutionLease {
 
     /** Returns the lease when this worker got the lock; empty when it is held elsewhere or Redis is unreachable. */
     public static Optional<ExecutionLease> acquire(RedisTemplate<String, Object> redisTemplate, int jobId,
+            Duration lockTtl, Duration claimTtl) {
+        return acquire(redisTemplate, Integer.toString(jobId), lockTtl, claimTtl);
+    }
+
+    /** A separate namespace keeps the short sweep lease independent of numeric Terraform job ids. */
+    public static Optional<ExecutionLease> acquireVcsSweep(RedisTemplate<String, Object> redisTemplate) {
+        return acquire(redisTemplate, "vcs-oauth-sweep", Duration.ofSeconds(90), Duration.ZERO);
+    }
+
+    private static Optional<ExecutionLease> acquire(RedisTemplate<String, Object> redisTemplate, String jobId,
             Duration lockTtl, Duration claimTtl) {
         ExecutionLease lease = new ExecutionLease(redisTemplate, jobId, lockTtl, claimTtl);
         try {
@@ -134,10 +144,18 @@ public class ExecutionLease {
     }
 
     static String lockKey(int jobId) {
+        return lockKey(Integer.toString(jobId));
+    }
+
+    private static String lockKey(String jobId) {
         return LOCK_PREFIX + "{" + jobId + "}";
     }
 
     static String claimKey(int jobId, String stepId) {
+        return claimKey(Integer.toString(jobId), stepId);
+    }
+
+    private static String claimKey(String jobId, String stepId) {
         return CLAIM_PREFIX + "{" + jobId + "}:" + stepId;
     }
 

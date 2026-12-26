@@ -44,7 +44,7 @@ import io.terrakube.api.rs.job.JobStatus;
 public class GitLabWebhookServiceTest {
 
     private GitLabWebhookService newService() {
-        return new GitLabWebhookService(new ObjectMapper(), "https://localhost", "http://localhost",
+        return new GitLabWebhookService(Vcs::getAccessToken, new ObjectMapper(), "https://localhost", "http://localhost",
                 WebClient.builder(), 30, 25);
     }
 
@@ -843,7 +843,7 @@ public class GitLabWebhookServiceTest {
         void aStalledCreateIsReportedAsAnIoError() throws Exception {
             // HttpURLConnection reads a POST's status lazily; the timeout must still surface as the
             // ResourceAccessException ("I/O error on POST request ...") RestTemplate raised.
-            GitLabWebhookService shortTimeout = spy(new GitLabWebhookService(new ObjectMapper(), "https://localhost",
+            GitLabWebhookService shortTimeout = spy(new GitLabWebhookService(Vcs::getAccessToken, new ObjectMapper(), "https://localhost",
                     "http://localhost", WebClient.builder(), 1, 25));
             doReturn("42").when(shortTimeout).getGitlabProjectId(anyString(), anyString(), anyString());
             try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.NONE)) {

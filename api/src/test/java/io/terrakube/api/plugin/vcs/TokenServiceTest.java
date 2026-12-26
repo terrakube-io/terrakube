@@ -50,7 +50,7 @@ class TokenServiceTest {
                 bitbucketTokenService,
                 gitLabTokenService,
                 azDevOpsTokenService,
-                scheduleVcsService);
+                scheduleVcsService, Vcs::getAccessToken);
     }
 
     @Test

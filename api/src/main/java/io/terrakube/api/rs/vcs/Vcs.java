@@ -101,6 +101,19 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "token_expiration")
     private Date tokenExpiration;
 
+    @Exclude
+    @Column(name = "refresh_claim")
+    private String refreshClaim;
+
+    @Exclude
+    @Temporal(TemporalType.TIMESTAMP)
+    @Column(name = "refresh_after")
+    private Date refreshAfter;
+
+    @Exclude
+    @Column(name = "refresh_failures")
+    private Integer refreshFailures;
+
     @Column(name = "redirect_url")
     private String redirectUrl;
 

@@ -210,9 +210,9 @@ public class ModuleRefreshWorker {
             case GITHUB -> vcs.getConnectionType() == VcsConnectionType.OAUTH
                     ? new UsernamePasswordCredentialsProvider(vcs.getAccessToken(), "")
                     : new UsernamePasswordCredentialsProvider("x-access-token", tokenService.getAccessToken(source, vcs));
-            case BITBUCKET -> new UsernamePasswordCredentialsProvider("x-token-auth", vcs.getAccessToken());
-            case GITLAB -> new UsernamePasswordCredentialsProvider("oauth2", vcs.getAccessToken());
-            case AZURE_DEVOPS -> new UsernamePasswordCredentialsProvider("dummy", vcs.getAccessToken());
+            case BITBUCKET -> new UsernamePasswordCredentialsProvider("x-token-auth", tokenService.currentToken(vcs));
+            case GITLAB -> new UsernamePasswordCredentialsProvider("oauth2", tokenService.currentToken(vcs));
+            case AZURE_DEVOPS -> new UsernamePasswordCredentialsProvider("dummy", tokenService.currentToken(vcs));
             case AZURE_SP_MI -> new UsernamePasswordCredentialsProvider("dummy", azDevOpsTokenService.getAzureDefaultToken());
             default -> null;
         };

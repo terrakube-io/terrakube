@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -48,7 +49,7 @@ public class TclServiceTest {
     }
 
     private TclService subject() {
-        return new TclService(jobRepository, mock(JobOutcomeMetrics.class), stepRepository, templateRepository, vcsRepository);
+        return new TclService(Vcs::getAccessToken, jobRepository, mock(JobOutcomeMetrics.class), stepRepository, templateRepository, vcsRepository);
     }
 
     private String encodeYaml(String yaml) {

@@ -1,7 +1,5 @@
 package io.terrakube.api.plugin.scheduler;
 
-import java.util.Date;
-import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,19 +10,15 @@ import org.quartz.JobExecutionException;
 import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
-import io.terrakube.api.plugin.vcs.TokenService;
-import io.terrakube.api.repository.GitHubAppTokenRepository;
+import io.terrakube.api.plugin.vcs.OAuthRecovery;
 import io.terrakube.api.repository.VcsRepository;
 import io.terrakube.api.rs.vcs.Vcs;
-import io.terrakube.api.rs.vcs.VcsStatus;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
-import static io.terrakube.api.plugin.scheduler.ScheduleJobService.PREFIX_JOB_CONTEXT;
 
 @AllArgsConstructor
 @Component
@@ -35,10 +29,8 @@ public class ScheduleVcs implements org.quartz.Job {
 
     public static final String VCS_ID = "vcsId";
 
-    TokenService tokenService;
+    OAuthRecovery recovery;
     VcsRepository vcsRepository;
-    GitHubAppTokenRepository gitHubAppTokenRepository;
-    ScheduleGitHubAppTokenService scheduleGitHubAppTokenService;
 
     private static void deleteJob(JobExecutionContext jobExecutionContext) {
         try {
@@ -56,7 +48,6 @@ public class ScheduleVcs implements org.quartz.Job {
         }
     }
 
-    @Transactional
     @Override
     public void execute(JobExecutionContext jobExecutionContext) throws JobExecutionException {
         String vcsId = jobExecutionContext.getJobDetail().getJobDataMap().getString(VCS_ID);
@@ -93,30 +84,6 @@ public class ScheduleVcs implements org.quartz.Job {
             }
         }
 
-        if (vcs.getStatus().equals(VcsStatus.COMPLETED)) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> newTokenInformation = tokenService.refreshAccessToken(
-                    vcs.getId().toString(),
-                    vcs.getVcsType(),
-                    vcs.getTokenExpiration(),
-                    vcs.getClientId(),
-                    vcs.getClientSecret(),
-                    vcs.getRefreshToken(),
-                    vcs.getCallback(),
-                    vcs.getEndpoint());
-
-            if (!newTokenInformation.isEmpty()) {
-                Vcs tempVcs = vcsRepository.getReferenceById(vcs.getId());
-                tempVcs.setAccessToken((String) newTokenInformation.get("accessToken"));
-                tempVcs.setRefreshToken((String) newTokenInformation.get("refreshToken"));
-                tempVcs.setTokenExpiration((Date) newTokenInformation.get("tokenExpiration"));
-                vcsRepository.save(tempVcs);
-            } else {
-                Vcs tempVcs = vcsRepository.getReferenceById(vcs.getId());
-                tempVcs.setStatus(VcsStatus.ERROR);
-                vcsRepository.save(tempVcs);
-                log.warn("VCS connection {} marked ERROR after failed token refresh", vcs.getId());
-            }
-        }
+        recovery.refresh(vcs.getId(), "quartz");
     }
 }
