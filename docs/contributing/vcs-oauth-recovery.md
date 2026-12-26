@@ -12,11 +12,23 @@ needed. For rollback, drain new replicas first and leave the columns in place.
 
 ## What happens after an outage
 
-The API starts a background scan immediately and repeats it every 15 seconds.
-The scan selects up to 32 due connections per replica and uses four workers.
-A short Redis lease protects scan dispatch. If Redis is unavailable the next
-scan tries again. Set `io.terrakube.vcs.recovery.enabled=false` to disable the
-scan. Quartz and request recovery remain active.
+The API registers one Quartz job named `TerrakubeV2_VcsOAuthRecovery` in
+the shared JDBC job store. Its first scan is due immediately. Every 15 seconds,
+Quartz assigns the scan to an available API replica. Joining replicas reuse the
+existing trigger. After an outage, Quartz reschedules a misfired trigger for
+immediate execution. The scan checks the current database state.
+
+Quartz prevents overlapping scans for this job. The selected pod dispatches
+up to 32 due connections to its pool of four workers. A short Redis lease
+protects dispatch. If Redis is unavailable the next scan tries again.
+Workers can still be running on another pod when the next scan starts, so
+each connection also has a database claim.
+
+Use the same scheduler name, Quartz database and recovery setting on all pods.
+Set `io.terrakube.vcs.recovery.enabled=false` across the deployment to remove
+the shared sweep job at startup. Per-connection Quartz jobs and request
+recovery remain active. Remove the sweep before rolling back to a version
+that lacks its Quartz job class.
 
 Quartz and the scan renew tokens within five minutes of expiry. An existing
 `ERROR` connection with a refresh token is eligible immediately. If the access
