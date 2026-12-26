@@ -1,0 +1,126 @@
+package io.terrakube.api.plugin.mcp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.*;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import io.terrakube.api.plugin.routing.PublicUrls;
+import io.terrakube.api.plugin.token.login.DexExchangeClient.Grant;
+import io.terrakube.api.plugin.token.login.PkceUtil;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.crypto.encrypt.Encryptors;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.*;
+
+@Service
+@ConditionalOnProperty(name = "io.terrakube.mcp.enabled", havingValue = "true")
+final class McpGrants {
+    private final JdbcTemplate db;
+    private final ObjectMapper mapper;
+    private final byte[] key;
+    private final TextEncryptor cipher;
+    final String base;
+    final String resource;
+
+    McpGrants(JdbcTemplate db, ObjectMapper mapper, PublicUrls urls,
+              @Value("${io.terrakube.mcp.secret}") String secret,
+              @Value("${io.terrakube.token.pat}") String pat,
+              @Value("${io.terrakube.token.internal}") String internal) {
+        this.db = db;
+        this.mapper = mapper;
+        base = urls.apiBaseUrl();
+        resource = base + "/mcp";
+        key = Base64.getDecoder().decode(secret);
+        if (key.length < 32 || secret.equals(pat) || secret.equals(internal)) {
+            throw new IllegalStateException("McpSecret requires a dedicated base64 key of at least 32 bytes");
+        }
+        cipher = Encryptors.delux(secret,"74657272616b7562652d6d63702d7631");
+    }
+
+    static long now() { return Instant.now().getEpochSecond(); }
+
+    String save(String kind, Object payload, long expires) {
+        String token = PkceUtil.generateCodeVerifier();
+        try {
+            db.update("insert into mcp_grant (grant_hash,grant_kind,payload,expires_at) values (?,?,?,?)",
+                hash(token),kind,cipher.encrypt(mapper.writeValueAsString(payload)),expires);
+            return token;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Invalid grant");
+        }
+    }
+
+    static String hash(String token) {
+        if (token == null || !token.matches("[A-Za-z0-9_-]{64}")) throw new IllegalArgumentException();
+        return PkceUtil.codeChallengeS256(token);
+    }
+
+    <T> T get(String kind, String token, Class<T> type) {
+        var rows = db.queryForList("select payload from mcp_grant where grant_hash=? and grant_kind=? and expires_at>?",
+            String.class,hash(token),kind,now());
+        if (rows.isEmpty()) throw new IllegalArgumentException();
+        try {
+            return mapper.readValue(cipher.decrypt(rows.getFirst()),type);
+        } catch (Exception e) {
+            throw new IllegalArgumentException();
+        }
+    }
+
+    boolean consume(String kind, String token) {
+        return db.update("update mcp_grant set consumed=1 where grant_hash=? and grant_kind=? and consumed=0 and expires_at>?",
+            hash(token),kind,now()) == 1;
+    }
+
+    void revoke(String session) {
+        db.update("delete from mcp_grant where grant_hash=? and grant_kind='session'",hash(session));
+    }
+
+    void checkSession(String session) {
+        get("session",session,String.class);
+    }
+
+    boolean capacity(String kind, int limit) {
+        return db.queryForObject("select count(*) from mcp_grant where grant_kind=?",Integer.class,kind) < limit;
+    }
+
+    @Scheduled(fixedDelay = 300000)
+    void cleanup() {
+        db.update("delete from mcp_grant where expires_at<=?",now());
+    }
+
+    String issue(Grant grant, String client, String session, long expires) throws JOSEException {
+        var user = grant.identity();
+        var claims = new JWTClaimsSet.Builder().issuer(resource).audience(resource).subject(grant.subject())
+            .issueTime(new Date()).expirationTime(new Date(expires * 1000)).jwtID(UUID.randomUUID().toString())
+            .claim("client_id",client).claim("sid",session).claim("scope","mcp:read")
+            .claim("name",user.name() == null ? user.email() : user.name())
+            .claim("email",user.email()).claim("groups",user.groups()).build();
+        var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256).type(new JOSEObjectType("at+jwt")).build(),claims);
+        jwt.sign(new MACSigner(key));
+        return jwt.serialize();
+    }
+
+    Jwt verify(String token) throws Exception {
+        SignedJWT jwt = SignedJWT.parse(token);
+        if (!JWSAlgorithm.HS256.equals(jwt.getHeader().getAlgorithm())
+                || !new JOSEObjectType("at+jwt").equals(jwt.getHeader().getType())
+                || !jwt.verify(new MACVerifier(key))) throw new SecurityException();
+        var claims = jwt.getJWTClaimsSet();
+        if (!resource.equals(claims.getIssuer()) || !List.of(resource).equals(claims.getAudience())
+                || !"mcp:read".equals(claims.getStringClaim("scope"))
+                || !claims.getExpirationTime().after(new Date())) throw new SecurityException();
+        checkSession(claims.getStringClaim("sid"));
+        return Jwt.withTokenValue(token).headers(h -> h.putAll(jwt.getHeader().toJSONObject()))
+            .claims(c -> c.putAll(claims.getClaims())).issuer(resource).issuedAt(claims.getIssueTime().toInstant())
+            .expiresAt(claims.getExpirationTime().toInstant()).build();
+    }
+}

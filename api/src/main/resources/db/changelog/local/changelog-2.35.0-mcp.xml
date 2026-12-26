@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-mcp-grants" author="terrakube">
+        <createTable tableName="mcp_grant">
+            <column name="grant_hash" type="varchar(64)"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="grant_kind" type="varchar(16)"><constraints nullable="false"/></column>
+            <column name="payload" type="text"><constraints nullable="false"/></column>
+            <column name="expires_at" type="bigint"><constraints nullable="false"/></column>
+            <column name="consumed" type="int" defaultValueNumeric="0"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex indexName="mcp_grant_expiry" tableName="mcp_grant"><column name="expires_at"/></createIndex>
+    </changeSet>
+</databaseChangeLog>

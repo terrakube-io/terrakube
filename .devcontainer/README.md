@@ -57,6 +57,8 @@ You can also run the `install-common` VS Code task (or start the **Terrakube Pos
 compound). Afterwards, run **Java: Clean Java Language Server Workspace** (`Reload and delete`)
 from the Command Palette so Eclipse JDT LS imports `terrakube-common`.
 
+For optional read-only MCP and Codex login, see [local MCP setup](../docs/ops/mcp.md#local-devcontainer).
+
 ### Single-domain mode
 
 To run the stack with the UI, API, registry and Dex all on

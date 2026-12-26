@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.security.authentication.dex;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.routing.PublicUrls;
 import io.terrakube.api.plugin.security.token.InternalTokenMintingService;
 import io.terrakube.api.plugin.token.TokenProperties;
 import io.terrakube.api.plugin.token.login.TerraformLoginProperties;
@@ -60,6 +61,7 @@ class RemoteStateScopeTest {
             context.addBeanFactoryPostProcessor(factory -> {
                 factory.registerSingleton("steps", steps);
                 factory.registerSingleton("tokens", properties);
+                factory.registerSingleton("publicUrls", new PublicUrls("", "terrakube-api.localhost", "", ""));
                 factory.registerSingleton("login", mock(TerraformLoginProperties.class));
                 factory.registerSingleton("mapper", new ObjectMapper());
                 factory.registerSingleton("pat", mock(PatRepository.class));

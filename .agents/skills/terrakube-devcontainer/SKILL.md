@@ -9,6 +9,8 @@ This skill documents how to connect to the PostgreSQL database, inspect service 
 
 ---
 
+For MCP and Dex callback testing, see [local MCP setup](../../../docs/ops/mcp.md#local-devcontainer) and the [MCP development workflow](../terrakube-mcp/SKILL.md).
+
 ## 1. Local Environment Architecture & Network Topology
 
 The local development stack runs in Docker under the `terrakube-network` bridge network. Standard browsers and operating systems automatically resolve `*.localhost` to the loopback address (`127.0.0.1`), eliminating the need for custom `/etc/hosts` or DNS mappings.
