@@ -3,9 +3,9 @@ import {
   SyncOutlined,
   ExclamationCircleOutlined,
   InfoCircleOutlined,
-  CloseCircleOutlined,
   StopOutlined,
   ClockCircleOutlined,
+  MinusCircleOutlined,
 } from "@ant-design/icons";
 import { JobStatus } from "../../../domain/types";
 
@@ -23,7 +23,7 @@ export function getWorkspaceStatusIcon(status?: string) {
     case "NeverExecuted":
       return <InfoCircleOutlined />;
     case JobStatus.Rejected:
-      return <CloseCircleOutlined />;
+      return <MinusCircleOutlined />;
     case JobStatus.Cancelled:
     case JobStatus.Failed:
       return <StopOutlined />;

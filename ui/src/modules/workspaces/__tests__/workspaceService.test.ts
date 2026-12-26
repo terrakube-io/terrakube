@@ -287,6 +287,7 @@ describe("workspaceService.listWorkspacePage", () => {
                 status_running: { pageInfo: { totalRecords: 5 } },
                 status_completed: { pageInfo: { totalRecords: 6 } },
                 status_NeverExecuted: { pageInfo: { totalRecords: 7 } },
+                status_rejected: { pageInfo: { totalRecords: 8 } },
                 policyAll: { pageInfo: { totalRecords: 5 } },
                 policy_COMPLIANT: { pageInfo: { totalRecords: 3 } },
                 policy_NON_COMPLIANT: { pageInfo: { totalRecords: 1 } },
@@ -338,6 +339,10 @@ describe("workspaceService.listWorkspacePage", () => {
     expect(result.data?.pageInfo).toEqual({ endCursor: "40", hasNextPage: true, totalRecords: 42 });
     expect(result.data?.statusCounts.running).toBe(5);
     expect(result.data?.statusCounts.NeverExecuted).toBe(7);
+    expect(result.data?.statusCounts.rejected).toBe(8);
+    expect(mockApiPost.mock.calls[0][1].variables).toEqual(
+      expect.objectContaining({ status_rejected: expect.stringContaining('lastJobStatus=="rejected"') })
+    );
     expect(result.data?.policyCounts).toEqual({ All: 5, COMPLIANT: 3, NON_COMPLIANT: 1, EXEMPTED: 0, UNKNOWN: 1 });
     expect(result.data?.workspaces[0]).toEqual(
       expect.objectContaining({
