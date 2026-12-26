@@ -9,6 +9,8 @@ import io.terrakube.api.rs.webhook.WebhookEvent;
 import io.terrakube.api.rs.webhook.WebhookEventPathType;
 import io.terrakube.api.rs.webhook.WebhookEventType;
 import io.terrakube.api.rs.workspace.Workspace;
+import jakarta.persistence.EntityManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,11 @@ import java.util.UUID;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Soft deleting a workspace keeps its webhook rows. The flat webhook and webhook event collections
@@ -38,6 +45,12 @@ class WebhookSoftDeletedWorkspaceTest extends ServerApplicationTests {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private EntityManager em;
+
+    @Autowired
+    private TransactionTemplate transactions;
 
     private Team team;
     private String token;
@@ -80,6 +93,65 @@ class WebhookSoftDeletedWorkspaceTest extends ServerApplicationTests {
             jdbcTemplate.update("UPDATE workspace SET deleted = true WHERE id = ?", workspace.getId().toString());
         }
         teamRepository.delete(team);
+    }
+
+    @Test
+    void duplicateRowsAreLazyAndResolveInIdOrder() {
+        transactions.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Webhook duplicate = newWebhook(liveWorkspace);
+            em.clear();
+            Workspace workspace = em.find(Workspace.class, liveWorkspace.getId());
+            assertFalse(em.getEntityManagerFactory().getPersistenceUnitUtil().isLoaded(workspace, "webhookRows"));
+            UUID first = java.util.stream.Stream.of(duplicate.getId(), liveWebhook.getId())
+                    .min(java.util.Comparator.comparing(UUID::toString)).orElseThrow();
+            assertEquals(first, workspace.getWebhook().getId());
+
+            UUID migrated = first.equals(duplicate.getId()) ? liveWebhook.getId() : duplicate.getId();
+            em.find(Webhook.class, migrated).setMigratedV2(true);
+            em.flush();
+            em.clear();
+            assertEquals(migrated, em.find(Workspace.class, liveWorkspace.getId()).getWebhook().getId());
+        });
+    }
+
+    @Test
+    void removingManagedWebhookDoesNotCascadeItBackFromWorkspace() {
+        transactions.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace workspace = em.find(Workspace.class, liveWorkspace.getId());
+            Webhook webhook = workspace.getWebhook();
+            assertSame(workspace, webhook.getWorkspace());
+            em.remove(webhook);
+            em.flush();
+            em.clear();
+            assertNull(em.find(Workspace.class, liveWorkspace.getId()).getWebhook());
+        });
+    }
+
+    @Test
+    void softDeletingManagedWorkspaceHidesItsLoadedWebhook() {
+        transactions.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Workspace workspace = em.find(Workspace.class, liveWorkspace.getId());
+            assertSame(workspace, workspace.getWebhook().getWorkspace());
+            workspace.setDeleted(true);
+            em.flush();
+            em.clear();
+            assertNull(em.find(Webhook.class, liveWebhook.getId()));
+        });
+    }
+
+    @Test
+    void workspaceResolvesItsOwnWebhookAndMigratedRepositoryQuery() {
+        liveWebhook.setMigratedV2(true);
+        webhookRepository.saveAndFlush(liveWebhook);
+        Workspace found = workspaceRepository.findAllWithMigratedWebhook().stream()
+                .filter(w -> w.getId().equals(liveWorkspace.getId()))
+                .findFirst().orElseThrow();
+        assertEquals(liveWebhook.getId(), found.getWebhook().getId());
+        assertTrue(workspaceRepository.findSourcesWithMigratedWebhook()
+                .contains(liveWorkspace.getSource()));
     }
 
     @Test

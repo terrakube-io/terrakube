@@ -6,9 +6,14 @@ import io.terrakube.api.rs.policy.PolicyComplianceStatus;
 import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.project.access.ProjectAccess;
 import io.terrakube.api.rs.workspace.Workspace;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -36,6 +41,10 @@ class ProjectSummaryTests extends ServerApplicationTests {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
+    private final List<String> webhookIds = new ArrayList<>();
     private final List<Project> projects = new ArrayList<>();
     private Project busy;
     private Project quiet;
@@ -66,6 +75,7 @@ class ProjectSummaryTests extends ServerApplicationTests {
 
     @AfterEach
     void removeProjects() {
+        webhookIds.forEach(id -> jdbcTemplate.update("delete from webhook where id = ?", id));
         // Workspaces are soft-deleted, so detach them before removing the projects they point at. Plain SQL avoids
         // optimistic locking clashes with background updates and with the detached entities this test mutates.
         for (Project project : projects) {
@@ -74,6 +84,67 @@ class ProjectSummaryTests extends ServerApplicationTests {
             jdbcTemplate.update("delete from project_access where project_id = ?", id);
             jdbcTemplate.update("delete from project where id = ?", id);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void projectAndInboxPagesAvoidPerRowQueries(boolean withWebhooks) {
+        for (int i = 0; i < 50; i++) {
+            Project project = project("scale-" + i);
+            ProjectAccess access = new ProjectAccess();
+            access.setName(PROJECT_ONLY_TEAM);
+            access.setRole("read");
+            access.setProject(project);
+            project.getProjectAccess().add(access);
+            projectRepository.save(project);
+            Workspace row = workspace(project, "scale-" + i, JobStatus.completed, PolicyComplianceStatus.COMPLIANT, false);
+            jdbcTemplate.update("update workspace set drift_status = 'drifted' where id = ?", row.getId().toString());
+            if (withWebhooks) {
+                String webhookId = UUID.randomUUID().toString();
+                jdbcTemplate.update("insert into webhook (id, workspace_id, remote_hook_id, migrated_v2) values (?, ?, ?, ?)",
+                        webhookId, row.getId().toString(), "scale-hook-" + i, false);
+                webhookIds.add(webhookId);
+            }
+        }
+        String token = generatePAT(PROJECT_ONLY_TEAM);
+        // Compare the same request at two sizes. Allow a few extra batches, never one read per row.
+        var stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        boolean enabled = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            for (String field : List.of("projectSummary", "workspace")) {
+                boolean projectsPage = field.equals("projectSummary");
+                int size = projectsPage ? 50 : 25;
+                String query = projectsPage
+                        ? summaryQuery("name=ini=*scale-*", "+name", size, 0, "id name workspaceCount teamCount driftedCount")
+                        : "{ organization(ids: [\"" + ORG + "\"]) { edges { node { "
+                        + "workspace(first: " + size + ", after: \"0\", sort: \"+driftFirstSeen,+name\", "
+                        + "filter: \"driftStatus=='drifted';name=ini=*health-scale-*\") { "
+                        + "edges { node { id name project { edges { node { name ownerTeam } } } } } "
+                        + "pageInfo { totalRecords } } } } } }";
+                String small = query.replace("first: " + size, "first: 1");
+                pageStatements(token, field, small, 1, stats);
+                long single = pageStatements(token, field, small, 1, stats);
+                long full = pageStatements(token, field, query, size, stats);
+                System.out.printf("PAGE_SQL field=%s webhooks=%s single=%d rows=%d full=%d%n",
+                        field, withWebhooks, single, size, full);
+                org.junit.jupiter.api.Assertions.assertTrue(full <= single + 8,
+                        field + " SQL statements grew from " + single + " to " + full);
+            }
+        } finally {
+            stats.setStatisticsEnabled(enabled);
+        }
+    }
+
+    private long pageStatements(String token, String field, String query, int size, Statistics stats) {
+        long before = stats.getPrepareStatementCount();
+        given().headers("Authorization", "Bearer " + token)
+                .contentType("application/json").body(Map.of("query", query))
+                .post("/graphql/api/v1").then().log().ifValidationFails()
+                .statusCode(200).body("$", not(hasKey("errors")))
+                .rootPath("data.organization.edges[0].node." + field)
+                .body("edges.size()", is(size)).body("pageInfo.totalRecords", is(50));
+        return stats.getPrepareStatementCount() - before;
     }
 
     @Test

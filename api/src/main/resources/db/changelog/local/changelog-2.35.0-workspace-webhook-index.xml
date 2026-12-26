@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!-- The lazy workspace relationship uses the existing FK. Preserve legacy duplicates
+         and restore the lookup index only where it is missing. -->
+    <changeSet id="2-35-0-workspace-webhook-index" author="terrakube">
+        <preConditions onFail="MARK_RAN" onError="HALT">
+            <not><indexExists tableName="webhook" indexName="idx_webhook_workspace_id"/></not>
+        </preConditions>
+        <createIndex tableName="webhook" indexName="idx_webhook_workspace_id" unique="false">
+            <column name="workspace_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

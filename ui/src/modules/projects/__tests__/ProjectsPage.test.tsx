@@ -203,6 +203,19 @@ describe("ProjectsPage", () => {
     }
   });
 
+  it("does not reload a table page when the project counts arrive", async () => {
+    let finish!: () => void;
+    (projectService.getProjectIndexCounts as jest.Mock).mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve({ isError: false, data: counts });
+      })
+    );
+    renderProjectsPage("/organizations/org-1/projects?view=table");
+    await screen.findByText("Billing API");
+    await act(async () => finish());
+    expect(projectService.listProjectSummaries).toHaveBeenCalledTimes(1);
+  });
+
   it("loads the list once on first load, after the groups are known", async () => {
     renderProjectsPage();
     await screen.findByText("Billing API");
