@@ -166,7 +166,7 @@ x-traefik_dev_labels: &traefik_dev_labels
   ## Single-domain routes on terrakube.${DOMAIN} (docs/single-domain/route-table.yaml), used with
   ## scripts/setupDevelopmentEnvironment.sh --single-domain. They are harmless in split-domain mode:
   ## the UI never requests these paths on its own host.
-  traefik.http.routers.terrakube-sd-api.rule: Host(`terrakube.${DOMAIN}`) && (Path(`/.well-known/terraform.json`) || Path(`/.well-known/openid-configuration`) || Path(`/.well-known/jwks`) || PathPrefix(`/api/`) || PathPrefix(`/webhook/`) || PathPrefix(`/callback/`) || PathPrefix(`/access-token/`))
+  traefik.http.routers.terrakube-sd-api.rule: Host(`terrakube.${DOMAIN}`) && (Path(`/.well-known/terraform.json`) || Path(`/.well-known/openid-configuration`) || Path(`/.well-known/jwks`) || Path(`/.well-known/oauth-protected-resource/api/mcp`) || Path(`/.well-known/oauth-authorization-server/api/mcp`) || PathPrefix(`/api/`) || PathPrefix(`/webhook/`) || PathPrefix(`/callback/`) || PathPrefix(`/access-token/`))
   traefik.http.routers.terrakube-sd-api.entrypoints: websecure
   traefik.http.routers.terrakube-sd-api.tls: true
   traefik.http.routers.terrakube-sd-api.priority: 100

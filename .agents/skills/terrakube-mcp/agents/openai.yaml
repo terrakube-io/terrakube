@@ -1,0 +1,4 @@
+interface:
+  display_name: "Terrakube MCP"
+  short_description: "Develop and test read-only Terrakube MCP tools and OAuth"
+  default_prompt: "Use $terrakube-mcp to extend and verify a read-only Terrakube MCP tool."

@@ -19,6 +19,16 @@ routes:
     component: api
     status: canonical
     auth: public
+  - prefix: /.well-known/oauth-protected-resource/api/mcp
+    match: exact
+    component: api
+    status: canonical
+    auth: public
+  - prefix: /.well-known/oauth-authorization-server/api/mcp
+    match: exact
+    component: api
+    status: canonical
+    auth: public
   - prefix: /api/private-registry/
     match: prefix
     component: registry
@@ -44,6 +54,8 @@ routes:
       - /logs
       - /version
       - /oauth
+      - /mcp
+      - /mcp-oauth
       - /webhook
       - /callback
       - /app

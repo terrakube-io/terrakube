@@ -59,7 +59,7 @@ import lombok.Setter;
 @CreatePermission(expression = "team plan job OR team limited plan job OR team project limited plan job")
 @UpdatePermission(expression = Job.UPDATE)
 @DeletePermission(expression = "user is a super service OR user is a superuser")
-@Include(rootLevel = false)
+@Include(rootLevel = false, description = "A workspace template execution with ordered steps.")
 @Getter
 @Setter
 @Entity(name = "job")

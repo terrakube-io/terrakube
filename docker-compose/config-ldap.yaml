@@ -72,6 +72,7 @@ staticClients:
       - "/device/callback"
       - "http://localhost:10000/login"
       - "http://localhost:10001/login"
+      - "https://terrakube-api.localhost/mcp-oauth/callback"
       # When io.terrakube.token.login.enabled=true the CLI never redirects here;
       # only the API callback below is used:
       # - "https://terrakube-api.localhost/oauth/callback"

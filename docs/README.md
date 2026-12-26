@@ -6,6 +6,7 @@ The full user and administrator documentation is at [docs.terrakube.io](https://
 
 | Page | Read it when |
 | --- | --- |
+| [Read-only MCP](ops/mcp.md) | You want to connect Codex, review generated reads or validate the OAuth flow. |
 | [Executor log output](ops/executor-log-output.md) | You want to know where step output goes and which settings control it. |
 | [Live output stream protocol](ops/live-output-stream-protocol.md) | You are writing a client for the live output streams, or debugging a stream that reconnects or closes. |
 | [Output delivery contract](ops/output-delivery-contract.md) | You want to know what output survives an executor dying, and what can still be lost. |

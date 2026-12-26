@@ -97,6 +97,7 @@ public class DexWebSecurityAdapter {
         @Bean
         @Order(2)
         public SecurityFilterChain filterChain(HttpSecurity http,
+                                               io.terrakube.api.plugin.routing.PublicUrls urls,
                                                TokenProperties tokenProperties,
                                                ObjectMapper objectMapper,
                                                PatRepository patRepository,
@@ -151,6 +152,7 @@ public class DexWebSecurityAdapter {
                                         AuthenticationManagerResolver<HttpServletRequest> authenticationManagerResolver = DexAuthenticationManagerResolver
                                                         .builder()
                                                         .dexIssuerUri(tokenProperties.getIssuerUri())
+                                                        .mcpIssuer(urls.apiBaseUrl() + "/mcp")
                                                         .dexAudiences(tokenProperties.isAudienceValidation()
                                                                 ? acceptedAudiences(tokenProperties.getClientId(), tokenProperties.getExtraAudiences())
                                                                 : List.of())

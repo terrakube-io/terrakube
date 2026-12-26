@@ -178,4 +178,5 @@
     <include file="/db/changelog/local/changelog-2.35.0-binary-inventory.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-drift-check-admission.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-drift-record-retry.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-mcp.xml"/>
 </databaseChangeLog>

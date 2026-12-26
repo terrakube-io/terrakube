@@ -65,6 +65,20 @@ public class ConsentPageRenderer {
         return page("Authorize Terrakube CLI login", body);
     }
 
+    public String renderMcp(String email, String client, String redirect, String csrf, String action) {
+        return page("Terrakube MCP", """
+            <h1>Allow read-only access?</h1>
+            <p>Unverified client <strong>%s</strong> requests access as %s to your accessible Terrakube
+            resources, job diagnostics and non-sensitive state outputs for up to eight hours.</p>
+            <p>Return to %s</p>
+            <form method="post" action="%s">
+              <input type="hidden" name="csrf" value="%s">
+              <button type="submit" name="decision" value="approve">Allow reads</button>
+              <button type="submit" name="decision" value="deny">Deny</button>
+            </form>
+            """.formatted(escape(client), escape(email), escape(redirect), escape(action), escape(csrf)));
+    }
+
     public String renderError(String message) {
         return page("Terrakube CLI login", """
             <h1>Login failed</h1>

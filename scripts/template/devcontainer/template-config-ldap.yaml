@@ -67,6 +67,7 @@ staticClients:
   redirectURIs:
   - 'TEMPLATE_DEVCONTAINER_REDIRECT'
   - 'TEMPLATE_DEVCONTAINER_API_URL/oauth/callback'
+  - 'TEMPLATE_DEVCONTAINER_API_URL/mcp-oauth/callback'
   - '/device/callback'
   - 'http://localhost:10000/login'
   - 'http://localhost:10001/login'

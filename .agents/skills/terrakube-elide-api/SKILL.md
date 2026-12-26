@@ -189,6 +189,8 @@ When introducing a new domain model or REST API capability to Terrakube:
 5. [ ] **Lifecycle Hooks**: If business side-effects (creating resources, notifying webhooks, validating data) are needed, create a `LifeCycleHook<T>` implementation in `io.terrakube.api.rs.hooks.<domain>` and bind it via `@LifeCycleHookBinding`.
 6. [ ] **Resource Model Export**: Regenerate `ui/src/domain/generated/resource-model.json` and then `ui/src/domain/generated/apiResources.ts` whenever entities, `@ReadPermission` on attributes, relationships, enums, or Liquibase `NOT NULL` constraints change (or after syncing with `main` if any of those changed).
 
+After changing the exported model, follow the [MCP generation and projection checks](../terrakube-mcp/SKILL.md). Review every new entity for safe read access or explicit exclusion.
+
 ### Regenerating `ui/src/domain/generated/resource-model.json`
 `ResourceModelExportTest` boots the API on Postgres 16 (Testcontainers, requires Docker/Podman) and fails CI if the committed JSON drifts from the live schema. Run from the repository root (running inside `api/` fails on `${revision}` parent POM resolution):
 ```bash
