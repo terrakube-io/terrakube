@@ -104,6 +104,6 @@
   color: var(--run-status-warning);
 }
 
-.run-status-icon:is([data-status="failed"], [data-status="cancelled"], [data-status="rejected"]) {
+.run-status-icon:is([data-status="failed"], [data-status="cancelled"]) {
   color: var(--run-status-error);
 }

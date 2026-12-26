@@ -348,11 +348,13 @@ public class ScheduleJob implements org.quartz.Job {
                 case cancelled:
                 case failed:
                 case rejected:
-                    if (job.getStatus().equals(JobStatus.rejected)) {
-                        executeOnRejectCommands(job);
-                    }
                     log.info("Deleting Failed/Cancelled/Rejected Job Context {} from Quartz", PREFIX_JOB_CONTEXT + job.getId());
-                    updateJobStepsWithStatus(job.getId(), JobStatus.failed);
+                    if (job.getStatus().equals(JobStatus.rejected)) {
+                        String approvalStepId = executeOnRejectCommands(job);
+                        closeStepsOfRejectedJob(job.getId(), approvalStepId);
+                    } else {
+                        updateJobStepsWithStatus(job.getId(), JobStatus.failed);
+                    }
                     updateJobStatusOnVcs(job, JobStatus.failed);
                     postPrCommentIfNeeded(job);
                     deschedule = true;
@@ -877,24 +879,35 @@ public class ScheduleJob implements org.quartz.Job {
     // Fire-and-forget: the job must stay rejected, so unlike the pending/approved paths the
     // job is never moved to queue and dispatch errors only get logged. The executor skips its
     // job status callbacks for rejected jobs so this run cannot resurrect the flow.
-    private void executeOnRejectCommands(Job job) {
+    private String executeOnRejectCommands(Job job) {
+        String approvalStepId = null;
         try {
             Flow flow = tclService.getNextFlow(job);
-            if (flow != null
-                    && FlowType.approval.name().equals(flow.getType())
-                    && flow.getOnReject() != null
-                    && !flow.getOnReject().isEmpty()) {
-                // Re-fire safety: concurrent firings are serialized by the execution lock in
-                // runExecution, and this dispatch happens before the teardown marks the approval
-                // step failed in the same transaction - so a later firing finds no pending step,
-                // getNextFlow returns null, and the hook cannot be dispatched twice.
-                String stepId = tclService.getCurrentStepId(job);
-                flow.setCommands(flow.getOnReject());
-                log.info("Executing onReject commands for job {} step {}", job.getId(), stepId);
-                executorService.execute(job, stepId, flow);
+            if (flow != null && FlowType.approval.name().equals(flow.getType())) {
+                approvalStepId = tclService.getCurrentStepId(job);
+                if (flow.getOnReject() != null && !flow.getOnReject().isEmpty()) {
+                    // Re-fire safety: concurrent firings are serialized by the execution lock in
+                    // runExecution, and this dispatch happens before the teardown closes the approval
+                    // step in the same run - so a later firing finds no pending step,
+                    // getNextFlow returns null, and the hook cannot be dispatched twice.
+                    flow.setCommands(flow.getOnReject());
+                    log.info("Executing onReject commands for job {} step {}", job.getId(), approvalStepId);
+                    executorService.execute(job, approvalStepId, flow);
+                }
             }
         } catch (Exception e) {
             log.error("Failed to execute onReject commands for job {}: {}", job.getId(), e.getMessage());
+        }
+        return approvalStepId;
+    }
+
+    private void closeStepsOfRejectedJob(int jobId, String approvalStepId) {
+        for (Step step : stepRepository.findByJobId(jobId)) {
+            if (step.getStatus().equals(JobStatus.pending) || step.getStatus().equals(JobStatus.running)) {
+                boolean discarded = step.getId().toString().equals(approvalStepId);
+                step.setStatus(discarded ? JobStatus.rejected : JobStatus.notExecuted);
+                stepRepository.save(step);
+            }
         }
     }
 

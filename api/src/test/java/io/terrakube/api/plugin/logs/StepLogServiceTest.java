@@ -157,6 +157,19 @@ class StepLogServiceTest {
     }
 
     @Test
+    void rejectedStepWithNoFinalObjectIsServedFromTheArchivedParts() throws Exception {
+        stepWithStatus(JobStatus.rejected);
+        when(storage.getStepOutputStream("o", "j", stepId.toString(), null))
+                .thenReturn(StepOutputStream.missing());
+        archivedParts("hook output\n");
+
+        StepLogService.StepLog result = service.resolve("o", "j", stepId.toString());
+
+        assertTrue(result.isExists());
+        assertTrue(result.isIncomplete());
+    }
+
+    @Test
     void failedStepWithNoFinalObjectIsServedFromTheArchivedPartsAsIncomplete() throws Exception {
         stepWithStatus(JobStatus.failed);
         finalObjectMissing();

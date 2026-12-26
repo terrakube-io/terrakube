@@ -143,7 +143,11 @@ export const StepConsole = ({
   const isPlanStep = /\bplan\b/.test(stepNameLower);
   const isDestroyStep = /\bdestroy\b/.test(stepNameLower);
   const isPlanOrApplyStep = isApplyStep || isPlanStep || isDestroyStep;
-  const stepFailed = item.status === "failed" || item.status === "cancelled" || /(^|\n)\s*Error: /.test(logText);
+  const stepFailed =
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "rejected" ||
+    /(^|\n)\s*Error: /.test(logText);
 
   // This phase's own snapshot has been loaded from a persisted context (even an explicit empty
   // array is authoritative evidence, not a persistence failure).

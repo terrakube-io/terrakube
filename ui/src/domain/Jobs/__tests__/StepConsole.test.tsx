@@ -153,3 +153,35 @@ it("renders the UI template from the job context without active content", () => 
   expect(link.getAttribute("style") ?? "").not.toMatch(/position\s*:/i);
   expect(link.closest('[style*="contain: paint"]')).not.toBeNull();
 });
+
+describe("a discarded step", () => {
+  const rejectedStep = { ...(item as object), name: "Approve Apply", status: "rejected" } as never;
+
+  const renderRejected = () =>
+    render(
+      <StepConsole
+        item={rejectedStep}
+        jobId="j"
+        organizationId="o"
+        structured={{ hasStructuredView: false, associatedPlanIsNoChange: true }}
+        uiType="structured"
+        contextAvailability="unavailable"
+      />
+    );
+
+  it("shows its log, without a no-op or a structured output notice", () => {
+    mockUseStepLog.mockReturnValue({
+      state: "success",
+      text: "onReject output",
+      truncated: false,
+      incomplete: false,
+      retry: jest.fn(),
+    });
+
+    renderRejected();
+
+    expect(screen.getByTestId("terminal")).toHaveTextContent("onReject output");
+    expect(screen.queryByText("Apply completed with no changes.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Structured output temporarily unavailable")).not.toBeInTheDocument();
+  });
+});

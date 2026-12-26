@@ -108,7 +108,8 @@ public class StepLogService {
         }
 
         boolean terminal = status
-                .map(s -> s == JobStatus.completed || s == JobStatus.failed || s == JobStatus.cancelled)
+                .map(s -> s == JobStatus.completed || s == JobStatus.failed || s == JobStatus.cancelled
+                        || s == JobStatus.rejected)
                 .orElse(false);
 
         String key = cacheKey(organizationId, jobId, stepId);

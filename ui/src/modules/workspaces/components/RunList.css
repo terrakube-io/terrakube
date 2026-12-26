@@ -13,7 +13,7 @@
   color: var(--run-status-success);
 }
 
-.workspace-status-pill:is([data-status="rejected"], [data-status="cancelled"]) .anticon {
+.workspace-status-pill[data-status="cancelled"] .anticon {
   color: var(--run-status-error);
 }
 

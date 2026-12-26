@@ -56,7 +56,8 @@ public class StreamingService {
             // which reads Job/Step outside any open Hibernate session - a lazy getReferenceById
             // proxy would throw "no session" the moment a field like getStatus() below is touched.
             Step step = stepRepository.findById(UUID.fromString(stepId)).orElseThrow();
-            if (step.getStatus().equals(JobStatus.completed) || step.getStatus().equals(JobStatus.failed)) {
+            if (step.getStatus() == JobStatus.completed || step.getStatus() == JobStatus.failed
+                    || step.getStatus() == JobStatus.rejected || step.getStatus() == JobStatus.notExecuted) {
                 return "";
             }
             String streamKey = step.getJob().getId() + streamKeySuffix;
