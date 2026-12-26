@@ -12,4 +12,10 @@
         </createTable>
         <createIndex indexName="mcp_grant_expiry" tableName="mcp_grant"><column name="expires_at"/></createIndex>
     </changeSet>
+    <!-- One-time reset of pre-release grants encrypted with the original Spring encryptor. -->
+    <changeSet id="2-35-0-mcp-reset-preview-grants" author="terrakube">
+        <delete tableName="mcp_grant">
+            <where>payload NOT LIKE 'v2:%'</where>
+        </delete>
+    </changeSet>
 </databaseChangeLog>

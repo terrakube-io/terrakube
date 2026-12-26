@@ -32,6 +32,14 @@ codex mcp login terrakube
 
 Check `/mcp` in Codex. Use `codex mcp logout terrakube` to remove local credentials. To invalidate a session on the server, POST its access or refresh token as the form parameter `token` to `/mcp-oauth/revoke` over TLS. Disable MCP and roll out all API replicas to remove these endpoints. Replacing the dedicated key invalidates existing grants and registrations. Schedule a coordinated restart and have clients register again.
 
+## Grant protection and preview upgrades
+
+Each API replica uses HKDF-SHA256 with separate versioned purpose labels to derive an AES-256-GCM grant key and an HS256 signing key from the same dedicated `McpSecret`. Grant encryption uses a fresh 96-bit IV per write and a 128-bit authentication tag. The API shares the AES-GCM implementation with Terrakube's internal encryption service. MCP never uses the internal token or the legacy Base36 decoder. Rotating the root secret rotates both keys together.
+
+Before upgrading a preview installation, disable MCP across all replicas or stop the old API writers. Wait for the rollout to finish before deploying the new version. A one-time Liquibase change removes pre-v2 rows from `mcp_grant`, including client registrations, pending authorizations, sessions and refresh grants. Other Terrakube credentials are unaffected. After all replicas run the same version, enable MCP, register clients again and sign in. For Codex, run `codex mcp logout terrakube` followed by `codex mcp login terrakube`.
+
+For rollback, disable MCP first and keep it disabled on the previous preview build. Rolling back the application cannot restore cleared grants. Return to the current version on all replicas before reconnecting clients.
+
 ## Single domain
 
 Use the same enablement and key settings as above. Set `TerrakubePublicUrl` to the shared HTTPS origin and leave `TerrakubeHostname` unset. Register `https://<host>/api/mcp-oauth/callback` on the broker's Dex client. Route these paths to the API without rewriting them.

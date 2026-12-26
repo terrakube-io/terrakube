@@ -25,6 +25,8 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 @lombok.extern.slf4j.Slf4j
 class McpReads {
+    private static final String LIMIT = "limit";
+
     private final JsonApi api;
     private final RouteResolver routes;
     private final PublicUrls urls;
@@ -53,7 +55,7 @@ class McpReads {
         Map<String,List<String>> params = new LinkedHashMap<>();
         params.put("fields[" + read.type() + "]", List.of(String.join(",",read.fields())));
         if (read.collection()) {
-            params.put("page[limit]", List.of(Integer.toString(bound(args,"limit",20,1,100))));
+            params.put("page[limit]", List.of(Integer.toString(bound(args,LIMIT,20,1,100))));
             params.put("page[offset]", List.of(Integer.toString(bound(args,"offset",0,0,100000))));
             params.put("sort", List.of(read.type().equals("job") ? "-id" : "id"));
             List<String> filters = new ArrayList<>();
@@ -74,7 +76,7 @@ class McpReads {
         return n;
     }
 
-    Object execute(ReadDefinition read, Map<String,Object> args, HttpServletRequest request) throws Exception {
+    Object execute(ReadDefinition read, Map<String,Object> args, HttpServletRequest request) throws java.io.IOException {
         if (!(request.getUserPrincipal() instanceof Authentication auth) || !auth.isAuthenticated()) {
             throw new SecurityException();
         }
@@ -99,7 +101,7 @@ class McpReads {
         var data = mapper.readTree(response.getBody()).required("data");
         if (!read.collection()) return project(read,data);
         if (!data.isArray()) throw new IllegalStateException();
-        int end = Math.min(data.size(),offset + bound(args,"limit",20,1,100));
+        int end = Math.min(data.size(),offset + bound(args,LIMIT,20,1,100));
         List<Object> rows = new ArrayList<>();
         for (int i = offset; i < end; i++) rows.add(project(read,data.get(i)));
         return Map.of("items",rows);
@@ -135,7 +137,7 @@ class McpReads {
         return UUID.fromString((String)args.get(key)).toString();
     }
 
-    private Object outputs(Authentication auth, Map<String,Object> args, HttpServletRequest request) throws Exception {
+    private Object outputs(Authentication auth, Map<String,Object> args, HttpServletRequest request) throws java.io.IOException {
         String org = uuid(args,"organizationId");
         String workspace = uuid(args,"workspaceId");
         if (!state.hasReadStatePermission(auth,org,workspace)) throw new SecurityException();
@@ -171,7 +173,7 @@ class McpReads {
         return Map.of("outputs",safe);
     }
 
-    private Object diagnostics(Authentication auth, Map<String,Object> args) throws Exception {
+    private Object diagnostics(Authentication auth, Map<String,Object> args) throws java.io.IOException {
         String org = uuid(args,"organizationId");
         String job = Integer.toString(Integer.parseInt(args.get("jobId").toString()));
         String step = uuid(args,"stepId");
@@ -187,7 +189,7 @@ class McpReads {
             }
         }
         return Map.of("available",true,"diagnostics",summarize(new String(bytes, StandardCharsets.UTF_8),
-            bound(args,"limit",20,1,50)));
+            bound(args,LIMIT,20,1,50)));
     }
 
     // Free-form log lines can contain arbitrary credentials. Emit diagnostic categories and
@@ -202,15 +204,19 @@ class McpReads {
             if (refresh.matches() && refresh.group(1).length() <= 160) result.add("Reading " + refresh.group(1));
             else if (match.find() && match.group(1).length() <= 160) result.add("Resource: " + match.group(1));
             else if (line.contains("Error:")) {
-                String msg = line.toLowerCase(Locale.ROOT);
-                if (msg.contains("no matching") || msg.contains("not found")) result.add("No matching resource found");
-                else if (msg.contains("accessdenied") || msg.contains("access denied")) result.add("Access denied");
-                else if (msg.contains("timeout")) result.add("Operation timed out");
-                else result.add("Terraform error (details withheld)");
+                result.add(errorCategory(line));
             } else if (line.contains("Warning:")) result.add("Terraform warning (details withheld)");
             else if (line.contains("Apply complete!")) result.add("Apply complete");
             if (result.size() >= limit) break;
         }
         return result;
+    }
+
+    private static String errorCategory(String line) {
+        String msg = line.toLowerCase(Locale.ROOT);
+        if (msg.contains("no matching") || msg.contains("not found")) return "No matching resource found";
+        if (msg.contains("accessdenied") || msg.contains("access denied")) return "Access denied";
+        if (msg.contains("timeout")) return "Operation timed out";
+        return "Terraform error (details withheld)";
     }
 }

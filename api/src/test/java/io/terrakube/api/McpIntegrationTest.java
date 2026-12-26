@@ -31,7 +31,7 @@ class McpIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void brokerAndServlet() {
+    void discovery() {
         String path = prefix() + "/mcp";
         String resource = ORIGIN + path;
         String broker = ORIGIN + prefix() + "/mcp-oauth";
@@ -53,6 +53,19 @@ class McpIntegrationTest extends ServerApplicationTests {
         String other = prefix().isEmpty() ? "/api/mcp" : "/mcp";
         given().header("Host",HOST).get("/.well-known/oauth-protected-resource" + other).then().statusCode(404);
         given().header("Host",HOST).get("/.well-known/oauth-authorization-server" + other).then().statusCode(404);
+    }
+
+    private void rejectedConsent(String cookie, String origin, String csrf) {
+        var request = given().header("Host",HOST).cookie(COOKIE,cookie).redirects().follow(false);
+        if (origin != null) request.header("Origin",origin);
+        if (csrf != null) request.formParam("csrf",csrf);
+        request.formParam("decision","approve").post(prefix() + "/mcp-oauth/consent").then().statusCode(400);
+    }
+
+    @Test
+    void brokerAndServlet() {
+        String resource = ORIGIN + prefix() + "/mcp";
+        String broker = ORIGIN + prefix() + "/mcp-oauth";
         var identity = new DexExchangeClient.Grant(new DexIdentity("test@terrakube.io","Test",List.of("TERRAKUBE_DEVELOPERS")),"subject","upstream");
         when(dex.buildAuthorizeRedirect(anyString(),anyString(),anyString(),eq(true))).thenAnswer(inv -> "https://dex.test/"+inv.getArgument(0));
         when(dex.exchange(anyString(),anyString(),anyString())).thenReturn(identity);
@@ -71,9 +84,15 @@ class McpIntegrationTest extends ServerApplicationTests {
         verify(dex).exchange(eq("dex"), anyString(), eq(broker + "/callback"));
         assertThat(consent.asString()).contains("action=\"" + broker + "/consent\"");
         String csrf = consent.asString().split("name=\"csrf\" value=\"")[1].split("\"")[0];
+        String ticket = consent.cookie(COOKIE);
+        rejectedConsent(ticket, ORIGIN, null);
+        rejectedConsent(ticket, ORIGIN, "invalid");
+        rejectedConsent(ticket, null, csrf);
+        rejectedConsent(ticket, "https://other.example", csrf);
         var approved = given().header("Host",HOST).header("Origin","https://"+HOST).redirects().follow(false)
             .cookie(COOKIE,consent.cookie(COOKIE)).formParam("csrf",csrf).formParam("decision","approve")
             .post(prefix() + "/mcp-oauth/consent").then().statusCode(303).extract();
+        rejectedConsent(ticket, ORIGIN, csrf);
         var form = Map.of("client_id",client,"redirect_uri",CALLBACK,"grant_type","authorization_code",
             "code",approved.header("Location").split("code=")[1],"code_verifier",verifier,"resource",resource);
         var issued = given().header("Host",HOST).formParams(form).post(prefix() + "/mcp-oauth/token").then().statusCode(200).extract();

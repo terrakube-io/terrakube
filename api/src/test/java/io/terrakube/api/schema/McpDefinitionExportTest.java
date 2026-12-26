@@ -42,7 +42,7 @@ class McpDefinitionExportTest {
     private void generate(ReadCatalog.ReadResource read, List<ReadDefinition> result) {
         var inputs = new LinkedHashMap<String, Object>();
         TypeModel type = null;
-        String path = "";
+        var path = new StringBuilder();
         boolean many = true;
         for (String segment : read.path().split("/")) {
             if (type == null) {
@@ -50,19 +50,20 @@ class McpDefinitionExportTest {
                 assertThat(type.root()).isTrue();
             } else {
                 if (many) {
-                    path += id(type, inputs);
+                    path.append(id(type, inputs));
                 }
                 var rel = type.relationships().stream().filter(r -> r.name().equals(segment)).findFirst().orElseThrow();
                 type = types.get(rel.target());
                 many = rel.many();
             }
-            path += "/" + segment;
+            path.append('/').append(segment);
         }
         assertThat(type.name()).isEqualTo(read.type());
         var row = new TreeMap<String, Object>();
         row.put("id", Map.of("type", "string"));
+        assertThat(DENIED).isNotEmpty();
         for (String field : read.fields()) {
-            assertThat(DENIED).doesNotContain(field);
+            assertThat(field).isNotIn(DENIED);
             var attribute = type.attributes().stream().filter(a -> a.name().equals(field)).findFirst()
                 .orElseThrow(() -> new IllegalStateException(read.type() + "." + field));
             assertThat(attribute.optional() || attribute.computed()).as(field).isFalse();
@@ -99,18 +100,19 @@ class McpDefinitionExportTest {
                 default -> alias + "s";
             };
             result.add(new ReadDefinition("list_" + plural, "List " + plural.replace('_',' ')
-                + " with optional exact filters and pagination." + context, path, type.name(), read.fields(),
+                + " with optional exact filters and pagination." + context, path.toString(), type.name(), read.fields(),
                 read.filters(), true, object(list, required), object(output,List.of("items"))));
         }
         if (many) {
             if (type.root()) {
                 inputs.clear();
-                path = "/" + type.name();
+                path.setLength(0);
+                path.append('/').append(type.name());
             }
-            path += id(type, inputs);
+            path.append(id(type, inputs));
         }
         result.add(new ReadDefinition("get_" + alias, "Get one " + alias.replace('_',' ') + "." + context,
-            path, type.name(), read.fields(), List.of(), false, object(inputs,List.copyOf(inputs.keySet())),
+            path.toString(), type.name(), read.fields(), List.of(), false, object(inputs,List.copyOf(inputs.keySet())),
             object(row,List.of("id"))));
     }
 
@@ -127,10 +129,10 @@ class McpDefinitionExportTest {
     private Map<String,Object> scalar(TypeDescriptor value) {
         return switch (value) {
             case TypeDescriptor.Str s -> s.format() == null ? Map.of("type","string") : Map.of("type","string","format",s.format());
-            case TypeDescriptor.Bool b -> Map.of("type","boolean");
+            case TypeDescriptor.Bool _ -> Map.of("type","boolean");
             case TypeDescriptor.Num n -> Map.of("type","decimal".equals(n.format()) ? "number" : "integer");
             case TypeDescriptor.EnumOf e -> Map.of("type","string","enum",e.values());
-            case TypeDescriptor.DateTime d -> Map.of("type","string");
+            case TypeDescriptor.DateTime _ -> Map.of("type","string");
             default -> throw new IllegalArgumentException("Unsafe read type " + value);
         };
     }

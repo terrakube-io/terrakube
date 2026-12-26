@@ -22,6 +22,8 @@ import java.util.*;
 @ConditionalOnProperty(name = "io.terrakube.mcp.enabled", havingValue = "true")
 @lombok.extern.slf4j.Slf4j
 class McpServerConfiguration {
+    private static final String ORGANIZATION_ID = "organizationId";
+
     @Bean
     ServletRegistrationBean<HttpServletStatelessServerTransport> mcpServlet() {
         var servlet = HttpServletStatelessServerTransport.builder().messageEndpoint("/mcp")
@@ -39,11 +41,11 @@ class McpServerConfiguration {
         }
         var uuid = Map.of("type","string","format","uuid");
         catalog.add(custom("get_step_log","Read bounded, sanitized diagnostic summaries from one job step.",
-            Map.of("organizationId",uuid,"jobId",Map.of("type","integer"),"stepId",uuid,
+            Map.of(ORGANIZATION_ID,uuid,"jobId",Map.of("type","integer"),"stepId",uuid,
                 "limit",Map.of("type","integer","minimum",1,"maximum",50)),
-            List.of("organizationId","jobId","stepId")));
+            List.of(ORGANIZATION_ID,"jobId","stepId")));
         catalog.add(custom("get_workspace_outputs","Read non-sensitive scalar Terraform state outputs.",
-            Map.of("organizationId",uuid,"workspaceId",uuid),List.of("organizationId","workspaceId")));
+            Map.of(ORGANIZATION_ID,uuid,"workspaceId",uuid),List.of(ORGANIZATION_ID,"workspaceId")));
         var tools = catalog.stream().map(read -> {
             var tool = Tool.builder(read.name(),read.input()).description(read.description())
                 .outputSchema(read.output()).annotations(new ToolAnnotations(null,true,false,true,false,null)).build();

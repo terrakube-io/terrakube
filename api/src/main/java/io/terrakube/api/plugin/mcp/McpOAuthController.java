@@ -15,6 +15,15 @@ import static io.terrakube.api.plugin.mcp.McpGrants.now;
 @ConditionalOnProperty(name = "io.terrakube.mcp.enabled", havingValue = "true")
 @RequiredArgsConstructor
 class McpOAuthController {
+    private static final String READ_SCOPE = "mcp:read";
+    private static final String REFRESH_TOKEN = "refresh_token";
+    private static final String RESOURCE_PARAM = "resource";
+    private static final String SCOPE_PARAM = "scope";
+    private static final String CLIENT_ID = "client_id";
+    private static final String LOGIN = "login";
+    private static final String CONSENT = "consent";
+    private static final String REFRESH = "refresh";
+
     private final McpGrants grants;
     private final McpClients clients;
     private final ConsentPageRenderer pages;
@@ -23,8 +32,8 @@ class McpOAuthController {
     static final String RESOURCE_METADATA = "/.well-known/oauth-protected-resource";
     static final String SERVER_METADATA = "/.well-known/oauth-authorization-server";
     private static final String PREFIX = "/mcp-oauth";
-    private static final List<String> SCOPE = List.of("mcp:read");
-    private static final List<String> GRANTS = List.of("authorization_code","refresh_token");
+    private static final List<String> SCOPE = List.of(READ_SCOPE);
+    private static final List<String> GRANT_TYPES = List.of("authorization_code",REFRESH_TOKEN);
 
     record Request(String client, String redirect, String state, String challenge) {}
     record Login(Request request, String browser, String verifier) {}
@@ -34,7 +43,7 @@ class McpOAuthController {
 
     @GetMapping({RESOURCE_METADATA + "/mcp", RESOURCE_METADATA + "/api/mcp"})
     Map<String,Object> resource() {
-        return Map.of("resource",grants.resource,"authorization_servers",List.of(grants.resource),
+        return Map.of(RESOURCE_PARAM,grants.resource,"authorization_servers",List.of(grants.resource),
             "scopes_supported",SCOPE,"bearer_methods_supported",List.of("header"));
     }
 
@@ -44,7 +53,7 @@ class McpOAuthController {
         return Map.ofEntries(Map.entry("issuer",grants.resource),Map.entry("authorization_endpoint",url+"/authorize"),
             Map.entry("token_endpoint",url+"/token"),Map.entry("registration_endpoint",url+"/register"),
             Map.entry("revocation_endpoint",url+"/revoke"),Map.entry("scopes_supported",SCOPE),
-            Map.entry("response_types_supported",List.of("code")),Map.entry("grant_types_supported",GRANTS),
+            Map.entry("response_types_supported",List.of("code")),Map.entry("grant_types_supported",GRANT_TYPES),
             Map.entry("token_endpoint_auth_methods_supported",List.of("none")),
             Map.entry("client_id_metadata_document_supported",clients.hasMetadata()),
             Map.entry("code_challenge_methods_supported",List.of("S256")));
@@ -53,8 +62,8 @@ class McpOAuthController {
     @PostMapping(value=PREFIX+"/register", consumes=MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     Map<String,Object> register(@RequestBody McpClients.Client client) {
-        return Map.of("client_id",clients.register(client),"client_name",client.name(),"redirect_uris",client.redirects(),
-            "token_endpoint_auth_method","none","grant_types",GRANTS,"response_types",List.of("code"));
+        return Map.of(CLIENT_ID,clients.register(client),"client_name",client.name(),"redirect_uris",client.redirects(),
+            "token_endpoint_auth_method","none","grant_types",GRANT_TYPES,"response_types",List.of("code"));
     }
 
     private String cookie(String value, long age) {
@@ -65,19 +74,19 @@ class McpOAuthController {
     @GetMapping(PREFIX+"/authorize")
     ResponseEntity<Void> authorize(@RequestParam Map<String,String> p) {
         clients.throttle();
-        String client = p.get("client_id");
+        String client = p.get(CLIENT_ID);
         String redirect = p.get("redirect_uri");
         String challenge = p.get("code_challenge");
         if (!"code".equals(p.get("response_type")) || !"S256".equals(p.get("code_challenge_method"))
                 || challenge == null || !challenge.matches("[A-Za-z0-9_-]{43}")
-                || !grants.resource.equals(p.get("resource")) || !"mcp:read".equals(p.getOrDefault("scope","mcp:read"))
-                || !clients.resolve(client).redirects().contains(redirect) || !grants.capacity("login",1000)) {
+                || !grants.resource.equals(p.get(RESOURCE_PARAM)) || !READ_SCOPE.equals(p.getOrDefault(SCOPE_PARAM,READ_SCOPE))
+                || !clients.resolve(client).redirects().contains(redirect) || !grants.capacity(LOGIN,1000)) {
             throw new IllegalArgumentException();
         }
         String verifier = PkceUtil.generateCodeVerifier();
         String browser = PkceUtil.generateCodeVerifier();
         var request = new Request(client,redirect,p.getOrDefault("state",""),challenge);
-        String state = grants.save("login",new Login(request,browser,verifier),now()+300);
+        String state = grants.save(LOGIN,new Login(request,browser,verifier),now()+300);
         String location = dex.buildAuthorizeRedirect(state,PkceUtil.codeChallengeS256(verifier),
             grants.base+PREFIX+"/callback",true);
         return ResponseEntity.status(302).header(HttpHeaders.SET_COOKIE,cookie(browser,300))
@@ -87,14 +96,14 @@ class McpOAuthController {
     @GetMapping(PREFIX+"/callback")
     ResponseEntity<String> callback(@RequestParam String code, @RequestParam String state,
             @RequestParam(required=false) String iss, @CookieValue(COOKIE) String browser) {
-        Login login = grants.get("login",state,Login.class);
+        Login login = grants.get(LOGIN,state,Login.class);
         if (!browser.equals(login.browser()) || (iss != null && !dex.issuerUri().equals(iss))
-                || !grants.consume("login",state)) throw new IllegalArgumentException();
+                || !grants.consume(LOGIN,state)) throw new IllegalArgumentException();
         Grant grant = dex.exchange(code,login.verifier(),grants.base+PREFIX+"/callback");
         if (grant.subject() == null || grant.subject().isBlank()) throw new IllegalArgumentException();
         var client = clients.resolve(login.request().client());
         String csrf = PkceUtil.generateCodeVerifier();
-        String ticket = grants.save("consent",new Consent(login.request(),csrf,grant),now()+300);
+        String ticket = grants.save(CONSENT,new Consent(login.request(),csrf,grant),now()+300);
         return ResponseEntity.ok().contentType(MediaType.TEXT_HTML)
             .header(HttpHeaders.SET_COOKIE,cookie(ticket,300))
             .header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -104,9 +113,9 @@ class McpOAuthController {
     @PostMapping(value=PREFIX+"/consent", consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)
     ResponseEntity<Void> consent(@CookieValue(COOKIE) String ticket, @RequestParam String csrf,
                                  @RequestParam String decision, @RequestHeader("Origin") String origin) {
-        Consent consent = grants.get("consent",ticket,Consent.class);
+        Consent consent = grants.get(CONSENT,ticket,Consent.class);
         if (!origin.equals("https://"+URI.create(grants.base).getAuthority()) || !csrf.equals(consent.csrf())
-                || !grants.consume("consent",ticket)) throw new IllegalArgumentException();
+                || !grants.consume(CONSENT,ticket)) throw new IllegalArgumentException();
         var request = consent.request();
         var uri = UriComponentsBuilder.fromUriString(request.redirect()).queryParam("state","{state}");
         if ("approve".equals(decision)) uri.queryParam("code",grants.save("code",new Code(request,consent.grant()),now()+90));
@@ -116,10 +125,10 @@ class McpOAuthController {
     }
 
     @PostMapping(value=PREFIX+"/token", consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)
-    Map<String,Object> token(@RequestParam Map<String,String> p) throws Exception {
-        String client = p.get("client_id");
-        if (!grants.resource.equals(p.getOrDefault("resource",grants.resource))
-                || !"mcp:read".equals(p.getOrDefault("scope","mcp:read"))) throw new IllegalArgumentException();
+    Map<String,Object> token(@RequestParam Map<String,String> p) throws com.nimbusds.jose.JOSEException {
+        String client = p.get(CLIENT_ID);
+        if (!grants.resource.equals(p.getOrDefault(RESOURCE_PARAM,grants.resource))
+                || !READ_SCOPE.equals(p.getOrDefault(SCOPE_PARAM,READ_SCOPE))) throw new IllegalArgumentException();
         Grant grant;
         String session;
         long expires;
@@ -134,43 +143,49 @@ class McpOAuthController {
             grant = entry.grant();
             expires = now()+28800;
             session = grants.save("session",client,expires);
-        } else if ("refresh_token".equals(p.get("grant_type"))) {
-            String token = p.get("refresh_token");
-            Refresh refresh = grants.get("refresh",token,Refresh.class);
-            if (!refresh.client().equals(client)) throw new IllegalArgumentException();
+        } else if (REFRESH_TOKEN.equals(p.get("grant_type"))) {
+            String token = p.get(REFRESH_TOKEN);
+            Refresh refresh = grants.get(REFRESH,token,Refresh.class);
+            grant = rotate(client, token, refresh);
             session = refresh.session();
-            grants.checkSession(session);
-            if (!grants.consume("refresh",token)) {
-                grants.revoke(session);
-                throw new IllegalArgumentException();
-            }
-            grant = dex.refresh(refresh.upstream());
-            if (!refresh.subject().equals(grant.subject())) {
-                grants.revoke(session);
-                throw new IllegalArgumentException();
-            }
             expires = refresh.expires();
         } else throw new IllegalArgumentException();
         long end = Math.min(now()+600, expires);
         Map<String,Object> response = new LinkedHashMap<>();
         response.put("access_token",grants.issue(grant,client,session,end));
         response.put("token_type","Bearer");
-        response.put("scope","mcp:read");
+        response.put(SCOPE_PARAM,READ_SCOPE);
         response.put("expires_in",end-now());
         if (grant.refreshToken()!=null && !grant.refreshToken().isBlank()) {
-            response.put("refresh_token",grants.save("refresh",
+            response.put(REFRESH_TOKEN,grants.save(REFRESH,
                 new Refresh(session,client,grant.subject(),grant.refreshToken(),expires),expires));
         }
         return response;
+    }
+
+    private Grant rotate(String client, String token, Refresh refresh) {
+        if (!refresh.client().equals(client)) throw new IllegalArgumentException();
+        String session = refresh.session();
+        grants.checkSession(session);
+        if (!grants.consume(REFRESH,token)) {
+            grants.revoke(session);
+            throw new IllegalArgumentException();
+        }
+        Grant grant = dex.refresh(refresh.upstream());
+        if (!refresh.subject().equals(grant.subject())) {
+            grants.revoke(session);
+            throw new IllegalArgumentException();
+        }
+        return grant;
     }
 
     @PostMapping(value=PREFIX+"/revoke", consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)
     void revoke(@RequestParam String token) {
         try {
             String sid = token.contains(".") ? grants.verify(token).getClaimAsString("sid")
-                : grants.get("refresh",token,Refresh.class).session();
+                : grants.get(REFRESH,token,Refresh.class).session();
             grants.revoke(sid);
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // RFC 7009 returns the same response for an unknown token.
         }
     }

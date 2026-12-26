@@ -36,9 +36,12 @@ class McpReadsTest {
     void restrictsQueriesAndResponses() throws Exception {
         assertThat(McpReads.query(read,Map.of("key","region"))).containsEntry("fields[variable]",List.of("key"))
             .containsEntry("filter[variable]",List.of("key=='region'"));
-        assertThatThrownBy(() -> McpReads.query(read,Map.of("key","*"))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> McpReads.query(read,Map.of("limit",101))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> McpReads.path(read,Map.of("workspaceId","../other"))).isInstanceOf(IllegalArgumentException.class);
+        var wildcard = Map.<String,Object>of("key","*");
+        var oversized = Map.<String,Object>of("limit",101);
+        var invalidId = Map.<String,Object>of("workspaceId","../other");
+        assertThatThrownBy(() -> McpReads.query(read,wildcard)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> McpReads.query(read,oversized)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> McpReads.path(read,invalidId)).isInstanceOf(IllegalArgumentException.class);
         var row = mapper.readTree("""
             {"type":"variable","id":"1","attributes":{"key":"region","value":"secret"}}
             """);

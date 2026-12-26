@@ -13,8 +13,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.security.crypto.encrypt.Encryptors;
-import org.springframework.security.crypto.encrypt.TextEncryptor;
+import io.terrakube.api.plugin.security.encryption.AesGcm;
+import javax.crypto.KDF;
+import javax.crypto.spec.HKDFParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.text.ParseException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 
@@ -26,8 +31,9 @@ import java.util.*;
 final class McpGrants {
     private final JdbcTemplate db;
     private final ObjectMapper mapper;
-    private final byte[] key;
-    private final TextEncryptor cipher;
+    private static final String FORMAT = "v2:";
+    private final byte[] signingKey;
+    private final AesGcm cipher;
     final String base;
     final String resource;
 
@@ -39,11 +45,25 @@ final class McpGrants {
         this.mapper = mapper;
         base = urls.apiBaseUrl();
         resource = base + "/mcp";
-        key = Base64.getDecoder().decode(secret);
-        if (key.length < 32 || secret.equals(pat) || secret.equals(internal)) {
+        byte[] root = Base64.getDecoder().decode(secret);
+        if (root.length < 32 || secret.equals(pat) || secret.equals(internal)) {
             throw new IllegalStateException("McpSecret requires a dedicated base64 key of at least 32 bytes");
         }
-        cipher = Encryptors.delux(secret,"74657272616b7562652d6d63702d7631");
+        try {
+            signingKey = derive(root, "terrakube/mcp/v2/jwt-signing");
+            cipher = new AesGcm(new SecretKeySpec(derive(root, "terrakube/mcp/v2/grant-encryption"), "AES"));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Unable to initialize MCP keys", e);
+        } finally {
+            Arrays.fill(root, (byte) 0);
+        }
+    }
+
+    private static byte[] derive(byte[] root, String purpose) throws GeneralSecurityException {
+        var parameters = HKDFParameterSpec.ofExtract()
+                .addIKM(root)
+                .thenExpand(purpose.getBytes(StandardCharsets.UTF_8), 32);
+        return KDF.getInstance("HKDF-SHA256").deriveData(parameters);
     }
 
     static long now() { return Instant.now().getEpochSecond(); }
@@ -52,9 +72,9 @@ final class McpGrants {
         String token = PkceUtil.generateCodeVerifier();
         try {
             db.update("insert into mcp_grant (grant_hash,grant_kind,payload,expires_at) values (?,?,?,?)",
-                hash(token),kind,cipher.encrypt(mapper.writeValueAsString(payload)),expires);
+                hash(token),kind,FORMAT + cipher.encrypt(mapper.writeValueAsString(payload)),expires);
             return token;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | GeneralSecurityException _) {
             throw new IllegalStateException("Invalid grant");
         }
     }
@@ -69,8 +89,10 @@ final class McpGrants {
             String.class,hash(token),kind,now());
         if (rows.isEmpty()) throw new IllegalArgumentException();
         try {
-            return mapper.readValue(cipher.decrypt(rows.getFirst()),type);
-        } catch (Exception e) {
+            String payload = Objects.requireNonNull(rows.getFirst());
+            if (!payload.startsWith(FORMAT)) throw new IllegalArgumentException();
+            return mapper.readValue(cipher.decrypt(payload.substring(FORMAT.length())),type);
+        } catch (Exception _) {
             throw new IllegalArgumentException();
         }
     }
@@ -100,24 +122,24 @@ final class McpGrants {
     String issue(Grant grant, String client, String session, long expires) throws JOSEException {
         var user = grant.identity();
         var claims = new JWTClaimsSet.Builder().issuer(resource).audience(resource).subject(grant.subject())
-            .issueTime(new Date()).expirationTime(new Date(expires * 1000)).jwtID(UUID.randomUUID().toString())
+            .issueTime(Date.from(Instant.now())).expirationTime(Date.from(Instant.ofEpochSecond(expires))).jwtID(UUID.randomUUID().toString())
             .claim("client_id",client).claim("sid",session).claim("scope","mcp:read")
             .claim("name",user.name() == null ? user.email() : user.name())
             .claim("email",user.email()).claim("groups",user.groups()).build();
         var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256).type(new JOSEObjectType("at+jwt")).build(),claims);
-        jwt.sign(new MACSigner(key));
+        jwt.sign(new MACSigner(signingKey));
         return jwt.serialize();
     }
 
-    Jwt verify(String token) throws Exception {
+    Jwt verify(String token) throws ParseException, JOSEException {
         SignedJWT jwt = SignedJWT.parse(token);
         if (!JWSAlgorithm.HS256.equals(jwt.getHeader().getAlgorithm())
                 || !new JOSEObjectType("at+jwt").equals(jwt.getHeader().getType())
-                || !jwt.verify(new MACVerifier(key))) throw new SecurityException();
+                || !jwt.verify(new MACVerifier(signingKey))) throw new SecurityException();
         var claims = jwt.getJWTClaimsSet();
         if (!resource.equals(claims.getIssuer()) || !List.of(resource).equals(claims.getAudience())
                 || !"mcp:read".equals(claims.getStringClaim("scope"))
-                || !claims.getExpirationTime().after(new Date())) throw new SecurityException();
+                || !claims.getExpirationTime().toInstant().isAfter(Instant.now())) throw new SecurityException();
         checkSession(claims.getStringClaim("sid"));
         return Jwt.withTokenValue(token).headers(h -> h.putAll(jwt.getHeader().toJSONObject()))
             .claims(c -> c.putAll(claims.getClaims())).issuer(resource).issuedAt(claims.getIssueTime().toInstant())

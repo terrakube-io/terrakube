@@ -24,6 +24,8 @@ import java.util.List;
 
 @Component
 public class DexExchangeClient {
+    private static final String REFRESH_TOKEN = "refresh_token";
+
 
     private final TerraformLoginProperties loginProperties;
     private final String issuerUri;
@@ -84,8 +86,8 @@ public class DexExchangeClient {
 
     public Grant refresh(String token) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        form.add("grant_type", "refresh_token");
-        form.add("refresh_token", token);
+        form.add("grant_type", REFRESH_TOKEN);
+        form.add(REFRESH_TOKEN, token);
         form.add("client_id", dexClientId);
         return requestGrant(form);
     }
@@ -132,7 +134,7 @@ public class DexExchangeClient {
             return new Grant(new DexIdentity(
                 email,
                 claims.getClaimAsString("name"),
-                groups == null ? List.of() : new ArrayList<>(groups)), claims.getSubject(), json.path("refresh_token").asText(null));
+                groups == null ? List.of() : new ArrayList<>(groups)), claims.getSubject(), json.path(REFRESH_TOKEN).asText(null));
         } catch (BrokerUpstreamException e) {
             throw e;
         } catch (JwtException e) {
