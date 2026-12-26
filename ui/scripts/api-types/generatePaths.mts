@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Regenerates src/domain/generated/apiPaths.ts from API_SCHEMA in the committed apiResources.ts, without the
-// resource model; generate.mts already does this after writing apiResources.ts.
-import { PATHS_FILE, RESOURCES_FILE } from "./lib/paths.mts";
+// Regenerates only apiPaths.ts from the committed resource model.
+import { readFileSync } from "node:fs";
+import { readModel } from "./lib/modelJson.mts";
+import { MODEL_FILE, PATHS_FILE } from "./lib/paths.mts";
 import { writePaths } from "./lib/writePaths.mts";
 
-await writePaths(RESOURCES_FILE, PATHS_FILE);
+const model = readModel(JSON.parse(readFileSync(MODEL_FILE, "utf8")));
+await writePaths(model, PATHS_FILE);

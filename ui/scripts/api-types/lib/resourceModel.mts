@@ -1,15 +1,24 @@
-// The model the type emitter renders: the API's exported resource model, read into TypeScript terms.
+// The API's exported resource model, with scalar identifiers and recursive attribute descriptors.
 
 export type NumberFormat = "int32" | "int64" | "decimal";
 
-/** One JSON:API attribute: its TypeScript type plus how it reads off the wire. */
+export type IdentifierTypeJson = { kind: "string"; format?: "uuid" } | { kind: "number"; format?: NumberFormat };
+
+/** The wire type of one attribute or a value nested inside an array or map. */
+export type TypeDescriptorJson =
+  | IdentifierTypeJson
+  | { kind: "boolean" }
+  | { kind: "unknown" }
+  | { kind: "enum"; name?: string; values: string[] }
+  | { kind: "array"; items: TypeDescriptorJson }
+  | { kind: "map"; values: TypeDescriptorJson }
+  | { kind: "datetime"; format: string };
+
+/** One JSON:API attribute, preserving its type and flags from the export. */
 export type AttributeModel = {
   name: string;
-  format?: "uuid" | NumberFormat;
+  type: TypeDescriptorJson;
   computed?: boolean;
-  tsType: string; // "unknown" when the export could not type the value
-  enumName?: string; // set → emitted as a named const; tsType still holds the inline union
-  enumValues?: readonly string[];
   nullable: boolean;
   optional: boolean;
 };

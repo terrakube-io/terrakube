@@ -17,7 +17,7 @@ export const GENERATED_DIR = path.resolve(DOMAIN_DIR, "generated");
 /** The committed generated resource types. */
 export const RESOURCES_FILE = path.resolve(GENERATED_DIR, "apiResources.ts");
 
-/** The committed generated paths, built from API_SCHEMA in {@link RESOURCES_FILE}. */
+/** The committed generated paths, built from the same resource model as {@link RESOURCES_FILE}. */
 export const PATHS_FILE = path.resolve(GENERATED_DIR, "apiPaths.ts");
 
 /** The resource model the API's ResourceModelExportTest writes. */

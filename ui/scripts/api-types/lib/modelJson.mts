@@ -1,6 +1,16 @@
 // The exported model's JSON shape, mirroring the Java records in api/src/test/java/io/terrakube/api/schema/.
 // Nulls and false computed flags are omitted from the export.
-import type { AttributeModel, NumberFormat, RelationshipModel, ResourceModel, TypeModel } from "./resourceModel.mts";
+import { isRecord, isStringArray, isUnknownArray } from "../../../src/modules/utils/typeGuards.ts";
+import type {
+  AttributeModel,
+  IdentifierTypeJson,
+  RelationshipModel,
+  ResourceModel,
+  TypeDescriptorJson,
+  TypeModel,
+} from "./resourceModel.mts";
+
+export type { TypeDescriptorJson } from "./resourceModel.mts";
 
 /** One wire date format, in language-neutral terms a parser can pick a decoder from. */
 export type DateFormatJson = {
@@ -11,18 +21,6 @@ export type DateFormatJson = {
   description: string;
 };
 
-type IdentifierTypeJson = { kind: "string"; format?: "uuid" } | { kind: "number"; format?: NumberFormat };
-
-/** One attribute's value type; `kind` first so a consumer can switch before reading anything else. */
-export type TypeDescriptorJson =
-  | IdentifierTypeJson
-  | { kind: "boolean" }
-  | { kind: "unknown" }
-  | { kind: "enum"; name?: string; values: string[] } // name absent → an inline union of the values
-  | { kind: "array"; items: TypeDescriptorJson }
-  | { kind: "map"; values: TypeDescriptorJson }
-  | { kind: "datetime"; format: string };
-
 /** The whole exported model: date formats by id, the resource types, and anything the exporter could not resolve. */
 export type ModelJson = {
   formats: Record<string, DateFormatJson>;
@@ -30,103 +28,167 @@ export type ModelJson = {
     name: string;
     root: boolean;
     idType: IdentifierTypeJson;
-    attributes: { name: string; type: TypeDescriptorJson; nullable: boolean; optional: boolean; computed?: boolean }[];
-    relationships: { name: string; target?: string; many: boolean; required: boolean }[];
+    attributes: AttributeModel[];
+    relationships: RelationshipModel[];
   }[];
   problems?: string[];
 };
 
-/** The TypeScript type one descriptor's values carry; "unknown" when the export could not type them. */
-export const tsTypeOf = (descriptor: TypeDescriptorJson, path = "type"): string => {
-  switch (descriptor.kind) {
-    case "string":
-    case "number":
-      readScalarFormat(path, descriptor);
-      return descriptor.kind;
-    case "datetime":
-      return "string";
-    case "boolean":
-    case "unknown":
-      return descriptor.kind;
-    case "enum":
-      return descriptor.values.length === 0
-        ? "never"
-        : descriptor.values.map((value) => JSON.stringify(value)).join(" | ");
-    case "array": {
-      const items = tsTypeOf(descriptor.items, `${path}.items`);
-      return descriptor.items.kind === "enum" && descriptor.items.values.length > 1 ? `(${items})[]` : `${items}[]`;
-    }
-    case "map":
-      return `Record<string, ${tsTypeOf(descriptor.values, `${path}.values`)}>`;
-    default: {
-      // the JSON is parsed unchecked, so a kind newer than this reader still reaches here at runtime
-      const unhandled: never = descriptor;
-      const { kind }: { kind: unknown } = unhandled;
-      throw new Error(`unsupported type descriptor kind: ${String(kind)}`);
-    }
-  }
+const unsupported = (path: string, value: unknown): never => {
+  throw new Error(`Unsupported ${path}: ${JSON.stringify(value)}`);
 };
 
-// Every name becomes a key in a generated object literal, where `__proto__` sets the prototype instead of adding the entry.
-const checkName = (name: string, label: string): void => {
+const readRecord = (path: string, value: unknown) => (isRecord(value) ? value : unsupported(path, value));
+
+const readString = (path: string, value: unknown) => (typeof value === "string" ? value : unsupported(path, value));
+
+const readBoolean = (path: string, value: unknown) => (typeof value === "boolean" ? value : unsupported(path, value));
+
+const readArray = <T,>(path: string, value: unknown, read: (item: unknown, path: string) => T): T[] => {
+  if (!isUnknownArray(value)) {
+    return unsupported(path, value);
+  }
+
+  // Unlike map, Array.from also visits holes in sparse input.
+  return Array.from(value, (item, index) => read(item, `${path}[${index}]`));
+};
+
+// In a generated object literal, `__proto__` sets the prototype instead of adding the entry.
+const checkName = (name: string, label: string, seen?: Set<string>): void => {
   if (name === "__proto__") {
     throw new Error(`${label} cannot be a generated object key`);
   }
+
+  if (seen?.has(name)) {
+    throw new Error(`Duplicate ${label}`);
+  }
+
+  seen?.add(name);
 };
 
-const checkNames = (json: ModelJson): void => {
-  json.types.forEach((type) => {
-    checkName(type.name, `Type ${JSON.stringify(type.name)}`);
-    type.attributes.forEach(({ name }) => checkName(name, `Attribute ${type.name}.${name}`));
-    type.relationships.forEach(({ name }) => checkName(name, `Relationship ${type.name}.${name}`));
-  });
-};
-
-const readScalarFormat = (path: string, descriptor: IdentifierTypeJson): AttributeModel["format"] => {
-  const { kind, format } = descriptor ?? {};
+const readScalar = (path: string, input: unknown): IdentifierTypeJson => {
+  const { kind, format } = readRecord(path, input);
   if (kind === "string" && (format === undefined || format === "uuid")) {
-    return format;
+    return format === undefined ? { kind } : { kind, format };
   }
 
   if (kind === "number" && (format === undefined || format === "int32" || format === "int64" || format === "decimal")) {
-    return format;
+    return format === undefined ? { kind } : { kind, format };
   }
 
-  throw new Error(`Unsupported ${path}: ${JSON.stringify(descriptor)}`);
+  return unsupported(path, input);
 };
 
-/**
- * Reads the exported JSON into the emitter's model, preserving the export's order and flags untouched. Throws on an
- * unsupported identifier, scalar format, computed flag or `__proto__` type, attribute or relationship name.
- */
-export const readModel = (json: ModelJson): ResourceModel => {
-  checkNames(json);
-  return {
-    types: json.types.map((resource): TypeModel => ({
-      ...resource,
-      idType: readScalarFormat(`${resource.name}.idType`, resource.idType) ?? resource.idType.kind,
-      attributes: resource.attributes.map(({ name, type, nullable, optional, computed }): AttributeModel => {
-        const path = `${resource.name}.${name}`;
-        if (computed !== undefined && typeof computed !== "boolean") {
-          throw new Error(`Unsupported ${path}.computed: ${JSON.stringify(computed)}`);
-        }
+// Named enums must be valid as both strict-mode module bindings and TypeScript type aliases (TS2457).
+const reservedBindings = new Set(
+  `arguments await break case catch class const continue debugger default delete do else enum eval export extends false
+   finally for function if implements import in instanceof interface let new null package private protected public return
+   static super switch this throw true try typeof var void while with yield
+   any bigint boolean never number object string symbol undefined unknown`.split(/\s+/)
+);
 
-        return {
-          name,
-          format: type.kind === "string" || type.kind === "number" ? type.format : undefined,
-          computed,
-          tsType: tsTypeOf(type, `${path}.type`),
-          nullable,
-          optional,
-          ...(type.kind === "enum" && type.name ? { enumName: type.name, enumValues: type.values } : {}),
-        };
-      }),
-      relationships: resource.relationships.map(({ name, target, many, required }): RelationshipModel => ({
-        name,
-        target,
-        many,
-        required,
-      })),
-    })),
+const readEnum = (path: string, { name, values }: Record<string, unknown>): TypeDescriptorJson => {
+  if (name !== undefined) {
+    if (typeof name !== "string" || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) || reservedBindings.has(name)) {
+      return unsupported(`${path}.name`, name);
+    }
+
+    checkName(name, `Enum ${path}.name ${JSON.stringify(name)}`);
+  }
+
+  const seen = new Set<string>();
+  const members = readArray(`${path}.values`, values, (value, memberPath) => {
+    if (typeof value !== "string" || seen.has(value)) {
+      return unsupported(memberPath, value);
+    }
+
+    if (name !== undefined) {
+      checkName(value, `Enum ${memberPath} ${JSON.stringify(value)}`);
+    }
+
+    seen.add(value);
+    return value;
+  });
+
+  return name === undefined ? { kind: "enum", values: members } : { kind: "enum", name, values: members };
+};
+
+const readDescriptor = (path: string, input: unknown): TypeDescriptorJson => {
+  const descriptor = readRecord(path, input);
+  const { kind } = descriptor;
+  switch (kind) {
+    case "string":
+    case "number":
+      return readScalar(path, descriptor);
+    case "datetime":
+      return { kind, format: readString(`${path}.format`, descriptor.format) };
+    case "boolean":
+    case "unknown":
+      return { kind };
+    case "enum":
+      return readEnum(path, descriptor);
+    case "array":
+      return { kind, items: readDescriptor(`${path}.items`, descriptor.items) };
+    case "map":
+      return { kind, values: readDescriptor(`${path}.values`, descriptor.values) };
+    default:
+      throw new Error(`unsupported type descriptor kind: ${String(kind)} at ${path}`);
+  }
+};
+
+const readType = (input: unknown, typePath: string, typeNames: Set<string>): TypeModel => {
+  const resource = readRecord(typePath, input);
+  const name = readString(`${typePath}.name`, resource.name);
+  checkName(name, `Type ${JSON.stringify(name)}`, typeNames);
+  const id = readScalar(`${name}.idType`, resource.idType);
+  const fields = new Set<string>();
+  const fieldName = (label: string, path: string, value: unknown): string => {
+    const field = readString(`${path}.name`, value);
+    checkName(field, `${label} ${name}.${field}`, fields);
+    if (field === "id") {
+      throw new Error(`${label} ${name}.id conflicts with the generated id key`);
+    }
+
+    return field;
   };
+
+  return {
+    name,
+    root: readBoolean(`${name}.root`, resource.root),
+    idType: id.format ?? id.kind,
+    attributes: readArray(`${name}.attributes`, resource.attributes, (item, itemPath) => {
+      const attribute = readRecord(itemPath, item);
+      const field = fieldName("Attribute", itemPath, attribute.name);
+      const path = `${name}.${field}`;
+      return {
+        name: field,
+        type: readDescriptor(`${path}.type`, attribute.type),
+        nullable: readBoolean(`${path}.nullable`, attribute.nullable),
+        optional: readBoolean(`${path}.optional`, attribute.optional),
+        computed: attribute.computed === undefined ? undefined : readBoolean(`${path}.computed`, attribute.computed),
+      };
+    }),
+    relationships: readArray(`${name}.relationships`, resource.relationships, (item, itemPath) => {
+      const relationship = readRecord(itemPath, item);
+      const field = fieldName("Relationship", itemPath, relationship.name);
+      const path = `${name}.${field}`;
+      return {
+        name: field,
+        target: relationship.target === undefined ? undefined : readString(`${path}.target`, relationship.target),
+        many: readBoolean(`${path}.many`, relationship.many),
+        required: readBoolean(`${path}.required`, relationship.required),
+      };
+    }),
+  };
+};
+
+/** Reads only the fields used by code generation; the export's formats table is descriptive. */
+export const readModel = (input: unknown): ResourceModel & { problems: string[] } => {
+  const { types, problems = [] } = readRecord("model", input);
+  if (!isStringArray(problems)) {
+    return unsupported("problems", problems);
+  }
+
+  const typeNames = new Set<string>();
+  return { types: readArray("types", types, (item, path) => readType(item, path, typeNames)), problems };
 };

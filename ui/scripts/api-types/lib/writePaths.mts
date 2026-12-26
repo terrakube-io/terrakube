@@ -1,18 +1,24 @@
-// Writes apiPaths.ts from the API_SCHEMA in a generated apiResources.ts.
+// Writes apiPaths.ts from the same exported resource model as apiResources.ts.
 import { writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
 import * as prettier from "prettier";
-import { generatePaths, type PathsImports, type SchemaType } from "./emitPaths.mts";
+import { generatePaths, type PathsImports, type SchemaRelationship, type SchemaType } from "./emitPaths.mts";
+import type { ResourceModel } from "./resourceModel.mts";
 import { API_DIR, importSpecifier, PATHS_FILE } from "./paths.mts";
 
-/** The `API_SCHEMA` exported by the apiResources.ts at `resources`, imported now so a just-rewritten file is read fresh. */
-export const loadSchema = async (resources: string): Promise<Readonly<Record<string, SchemaType>>> => {
-  const { API_SCHEMA } = (await import(pathToFileURL(resources).href)) as {
-    readonly API_SCHEMA: Readonly<Record<string, SchemaType>>;
-  };
-  return API_SCHEMA;
-};
+/** Projects the exported model onto just the roots and relationships needed by the paths emitter. */
+export const pathsSchema = (model: ResourceModel): Readonly<Record<string, SchemaType>> =>
+  Object.fromEntries<SchemaType>(
+    model.types.map(({ name, root, relationships }) => [
+      name,
+      {
+        root,
+        relationships: Object.fromEntries<SchemaRelationship>(
+          relationships.map(({ name, target, many, required }) => [name, { type: target ?? "string", many, required }])
+        ),
+      },
+    ])
+  );
 
 /** apiPaths.ts for `schema`, formatted as the committed file is; `imports` defaults to the committed file's. */
 export const renderPaths = async (
@@ -24,9 +30,9 @@ export const renderPaths = async (
   return prettier.format(generatePaths(schema, imports), { ...options, filepath: PATHS_FILE });
 };
 
-/** Renders `out` from the apiResources.ts at `resources`, importing the query layer relative to `out`. */
-export const writePaths = async (resources: string, out: string): Promise<void> => {
+/** Renders `out` from the exported model, importing the query layer relative to `out`. */
+export const writePaths = async (model: ResourceModel, out: string): Promise<void> => {
   const imports = { api: importSpecifier(dirname(out), API_DIR) };
-  writeFileSync(out, await renderPaths(await loadSchema(resources), imports));
+  writeFileSync(out, await renderPaths(pathsSchema(model), imports));
   console.error(`wrote ${out}`);
 };
