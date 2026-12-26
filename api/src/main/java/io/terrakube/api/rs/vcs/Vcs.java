@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.yahoo.elide.annotation.*;
 import io.terrakube.api.rs.hooks.vcs.VcsCallbackHook;
+import io.terrakube.api.rs.hooks.vcs.VcsOAuthSettingsHook;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
@@ -57,6 +58,7 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "description")
     private String description;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsOAuthSettingsHook.class)
     @Column(name = "client_id")
     private String clientId;
 
@@ -65,12 +67,15 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "callback")
     private String callback;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsOAuthSettingsHook.class)
     @Column(name = "endpoint")
     private String endpoint;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsOAuthSettingsHook.class)
     @Column(name = "api_url")
     private String apiUrl;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsOAuthSettingsHook.class)
     @ReadPermission(expression = "read vcs secret")
     @Column(name = "client_secret")
     private String clientSecret;
