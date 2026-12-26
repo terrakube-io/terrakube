@@ -30,7 +30,7 @@ public class OAuthRecoverySweep {
             Thread.ofPlatform().daemon().name("oauth-refresh-", 0).factory());
 
     // Quartz calls this singleton on the elected pod. Lease only the short query and enqueue phase. Each worker must still
-    // claim its connection in the database because Quartz and requests can race this scan.
+    // claim its connection in the database because earlier workers and per-connection jobs can overlap.
     public void scan() {
         int available = capacity.availablePermits();
         if (available == 0) return;

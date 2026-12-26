@@ -70,26 +70,12 @@ public class OAuthRecovery implements OAuthTokenReader {
                 && !hasText(vcs.getRefreshToken()) && vcs.getStatus() != VcsStatus.ERROR)) {
             return vcs.getAccessToken();
         }
-        Vcs current = refresh(vcs.getId(), "request");
-        // The startup sweep or another request may already own the rotating credential.
-        long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
-        while (current != null && current.getRefreshClaim() != null && System.nanoTime() < deadline) {
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            current = transaction.execute(tx -> repository.findById(vcs.getId()).orElse(null));
-        }
-        if (current != null && usable(current)) {
-            return current.getAccessToken();
-        }
-        throw new OAuthUnavailableException(current != null && !hasText(current.getRefreshToken()));
+        // Only Quartz may renew tokens. Requests never wait for a worker or attempt a token exchange.
+        throw new OAuthUnavailableException(!hasText(vcs.getRefreshToken()));
     }
 
     // Hold a database row lock only while claiming or publishing, never across provider I/O.
-    public Vcs refresh(UUID id, String trigger) {
+    public void refresh(UUID id, String trigger) {
         String claim = UUID.randomUUID().toString();
         Vcs snapshot = transaction.execute(tx -> {
             Vcs v = repository.lockForRefresh(id).orElse(null);
@@ -101,7 +87,7 @@ public class OAuthRecovery implements OAuthTokenReader {
             return v;
         });
         if (snapshot == null || !claim.equals(snapshot.getRefreshClaim())) {
-            return snapshot;
+            return;
         }
 
         Result result = exchange(snapshot);
@@ -139,13 +125,12 @@ public class OAuthRecovery implements OAuthTokenReader {
         });
         if (published == null) {
             // Another claim or a new OAuth authorization superseded this response.
-            return transaction.execute(tx -> repository.findById(id).orElse(null));
+            return;
         }
         String outcome = result.access != null ? "success" : result.revoked ? "reconnect" : "retry";
         log.info("VCS OAuth refresh provider={} trigger={} outcome={} id={}", published.getVcsType(), trigger, outcome, id);
         metrics.counter("terrakube.vcs.oauth.refresh", "provider", published.getVcsType().name(),
                 "trigger", trigger, "outcome", outcome).increment();
-        return published;
     }
 
     private boolean due(Vcs v) {

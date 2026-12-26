@@ -26,15 +26,20 @@ each connection also has a database claim.
 
 Use the same scheduler name, Quartz database and recovery setting on all pods.
 Set `io.terrakube.vcs.recovery.enabled=false` across the deployment to remove
-the shared sweep job at startup. Per-connection Quartz jobs and request
-recovery remain active. Remove the sweep before rolling back to a version
-that lacks its Quartz job class.
+the shared sweep job at startup. Per-connection Quartz jobs remain active.
+Remove the sweep before rolling back to a version that lacks its Quartz job
+class.
 
-Quartz and the scan renew tokens within five minutes of expiry. An existing
-`ERROR` connection with a refresh token is eligible immediately. If the access
-token has expired, a VCS request can renew it directly. A competing request
-waits up to three seconds for the owner, then reports temporary unavailability.
-Requests can continue using a valid token during a temporary provider outage.
+Quartz handles all automatic renewal. The sweep and per-connection jobs
+renew tokens within five minutes of expiry. An existing `ERROR` connection
+with a refresh token is eligible for recovery.
+
+Ordinary VCS requests read stored credentials and never initiate or wait for
+renewal. A valid token remains usable during a temporary provider outage.
+If the token expires, retry the operation after scheduled renewal succeeds.
+The 15-second scan interval does not bound recovery time when the provider
+is unavailable or other connections are queued. Explicit OAuth authorization
+through VCS settings still exchanges the authorization code immediately.
 
 Each worker claims a connection for 90 seconds in a short transaction, calls
 the provider outside the row lock and checks the claim again before saving the
@@ -63,7 +68,8 @@ when reconnection is needed.
 
 Use a test connection for each provider. Stop all API replicas across a
 renewal deadline, then start two replicas and open repository discovery.
-Confirm one successful renewal per due connection and a successful lookup
-without waiting for the regular Quartz run. Repeat with a provider outage,
+Before renewal finishes, confirm that an expired connection returns HTTP 503
+without sending a refresh request. Confirm one scheduled renewal per due
+connection and a successful lookup on retry. Repeat with a provider outage,
 then restore service and check that the connection recovers. Confirm that a
 healthy connection outside the renewal window makes no refresh request.

@@ -1,6 +1,7 @@
 package io.terrakube.api;
 
 import io.terrakube.api.plugin.vcs.OAuthRecovery;
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.vcs.discovery.gitlab.GitLabRepositoryDiscoveryService;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsStatus;
@@ -67,26 +68,41 @@ class OAuthRecoveryTests extends ServerApplicationTests {
         Vcs v = store(type, VcsStatus.ERROR);
         stubSuccess(0);
         assertThat(vcsRepository.dueForRefresh(new Date(), new Date(), PageRequest.of(0, 100))).contains(v.getId());
-        assertThat(recovery.accessToken(v)).isEqualTo("new");
+        recovery.refresh(v.getId(), "sweep");
         assertThat(latest().getStatus()).isEqualTo(VcsStatus.COMPLETED);
         assertThat(latest().getRefreshToken()).isEqualTo("rotated");
         assertThat(latest().getTokenExpiration()).isAfter(new Date());
         recovery.refresh(v.getId(), "quartz");
-        assertThat(recovery.accessToken(v)).isEqualTo("new");
+        assertThat(recovery.accessToken(latest())).isEqualTo("new");
         wireMockServer.verify(1, postRequestedFor(anyUrl()));
     }
 
+    @ParameterizedTest
+    @EnumSource(value = VcsType.class, names = {"GITLAB", "BITBUCKET", "AZURE_DEVOPS"})
+    void expiredTokenReadsNeverInitiateRenewal(VcsType type) {
+        Vcs v = store(type, VcsStatus.COMPLETED);
+        stubSuccess(0);
+        assertThatThrownBy(() -> recovery.accessToken(v))
+                .isInstanceOf(OAuthUnavailableException.class).hasMessageContaining("temporarily");
+        wireMockServer.verify(0, postRequestedFor(anyUrl()));
+        assertThat(latest().getRefreshClaim()).isNull();
+        assertThat(latest().getRefreshAfter()).isNull();
+        assertThat(latest().getRefreshToken()).isEqualTo("original");
+    }
+
     @Test
-    void requestAndQuartzReuseInFlightStartupRefresh() throws Exception {
+    void discoveryUsesOnlyStoredCredentialsBeforeAndAfterScheduledRenewal() throws Exception {
         Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
         stubSuccess(800);
         var sweep = CompletableFuture.runAsync(() -> recovery.refresh(v.getId(), "sweep"));
         await().atMost(Duration.ofSeconds(5)).until(() -> latest().getRefreshClaim() != null);
         recovery.refresh(v.getId(), "quartz");
         wireMockServer.stubFor(get(urlPathEqualTo("/groups")).willReturn(okJson("[]")));
-        discovery.listGroups(v);
-        wireMockServer.verify(getRequestedFor(urlPathEqualTo("/groups")).withHeader("Authorization", equalTo("Bearer new")));
+        assertThatThrownBy(() -> discovery.listGroups(v)).isInstanceOf(OAuthUnavailableException.class);
+        wireMockServer.verify(0, getRequestedFor(anyUrl()));
         sweep.get(5, TimeUnit.SECONDS);
+        discovery.listGroups(latest());
+        wireMockServer.verify(getRequestedFor(urlPathEqualTo("/groups")).withHeader("Authorization", equalTo("Bearer new")));
         wireMockServer.verify(1, postRequestedFor(anyUrl()));
     }
 
@@ -138,7 +154,8 @@ class OAuthRecoveryTests extends ServerApplicationTests {
     void invalidGrantRequiresReconnectAndStopsRetries() {
         Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
         wireMockServer.stubFor(post(anyUrl()).willReturn(badRequest().withBody("{\"error\":\"invalid_grant\"}")));
-        assertThatThrownBy(() -> recovery.accessToken(v)).hasMessageContaining("Reconnect");
+        recovery.refresh(v.getId(), "sweep");
+        assertThatThrownBy(() -> recovery.accessToken(latest())).hasMessageContaining("Reconnect");
         recovery.refresh(v.getId(), "sweep");
         assertThat(latest().getStatus()).isEqualTo(VcsStatus.ERROR);
         assertThat(latest().getRefreshToken()).isNull();
@@ -173,7 +190,8 @@ class OAuthRecoveryTests extends ServerApplicationTests {
         v.setRefreshAfter(new Date(0));
         vcsRepository.save(v);
         stubSuccess(0);
-        assertThat(recovery.accessToken(v)).isEqualTo("new");
+        recovery.refresh(v.getId(), "sweep");
+        assertThat(recovery.accessToken(latest())).isEqualTo("new");
         assertThat(latest().getRefreshClaim()).isNull();
     }
 }
