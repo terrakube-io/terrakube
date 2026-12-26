@@ -2166,7 +2166,7 @@ public class ScheduleJobTest {
         verify(executorService, times(1)).execute(any(), any(), flowCaptor.capture());
         Assertions.assertEquals(flow.getOnReject(), flowCaptor.getValue().getCommands());
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
-        Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.failed, null);
     }
 
@@ -2178,11 +2178,13 @@ public class ScheduleJobTest {
 
         stubRejectedTeardown(job);
         doReturn(flow).when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
 
         Assertions.assertTrue(subject().runExecution(job));
 
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
     }
 
     @Test
@@ -2198,8 +2200,72 @@ public class ScheduleJobTest {
         Assertions.assertTrue(subject().runExecution(job));
 
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
-        Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.failed, null);
+    }
+
+    private Step addApplyStep(Job job) {
+        Step applyStep = new Step();
+        applyStep.setId(UUID.randomUUID());
+        applyStep.setStatus(JobStatus.pending);
+        job.setStep(List.of(job.getStep().get(0), applyStep));
+        return applyStep;
+    }
+
+    @Test
+    public void rejectedJobRejectsApprovalStepAndDoesNotExecuteLaterSteps() throws Exception {
+        Job job = job(JobStatus.rejected);
+        Step approvalStep = job.getStep().get(0);
+        Step applyStep = addApplyStep(job);
+        Flow flow = approvalFlowWithOnReject();
+
+        stubRejectedTeardown(job);
+        doAnswer(invocation -> approvalStep.getStatus() == JobStatus.pending ? flow : null)
+                .when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
+        doAnswer(invocation -> {
+            approvalStep.setStatus(JobStatus.running);
+            return null;
+        }).when(executorService).execute(any(), any(), any());
+
+        ScheduleJob subject = subject();
+        Assertions.assertTrue(subject.runExecution(job));
+        Assertions.assertTrue(subject.runExecution(job));
+
+        verify(executorService, times(1)).execute(any(), eq(stepId.toString()), any());
+        Assertions.assertEquals(JobStatus.rejected, approvalStep.getStatus());
+        Assertions.assertEquals(JobStatus.notExecuted, applyStep.getStatus());
+    }
+
+    @Test
+    public void rejectedJobNotWaitingOnAnApprovalStepDoesNotExecuteRemainingSteps() throws Exception {
+        Job job = job(JobStatus.rejected);
+        Step applyStep = addApplyStep(job);
+        Flow flow = new Flow();
+        flow.setType(FlowType.terraformApply.name());
+
+        stubRejectedTeardown(job);
+        doReturn(flow).when(tclService).getNextFlow(job);
+
+        Assertions.assertTrue(subject().runExecution(job));
+
+        verify(executorService, never()).execute(any(), any(), any());
+        Assertions.assertEquals(JobStatus.notExecuted, job.getStep().get(0).getStatus());
+        Assertions.assertEquals(JobStatus.notExecuted, applyStep.getStatus());
+    }
+
+    @Test
+    public void cancelledAndFailedJobsStillFailUnfinishedSteps() {
+        for (JobStatus status : List.of(JobStatus.cancelled, JobStatus.failed)) {
+            Job job = job(status);
+            Step applyStep = addApplyStep(job);
+            stubRejectedTeardown(job);
+
+            Assertions.assertTrue(subject().runExecution(job));
+
+            Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus(), status.name());
+            Assertions.assertEquals(JobStatus.failed, applyStep.getStatus(), status.name());
+        }
     }
 
     @Test

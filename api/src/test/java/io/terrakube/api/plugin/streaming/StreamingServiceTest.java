@@ -64,6 +64,25 @@ class StreamingServiceTest {
 
     @Test
     @Timeout(5)
+    void getCurrentLogsReturnsEmptyForRejectedAndNotExecutedStepsWithoutReadingRedis() {
+        Job job = new Job();
+        job.setId(7);
+        StreamingService service = new StreamingService(stepRepository, redisStreamReader, jobRepository, new LogsProperties());
+        for (JobStatus status : List.of(JobStatus.rejected, JobStatus.notExecuted)) {
+            UUID stepId = UUID.randomUUID();
+            Step step = new Step();
+            step.setId(stepId);
+            step.setJob(job);
+            step.setStatus(status);
+            when(stepRepository.findById(stepId)).thenReturn(Optional.of(step));
+
+            assertEquals("", service.getCurrentLogs(stepId.toString(), ""));
+        }
+        verifyNoInteractions(redisStreamReader);
+    }
+
+    @Test
+    @Timeout(5)
     void getCurrentLogsReadsBoundedTailForRunningStep() {
         UUID stepId = UUID.randomUUID();
         Job job = new Job();
