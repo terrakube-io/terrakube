@@ -28,7 +28,13 @@ export async function listOrganizationNames(): Promise<NamedItem[]> {
 
 /** An organization by id, or by name: exact first, then ignoring case when that is unambiguous. */
 export async function resolveOrganization(idOrName: string): Promise<NamedItem | null> {
-  const all = await listOrganizationNames();
+  if (idOrName.includes("*")) return null;
+  const filter = isOrgId(idOrName) ? `id==${quoteRsql(idOrName)}` : `name=ini=${quoteRsql(idOrName)}`;
+  const data = await graphql<any>(
+    "query ($filter: String) { organization(filter: $filter) { edges { node { id name } } } }",
+    { filter }
+  );
+  const all: NamedItem[] = nodes(data.organization).map(({ id, name }) => ({ id, name }));
   if (isOrgId(idOrName)) return all.find((org) => org.id === idOrName) ?? null;
   const exact = all.find((org) => org.name === idOrName);
   if (exact) return exact;

@@ -1,3 +1,4 @@
+import { WorkspaceAddressBoundary } from "@/modules/navigation/WorkspaceAddressBoundary";
 import { Layout, ConfigProvider } from "antd";
 import { lazy, Suspense, useState, useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import {
@@ -217,7 +218,7 @@ const AppLayout = () => {
   }, [location.pathname, noOrgContext]);
 
   useEffect(() => {
-    const orgId = getOrgIdFromPathname(window.location.pathname);
+    const orgId = urlOrgId;
 
     if (orgId) {
       const storedOrgName = sessionStorage.getItem(ORGANIZATION_NAME);
@@ -252,7 +253,7 @@ const AppLayout = () => {
         setOrganizationName(storedOrgName);
       }
     }
-  }, [location.pathname, organizationsLoading, orgs]);
+  }, [urlOrgId, organizationsLoading, orgs]);
 
   const handleOrgChange = (orgId: string) => {
     const org = orgs.find((o) => o.id === orgId);
@@ -326,7 +327,11 @@ const AppLayout = () => {
 const routes: RouteObject[] = [
   {
     path: "/",
-    element: <AppLayout />,
+    element: (
+      <WorkspaceAddressBoundary>
+        <AppLayout />
+      </WorkspaceAddressBoundary>
+    ),
     children: [
       {
         path: "/",
