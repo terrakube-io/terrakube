@@ -6,12 +6,12 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.data.convert.Jsr310Converters.InstantToDateConverter;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.Date;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,28 +44,33 @@ public class OAuthRecoverySweep {
         return ExecutionLease.acquireVcsSweep(redis).map(lease -> {
             try {
                 Instant now = Instant.now();
-                var ids = repository.dueForRefresh(Date.from(now), Date.from(now.plus(OAuthRecovery.WINDOW)),
-                        PageRequest.of(0, MAX_OUTSTANDING));
                 // Query the whole window so queued IDs do not hide new work behind them.
-                for (UUID id : ids) {
-                    if (stopping) return false;
-                    if (!outstanding.add(id)) continue;
-                    if (!capacity.tryAcquire()) {
-                        outstanding.remove(id);
-                        break;
-                    }
-                    try {
-                        workers.execute(() -> runRefresh(id));
-                    } catch (RejectedExecutionException rejected) {
-                        release(id);
-                        return false;
-                    }
-                }
-                return !stopping;
+                var ids = repository.dueForRefresh(InstantToDateConverter.INSTANCE.convert(now),
+                        InstantToDateConverter.INSTANCE.convert(now.plus(OAuthRecovery.WINDOW)),
+                        PageRequest.of(0, MAX_OUTSTANDING));
+                return enqueue(ids);
             } finally {
                 lease.release();
             }
         }).orElse(false);
+    }
+
+    private boolean enqueue(Iterable<UUID> ids) {
+        for (UUID id : ids) {
+            if (stopping) return false;
+            if (!outstanding.add(id)) continue;
+            if (!capacity.tryAcquire()) {
+                outstanding.remove(id);
+                return !stopping;
+            }
+            try {
+                workers.execute(() -> runRefresh(id));
+            } catch (RejectedExecutionException _) {
+                release(id);
+                return false;
+            }
+        }
+        return !stopping;
     }
 
     private void runRefresh(UUID id) {
@@ -92,7 +97,7 @@ public class OAuthRecoverySweep {
             if (!workers.awaitTermination(25, TimeUnit.SECONDS)) {
                 log.warn("VCS OAuth workers still active at shutdown deadline");
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             log.warn("Interrupted while draining VCS OAuth workers");
         }

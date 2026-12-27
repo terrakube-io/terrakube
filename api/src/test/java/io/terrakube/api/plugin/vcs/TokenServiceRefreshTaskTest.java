@@ -54,7 +54,7 @@ class TokenServiceRefreshTaskTest {
         scheduleVcsService = mock(ScheduleVcsService.class);
         tokenService = new TokenService(vcsRepository, mock(GitHubTokenService.class), mock(BitbucketTokenService.class),
                 gitLabTokenService, mock(AzDevOpsTokenService.class), scheduleVcsService, Vcs::getAccessToken,
-                new TransactionTemplate(org.mockito.Mockito.mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)));
 
         vcs = new Vcs();
         vcs.setId(UUID.randomUUID());

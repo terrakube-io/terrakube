@@ -1,6 +1,5 @@
 package io.terrakube.api.plugin.vcs;
 
-import java.time.Instant;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
@@ -12,26 +11,29 @@ import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsStatus;
 import io.terrakube.api.rs.vcs.VcsType;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.convert.Jsr310Converters.DateToInstantConverter;
+import org.springframework.data.convert.Jsr310Converters.InstantToDateConverter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Date;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 import static org.springframework.util.StringUtils.hasText;
 
 @Service
 @Slf4j
 public class OAuthRecovery implements OAuthTokenReader {
+    private static final SecureRandom JITTER = new SecureRandom();
     private static final int MAX_DELAY_SECONDS = 900;
     static final Duration WINDOW = Duration.ofMinutes(5);
     private final VcsRepository repository;
@@ -61,14 +63,15 @@ public class OAuthRecovery implements OAuthTokenReader {
         return VcsOAuthStateService.usesOAuth(vcs) && vcs.getVcsType() != VcsType.GITHUB;
     }
 
-    private boolean usable(Vcs vcs) {
+    private boolean usableAt(Vcs vcs, Instant instant) {
         return vcs.getStatus() == VcsStatus.COMPLETED && hasText(vcs.getAccessToken())
-                && vcs.getTokenExpiration() != null && vcs.getTokenExpiration().toInstant().isAfter(clock.instant());
+                && vcs.getTokenExpiration() != null
+                && DateToInstantConverter.INSTANCE.convert(vcs.getTokenExpiration()).isAfter(instant);
     }
 
     @Override
     public String accessToken(Vcs vcs) {
-        if (!supported(vcs) || usable(vcs) || (vcs.getTokenExpiration() == null
+        if (!supported(vcs) || usableAt(vcs, clock.instant()) || (vcs.getTokenExpiration() == null
                 && !hasText(vcs.getRefreshToken()) && vcs.getStatus() != VcsStatus.ERROR)) {
             return vcs.getAccessToken();
         }
@@ -84,7 +87,7 @@ public class OAuthRecovery implements OAuthTokenReader {
             if (v != null && due(v, "legacy".equals(trigger))) {
                 v.setRefreshClaim(claim);
                 // Provider calls time out within 30 seconds. A dead worker cannot block renewal forever.
-                v.setRefreshAfter(Date.from(clock.instant().plusSeconds(90)));
+                v.setRefreshAfter(InstantToDateConverter.INSTANCE.convert(clock.instant().plusSeconds(90)));
             }
             return v;
         });
@@ -93,43 +96,12 @@ public class OAuthRecovery implements OAuthTokenReader {
         }
 
         Result result = exchange(snapshot);
-        Vcs published = transaction.execute(tx -> {
-            Vcs v = repository.lockForRefresh(id).orElse(null);
-            if (v == null || !claim.equals(v.getRefreshClaim()) || !supported(v)
-                    || snapshot.getVcsType() != v.getVcsType() || snapshot.getStatus() != v.getStatus()
-                    || !Objects.equals(snapshot.getClientId(), v.getClientId())
-                    || !Objects.equals(snapshot.getEndpoint(), v.getEndpoint())
-                    || !Objects.equals(snapshot.getRefreshToken(), v.getRefreshToken())) {
-                return null;
-            }
-            v.setRefreshClaim(null);
-            v.setRefreshAfter(null);
-            v.setRefreshFailures(null);
-            if (result.access != null) {
-                v.setAccessToken(result.access);
-                if (hasText(result.refresh)) {
-                    v.setRefreshToken(result.refresh);
-                }
-                v.setTokenExpiration(result.expiration);
-                v.setStatus(VcsStatus.COMPLETED);
-            } else if (result.revoked) {
-                v.setRefreshToken(null);
-                v.setAccessToken(null);
-                v.setStatus(VcsStatus.ERROR);
-            } else {
-                int failures = snapshot.getRefreshFailures() == null ? 1 : Math.min(7, snapshot.getRefreshFailures() + 1);
-                long delay = Math.min(MAX_DELAY_SECONDS, 15L << (failures - 1));
-                long seconds = ThreadLocalRandom.current().nextLong(delay / 2, delay + 1);
-                v.setRefreshFailures(failures);
-                v.setRefreshAfter(Date.from(clock.instant().plusSeconds(Math.max(seconds, result.retryAfter))));
-            }
-            return v;
-        });
+        Vcs published = transaction.execute(tx -> publish(snapshot, claim, result));
         if (published == null) {
             // Another claim or a new OAuth authorization superseded this response.
             return;
         }
-        String outcome = result.access != null ? "success" : result.revoked ? "reconnect" : "retry";
+        String outcome = result.outcome();
         if (result.reason == null) {
             log.info("VCS OAuth refresh provider={} trigger={} outcome={} id={}", published.getVcsType(), trigger, outcome, id);
         } else {
@@ -140,20 +112,66 @@ public class OAuthRecovery implements OAuthTokenReader {
                 "trigger", trigger, "outcome", outcome).increment();
     }
 
-    private boolean due(Vcs v, boolean legacy) {
-        return supported(v) && hasText(v.getRefreshToken())
-                && (v.getRefreshAfter() == null || !v.getRefreshAfter().toInstant().isAfter(clock.instant()))
-                && (v.getStatus() == VcsStatus.ERROR || (v.getStatus() == VcsStatus.COMPLETED
-                && (legacy || !usable(v) || !v.getTokenExpiration().toInstant().isAfter(clock.instant().plus(WINDOW)))));
+    private Vcs publish(Vcs snapshot, String claim, Result result) {
+        Vcs v = repository.lockForRefresh(snapshot.getId()).orElse(null);
+        if (v == null || !claim.equals(v.getRefreshClaim()) || !supported(v)
+                || snapshot.getVcsType() != v.getVcsType() || snapshot.getStatus() != v.getStatus()
+                || !Objects.equals(snapshot.getClientId(), v.getClientId())
+                || !Objects.equals(snapshot.getEndpoint(), v.getEndpoint())
+                || !Objects.equals(snapshot.getRefreshToken(), v.getRefreshToken())) {
+            return null;
+        }
+        v.setRefreshClaim(null);
+        v.setRefreshAfter(null);
+        v.setRefreshFailures(null);
+        if (result.access != null) {
+            v.setAccessToken(result.access);
+            if (hasText(result.refresh)) {
+                v.setRefreshToken(result.refresh);
+            }
+            v.setTokenExpiration(InstantToDateConverter.INSTANCE.convert(result.expiration));
+            v.setStatus(VcsStatus.COMPLETED);
+        } else if (result.revoked) {
+            v.setRefreshToken(null);
+            v.setAccessToken(null);
+            v.setStatus(VcsStatus.ERROR);
+        } else {
+            scheduleRetry(v, snapshot.getRefreshFailures(), result.retryAfter);
+        }
+        return v;
     }
 
-    private record Result(String access, String refresh, Date expiration, boolean revoked, long retryAfter, String reason) {}
+    private void scheduleRetry(Vcs v, Integer previousFailures, long retryAfter) {
+        int failures = previousFailures == null ? 1 : Math.min(7, previousFailures + 1);
+        long delay = Math.min(MAX_DELAY_SECONDS, 15L << (failures - 1));
+        long seconds = JITTER.nextLong(delay / 2, delay + 1);
+        Instant next = clock.instant().plusSeconds(Math.max(seconds, retryAfter));
+        v.setRefreshFailures(failures);
+        v.setRefreshAfter(InstantToDateConverter.INSTANCE.convert(next));
+    }
+
+    private boolean due(Vcs v, boolean legacy) {
+        if (!supported(v) || !hasText(v.getRefreshToken())) return false;
+        Instant now = clock.instant();
+        if (v.getRefreshAfter() != null && DateToInstantConverter.INSTANCE.convert(v.getRefreshAfter()).isAfter(now)) {
+            return false;
+        }
+        return v.getStatus() == VcsStatus.ERROR
+                || (v.getStatus() == VcsStatus.COMPLETED && (legacy || !usableAt(v, now.plus(WINDOW))));
+    }
+
+    private record Result(String access, String refresh, Instant expiration, boolean revoked, long retryAfter, String reason) {
+        String outcome() {
+            if (access != null) return "success";
+            return revoked ? "reconnect" : "retry";
+        }
+    }
 
     private Result renewed(String access, String refresh, int seconds) {
         if (!hasText(access) || seconds <= 0) {
             throw new IllegalArgumentException("Incomplete OAuth response");
         }
-        return new Result(access, refresh, Date.from(clock.instant().plusSeconds(seconds)), false, 0, null);
+        return new Result(access, refresh, clock.instant().plusSeconds(seconds), false, 0, null);
     }
 
     private Result exchange(Vcs v) {
@@ -191,7 +209,7 @@ public class OAuthRecovery implements OAuthTokenReader {
         }
         try {
             return "invalid_grant".equals(mapper.readTree(e.getResponseBodyAsByteArray()).path("error").asText());
-        } catch (java.io.IOException | RuntimeException ignored) {
+        } catch (java.io.IOException | RuntimeException _) {
             return false;
         }
     }
@@ -212,7 +230,7 @@ public class OAuthRecovery implements OAuthTokenReader {
             var deadline = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
             Duration delay = Duration.between(now, deadline);
             return Math.clamp(delay.toSeconds() + (delay.getNano() == 0 ? 0 : 1), 0, MAX_DELAY_SECONDS);
-        } catch (java.time.DateTimeException invalid) {
+        } catch (java.time.DateTimeException _) {
             return 0;
         }
     }

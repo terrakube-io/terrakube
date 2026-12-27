@@ -177,7 +177,7 @@ public class TclService {
         }
 
         @Override
-        public OAuthUnavailableException getCause() {
+        public synchronized OAuthUnavailableException getCause() {
             return (OAuthUnavailableException) super.getCause();
         }
     }

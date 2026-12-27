@@ -592,11 +592,11 @@ class ExecutorServiceTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void classifiesUnavailableWorkspaceOAuth(boolean reconnect) throws Exception {
-        Job job = jobWithVcsWorkspace();
-        when(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), job.getWorkspace().getVcs()))
+        Job vcsJob = jobWithVcsWorkspace();
+        when(tokenService.getReadOnlyRepositoryAccessToken(vcsJob.getWorkspace().getSource(), vcsJob.getWorkspace().getVcs()))
                 .thenThrow(new OAuthUnavailableException(reconnect));
         var error = org.junit.jupiter.api.Assertions.assertThrows(ExecutionException.class,
-                () -> executorService.execute(job, "step", flow(FlowType.terraformPlan)));
+                () -> executorService.execute(vcsJob, "step", flow(FlowType.terraformPlan)));
         assertThat(error instanceof DispatchRetryableException).isEqualTo(!reconnect);
         assertThat(error.getDiagnostic()).isEqualTo(DispatchDiagnostic.VCS_TOKEN);
     }
@@ -1554,25 +1554,25 @@ class ExecutorServiceTest {
 
     @Test
     void expiredExtensionTokenDefersBeforeSubmission() throws Exception {
-        Job job = jobWithVcsWorkspace();
-        job.getWorkspace().setTerraformVersion("1.9.0");
+        Job vcsJob = jobWithVcsWorkspace();
+        vcsJob.getWorkspace().setTerraformVersion("1.9.0");
         Vcs ext = new Vcs();
         ext.setId(UUID.randomUUID());
         ext.setVcsType(VcsType.GITLAB);
         ext.setConnectionType(VcsConnectionType.OAUTH);
-        ext.setOrganization(job.getOrganization());
+        ext.setOrganization(vcsJob.getOrganization());
         Variable auth = new Variable();
         auth.setCategory(Category.ENV);
         auth.setKey("PRIVATE_EXTENSION_VCS_ID_AUTH");
         auth.setValue(ext.getId().toString());
-        when(variableRepository.findByWorkspace(job.getWorkspace())).thenReturn(Optional.of(List.of(auth)));
+        when(variableRepository.findByWorkspace(vcsJob.getWorkspace())).thenReturn(Optional.of(List.of(auth)));
         when(vcsRepository.findById(ext.getId())).thenReturn(Optional.of(ext));
         when(tokenService.currentToken(ext)).thenThrow(new OAuthUnavailableException(false));
         Flow script = flow(FlowType.terraformPlan);
         Command command = new Command();
         command.setScript("echo hi");
         script.setCommands(List.of(command));
-        assertThatThrownBy(() -> executorService.execute(job, "step", script))
+        assertThatThrownBy(() -> executorService.execute(vcsJob, "step", script))
                 .isInstanceOf(DispatchRetryableException.class);
         verify(persistentExecutorService, never()).send(any(), any());
     }

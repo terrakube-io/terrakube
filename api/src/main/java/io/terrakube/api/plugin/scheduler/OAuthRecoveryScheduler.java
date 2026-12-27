@@ -28,6 +28,8 @@ public class OAuthRecoveryScheduler {
     static final JobKey JOB = JobKey.jobKey("TerrakubeV2_VcsOAuthRecovery");
     static final TriggerKey TRIGGER = TriggerKey.triggerKey(JOB.getName());
 
+    private static final String DISPATCHED = "dispatched";
+
     private final Scheduler scheduler;
     private final boolean enabled;
 
@@ -81,7 +83,7 @@ public class OAuthRecoveryScheduler {
     static boolean active(Scheduler scheduler) throws SchedulerException {
         var detail = scheduler.getJobDetail(JOB);
         if (detail == null || detail.getJobClass() != SweepJob.class
-                || !"true".equals(detail.getJobDataMap().getString("dispatched"))) return false;
+                || !"true".equals(detail.getJobDataMap().getString(DISPATCHED))) return false;
         var state = scheduler.getTriggerState(TRIGGER);
         return state == Trigger.TriggerState.NORMAL || state == Trigger.TriggerState.BLOCKED;
     }
@@ -97,9 +99,9 @@ public class OAuthRecoveryScheduler {
         public void execute(JobExecutionContext context) throws JobExecutionException {
             if (!sweep.scan()) return;
             var data = context.getJobDetail().getJobDataMap();
-            if (!data.containsKey("dispatched")) {
+            if (!data.containsKey(DISPATCHED)) {
                 // Commit the switch before a subsequent firing retires the fallback jobs.
-                data.put("dispatched", "true");
+                data.put(DISPATCHED, "true");
                 return;
             }
             if (data.containsKey("cleaned")) return;

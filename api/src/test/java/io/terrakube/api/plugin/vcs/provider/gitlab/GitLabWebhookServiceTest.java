@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -753,7 +754,7 @@ public class GitLabWebhookServiceTest {
                         com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/7"))
                         .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
                 assertTrue(localSubject.deleteWebhook(workspace, "7"));
-                org.mockito.Mockito.verify(vcs).getAccessToken();
+                verify(vcs).getAccessToken();
 
                 server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
                         com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/404"))
