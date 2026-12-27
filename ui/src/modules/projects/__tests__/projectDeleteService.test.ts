@@ -27,6 +27,7 @@ it("filters the parent and child connections and keeps IDs needed to detach", as
     failed: [],
     teamCount: 2,
     defaultTagCount: 1,
+    isDefaultProject: false,
     attachments: [{ id: "a", policySetId: "set" }],
     exemptions: [{ id: "e", policySetId: "set" }],
     collections: [{ id: "c", name: "payments", referenceId: "ref" }],
@@ -41,6 +42,7 @@ it("filters the parent and child connections and keeps IDs needed to detach", as
     reference: target,
   }))
     expect(query).toContain(`${field}(filter: ${JSON.stringify(filter)}`);
+  expect(query).toContain("default_project_id");
 });
 
 it("continues only the overflowing policy relationship and fails closed on an unread page", async () => {
@@ -98,4 +100,34 @@ it("blocks deletion on a legacy non-project scope with a project foreign key", a
       answer({ collection: edges({ ...collection, reference: edges({ id: "broken", scope: "WORKSPACE" }) }) })
     );
   expect((await getDeletePreflight("org", "p1")).failed).toEqual(["variable collections"]);
+});
+
+it("flags the organization's default project so the delete never starts", async () => {
+  post.mockImplementation((_, { query }) => {
+    if (query.includes("policySet(")) return answer({ policySet: edges(set) });
+    if (query.includes("collection(")) return answer({ collection: edges(collection) });
+    return answer({ default_project_id: "P1", project: edges({ projectTag: edges({ id: "tag" }) }) });
+  });
+  const result = await getDeletePreflight("org", "p1");
+  expect(result.isDefaultProject).toBe(true);
+  expect(result.failed).toEqual([]);
+});
+
+it("does not treat a different organization default as this project", async () => {
+  post.mockImplementation((_, { query }) => {
+    if (query.includes("policySet(")) return answer({ policySet: edges(set) });
+    if (query.includes("collection(")) return answer({ collection: edges(collection) });
+    return answer({ default_project_id: "other", project: edges({ projectTag: edges({ id: "tag" }) }) });
+  });
+  expect((await getDeletePreflight("org", "p1")).isDefaultProject).toBe(false);
+});
+
+it("does not claim the project is not the default when the organization default could not be read", async () => {
+  post
+    .mockResolvedValueOnce(answer({ policySet: edges(set) }))
+    .mockResolvedValueOnce(answer({ collection: edges(collection) }))
+    .mockResolvedValueOnce(answer({ project: edges() }));
+  const result = await getDeletePreflight("org", "p1");
+  expect(result.isDefaultProject).toBe(false);
+  expect(result.failed).toEqual(["default tags"]);
 });

@@ -22,6 +22,7 @@ const UNREAD: DeletePreflight = {
   exemptions: [],
   collections: [],
   defaultTagCount: 0,
+  isDefaultProject: false,
   failed: [],
 };
 
@@ -90,6 +91,9 @@ export default function ProjectDeleteDialog({
     if (!preflight) return undefined;
     if (preflight.failed.length > 0) {
       return `${new Intl.ListFormat("en").format(preflight.failed)} could not be read, so what the delete would remove is not known.`;
+    }
+    if (preflight.isDefaultProject) {
+      return "This is the organization's default project. Change the default project, then delete it.";
     }
     if (workspaceCount === 0) return undefined;
     if (!canManagePolicies) {
