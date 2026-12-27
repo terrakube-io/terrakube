@@ -62,6 +62,7 @@ type Props = {
   jobId?: string;
   organizationId?: string;
   workspaceId?: string;
+  workspaceName?: string;
   status?: string;
   approvalTeam?: string;
   /** The `approveJob` permission of the current user; without it override and discard are disabled. */
@@ -77,6 +78,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
   jobId,
   organizationId,
   workspaceId,
+  workspaceName,
   status,
   approvalTeam,
   canApprove = false,
@@ -107,8 +109,8 @@ export const PolicyChecksOutput: React.FC<Props> = ({
   const [selectedExemptionRule, setSelectedExemptionRule] = useState<FlattenedRule | null>(null);
 
   const exemptionLockedScope = useMemo(
-    () => (workspaceId ? { scopeType: "WORKSPACE" as const, workspaceId } : undefined),
-    [workspaceId]
+    () => (workspaceId ? { scopeType: "WORKSPACE" as const, workspaceId, workspaceName } : undefined),
+    [workspaceId, workspaceName]
   );
 
   const exemptionInitialData = useMemo(
