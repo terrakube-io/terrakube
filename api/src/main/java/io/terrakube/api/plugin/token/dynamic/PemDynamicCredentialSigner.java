@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.token.dynamic;
 
 import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +24,7 @@ public class PemDynamicCredentialSigner implements DynamicCredentialSigner {
     private static final long FAILURE_CACHE_NANOS = Duration.ofSeconds(10).toNanos();
     private final String publicKeyPath;
     private final String privateKeyPath;
+    private final JWSAlgorithm algorithm;
     private final LongSupplier nanoTime;
     private PublicKeyFailure publicKeyFailure;
 
@@ -30,13 +32,28 @@ public class PemDynamicCredentialSigner implements DynamicCredentialSigner {
     private record PublicKeyFailure(DynamicCredentialsException exception, long recordedAt) {}
 
     public PemDynamicCredentialSigner(String publicKeyPath, String privateKeyPath) {
-        this(publicKeyPath, privateKeyPath, System::nanoTime);
+        this(publicKeyPath, privateKeyPath, JWSAlgorithm.RS512);
+    }
+
+    public PemDynamicCredentialSigner(String publicKeyPath, String privateKeyPath, JWSAlgorithm algorithm) {
+        this(publicKeyPath, privateKeyPath, algorithm, System::nanoTime);
     }
 
     PemDynamicCredentialSigner(String publicKeyPath, String privateKeyPath, LongSupplier nanoTime) {
+        this(publicKeyPath, privateKeyPath, JWSAlgorithm.RS512, nanoTime);
+    }
+
+    PemDynamicCredentialSigner(String publicKeyPath, String privateKeyPath, JWSAlgorithm algorithm,
+            LongSupplier nanoTime) {
         this.publicKeyPath = publicKeyPath;
         this.privateKeyPath = privateKeyPath;
+        this.algorithm = algorithm;
         this.nanoTime = nanoTime;
+    }
+
+    @Override
+    public JWSAlgorithm algorithm() {
+        return algorithm;
     }
 
     @Override

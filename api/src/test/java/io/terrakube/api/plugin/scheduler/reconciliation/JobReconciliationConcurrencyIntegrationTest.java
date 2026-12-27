@@ -43,6 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @Testcontainers
 class JobReconciliationConcurrencyIntegrationTest {
+    @Autowired
+    private io.micrometer.core.instrument.MeterRegistry meters;
 
     @MockitoBean
     private RedisTemplate<String, Object> redisTemplate;
@@ -112,6 +114,8 @@ class JobReconciliationConcurrencyIntegrationTest {
     @Test
     void twoConcurrentReconcileCallsProduceExactlyOneTransition() throws Exception {
         int jobId = createApprovedZombie();
+        var completed = meters.get("terrakube.job.outcomes").tags("trigger", "UI", "outcome", "completed").counter();
+        double initial = completed.count();
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -136,6 +140,7 @@ class JobReconciliationConcurrencyIntegrationTest {
                 .count();
 
         assertThat(applied).isEqualTo(1);
+        assertThat(completed.count()).isEqualTo(initial + 1);
         assertThat(alreadyTerminal).isEqualTo(1);
         assertThat(jobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(JobStatus.completed);
     }

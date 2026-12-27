@@ -33,6 +33,7 @@ class JobExecutionWatchdogTest {
     private final RedisTemplate<String, Object> redisTemplate = Mockito.mock(RedisTemplate.class);
     private final ValueOperations<String, Object> valueOperations = Mockito.mock(ValueOperations.class);
     private final UpdateJobStatus updateJobStatus = Mockito.mock(UpdateJobStatus.class);
+    private final ExecutorHeartbeatClient heartbeatClient = Mockito.mock(ExecutorHeartbeatClient.class);
 
     @BeforeEach
     void setup() {
@@ -40,7 +41,7 @@ class JobExecutionWatchdogTest {
     }
 
     private JobExecutionWatchdog subject() {
-        return new JobExecutionWatchdog(eventPublisher, 360, redisTemplate, updateJobStatus);
+        return new JobExecutionWatchdog(eventPublisher, 360, redisTemplate, updateJobStatus, heartbeatClient);
     }
 
     private TerraformJob job(String jobId) {
@@ -70,7 +71,8 @@ class JobExecutionWatchdogTest {
 
     @Test
     void marksThePodUnhealthyOnceBusyLongerThanTheConfiguredCeiling() throws InterruptedException {
-        JobExecutionWatchdog watchdog = new JobExecutionWatchdog(eventPublisher, 0, redisTemplate, updateJobStatus);
+        JobExecutionWatchdog watchdog = new JobExecutionWatchdog(
+                eventPublisher, 0, redisTemplate, updateJobStatus, heartbeatClient);
 
         watchdog.markBusy(job("1"));
         Thread.sleep(5);
@@ -162,5 +164,37 @@ class JobExecutionWatchdogTest {
         verify(updateJobStatus, times(0)).setCompletedStatus(
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.anyInt(), any(),
                 any(StepOutputBuffer.class), anyString(), any(), anyString());
+    }
+
+    @Test
+    void refreshesAndDeletesHeartbeatViaApiWhenRedisIsDisabled() {
+        ExecutorHeartbeatClient client = Mockito.mock(ExecutorHeartbeatClient.class);
+        JobExecutionWatchdog watchdog = new JobExecutionWatchdog(
+                eventPublisher, 360, null, updateJobStatus, client);
+
+        TerraformJob job = job("42");
+        watchdog.markBusy(job);
+        assertTrue(watchdog.currentJob().isPresent());
+        watchdog.refreshHeartbeat();
+        watchdog.markFree();
+        assertTrue(watchdog.currentJob().isEmpty());
+
+        verify(client, times(2)).refreshExecutorHeartbeat("42");
+        verify(client, times(1)).deleteExecutorHeartbeat("42");
+    }
+
+    @Test
+    void swallowsApiHeartbeatFailuresWhenRedisIsDisabled() {
+        ExecutorHeartbeatClient client = Mockito.mock(ExecutorHeartbeatClient.class);
+        Mockito.doThrow(new RuntimeException("api down")).when(client).refreshExecutorHeartbeat("99");
+        Mockito.doThrow(new RuntimeException("api down")).when(client).deleteExecutorHeartbeat("99");
+        JobExecutionWatchdog watchdog = new JobExecutionWatchdog(
+                eventPublisher, 360, null, updateJobStatus, client);
+
+        watchdog.markBusy(job("99"));
+        watchdog.markFree();
+        watchdog.checkForWedgedJob();
+
+        assertTrue(publishedEvents.isEmpty());
     }
 }

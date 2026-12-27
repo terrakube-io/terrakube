@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -184,13 +186,216 @@ class ReferenceScopeTests extends ServerApplicationTests {
         given()
                 .headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
                 .contentType("application/json")
-                .body(java.util.Map.of("query", query))
+                .body(Map.of("query", query))
                 .when().post("/graphql/api/v1")
                 .then().log().ifValidationFails()
                 .statusCode(HttpStatus.OK.value())
                 .body("$", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasKey("errors")))
                 .body("data.organization.edges[0].node.collection.edges[0].node.reference.edges.size()", org.hamcrest.Matchers.is(1))
                 .body("data.organization.edges[0].node.collection.edges[0].node.item.edges.size()", org.hamcrest.Matchers.is(1));
+    }
+
+    @Test
+    void effectiveVariableQueryKeepsOverlappingScopesAndHidesSensitiveValues() {
+        var workspace = workspaceRepository.findAllByOrganization(organization).getFirst();
+        createReference("PROJECT", project.getId().toString(), 201);
+        createReference("ORGANIZATION", null, 201);
+        Item secret = new Item();
+        secret.setKey("SECRET");
+        secret.setValue("hidden-test-value");
+        secret.setSensitive(true);
+        secret.setCategory(Category.ENV);
+        secret.setCollection(collection);
+        itemRepository.saveAndFlush(secret);
+        String query = """
+                query ($org: String!, $project: String!, $ws: String!, $parent: String, $child: String) {
+                  organization(ids: [$org]) { edges { node {
+                    project(ids: [$project]) { edges { node { projectTag(sort: "id") { edges { node { id } } } } } }
+                    plain: globalvar(filter: "sensitive==false", sort: "id") { edges { node { id key value } } }
+                    hidden: globalvar(filter: "sensitive==true", sort: "id") { edges { node { id key } } }
+                    workspace(ids: [$ws]) { edges { node {
+                      project { edges { node { id } } }
+                      plain: variable(filter: "sensitive==false", sort: "id") { edges { node { id key value } } }
+                      hidden: variable(filter: "sensitive==true", sort: "id") { edges { node { id key } } }
+                    } } }
+                    collection(filter: $parent, sort: "id") { edges { node {
+                      id name priority
+                      plain: item(filter: "sensitive==false", sort: "id") { edges { node { id key value } } }
+                      hidden: item(filter: "sensitive==true", sort: "id") { edges { node { id key } } }
+                      reference(filter: $child, sort: "id") { edges { node { id scope } } }
+                    } } }
+                  } } }
+                }
+                """;
+        String ws = "workspace.id==\"" + workspace.getId() + "\"";
+        String orgScope = "scope=='ORGANIZATION'";
+        String proj = "project.id==\"" + project.getId() + "\"";
+        var body = Map.of("query", query, "variables", Map.of(
+                "org", ORG, "project", project.getId().toString(), "ws", workspace.getId().toString(),
+                "parent", "reference." + ws + ",reference." + orgScope + ",reference." + proj,
+                "child", ws + "," + orgScope + "," + proj));
+        String path = "data.organization.edges[0].node.collection.edges.find { it.node.id == '"
+                + collection.getId() + "' }.node.";
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                .contentType("application/json").body(body).post("/graphql/api/v1").then().statusCode(200)
+                .body("$", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasKey("errors")))
+                .body(path + "plain.edges.node.key", org.hamcrest.Matchers.contains("SCOPED_KEY"))
+                .body(path + "hidden.edges.node.key", org.hamcrest.Matchers.contains("SECRET"))
+                .body(path + "reference.edges.node.scope", org.hamcrest.Matchers.containsInAnyOrder("PROJECT", "ORGANIZATION"))
+                .body(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(secret.getValue())));
+        given().headers("Authorization", "Bearer " + generatePAT("SCOPE_NOT_A_MEMBER"))
+                .contentType("application/json").body(body).post("/graphql/api/v1").then()
+                .body(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("SCOPED_KEY")))
+                .body(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(secret.getId().toString())));
+    }
+
+    @Test
+    void filteredCollectionIncludesOnlyTheMatchingReferencesAndPagesItems() {
+        createReference("PROJECT", project.getId().toString(), 201);
+        createReference("ORGANIZATION", null, 201);
+        var items = IntStream.range(0, 500).mapToObj(i -> {
+            Item item = new Item();
+            item.setKey("KEY_" + i);
+            item.setValue("v");
+            item.setCategory(Category.ENV);
+            item.setCollection(collection);
+            return item;
+        }).toList();
+        itemRepository.saveAllAndFlush(items);
+        String query = """
+                query ($org: String!, $filter: String, $child: String, $items: String) {
+                  organization(ids: [$org]) { edges { node {
+                    collection(filter: $filter, sort: "id") {
+                      edges { node {
+                        id
+                        reference(filter: $child, sort: "id") {
+                          edges { node { id scope } }
+                        }
+                        item(filter: $items, sort: "id") {
+                          edges { node { id key } }
+                        }
+                      } }
+                    }
+                  } } }
+                }
+                """;
+        var ids = jdbcTemplate.queryForList("select id from item where collection_id = ? order by id",
+                String.class, collection.getId().toString());
+        String target = "project.id=='" + project.getId() + "'";
+        String path = "data.organization.edges[0].node.collection.edges[0].node.";
+        String scope = "scope=='ORGANIZATION'";
+        String workspace = "workspace.id=='" + UUID.randomUUID() + "'";
+        String parents = "reference." + target + ",reference." + scope + ",reference." + workspace;
+        var first = given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                .contentType("application/json")
+                .body(Map.of("query", query, "variables", Map.of(
+                        "org", ORG, "filter", parents, "child", target, "items", "sensitive==false")))
+                .post("/graphql/api/v1").then().statusCode(200)
+                .body("$", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasKey("errors")))
+                .extract().jsonPath().getList(path + "item.edges.node.id", String.class);
+        assertThat(first).containsExactlyElementsOf(ids.subList(0, 500));
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                .contentType("application/json")
+                .body(Map.of("query", query, "variables", Map.of(
+                        "org", ORG, "filter", parents, "child", target,
+                        "items", "(sensitive==false);id=gt=" + first.getLast())))
+                .post("/graphql/api/v1").then().log().ifValidationFails().statusCode(200)
+                .body("$", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasKey("errors")))
+                .body(path + "id", org.hamcrest.Matchers.is(collection.getId().toString()))
+                .body(path + "reference.edges.size()", org.hamcrest.Matchers.is(1))
+                .body(path + "reference.edges[0].node.scope", org.hamcrest.Matchers.is("PROJECT"))
+                .body(path + "item.edges[0].node.id", org.hamcrest.Matchers.is(ids.get(500)))
+                .body(path + "item.edges.size()", org.hamcrest.Matchers.is(1));
+    }
+
+    @Test
+    void projectCollectionsPagePastFiveHundredMatchesAndExcludeUnrelatedRows() {
+        String prefix = "paging-" + UUID.randomUUID();
+        String target = project.getId().toString();
+        var ids = IntStream.range(0, 1002).mapToObj(i -> UUID.randomUUID().toString()).sorted().toList();
+        var matching = ids.subList(501, 1002);
+        try {
+            jdbcTemplate.batchUpdate("insert into collection (id, name, priority, organization_id) values (?, ?, 1, ?)",
+                    ids.stream().map(id -> new Object[]{id, prefix + id, ORG}).toList());
+            jdbcTemplate.batchUpdate("insert into reference (id, collection_id, scope, project_id) values (?, ?, 'PROJECT', ?)",
+                    matching.stream().map(id -> new Object[]{UUID.randomUUID().toString(), id, target}).toList());
+            // A second matching reference must not use up a slot on the first page.
+            jdbcTemplate.update("insert into reference (id, collection_id, scope) values (?, ?, 'ORGANIZATION')",
+                    UUID.randomUUID().toString(), matching.getFirst());
+            String filter = "reference.project.id=='" + target + "',reference.scope=='ORGANIZATION'";
+            var first = collectionIds(filter);
+            assertThat(first).containsExactlyElementsOf(matching.subList(0, 500));
+            assertThat(collectionIds("(" + filter + ");id=gt=\"" + first.getLast() + "\"")).containsExactly(matching.getLast());
+        } finally {
+            jdbcTemplate.update("delete from reference where collection_id = ?", matching.getFirst());
+            jdbcTemplate.update("delete from reference where project_id = ?", target);
+            jdbcTemplate.update("delete from collection where name like ?", prefix + "%");
+        }
+    }
+
+    private List<String> collectionIds(String filter) {
+        String query = """
+                query ($org: String!, $filter: String) {
+                  organization(ids: [$org]) { edges { node {
+                    collection(filter: $filter, sort: "id") { edges { node { id } } }
+                  } } }
+                }
+                """;
+        return given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                .contentType("application/json")
+                .body(Map.of("query", query, "variables", Map.of("org", ORG, "filter", filter)))
+                .post("/graphql/api/v1").then().statusCode(200)
+                .body("$", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasKey("errors")))
+                .extract().jsonPath().getList("data.organization.edges[0].node.collection.edges.node.id", String.class);
+    }
+
+    @Test
+    void projectPreflightIncludesBothAttachmentOnlyAndExemptionOnlySets() {
+        String attached = UUID.randomUUID().toString();
+        String exempt = UUID.randomUUID().toString();
+        String target = project.getId().toString();
+        try {
+            for (String id : List.of(attached, exempt)) {
+                jdbcTemplate.update("insert into policy_set (id, name, organization_id, enforcement_level, global) "
+                        + "values (?, ?, ?, 'HARD_MANDATORY', false)", id, id, ORG);
+            }
+            jdbcTemplate.update("insert into policy_attachment (id, policy_set_id, project_id) values (?, ?, ?)",
+                    UUID.randomUUID().toString(), attached, target);
+            jdbcTemplate.update("insert into policy_exemption (id, policy_set_id, project_id, organization_id, "
+                    + "rule_id, ticket_reference, justification) values (?, ?, ?, ?, 'rule', 'ticket', 'test')",
+                    UUID.randomUUID().toString(), exempt, target, ORG);
+            String query = """
+                    query ($org: String!, $filter: String, $child: String) {
+                      organization(ids: [$org]) { edges { node {
+                        policySet(filter: $filter, sort: "id") {
+                          edges { node {
+                            id
+                            attachments(filter: $child, sort: "id") {
+                              edges { node { id } }
+                            }
+                            exemptions(filter: $child, sort: "id") {
+                              edges { node { id } }
+                            }
+                          } }
+                        }
+                      } } }
+                    }
+                    """;
+            String child = "project.id=='" + target + "'";
+            String path = "data.organization.edges[0].node.policySet.";
+            given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_ADMIN"))
+                    .contentType("application/json")
+                    .body(Map.of("query", query, "variables", Map.of(
+                            "org", ORG, "filter", "attachments." + child + ",exemptions." + child, "child", child)))
+                    .post("/graphql/api/v1").then().log().ifValidationFails().statusCode(200)
+                    .body("$", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasKey("errors")))
+                    .body(path + "edges.size()", org.hamcrest.Matchers.is(2))
+                    .body(path + "edges.node.id", org.hamcrest.Matchers.containsInAnyOrder(attached, exempt));
+        } finally {
+            jdbcTemplate.update("delete from policy_attachment where policy_set_id = ?", attached);
+            jdbcTemplate.update("delete from policy_exemption where policy_set_id = ?", exempt);
+            jdbcTemplate.update("delete from policy_set where id in (?, ?)", attached, exempt);
+        }
     }
 
     private void createReference(String scope, String projectId, int expectedStatus) {

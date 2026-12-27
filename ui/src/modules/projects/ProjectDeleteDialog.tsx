@@ -1,4 +1,4 @@
-import { Alert, Input, Modal, Skeleton, Typography, message } from "antd";
+import { Alert, Button, Input, Modal, Skeleton, Typography, message } from "antd";
 import { useEffect, useState } from "react";
 import projectService, { DeletePreflight } from "./projectService";
 import { deleteProjectWithContents } from "./projectDelete";
@@ -46,6 +46,7 @@ export default function ProjectDeleteDialog({
   onDeleted,
 }: Props) {
   const [preflight, setPreflight] = useState<DeletePreflight | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [typed, setTyped] = useState("");
   const [step, setStep] = useState<string>();
   const [error, setError] = useState<string>();
@@ -59,14 +60,16 @@ export default function ProjectDeleteDialog({
     projectService
       .getDeletePreflight(orgid, projectId)
       .then((found) => current && setPreflight(found))
-      .catch(() => current && setPreflight({ ...UNREAD, failed: ["policy sets", "variable collections"] }));
+      .catch(
+        () => current && setPreflight({ ...UNREAD, failed: ["policy sets", "variable collections", "default tags"] })
+      );
     return () => {
       current = false;
     };
-  }, [open, orgid, projectId]);
+  }, [open, orgid, projectId, attempt]);
 
   const confirm = async () => {
-    if (!preflight) return;
+    if (!matches || !preflight || blocked || step) return;
     setError(undefined);
     try {
       await deleteProjectWithContents(orgid, projectId, preflight, setStep);
@@ -86,7 +89,7 @@ export default function ProjectDeleteDialog({
   const blocked = (() => {
     if (!preflight) return undefined;
     if (preflight.failed.length > 0) {
-      return `${preflight.failed.join(" and ")} could not be read, so what the delete would remove is not known.`;
+      return `${new Intl.ListFormat("en").format(preflight.failed)} could not be read, so what the delete would remove is not known.`;
     }
     if (workspaceCount === 0) return undefined;
     if (!canManagePolicies) {
@@ -120,7 +123,7 @@ export default function ProjectDeleteDialog({
       )}
       {!preflight ? (
         <Skeleton active paragraph={{ rows: 3 }} />
-      ) : (
+      ) : preflight.failed.length ? null : (
         <dl className="project-move-impact">
           <div className="project-move-impact-row">
             <dt>Contains</dt>
@@ -155,7 +158,21 @@ export default function ProjectDeleteDialog({
           )}
         </dl>
       )}
-      {blocked && <Alert type="warning" showIcon className="project-bulk-impact" title={blocked} />}
+      {blocked && (
+        <Alert
+          type="warning"
+          showIcon
+          className="project-bulk-impact"
+          title={blocked}
+          action={
+            preflight?.failed.length ? (
+              <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
+                Retry
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {workspaceCount > 0 && (
         <Typography.Paragraph type="secondary" className="project-bulk-impact">
           The workspaces are moved to Unassigned first, not deleted.

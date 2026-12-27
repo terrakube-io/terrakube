@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.notification.controller;
 import java.util.Date;
 
 import io.terrakube.api.rs.notification.NotificationChannelType;
+import io.terrakube.api.rs.notification.NotificationEventType;
 import io.terrakube.api.rs.notification.NotificationOutbox;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
 
@@ -11,6 +12,7 @@ public record NotificationDeliveryView(
         int jobId,
         String configurationName,
         NotificationChannelType channelType,
+        NotificationEventType eventType,
         NotificationOutboxStatus status,
         int attemptCount,
         Date lastAttemptAt,
@@ -23,6 +25,7 @@ public record NotificationDeliveryView(
                 outbox.getJob().getId(),
                 outbox.getConfiguration().getName(),
                 outbox.getConfiguration().getChannelType(),
+                outbox.getEventType(),
                 outbox.getStatus(),
                 outbox.getAttemptCount(),
                 outbox.getLastAttemptAt(),

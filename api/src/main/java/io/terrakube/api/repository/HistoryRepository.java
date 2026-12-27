@@ -15,5 +15,6 @@ public interface HistoryRepository extends JpaRepository<History, UUID> {
 
     Optional<History> findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc(Workspace workspace, String jobReference);
 
-    Optional<History> findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc(Workspace workspace, Date before);
+    Optional<History> findFirstByWorkspaceAndCreatedDateLessThanEqualAndIdNotOrderByCreatedDateDescIdDesc(
+            Workspace workspace, Date notAfter, UUID excludedId);
 }

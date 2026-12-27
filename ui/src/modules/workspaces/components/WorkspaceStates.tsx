@@ -13,9 +13,10 @@ type Props = {
   orgId: string;
   workspace: Workspace;
   /** The run the overview is about: the current one, or the latest. Absent for a workspace that never ran. */
-  run?: { id: string; status: string; at?: string };
+  run?: { id: string; status: string; at?: string; via?: string };
   runLink: (id: string) => string;
   onRunClick: (id: string) => void;
+  canCheckDrift?: boolean;
 };
 
 // Only a result is red or green; a workspace that was never checked is not drawn as either.
@@ -23,8 +24,19 @@ const policyTone = (status?: string): Tone =>
   status === "NON_COMPLIANT" ? "error" : status === "COMPLIANT" ? "success" : "accent";
 
 /** Where the workspace stands: its last run, whether it drifted, and whether it complies. */
-export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunClick }: Props) {
+export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunClick, canCheckDrift = false }: Props) {
   const status = run ? describeStatus(run.status) : null;
+  const isDriftRun = run?.via === "WorkspaceDrift";
+  const isDriftRemediation = run?.via === "WorkspaceDriftRemediate";
+  const statusLabel = isDriftRun
+    ? status
+      ? `Drift check · ${status.label}`
+      : "Drift check"
+    : isDriftRemediation
+      ? status
+        ? `Drift remediation · ${status.label}`
+        : "Drift remediation"
+      : status?.label;
   const badge = status ? badgeForStatusTone(status.tone) : { tone: "accent" as const, icon: <ClockCircleOutlined /> };
   return (
     <div className="overview-states">
@@ -32,7 +44,7 @@ export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunC
         <StatusBadge tone={badge.tone}>{badge.icon}</StatusBadge>
         <span className="overview-state-text">
           <Typography.Text type="secondary">Last run</Typography.Text>
-          <strong>{status ? status.label : "No runs yet"}</strong>
+          <strong>{statusLabel ?? "No runs yet"}</strong>
           {run && (
             <span>
               <Link to={runLink(run.id)} onClick={() => onRunClick(run.id)}>
@@ -43,7 +55,7 @@ export default function WorkspaceStates({ orgId, workspace, run, runLink, onRunC
           )}
         </span>
       </Card>
-      <WorkspaceDrift orgId={orgId} workspace={workspace} />
+      <WorkspaceDrift orgId={orgId} workspace={workspace} canCheckDrift={canCheckDrift} />
       <Card className="overview-card overview-state" role="region" aria-label="Policy">
         <StatusBadge tone={policyTone(workspace.attributes?.policyComplianceStatus)}>
           <SafetyOutlined />

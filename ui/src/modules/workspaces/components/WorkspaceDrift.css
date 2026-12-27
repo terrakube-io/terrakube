@@ -18,6 +18,20 @@
   margin: 0;
 }
 
+.workspace-drift-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.workspace-drift-actions a,
+.workspace-drift-actions .ant-btn {
+  white-space: nowrap;
+  padding-inline: 0;
+}
+
 .workspace-drift-history {
   width: 100%;
   margin-top: 12px;
@@ -54,6 +68,17 @@
   justify-content: space-between;
   gap: 12px;
   margin-top: 10px;
+}
+
+.workspace-drift-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-drift-bar-label {
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .workspace-drift-blocks {

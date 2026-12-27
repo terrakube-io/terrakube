@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.execution.WorkspaceBranchPolicy;
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
+
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.ContentRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -51,7 +54,8 @@ class RemoteTfeConfigurationVersionSecurityTest {
                 storageTypeService, null, null, 1,
                 null, null, null, null,
                 null, null, null, null,
-                null, null, null, null, null, new com.fasterxml.jackson.databind.ObjectMapper()
+                null, null, null, null, null, new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(WorkspaceBranchPolicy.class), mock(JobOutcomeMetrics.class)
         );
         remoteTfeService.setUploadTicketService(ticketService);
     }

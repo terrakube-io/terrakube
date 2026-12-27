@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.reconciliation;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.scheduler.ExecutionLease;
 import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -74,6 +75,7 @@ public class JobReconciliationSweep implements org.quartz.Job {
     private static final Duration EXECUTION_LOCK_TTL = Duration.ofSeconds(90);
 
     JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
     StepRepository stepRepository;
     WorkspaceRepository workspaceRepository;
     Scheduler scheduler;
@@ -90,6 +92,7 @@ public class JobReconciliationSweep implements org.quartz.Job {
     @Autowired
     public JobReconciliationSweep(
             JobRepository jobRepository,
+            JobOutcomeMetrics outcomes,
             StepRepository stepRepository,
             WorkspaceRepository workspaceRepository,
             Scheduler scheduler,
@@ -103,6 +106,7 @@ public class JobReconciliationSweep implements org.quartz.Job {
             StorageTypeService storageTypeService,
             SpoolRecoveryService spoolRecoveryService) {
         this.jobRepository = jobRepository;
+        this.outcomes = outcomes;
         this.stepRepository = stepRepository;
         this.workspaceRepository = workspaceRepository;
         this.scheduler = scheduler;
@@ -267,7 +271,9 @@ public class JobReconciliationSweep implements org.quartz.Job {
                 // A bulk update, not a save of the entity: the workspace is soft deleted, so the job reads back with
                 // no workspace and saving it would write a NULL workspace_id. That fails, leaves the entity dirty
                 // in this transaction, and the next query then fails to flush it and stops the whole sweep.
-                jobRepository.updateStatusByIdAndStatusIn(JobStatus.cancelled, job.getId(), ACTIVE_STATUSES);
+                if (jobRepository.updateStatusByIdAndStatusIn(JobStatus.cancelled, job.getId(), ACTIVE_STATUSES) > 0) {
+                    outcomes.afterWrite(job.getVia(), JobStatus.cancelled);
+                }
                 for (Step step : stepRepository.findByJobId(job.getId())) {
                     if (step.getStatus() == JobStatus.pending || step.getStatus() == JobStatus.running || step.getStatus() == JobStatus.queue) {
                         step.setStatus(JobStatus.cancelled);
@@ -330,6 +336,7 @@ public class JobReconciliationSweep implements org.quartz.Job {
             return;
         }
         job.setStatus(JobStatus.failed);
+        outcomes.afterWrite(job.getVia(), JobStatus.failed);
         for (Step step : stepRepository.findByJobId(job.getId())) {
             if (step.getStatus().equals(JobStatus.pending) || step.getStatus().equals(JobStatus.running)) {
                 step.setStatus(JobStatus.failed);

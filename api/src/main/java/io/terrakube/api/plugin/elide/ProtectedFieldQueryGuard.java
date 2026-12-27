@@ -15,13 +15,15 @@ import com.yahoo.elide.core.request.EntityProjection;
 import com.yahoo.elide.core.request.Sorting;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Decides which filters and sorts the API runs. It decides from the request alone, the same way for every caller,
- * before any query runs, and refuses what it does not accept with HTTP 400.
+ * Decides which filters and sorts the API runs. Filter syntax is checked for every caller.
+ * Before loading policy associations, also require read access to every project ID in the filter.
  *
  * <p>Elide checks read permissions per loaded row, after the data store has filtered, sorted and paginated the rows:
  * the permission of a field with its own {@link ReadPermission}, and the permission of every row a filter reaches
@@ -69,6 +71,9 @@ public final class ProtectedFieldQueryGuard {
      * ({@code ==} or {@code =in=}, not negated) although their related rows are not readable by every reader of the
      * source row.
      * <ul>
+     *     <li>Project preflight and effective variables match the target IDs and scope stored on
+     *     attachments, exemptions and references. No attributes of the target project or workspace
+     *     are exposed. Keep other child fields, negation and relationship sorting blocked.</li>
      *     <li>{@code workspace.project.ownerTeam}: the inbox limits workspaces to the projects of the caller's
      *     teams.</li>
      *     <li>{@code project_summary.projectAccess.name}: the "My projects" list limits projects to the caller's
@@ -76,6 +81,11 @@ public final class ProtectedFieldQueryGuard {
      * </ul>
      */
     static final Set<String> EXACT_MATCH_PATHS = Set.of(
+            "policy_set.attachments.project.id",
+            "policy_set.exemptions.project.id",
+            "collection.reference.project.id",
+            "collection.reference.workspace.id",
+            "collection.reference.scope",
             "workspace.project.ownerTeam",
             "project_summary.projectAccess.name");
 
@@ -120,19 +130,34 @@ public final class ProtectedFieldQueryGuard {
 
     /**
      * Checks a load in the data store. Its filter already holds the permission filter Elide added, which crosses
-     * relationships, so only fields are checked there; its sort is still the caller's.
+     * relationships, so check fields and return policy project IDs for authorization before the load.
      */
-    public static void checkLoad(EntityProjection projection, EntityDictionary dictionary) {
+    public static Set<UUID> checkLoad(EntityProjection projection, EntityDictionary dictionary) {
         if (projection == null) {
-            return;
+            return Set.of();
         }
         FilterExpression filterExpression = projection.getFilterExpression();
-        if (filterExpression != null) {
-            for (FilterPredicate predicate : filterExpression.accept(new PredicateExtractionVisitor())) {
-                checkFields(predicate.getPath().getPathElements(), dictionary);
+        checkSort(projection.getSorting(), dictionary);
+        if (filterExpression == null) {
+            return Set.of();
+        }
+        Set<UUID> projects = new HashSet<>();
+        for (FilterPredicate predicate : filterExpression.accept(new PredicateExtractionVisitor())) {
+            var elements = predicate.getPath().getPathElements();
+            checkFields(elements, dictionary);
+            if (!elements.isEmpty() && isField(elements.getFirst())
+                    && predicate.getOperator() == Operator.IN
+                    && POLICY_PROJECT_PATHS.contains(fullPath(elements, dictionary))) {
+                for (Object value : predicate.getValues()) {
+                    try {
+                        projects.add(UUID.fromString(String.valueOf(value)));
+                    } catch (IllegalArgumentException invalid) {
+                        throw new BadRequestException("Invalid policy project filter");
+                    }
+                }
             }
         }
-        checkSort(projection.getSorting(), dictionary);
+        return projects;
     }
 
     static void checkSort(Sorting sorting, EntityDictionary dictionary) {
@@ -208,9 +233,17 @@ public final class ProtectedFieldQueryGuard {
                 || elements.isEmpty() || !isField(elements.get(0))) {
             return false;
         }
-        String path = dictionary.getJsonAliasFor(elements.get(0).getType()) + "."
+        return EXACT_MATCH_PATHS.contains(fullPath(elements, dictionary));
+    }
+
+    private static final Set<String> POLICY_PROJECT_PATHS = Set.of(
+            "policy_set.attachments.project.id", "policy_set.exemptions.project.id",
+            "policy_attachment.project.id", "policy_exemption.project.id",
+            "policy_attachment.project", "policy_exemption.project");
+
+    private static String fullPath(List<Path.PathElement> elements, EntityDictionary dictionary) {
+        return dictionary.getJsonAliasFor(elements.get(0).getType()) + "."
                 + elements.stream().map(Path.PathElement::getFieldName).collect(Collectors.joining("."));
-        return EXACT_MATCH_PATHS.contains(path);
     }
 
     private static boolean isField(Path.PathElement element) {

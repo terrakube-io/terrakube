@@ -9,9 +9,9 @@ For each connection, in this order:
 1. A key marked `@revoked` in the known_hosts file is refused.
 2. If the host is listed in the **built-in keys** or the **known_hosts file**, it must offer one of the keys listed for it. A pin is not consulted. Host certificates are not supported: a host named only by an `@cert-authority` line is refused.
 3. Otherwise the host must offer the key **pinned** for it.
-4. A host with no pin is pinned on first use by the API (module refresh) or the executor (workspace clone). The registry never pins: it refuses a host until the API or the executor has pinned it, or until it is in the known_hosts file.
+4. A host with no pin is pinned on first use by the API (module refresh) or the legacy Redis-enabled executor (workspace clone). When `ExecutorRedisEnabled=false` (`io.terrakube.executor.redis.enabled=false`, zero-secret mode), the executor has no Redis access (`canPin() == false`) and uses read-only `ApiSshHostKeyPins`, so it does not pin unknown SSH hosts on first use — pre-populate those host keys in the `known_hosts` file or allow the API to pin them first. The registry never pins: it refuses a host until the API or a legacy executor has pinned it, or until it is in the `known_hosts` file.
 
-If the pin store can't be reached (Redis for the API and executor, the API for the registry), the clone is refused.
+If the pin store can't be reached (Redis for the API and legacy executor, the API for the registry and `ExecutorRedisEnabled=false` executors), the clone is refused.
 
 No OpenSSH config file is read, neither `~/.ssh/config` nor one next to the clone's key. Job code runs as the same user as the executor and could write one, and directives such as `HostName`, `Port` or `ProxyJump` would send a clone of a trusted host to another server, whose key would then be checked, and pinned on first use, under that server's name. Put host keys in the known_hosts file instead.
 

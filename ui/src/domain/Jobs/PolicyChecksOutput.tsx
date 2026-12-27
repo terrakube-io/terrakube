@@ -106,6 +106,28 @@ export const PolicyChecksOutput: React.FC<Props> = ({
   const [exemptionModalVisible, setExemptionModalVisible] = useState(false);
   const [selectedExemptionRule, setSelectedExemptionRule] = useState<FlattenedRule | null>(null);
 
+  const exemptionLockedScope = useMemo(
+    () => (workspaceId ? { scopeType: "WORKSPACE" as const, workspaceId } : undefined),
+    [workspaceId]
+  );
+
+  const exemptionInitialData = useMemo(
+    () =>
+      selectedExemptionRule
+        ? {
+            policySetId: selectedExemptionRule.policySetId,
+            ruleId: selectedExemptionRule.ruleId,
+            scopeType: (workspaceId ? "WORKSPACE" : "ORGANIZATION") as "WORKSPACE" | "ORGANIZATION",
+            workspaceId,
+            justification:
+              selectedExemptionRule.address && selectedExemptionRule.address !== "-"
+                ? `Exemption approved for resource ${selectedExemptionRule.address}`
+                : "",
+          }
+        : undefined,
+    [selectedExemptionRule, workspaceId]
+  );
+
   const handleOpenExemptionModal = (rule: FlattenedRule) => {
     setSelectedExemptionRule(rule);
     setExemptionModalVisible(true);
@@ -383,7 +405,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
     const cleanAddress = address.replace(/^`+|`+$/g, "");
     const target =
       document.getElementById(`resource-${cleanAddress}`) ||
-      document.querySelector(`[data-resource-address="${cleanAddress}"]`);
+      // Compare the attribute directly: for_each keys put quotes in the address,
+      // which would break a CSS attribute selector.
+      Array.from(document.querySelectorAll<HTMLElement>("[data-resource-address]")).find(
+        (el) => el.getAttribute("data-resource-address") === cleanAddress
+      );
 
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -815,28 +841,8 @@ export const PolicyChecksOutput: React.FC<Props> = ({
           visible={exemptionModalVisible}
           mode="create"
           organizationId={effectiveOrgId}
-          lockedScope={
-            workspaceId
-              ? {
-                  scopeType: "WORKSPACE",
-                  workspaceId: workspaceId,
-                }
-              : undefined
-          }
-          initialData={
-            selectedExemptionRule
-              ? {
-                  policySetId: selectedExemptionRule.policySetId,
-                  ruleId: selectedExemptionRule.ruleId,
-                  scopeType: workspaceId ? "WORKSPACE" : "ORGANIZATION",
-                  workspaceId: workspaceId,
-                  justification:
-                    selectedExemptionRule.address && selectedExemptionRule.address !== "-"
-                      ? `Exemption approved for resource ${selectedExemptionRule.address}`
-                      : "",
-                }
-              : undefined
-          }
+          lockedScope={exemptionLockedScope}
+          initialData={exemptionInitialData}
           onCancel={() => setExemptionModalVisible(false)}
           onSuccess={handleExemptionSuccess}
         />

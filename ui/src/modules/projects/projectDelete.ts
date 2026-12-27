@@ -17,6 +17,7 @@ export async function deleteProjectWithContents(
   preflight: DeletePreflight,
   progress: DeleteProgress = () => undefined
 ): Promise<void> {
+  if (preflight.failed.length) throw new Error("Project dependencies could not be verified.");
   progress("Moving workspaces to Unassigned");
   let moved = 0;
   // Each pass takes the first page, which shrinks as workspaces leave. A pass that moves nothing ends the loop.

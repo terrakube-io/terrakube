@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.terrakube.api.plugin.vcs.VcsOAuthStateService;
-import io.terrakube.api.plugin.vcs.discovery.VcsDiscoveryNotSupportedException;
 import io.terrakube.api.plugin.vcs.discovery.VcsGroupSummary;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryDiscoveryFacade;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryPage;
@@ -66,14 +65,7 @@ public class VcsRepositoryController {
         if (vcs == null) {
             return ResponseEntity.notFound().build();
         }
-        try {
-            return ResponseEntity.ok(discoveryFacade.listGroups(vcs));
-        } catch (VcsDiscoveryNotSupportedException _) {
-            return ResponseEntity.unprocessableEntity().body(List.of());
-        } catch (Exception e) {
-            log.error("Error listing VCS groups for vcs {}: {}", vcsId, e.getMessage());
-            return ResponseEntity.internalServerError().build();
-        }
+        return ResponseEntity.ok(discoveryFacade.listGroups(vcs));
     }
 
     @GetMapping("/{vcsId}/repositories")
@@ -86,14 +78,6 @@ public class VcsRepositoryController {
         if (vcs == null) {
             return ResponseEntity.notFound().build();
         }
-        try {
-            return ResponseEntity.ok(discoveryFacade.listRepositories(vcs, group, search, page));
-        } catch (VcsDiscoveryNotSupportedException _) {
-            return ResponseEntity.unprocessableEntity()
-                    .body(VcsRepositoryPage.builder().items(List.of()).page(page).hasMore(false).build());
-        } catch (Exception e) {
-            log.error("Error listing repositories for vcs {}: {}", vcsId, e.getMessage());
-            return ResponseEntity.internalServerError().build();
-        }
+        return ResponseEntity.ok(discoveryFacade.listRepositories(vcs, group, search, page));
     }
 }

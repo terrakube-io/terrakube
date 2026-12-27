@@ -28,6 +28,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutionException;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorBootstrapTokenService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorUnavailableException;
 import io.terrakube.api.repository.GlobalVarRepository;
@@ -52,6 +53,12 @@ public class PersistentExecutorService {
     @Autowired(required = false)
     private AgentUrlValidator agentUrlValidator;
 
+    @Autowired(required = false)
+    private ExecutorBootstrapTokenService bootstrapTokenService;
+
+    @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}")
+    private boolean bootstrapAuthEnabled;
+
     // Manual all-args constructor because Lombok will not copy @Value
     @Autowired
     public PersistentExecutorService(
@@ -68,6 +75,11 @@ public class PersistentExecutorService {
 
     public void setAgentUrlValidator(AgentUrlValidator agentUrlValidator) {
         this.agentUrlValidator = agentUrlValidator;
+    }
+
+    public void setBootstrapAuth(boolean bootstrapAuthEnabled, ExecutorBootstrapTokenService bootstrapTokenService) {
+        this.bootstrapAuthEnabled = bootstrapAuthEnabled;
+        this.bootstrapTokenService = bootstrapTokenService;
     }
 
     private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(60);
@@ -97,13 +109,18 @@ public class PersistentExecutorService {
         // Keep an outer block deadline (responseTimeout + 10s) so Netty's per-phase handlers fire
         // first on connected sockets while still bounding stuck pool-acquire or DNS calls under
         // ExecutionLease.
+        boolean useBootstrap = bootstrapAuthEnabled;
+        if (useBootstrap && bootstrapTokenService == null) throw new ExecutionException("Bootstrap service is required");
+        String bearerToken = useBootstrap ? bootstrapTokenService.stage(executorContext) : generateSystemToken();
+        Object requestBody = useBootstrap ? Map.of() : executorContext;
+
         ResponseEntity<Void> response = null;
         try {
             response = webClient.post()
                     .uri(executorUrlForRequest)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .header("Authorization", "Bearer " + generateSystemToken())
-                    .bodyValue(executorContext)
+                    .header("Authorization", "Bearer " + bearerToken)
+                    .bodyValue(requestBody)
                     .retrieve()
                     .toBodilessEntity()
                     .block(responseTimeout.plus(blockSlackTimeout));

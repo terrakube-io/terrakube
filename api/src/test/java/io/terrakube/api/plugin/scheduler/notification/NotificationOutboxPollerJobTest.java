@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.scheduler.notification;
 
 import io.terrakube.api.plugin.notification.NotificationProperties;
+import io.terrakube.api.plugin.scheduler.drift.DriftRecordingService;
 import io.terrakube.api.plugin.notification.NotificationDispatchService;
 import io.terrakube.api.plugin.notification.NotificationOutboxTransactions;
 import io.terrakube.api.repository.NotificationOutboxRepository;
@@ -33,6 +34,8 @@ class NotificationOutboxPollerJobTest {
     @Mock
     NotificationOutboxTransactions notificationOutboxTransactions;
     @Mock
+    DriftRecordingService driftRecording;
+    @Mock
     JobExecutionContext jobExecutionContext;
 
     NotificationOutboxPollerJob subject;
@@ -47,7 +50,7 @@ class NotificationOutboxPollerJobTest {
         notificationProperties.getPoller().setBatchSize(200);
         notificationProperties.getPoller().setStuckSendingThresholdMinutes(5);
         subject = new NotificationOutboxPollerJob(notificationOutboxRepository, notificationDispatchService,
-                notificationOutboxTransactions, notificationProperties);
+                notificationOutboxTransactions, notificationProperties, driftRecording);
     }
 
     private NotificationOutbox row() {
@@ -77,6 +80,7 @@ class NotificationOutboxPollerJobTest {
         subject.execute(jobExecutionContext);
 
         verify(notificationOutboxTransactions).sweepStuckSendingRows(any(), eq(3));
+        verify(driftRecording).retryPending(200);
     }
 
     @Test

@@ -537,7 +537,7 @@ public class DynamicCredentialsService {
             if (extraClaims != null) {
                 extraClaims.forEach(builder::claim);
             }
-            var jwt = new SignedJWT(new JWSHeader.Builder(DynamicCredentialSigner.ALGORITHM).keyID(properties.getKid()).build(),
+            var jwt = new SignedJWT(new JWSHeader.Builder(signingProvider.algorithm()).keyID(properties.getKid()).build(),
                     builder.build());
             jwt.sign(signingProvider.signer());
             return jwt.serialize();

@@ -41,6 +41,9 @@ public class ExecutorLogsProperties {
     /** With {@code io.executor.log-via-api=true}: the most bytes of lines sent to the API in one request. */
     private long apiBatchMaxBytes = 1_048_576L;
 
+    /** With {@code io.executor.log-via-api=true}: delay in milliseconds between background log flushes. */
+    private long apiFlushIntervalMs = 2000L;
+
     /**
      * How much of a step's console output is kept in memory for the saved output. Past it the output
      * moves to a temporary file next to the step's working directory, and is uploaded from there when the

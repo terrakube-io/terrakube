@@ -18,7 +18,7 @@ import { formatWorkspaceTag } from "../utils/workspaceTags";
 import WorkspaceTagLabel from "./WorkspaceTagLabel";
 import { TAG_VALUE_MAX_LENGTH } from "../utils/tagLimits";
 import { WorkspaceSortOption, WORKSPACE_SORT_OPTIONS } from "../utils/workspaceSort";
-import { WorkspaceStatusFilter, PolicyComplianceFilter } from "../utils/workspaceFilter";
+import { WorkspaceStatusFilter, PolicyComplianceFilter, DriftStatusFilter } from "../utils/workspaceFilter";
 import { WORKSPACE_STATUS_PALETTE } from "../utils/workspaceStatusPalette";
 import "./WorkspaceFilter.css";
 
@@ -29,6 +29,9 @@ type Props = {
   policyStatus?: string;
   onPolicyStatusChange?: (status: string) => void;
   policyCounts?: Record<string, number>;
+  driftStatus?: string;
+  onDriftStatusChange?: (status: string) => void;
+  driftCounts?: Record<string, number>;
   search: string;
   onSearchChange: (search: string) => void;
   tagFilters: WorkspaceTagFilter[];
@@ -55,6 +58,9 @@ export default function WorkspaceFilter({
   policyStatus,
   onPolicyStatusChange,
   policyCounts,
+  driftStatus,
+  onDriftStatusChange,
+  driftCounts,
   search,
   onSearchChange,
   tagFilters,
@@ -216,6 +222,7 @@ export default function WorkspaceFilter({
     costSorted ||
     status !== WorkspaceStatusFilter.All ||
     (policyStatus && policyStatus !== PolicyComplianceFilter.All) ||
+    (driftStatus && driftStatus !== DriftStatusFilter.All) ||
     tagFilters.length > 0 ||
     !!projectId ||
     drifted ||
@@ -227,6 +234,9 @@ export default function WorkspaceFilter({
     if (onPolicyStatusChange) {
       onPolicyStatusChange(PolicyComplianceFilter.All);
     }
+    if (onDriftStatusChange) {
+      onDriftStatusChange(DriftStatusFilter.All);
+    }
     onTagFiltersChange([]);
     setTempTagRows([{ key: "", value: "" }]);
     onProjectIdChange(null);
@@ -236,6 +246,14 @@ export default function WorkspaceFilter({
 
   // A count that is not known yet is left out of the label, never drawn as 0.
   const withCount = (label: string, count: number | undefined) => (count === undefined ? label : `${label} (${count})`);
+
+  const driftOptions = [
+    { value: DriftStatusFilter.All, label: withCount("All drift states", driftCounts?.All) },
+    { value: DriftStatusFilter.Drifted, label: withCount("Drifted", driftCounts?.drifted) },
+    { value: DriftStatusFilter.Clean, label: withCount("Clean", driftCounts?.clean) },
+    { value: DriftStatusFilter.Enabled, label: withCount("Drift enabled", driftCounts?.enabled) },
+    { value: DriftStatusFilter.AutoPaused, label: withCount("Drift paused", driftCounts?.auto_paused) },
+  ];
   const policyOptions = [
     { value: PolicyComplianceFilter.All, label: withCount("All policies", policyCounts?.All) },
     { value: PolicyComplianceFilter.Compliant, label: withCount("Compliant", policyCounts?.COMPLIANT) },
@@ -310,6 +328,16 @@ export default function WorkspaceFilter({
             options={policyOptions}
             className="workspace-policy-select"
             data-testid="workspace-policy-filter-select"
+          />
+        )}
+        {onDriftStatusChange && (
+          <Select
+            aria-label="Drift status"
+            value={driftStatus || DriftStatusFilter.All}
+            onChange={(val) => onDriftStatusChange(val)}
+            options={driftOptions}
+            className="workspace-drift-select"
+            data-testid="workspace-drift-filter-select"
           />
         )}
         <Popover

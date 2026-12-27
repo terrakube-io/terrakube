@@ -6,7 +6,6 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManagementException;
 import io.terrakube.api.rs.project.Project;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.hc.core5.http.HttpStatus;
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
@@ -14,6 +13,7 @@ import org.quartz.JobExecutionException;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -114,7 +114,7 @@ public class MigrateWorkspaceProjectJob implements Job {
                                 candidate.getKey());
                     }
                 } catch (WorkspaceManagementException e) {
-                    if (e.getStatus() != HttpStatus.SC_CONFLICT) {
+                    if (e.getStatus() != HttpStatus.CONFLICT.value()) {
                         throw e;
                     }
                     deferred.add(candidate.getKey() + ":"

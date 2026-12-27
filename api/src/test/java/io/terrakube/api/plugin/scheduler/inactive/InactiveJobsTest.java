@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.inactive;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -56,7 +57,7 @@ class InactiveJobsTest {
     private final GitHubWebhookService gitHubWebhookService = mock(GitHubWebhookService.class);
 
     private InactiveJobs subject() {
-        return new InactiveJobs(mock(GitLabWebhookService.class), jobRepository, redisTemplate,
+        return new InactiveJobs(mock(GitLabWebhookService.class), jobRepository, mock(JobOutcomeMetrics.class), redisTemplate,
                 gitHubWebhookService, mock(AzDevOpsWebhookService.class), stepRepository, properties,
                 jobStatusChangeService);
     }

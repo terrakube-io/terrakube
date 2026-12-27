@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.security.authentication.dex;
 
+
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
@@ -25,6 +26,7 @@ class ActiveStepTokenValidatorTest {
 
     @Mock
     private StepRepository stepRepository;
+
 
     private ActiveStepTokenValidator validator;
 
@@ -320,5 +322,21 @@ class ActiveStepTokenValidatorTest {
 
         assertThat(result.hasErrors()).isTrue();
         assertThat(result.getErrors()).anyMatch(e -> e.getErrorCode().equals("server_error"));
+    }
+
+    @Test
+    void isAllowedExecutorServiceJobStatus_enforcesActiveOrRejectedLifecycle() {
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.pending)).isTrue();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.approved)).isTrue();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.queue)).isTrue();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.running)).isTrue();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.rejected)).isTrue();
+
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(null)).isFalse();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.waitingApproval)).isFalse();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.completed)).isFalse();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.failed)).isFalse();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.cancelled)).isFalse();
+        assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.noChanges)).isFalse();
     }
 }

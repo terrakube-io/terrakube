@@ -65,6 +65,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
                     case PRECOMMIT:
                         validateRegistrySystem(module);
                         validateFolder(module);
+                        validateModuleRelationships(module);
                         validateSource(module);
                         validateNoDuplicateModule(module);
                         checkAndCreateGitHubAppToken(module);
@@ -98,6 +99,7 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
                 }
                 validateRegistrySystem(module);
                 validateFolder(module);
+                validateModuleRelationships(module);
                 validateSource(module);
                 validateNoDuplicateModule(module);
                 break;
@@ -176,6 +178,28 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
                 || Arrays.asList(folder.split("/")).contains(".."))) {
             throw new ModuleManagementException(HttpStatus.BAD_REQUEST.value(),
                     "The module folder must be a path inside the repository, without '..' segments or backslashes.");
+        }
+    }
+
+    private void validateModuleRelationships(Module module) {
+        UUID orgId = module.getOrganization() != null ? module.getOrganization().getId() : null;
+        if (module.getVcs() != null) {
+            UUID vcsOrgId = module.getVcs().getOrganization() != null
+                    ? module.getVcs().getOrganization().getId()
+                    : null;
+            if (orgId == null || vcsOrgId == null || !orgId.equals(vcsOrgId)) {
+                throw new ModuleManagementException(HttpStatus.FORBIDDEN.value(),
+                        "VCS does not belong to the module organization");
+            }
+        }
+        if (module.getSsh() != null) {
+            UUID sshOrgId = module.getSsh().getOrganization() != null
+                    ? module.getSsh().getOrganization().getId()
+                    : null;
+            if (orgId == null || sshOrgId == null || !orgId.equals(sshOrgId)) {
+                throw new ModuleManagementException(HttpStatus.FORBIDDEN.value(),
+                        "SSH does not belong to the module organization");
+            }
         }
     }
 

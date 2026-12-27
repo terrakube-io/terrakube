@@ -3,11 +3,14 @@ package io.terrakube.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.sql.Timestamp;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.Test;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -16,23 +19,34 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MSSQLServerContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
+import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventDispatchService;
 import io.terrakube.api.repository.AgentRepository;
+import io.terrakube.api.repository.HistoryRepository;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.ProjectRepository;
+import io.terrakube.api.repository.RunTriggerEventRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
+import io.terrakube.api.repository.WorkspaceRunTriggerRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.workspace.Workspace;
+import io.terrakube.api.rs.workspace.history.History;
+import io.terrakube.api.rs.workspace.trigger.RunTriggerEvent;
+import io.terrakube.api.rs.workspace.trigger.RunTriggerEventStatus;
+import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -84,6 +98,24 @@ class MSSQLStartupTests {
 
     @Autowired
     private ProjectRepository projectRepository;
+
+    @Autowired
+    private HistoryRepository historyRepository;
+
+    @Autowired
+    private WorkspaceRunTriggerRepository workspaceRunTriggerRepository;
+
+    @Autowired
+    private RunTriggerEventRepository runTriggerEventRepository;
+
+    @Autowired
+    private RunTriggerEventDispatchService runTriggerEventDispatchService;
+
+    @Autowired
+    private Scheduler scheduler;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -223,6 +255,155 @@ class MSSQLStartupTests {
         stepRepository.save(laterStep);
 
         assertThat(jobRepository.isJobNextInDispatchOrderExecutableNotDeferred(laterInWorkspaceA.getId())).isFalse();
+    }
+
+    /** Plan and apply at steps 100/200, so step 200 resolves to terraformApply. */
+    private static final String RUN_TRIGGER_TCL =
+            "ZmxvdzoKICAtIHR5cGU6ICJ0ZXJyYWZvcm1QbGFuIgogICAgc3RlcDogMTAwCiAgICBuYW1lOiAiUGxhbiIKIC"
+            + "AtIHR5cGU6ICJ0ZXJyYWZvcm1BcHBseSIKICAgIHN0ZXA6IDIwMAogICAgbmFtZTogIkFwcGx5Ig==";
+
+    /**
+     * #4081 on the database that causes it. history.created_date and
+     * run_trigger_event.last_attempt_at are SQL Server datetime (1/300s) while Hibernate binds
+     * java.util.Date as datetime2, so a sub-second tick written by the application reads back as
+     * a different instant. That made the baseline lookup return the job's own history row (no
+     * state change, no downstream run) and recordResult's equality match nothing (the event
+     * stayed PROCESSING).
+     *
+     * <p>NOT_SUPPORTED, and the rows are committed by hand: dispatch runs the writer in a
+     * REQUIRES_NEW transaction of its own, which could not see fixture rows still held uncommitted
+     * by an outer test transaction. Standby keeps the poller from claiming the event first.
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void runTriggerEventDispatchesAndRecordsResultOnSqlServer() throws Exception {
+        Organization organization = new Organization();
+        organization.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
+
+        Workspace source = runTriggerWorkspace(organization, "source");
+        Workspace destination = runTriggerWorkspace(organization, "destination");
+        destination.setDefaultTemplate("template-default");
+
+        WorkspaceRunTrigger runTrigger = new WorkspaceRunTrigger();
+        runTrigger.setSourceWorkspace(source);
+        runTrigger.setDestinationWorkspace(destination);
+        runTrigger.setOrganization(organization);
+        runTrigger.setEnabled(true);
+
+        Job upstream = new Job();
+        upstream.setOrganization(organization);
+        upstream.setWorkspace(source);
+        upstream.setStatus(JobStatus.completed);
+        upstream.setTcl(RUN_TRIGGER_TCL);
+
+        Step applyStep = new Step();
+        applyStep.setJob(upstream);
+        applyStep.setStepNumber(200);
+        applyStep.setName("Apply");
+        applyStep.setStatus(JobStatus.completed);
+
+        History previous = runTriggerHistory(source, "101", 1, "md5-a", "https://output-1");
+        History jobHistory = runTriggerHistory(source, null, 2, "md5-b", "https://output-2");
+
+        RunTriggerEvent event = new RunTriggerEvent();
+        event.setId(UUID.randomUUID());
+        event.setJob(upstream);
+        event.setStatus(RunTriggerEventStatus.PENDING);
+
+        scheduler.standby();
+        Job downstream = null;
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                organizationRepository.saveAndFlush(organization);
+                workspaceRepository.saveAndFlush(source);
+                workspaceRepository.saveAndFlush(destination);
+                workspaceRunTriggerRepository.saveAndFlush(runTrigger);
+                jobRepository.saveAndFlush(upstream);
+                stepRepository.saveAndFlush(applyStep);
+
+                jobHistory.setJobReference(String.valueOf(upstream.getId()));
+                historyRepository.saveAndFlush(previous);
+                historyRepository.saveAndFlush(jobHistory);
+                // 60.007s after the first write: stored as the .0066667 tick, read back as .007.
+                pinHistoryCreatedDate(previous.getId(), new Timestamp(1_700_000_000_000L));
+                pinHistoryCreatedDate(jobHistory.getId(), new Timestamp(1_700_000_060_007L));
+
+                runTriggerEventRepository.saveAndFlush(event);
+            });
+
+            // Milliseconds ending in 3 never survive a datetime round trip, so an untruncated
+            // claim stamp cannot be matched back by recordResult.
+            while (System.currentTimeMillis() % 10 != 3) {
+                Thread.onSpinWait();
+            }
+            runTriggerEventDispatchService.process(event.getId());
+
+            downstream = jobRepository
+                    .findFirstByWorkspaceAndTriggeredByJobIdOrderByIdDesc(destination, upstream.getId())
+                    .orElse(null);
+            assertThat(downstream).isNotNull();
+
+            RunTriggerEvent processed = runTriggerEventRepository.findById(event.getId()).orElseThrow();
+            assertThat(processed.getStatus()).isEqualTo(RunTriggerEventStatus.PROCESSED);
+            assertThat(processed.getLastAttemptAt().getTime() % 1000).isZero();
+        } finally {
+            // Undo the scheduling before Quartz restarts, or the dependent runs against a
+            // workspace this test is about to delete.
+            if (downstream != null) {
+                JobKey jobKey = JobKey.jobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + downstream.getId());
+                if (scheduler.checkExists(jobKey)) {
+                    scheduler.deleteJob(jobKey);
+                }
+            }
+            Job triggered = downstream;
+            transactionTemplate.executeWithoutResult(status -> {
+                runTriggerEventRepository.delete(event);
+                stepRepository.delete(applyStep);
+                if (triggered != null) {
+                    jobRepository.delete(triggered);
+                }
+                jobRepository.delete(upstream);
+                historyRepository.delete(previous);
+                historyRepository.delete(jobHistory);
+                workspaceRunTriggerRepository.delete(runTrigger);
+                workspaceRepository.delete(source);
+                workspaceRepository.delete(destination);
+                organizationRepository.delete(organization);
+            });
+            scheduler.start();
+        }
+    }
+
+    private Workspace runTriggerWorkspace(Organization organization, String name) {
+        Workspace workspace = new Workspace();
+        workspace.setName(name + "-" + UUID.randomUUID().toString().substring(0, 8));
+        workspace.setSource("https://github.com/example/repo.git");
+        workspace.setBranch("main");
+        workspace.setTerraformVersion("1.6.0");
+        workspace.setOrganization(organization);
+        return workspace;
+    }
+
+    private History runTriggerHistory(Workspace workspace, String jobReference, int serial, String md5, String output) {
+        History history = new History();
+        history.setWorkspace(workspace);
+        history.setJobReference(jobReference);
+        history.setSerial(serial);
+        history.setMd5(md5);
+        history.setLineage("lineage-test");
+        history.setOutput(output);
+        return history;
+    }
+
+    /**
+     * Native, because created_date is a datetime SQL Server rounds on its own: a Java-side value
+     * could not put a row at a specific tick, which is the whole point of the fixture.
+     */
+    private void pinHistoryCreatedDate(UUID historyId, Timestamp at) {
+        entityManager.createNativeQuery("UPDATE history SET created_date = :at WHERE id = :id")
+                .setParameter("at", at)
+                .setParameter("id", historyId.toString())
+                .executeUpdate();
     }
 
     // Per-target FIFO (TK-49) on SQL Server. Left out of the test above, which already has as many

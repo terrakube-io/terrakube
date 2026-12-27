@@ -3,10 +3,12 @@ package io.terrakube.api.rs.policy;
 import com.yahoo.elide.annotation.CreatePermission;
 import com.yahoo.elide.annotation.DeletePermission;
 import com.yahoo.elide.annotation.Include;
+import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.annotation.ReadPermission;
 import com.yahoo.elide.annotation.UpdatePermission;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.hooks.policy.PolicySetManageHook;
 import io.terrakube.api.rs.notification.NotificationConfiguration;
 import io.terrakube.api.rs.vcs.Vcs;
 import jakarta.persistence.CascadeType;
@@ -36,6 +38,8 @@ import java.util.UUID;
 @CreatePermission(expression = "team manage policy set")
 @UpdatePermission(expression = "team manage policy set")
 @DeletePermission(expression = "team manage policy set")
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = PolicySetManageHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = PolicySetManageHook.class)
 public class PolicySet extends GenericAuditFields {
 
     @Id
@@ -79,6 +83,7 @@ public class PolicySet extends GenericAuditFields {
     @JoinColumn(name = "vcs_id")
     private Vcs vcs;
 
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne(optional = false)
     @JoinColumn(name = "organization_id")
     private Organization organization;

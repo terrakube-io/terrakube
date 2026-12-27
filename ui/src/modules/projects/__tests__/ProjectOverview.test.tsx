@@ -348,6 +348,28 @@ describe("ProjectOverview", () => {
       );
       expect(screen.queryByRole("link", { name: /open the runs of network/ })).not.toBeInTheDocument();
     });
+
+    it("does not append drift counts to non-drift failed status in Needs attention", async () => {
+      attentionList.mockResolvedValue({
+        isError: false,
+        data: [
+          {
+            id: "w2",
+            name: "payments",
+            lastJobStatus: "failed",
+            driftStatus: "drifted",
+            driftAdd: 1,
+            driftChange: 0,
+            driftDestroy: 0,
+          },
+        ],
+      });
+
+      renderOverview({ summary, loading: false });
+
+      expect(await screen.findByText(/^Failed/)).toBeInTheDocument();
+      expect(screen.queryByText(/\+1 ~0 -0/)).not.toBeInTheDocument();
+    });
   });
 });
 

@@ -117,23 +117,6 @@ public class TerraformOutputController {
         return broadcasterRegistry.subscribe(jobId, stepId, parseResumeId(lastEventId));
     }
 
-    @ExceptionHandler(SseCapacityExceededException.class)
-    public ResponseEntity<Void> onSseCapacityExceeded() {
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header(HttpHeaders.RETRY_AFTER, "5")
-                .build();
-    }
-
-    // A transient archived-log storage failure is local to this step in the UI, not a global
-    // backend outage - return a controlled 503 with a retry hint, no stack trace.
-    @ExceptionHandler(StepLogUnavailableException.class)
-    public ResponseEntity<Void> onStepLogUnavailable(StepLogUnavailableException e) {
-        log.warn("Archived step log temporarily unavailable: {}", e.getMessage());
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header(HttpHeaders.RETRY_AFTER, "5")
-                .build();
-    }
-
     private RecordId parseResumeId(String lastEventId) {
         if (!StringUtils.hasText(lastEventId)) {
             return RecordId.of("0-0");

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.softdelete;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.*;
@@ -37,6 +38,7 @@ public class SoftDeleteService {
     WorkspaceRepository workspaceRepository;
 
     JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
 
     Scheduler scheduler;
 
@@ -77,6 +79,12 @@ public class SoftDeleteService {
             }
         }
 
+        try {
+            scheduleJobService.deleteWorkspaceDriftTrigger(workspace.getId().toString());
+        } catch (SchedulerException e) {
+            log.error("Could not delete custom drift trigger for workspace {}: {}", workspace.getId(), e.getMessage());
+        }
+
         disableWorkspaceJobs(workspace);
         deleteWorkspaceStorage(workspace);
     }
@@ -88,11 +96,14 @@ public class SoftDeleteService {
         for (Integer jobId : activeJobIds) {
             try {
                 scheduleJobService.deleteJobContext(jobId);
-                jobRepository.updateStatusById(JobStatus.cancelled, jobId);
+                if (jobRepository.updateStatusById(JobStatus.cancelled, jobId) == 0) {
+                    continue;
+                }
                 // The bulk update above bypasses Elide's hooks: publish the live status event and
                 // send the notifications a cancelled run normally gets (#3727).
                 jobRepository.findById(jobId).ifPresent(job -> {
                     job.setStatus(JobStatus.cancelled);
+                    outcomes.afterWrite(job.getVia(), JobStatus.cancelled);
                     jobStatusChangeService.afterStatusChanged(job);
                 });
             } catch (Exception e) {

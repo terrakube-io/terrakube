@@ -21,6 +21,8 @@ import io.terrakube.api.plugin.storage.model.ByteRange;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 import org.apache.commons.io.IOUtils;
 
+import java.time.Duration;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -446,6 +448,73 @@ class LocalStorageTypeServiceImplTest {
 
             localStorageTypeService.deleteCurrentTerraformState("org1", "ws1");
             assertArrayEquals(new byte[0], localStorageTypeService.getCurrentTerraformState("org1", "ws1"));
+        }
+    }
+
+    @Test
+    void savesReadsAndDeletesPlanPlanJsonStepOutputsAndArtifacts() throws IOException {
+        try (MockedStatic<FileUtils> mockedFileUtils = mockStatic(FileUtils.class, CALLS_REAL_METHODS)) {
+            mockedFileUtils.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());
+
+            byte[] plan = "plan-bin".getBytes(StandardCharsets.UTF_8);
+            byte[] planJson = "{\"format\":\"1.2\"}".getBytes(StandardCharsets.UTF_8);
+            localStorageTypeService.saveTerraformPlan("org1", "ws1", "10", "step1",
+                    new ByteArrayInputStream(plan), plan.length);
+            localStorageTypeService.saveTerraformPlanJson("org1", "ws1", "10", "step1",
+                    new ByteArrayInputStream(planJson), planJson.length);
+
+            assertArrayEquals(plan, localStorageTypeService.getTerraformPlan("org1", "ws1", "10", "step1"));
+            assertArrayEquals(planJson, localStorageTypeService.getTerraformPlanJson("org1", "ws1", "10", "step1"));
+
+            byte[] output = "step-output".getBytes(StandardCharsets.UTF_8);
+            byte[] part = "part-1".getBytes(StandardCharsets.UTF_8);
+            localStorageTypeService.saveStepOutput("org1", "10", "step1", new ByteArrayInputStream(output), output.length);
+            localStorageTypeService.saveStepOutputPart("org1", "10", "step1", 1, new ByteArrayInputStream(part), part.length);
+
+            assertArrayEquals(output, localStorageTypeService.getStepOutput("org1", "10", "step1"));
+            assertEquals(1, localStorageTypeService.listStepOutputParts("org1", "10", "step1").size());
+
+            localStorageTypeService.deleteStepOutputPart("org1", "10", "step1", 1);
+            assertTrue(localStorageTypeService.listStepOutputParts("org1", "10", "step1").isEmpty());
+
+            localStorageTypeService.saveStepOutputPart("org1", "10", "step1", 2, new ByteArrayInputStream(part), part.length);
+            localStorageTypeService.deleteStepOutputParts("org1", "10", "step1");
+            assertTrue(localStorageTypeService.listStepOutputParts("org1", "10", "step1").isEmpty());
+
+            assertTrue(localStorageTypeService.generateArtifactUploadUrl("org1", "ws1", 10, Duration.ofMinutes(15)).isEmpty());
+            assertTrue(localStorageTypeService.generateArtifactDownloadUrl("org1", "ws1", 10, Duration.ofMinutes(15)).isEmpty());
+
+            byte[] bundle = "artifact-tar-gz".getBytes(StandardCharsets.UTF_8);
+            localStorageTypeService.saveJobArtifactsStream("org1", "ws1", 10, new ByteArrayInputStream(bundle), bundle.length);
+            try (InputStream in = localStorageTypeService.openJobArtifactsStream("org1", "ws1", 10).orElseThrow()) {
+                assertArrayEquals(bundle, in.readAllBytes());
+            }
+            assertTrue(localStorageTypeService.openJobArtifactsStream("org1", "ws1", 99).isEmpty());
+
+            Path binSource = tempDir.resolve("src-tf-bin");
+            Files.writeString(binSource, "tf-binary-bytes");
+            assertFalse(localStorageTypeService.cachedBinaryExists("terraform", "1.9.5", "linux", "amd64"));
+            localStorageTypeService.saveCachedBinary("terraform", "1.9.5", "linux", "amd64", binSource, "deadbeef");
+
+            assertTrue(localStorageTypeService.cachedBinaryExists("terraform", "1.9.5", "linux", "amd64"));
+            assertEquals(java.util.Optional.of("deadbeef"),
+                    localStorageTypeService.getCachedBinaryChecksum("terraform", "1.9.5", "linux", "amd64"));
+            assertTrue(localStorageTypeService.generateBinaryDownloadUrl(
+                    "terraform", "1.9.5", "linux", "amd64", Duration.ofMinutes(15)).isEmpty());
+            try (InputStream binIn = localStorageTypeService.openCachedBinaryStream(
+                    "terraform", "1.9.5", "linux", "amd64").orElseThrow()) {
+                assertEquals("tf-binary-bytes", new String(binIn.readAllBytes(), StandardCharsets.UTF_8));
+            }
+
+            Path stateSource = tempDir.resolve("src-state.json");
+            Files.writeString(stateSource, "{\"version\":4}");
+            localStorageTypeService.saveTerraformStateJsonHistory("org1", "ws1", "hist-1", stateSource, 13L);
+            localStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-1", stateSource, 13L);
+            assertTrue(Files.isRegularFile(tempDir.resolve(".terraform-spring-boot/local/state/org1/ws1/state/hist-1.json")));
+            assertTrue(Files.isRegularFile(tempDir.resolve(".terraform-spring-boot/local/state/org1/ws1/state/hist-1.raw.json")));
+            assertFalse(Files.exists(tempDir.resolve(".terraform-spring-boot/local/backend/org1/ws1/terraform.tfstate")));
+            assertThrows(io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException.class,
+                    () -> localStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-1", stateSource, 13L));
         }
     }
 }

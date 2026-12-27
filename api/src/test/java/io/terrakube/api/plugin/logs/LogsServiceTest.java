@@ -10,6 +10,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StreamOperations;
@@ -73,16 +74,64 @@ class LogsServiceTest {
     }
 
     @Test
-    void appendLogsInClusterModeWritesWithoutPipeline() {
+    void appendLogsInClusterModeExecutesLuaPerJobWithoutPipeline() {
         JedisConnectionFactory clusterFactory = mock(JedisConnectionFactory.class);
         when(clusterFactory.isRedisClusterAware()).thenReturn(true);
         when(redisTemplate.getConnectionFactory()).thenReturn(clusterFactory);
-        when(redisTemplate.opsForStream()).thenReturn(streamOps);
+        org.springframework.data.redis.connection.RedisConnection conn =
+                mock(org.springframework.data.redis.connection.RedisConnection.class);
+        org.springframework.data.redis.connection.RedisScriptingCommands scripting =
+                mock(org.springframework.data.redis.connection.RedisScriptingCommands.class);
+        when(conn.scriptingCommands()).thenReturn(scripting);
+        when(redisTemplate.execute(any(RedisCallback.class)))
+                .thenAnswer(inv -> inv.<RedisCallback<Long>>getArgument(0).doInRedis(conn));
 
-        service().appendLogs(List.of(logEntry(1), logEntry(2)));
+        service().appendLogs(List.of(logEntry(1), logEntry(1), logEntry(2)));
 
         verify(redisTemplate, never()).executePipelined(any(SessionCallback.class));
-        verify(streamOps, times(2)).add(any(String.class), any(Map.class), any(XAddOptions.class));
+        verify(redisTemplate, times(2)).execute(any(RedisCallback.class));
+        verify(streamOps, never()).add(any(String.class), any(Map.class), any(XAddOptions.class));
+
+        ArgumentCaptor<byte[]> scriptCaptor = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<byte[][]> argsCaptor = ArgumentCaptor.forClass(byte[][].class);
+        verify(scripting, times(2)).eval(scriptCaptor.capture(),
+                eq(org.springframework.data.redis.connection.ReturnType.INTEGER), eq(1), argsCaptor.capture());
+        String lua = new String(scriptCaptor.getValue(), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(lua.contains("if maxlen and maxlen > 0 then"));
+        byte[][] firstJobArgs = argsCaptor.getAllValues().get(0);
+        // 3 header slots (key, maxlen, stride) + 2 entries * (4 fields * 2) = 19 elements
+        assertEquals(3 + 2 * 8, firstJobArgs.length);
+        assertEquals("200000", new String(firstJobArgs[1], java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("8", new String(firstJobArgs[2], java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void refreshAndDeleteExecutorHeartbeatWriteAndDeleteKeyWithTtl() {
+        org.springframework.data.redis.core.ValueOperations<String, Object> valueOps =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+
+        service().refreshExecutorHeartbeat(42);
+        verify(valueOps).set("executor-job-heartbeat:42", "1", LogsService.EXECUTOR_HEARTBEAT_TTL);
+
+        service().deleteExecutorHeartbeat(42);
+        verify(redisTemplate).delete("executor-job-heartbeat:42");
+    }
+
+    @Test
+    void publishContextUpdateWritesToContextStreamWithApproximateTrim() {
+        when(redisTemplate.opsForStream()).thenReturn(streamOps);
+
+        service().publishContextUpdate(42, "step-1", "{\"phase\":\"plan\"}");
+
+        ArgumentCaptor<Map<String, String>> written = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<XAddOptions> opts = ArgumentCaptor.forClass(XAddOptions.class);
+        verify(streamOps).add(eq("42-context"), written.capture(), opts.capture());
+        assertEquals("42", written.getValue().get("jobId"));
+        assertEquals("step-1", written.getValue().get("stepId"));
+        assertEquals("{\"phase\":\"plan\"}", written.getValue().get("output"));
+        assertEquals(200_000L, opts.getValue().getMaxlen());
+        assertTrue(opts.getValue().isApproximateTrimming());
     }
 
     @Test

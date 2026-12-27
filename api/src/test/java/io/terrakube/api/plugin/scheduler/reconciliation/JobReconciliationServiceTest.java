@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.reconciliation;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import java.util.Optional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.cost.InfracostContextExtractor;
@@ -71,7 +72,7 @@ class JobReconciliationServiceTest {
         lenient().doReturn(Optional.empty()).when(jobRepository).findFirstByWorkspaceOrderByIdDesc(any());
         runTriggerEventWriter = mock(RunTriggerEventWriter.class);
         workspaceCostTrackingService = mock(WorkspaceCostTrackingService.class);
-        subject = new JobReconciliationService(jobRepository, stepRepository, new WorkspaceJobStatusService(jobRepository, workspaceRepository),
+        subject = new JobReconciliationService(jobRepository, mock(JobOutcomeMetrics.class), stepRepository, new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(), jobNotificationTrigger, scheduleJobService,
                 scheduler, new JobReconciliationMetrics(new SimpleMeterRegistry()),
                 runTriggerEventWriter, workspaceCostTrackingService);
@@ -247,7 +248,7 @@ class JobReconciliationServiceTest {
     void transitionToCompletedUpdatesWorkspaceCostViaTrackingService() {
         WorkspaceCostTrackingService costTrackingService = mock(WorkspaceCostTrackingService.class);
         JobReconciliationService costAwareSubject = new JobReconciliationService(
-                jobRepository,
+                jobRepository, mock(JobOutcomeMetrics.class),
                 stepRepository,
                 new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(),
@@ -278,7 +279,7 @@ class JobReconciliationServiceTest {
                 writer, tclService, new InfracostContextExtractor(storage, new ObjectMapper()));
 
         JobReconciliationService costAwareSubject = new JobReconciliationService(
-                jobRepository,
+                jobRepository, mock(JobOutcomeMetrics.class),
                 stepRepository,
                 new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(),
@@ -335,7 +336,7 @@ class JobReconciliationServiceTest {
     void reconcileUpdatesWorkspaceCostEvenWhenTriggerDeletionThrowsInAfterCommit() throws Exception {
         WorkspaceCostTrackingService costTrackingService = mock(WorkspaceCostTrackingService.class);
         JobReconciliationService costAwareSubject = new JobReconciliationService(
-                jobRepository,
+                jobRepository, mock(JobOutcomeMetrics.class),
                 stepRepository,
                 new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(),

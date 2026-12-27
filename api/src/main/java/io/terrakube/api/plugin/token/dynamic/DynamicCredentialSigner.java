@@ -6,9 +6,12 @@ import com.nimbusds.jose.JWSSigner;
 
 import java.security.interfaces.RSAPublicKey;
 
-/** Supplies an RS512 signer and the matching public key for workload identity tokens. */
+/** Supplies an RSA signer, its algorithm and the matching public key for workload identity tokens. */
 public interface DynamicCredentialSigner {
-    JWSAlgorithm ALGORITHM = JWSAlgorithm.RS512;
+    // Custom signers predate the setting and sign with RS512.
+    default JWSAlgorithm algorithm() {
+        return JWSAlgorithm.RS512;
+    }
 
     JWSSigner signer() throws JOSEException;
 

@@ -234,4 +234,17 @@ class GroovyEngineSecurityTest {
         assertNotNull(outputRef.get());
         assertTrue(outputRef.get().contains("EXT_TOKEN_STRIPPED"));
     }
+
+    @Test
+    void customScriptReceivesOneTemporaryRegistryConfig() throws Exception {
+        TerraformJob job = createTestJob();
+        job.setType("customScripts");
+        var file = java.nio.file.Files.createTempFile(tempDir.toPath(), "registry", ".tfrc");
+        when(workspaceSecurity.initCredentials(job)).thenReturn(file);
+        var output = new AtomicReference<String>();
+        assertTrue(groovyEngine.execute(job, "assert new File(System.getenv('TF_CLI_CONFIG_FILE')).exists(); println 'config-found'", tempDir, output::set));
+        assertTrue(output.get().contains("config-found"));
+        org.mockito.Mockito.verify(workspaceSecurity).initCredentials(job);
+        assertTrue(java.nio.file.Files.notExists(file));
+    }
 }

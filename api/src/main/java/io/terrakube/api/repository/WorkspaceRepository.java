@@ -100,6 +100,51 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
                                 @Param("threshold") int autoPauseThreshold,
                                 @Param("jobId") int jobId);
 
+    /**
+     * Resets consecutive drift check failures and clears auto-pause state.
+     */
+    @Transactional
+    @Modifying
+    @Query("update workspace w set w.driftConsecutiveFailures = 0, w.driftAutoPaused = false where w.id = :id")
+    int resetDriftFailures(@Param("id") UUID id);
+
+    @Query("select w from workspace w left join fetch w.organization left join fetch w.project where w.id = :id")
+    Optional<Workspace> findByIdWithExecutionHierarchy(@Param("id") UUID id);
+
+    /**
+     * Returns a page of eligible workspaces opted into nightly batch drift detection ordered oldest-checked first.
+     */
+    @Query("select w from workspace w left join fetch w.organization o left join fetch w.project p "
+            + "where w.driftDetectionEnabled = true "
+            + "and w.driftScheduleMode = io.terrakube.api.rs.workspace.DriftScheduleMode.NIGHTLY_BATCH "
+            + "and w.driftAutoPaused = false and w.deleted = false and w.locked = false "
+            + "and (w.lastJobStatus is null or w.lastJobStatus <> io.terrakube.api.rs.job.JobStatus.NeverExecuted) "
+            + "and (w.driftLastChecked is null or w.driftLastChecked < :cooldownCutoff) "
+            + "and ((w.inheritExecutionMode = false and (w.executionMode is null or w.executionMode <> io.terrakube.api.rs.ExecutionMode.local)) "
+            + "or (w.inheritExecutionMode = true and (p.defaultExecutionMode <> 'local' or "
+            + "(p.defaultExecutionMode is null and (o.executionMode is null or o.executionMode <> io.terrakube.api.rs.ExecutionMode.local))))) "
+            + "and (:lastId is null or (:lastChecked is null and (w.driftLastChecked is not null or w.id > :lastId)) "
+            + "or w.driftLastChecked > :lastChecked or (w.driftLastChecked = :lastChecked and w.id > :lastId)) "
+            + "and not exists (select 1 from job j where j.workspace = w and j.status not in ("
+            + "io.terrakube.api.rs.job.JobStatus.failed, "
+            + "io.terrakube.api.rs.job.JobStatus.completed, "
+            + "io.terrakube.api.rs.job.JobStatus.rejected, "
+            + "io.terrakube.api.rs.job.JobStatus.cancelled, "
+            + "io.terrakube.api.rs.job.JobStatus.noChanges, "
+            + "io.terrakube.api.rs.job.JobStatus.notExecuted)) "
+            + "and not exists (select 1 from job latest where latest.workspace = w "
+            + "and latest.id = (select max(j2.id) from job j2 where j2.workspace = w) "
+            + "and (latest.via in ('WorkspaceDrift', 'WorkspaceDriftRemediate') "
+            + "or latest.status in (io.terrakube.api.rs.job.JobStatus.completed, "
+            + "io.terrakube.api.rs.job.JobStatus.noChanges)) "
+            + "and coalesce(latest.updatedDate, latest.createdDate) >= :cooldownCutoff) "
+            + "order by w.driftLastChecked asc nulls first, w.id asc")
+    Page<Workspace> findEligibleNightlyDriftCandidates(
+            @Param("cooldownCutoff") Date cooldownCutoff,
+            @Param("lastId") UUID lastId,
+            @Param("lastChecked") Date lastChecked,
+            Pageable pageable);
+
     /** A page of the ids of the project's workspaces, without a count query. Soft deleted ones are excluded. */
     @Query("select w.id from workspace w where w.project = :project order by w.id")
     Slice<UUID> findIdsByProject(@Param("project") Project project, Pageable pageable);

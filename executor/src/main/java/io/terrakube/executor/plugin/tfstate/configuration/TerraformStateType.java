@@ -6,5 +6,6 @@ public enum TerraformStateType {
 
     GcpTerraformStateImpl,
     LocalTerraformStateImpl,
-    HttpTerraformStateImpl
+    HttpTerraformStateImpl,
+    ApiTerraformStateImpl
 }

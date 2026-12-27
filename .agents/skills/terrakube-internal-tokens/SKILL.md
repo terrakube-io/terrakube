@@ -5,6 +5,9 @@ description: Internal token classification taxonomy, live step-bound token valid
 
 # Terrakube Internal Token Architecture & Microservice Access Control Guide
 
+Bootstrap authentication adds an absolute deadline and purpose to the existing classification. Only service credentials refresh. Check active job and step ownership. Rejection hooks get a short nonrenewable window. Separate HTTP state, managed registry init, script and remote credentials. Test each at its intended consumer and reject other purposes. See [the rollout guide](../../../docs/ops/zero-secret-executor.md) for mode-specific defaults. Legacy examples below assume bootstrap is disabled.
+
+
 This guide details the internal token classification taxonomy, live step-bound token validation, microservice permissions for `executor` and `registry`, Elide JSON:API security checks, runtime process isolation, ephemeral secrets lifecycle, and security hardening patterns across Terrakube.
 
 ---

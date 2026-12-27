@@ -105,18 +105,6 @@ public class ProviderMirrorWebServiceImpl {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    @ExceptionHandler(MirrorUpstreamException.class)
-    public ResponseEntity<Void> upstreamFailed(MirrorUpstreamException exception) {
-        log.warn("Provider mirror upstream failure: {}", exception.getMessage());
-        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).build();
-    }
-
-    @ExceptionHandler(MirrorBusyException.class)
-    public ResponseEntity<Void> busy(MirrorBusyException exception) {
-        log.warn("Provider mirror busy: {}", exception.getMessage());
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "10").build();
-    }
-
     private boolean isAuthorized(Authentication authentication, String organization) {
         return moduleAuthorizationService.isAuthorized(authentication, organization);
     }

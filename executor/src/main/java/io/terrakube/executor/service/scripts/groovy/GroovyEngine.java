@@ -76,7 +76,7 @@ public class GroovyEngine implements CommandExecution {
 
             log.info("Execute Groovy scriptContent: \n {}", scriptContent);
             ProcessLauncher processLauncher = setupGroovyProcess(terraformJob, terraformWorkingDir, groovyScript, output, output);
-            Integer exitCode = processLauncher.launch().get();
+            Integer exitCode = CommandExecution.launch(processLauncher, terraformJob, workspaceSecurity);
             log.info("Exit code {}", exitCode);
             if (exitCode != 0) {
                 log.error("Script Exit Code {} \n Script \n {}", terraformJob.getJobId(), scriptContent);

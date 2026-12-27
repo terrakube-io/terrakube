@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.token.dynamic;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -49,7 +50,7 @@ class AwsKmsDynamicCredentialTimeoutTest {
             server.verify(0, postRequestedFor(urlEqualTo("/")));
             try {
                 long start = System.nanoTime();
-                assertThatThrownBy(() -> signer.sign(new JWSHeader(DynamicCredentialSigner.ALGORITHM), new byte[16]))
+                assertThatThrownBy(() -> signer.sign(new JWSHeader(JWSAlgorithm.RS512), new byte[16]))
                         .isInstanceOf(DynamicCredentialsException.class)
                         .satisfies(error -> assertThat(((DynamicCredentialsException) error).isRetryable()).isTrue());
                 assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));

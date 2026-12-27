@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.reconciliation;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.cost.WorkspaceCostTrackingService;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -50,6 +51,7 @@ import static io.terrakube.api.plugin.scheduler.ScheduleJobService.PREFIX_JOB_CO
 public class JobReconciliationService {
 
     private final JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
     private final StepRepository stepRepository;
     private final WorkspaceJobStatusService workspaceJobStatusService;
     private final JobTerminalStateDeriver deriver;
@@ -101,6 +103,7 @@ public class JobReconciliationService {
         JobStatus from = job.getStatus();
         job.setStatus(target);
         jobRepository.save(job);
+        outcomes.afterWrite(job, from);
         jobNotificationTrigger.notifyStatusChanged(job);
         updateWorkspaceStatus(job);
         metrics.reconciled(target);

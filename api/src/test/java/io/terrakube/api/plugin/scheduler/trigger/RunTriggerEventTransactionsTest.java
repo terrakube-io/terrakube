@@ -6,6 +6,7 @@ import io.terrakube.api.rs.workspace.trigger.RunTriggerEvent;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEventStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.Date;
 import java.util.List;
@@ -43,6 +44,28 @@ class RunTriggerEventTransactionsTest {
 
         assertThat(subject.claim(id)).isNull();
         verify(runTriggerEventRepository, never()).findById(any());
+    }
+
+    /**
+     * SQL Server rounds a sub-second tick stored in datetime, so the value read back never
+     * equals the one recordResult matches on. Whole seconds are the smallest tick that
+     * round-trips.
+     */
+    @Test
+    void claimStampsLastAttemptAtInWholeSeconds() {
+        UUID id = UUID.randomUUID();
+        while (System.currentTimeMillis() % 1000 == 0) {
+            Thread.onSpinWait();
+        }
+        doReturn(0).when(runTriggerEventRepository).claimForProcessing(eq(id), eq(RunTriggerEventStatus.PENDING),
+                eq(RunTriggerEventStatus.PROCESSING), any());
+
+        subject.claim(id);
+
+        ArgumentCaptor<Date> now = ArgumentCaptor.forClass(Date.class);
+        verify(runTriggerEventRepository).claimForProcessing(eq(id), eq(RunTriggerEventStatus.PENDING),
+                eq(RunTriggerEventStatus.PROCESSING), now.capture());
+        assertThat(now.getValue().getTime() % 1000).isZero();
     }
 
     @Test

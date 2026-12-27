@@ -1110,7 +1110,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
               ) : (
                 <b>run #{triggeredBy.jobId}</b>
               )}{" "}
-              changed state.
+              {attributes.via === "WorkspaceDriftRemediate" ? "detected infrastructure drift." : "changed state."}
               {(attributes.cascadeDepth ?? 0) > 1 && ` It is ${attributes.cascadeDepth} triggers deep in the chain.`}
             </>
           }

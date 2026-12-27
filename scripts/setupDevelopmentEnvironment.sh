@@ -3,10 +3,17 @@
 # --single-domain: serve UI, API, registry and Dex from https://terrakube.localhost (local Dev
 # Container only). See docs/single-domain/README.md.
 single_domain=false
+zero_secret_executor=true
 SINGLE_DOMAIN_URL="https://terrakube.localhost"
 args=()
 for arg in "$@"; do
-	if [ "$arg" = "--single-domain" ]; then single_domain=true; else args+=("$arg"); fi
+	if [ "$arg" = "--single-domain" ]; then
+		single_domain=true
+	elif [ "$arg" = "--legacy-executor" ]; then
+		zero_secret_executor=false
+	else
+		args+=("$arg")
+	fi
 done
 set -- "${args[@]}"
 if [ "$single_domain" = "true" ] && [ "$CODESPACES" = "true" ]; then
@@ -138,6 +145,8 @@ function generateApiVars() {
 	echo "AzBuilderExecutorUrl=$AzBuilderExecutorUrl" >>.envApi
 	echo "PatSecret=$PatSecret" >>.envApi
 	echo "InternalSecret=$InternalSecret" >>.envApi
+	echo "ExecutorBootstrapAuthEnabled=$zero_secret_executor" >>.envApi
+	echo "BinaryCacheAllowedOs=linux,darwin" >>.envApi
 	echo "DexIssuerUri=$DexIssuerUri" >>.envApi
 	echo "TerrakubeUiURL=$TerrakubeUiURL" >>.envApi
 	echo "spring_profiles_active=demo" >>.envApi
@@ -170,7 +179,9 @@ function generateExecutorVars() {
     TerrakubeRegistryDomain=$(echo "https://$CODESPACE_NAME-8075.app.github.dev" | sed "s+https://++g")
     TerrakubeApiUrl="https://$CODESPACE_NAME-8080.app.github.dev"
   elif [ "$USER" = "vscode" ]; then
-		AzBuilderApiUrl="https://terrakube-api.localhost"
+		# Server-to-server traffic stays on IPv4 loopback inside terrakube-dev so JDK HttpClient
+		# and Reactor Netty avoid *.localhost -> Traefik/IPv6 ::1 mismatches.
+		AzBuilderApiUrl="http://127.0.0.1:8080"
 		TerrakubeRegistryDomain="terrakube-registry.localhost"
 		TerrakubeApiUrl="https://terrakube-api.localhost"
 	else
@@ -185,41 +196,6 @@ function generateExecutorVars() {
 		TerrakubeRegistryDomain="terrakube.localhost"
 	fi
 
-	if [ "$storage_value" = "MINIO" ]; then
-		TerraformStateType=AwsTerraformStateImpl
-		AwsTerraformStateAccessKey="minioadmin"
-		AwsTerraformStateSecretKey="minioadmin"
-		AwsTerraformStateBucketName="sample"
-		AwsTerraformStateRegion="us-east-1"
-
-		TerraformOutputType=AwsTerraformOutputImpl
-		AwsTerraformOutputAccessKey="minioadmin"
-		AwsTerraformOutputSecretKey="minioadmin"
-		AwsTerraformOutputBucketName="sample"
-		AwsTerraformOutputRegion="us-east-1"
-		AwsEndpoint="http://minio:9000"
-		TerraformStateHttpBackend=false
-	else
-		TerraformStateType=HttpTerraformStateImpl
-		TerraformOutputType=LocalTerraformOutputImpl
-		TerraformStateHttpBackend=true
-	fi
-
-  TerrakubeRedisHostname=terrakube-redis
-	TerrakubeEnableSecurity=true
-	InternalSecret=S2JeOGNNZXJQTlpWNmhTITkha2NEKkt1VVBVQmFeQjM=
-
-	# Write internal secret to file automatically
-	echo -n "$InternalSecret" > internal-secret.txt
-	chmod 600 internal-secret.txt 2>/dev/null || true
-
-	if [ -d "/workspaces/terrakube" ] && [ "$(pwd)" != "/workspaces/terrakube" ]; then
-		echo -n "$InternalSecret" > /workspaces/terrakube/internal-secret.txt 2>/dev/null || true
-		chmod 600 /workspaces/terrakube/internal-secret.txt 2>/dev/null || true
-	fi
-
-	InternalSecretFile="/workspaces/terrakube/internal-secret.txt"
-
 	ExecutorFlagBatch=false
 	ExecutorFlagDisableAcknowledge=false
 	TerrakubeToolsRepository=https://github.com/terrakube-io/terrakube-extensions.git
@@ -227,62 +203,91 @@ function generateExecutorVars() {
 
 	rm -f .envExecutor
 
-	echo "TerrakubeEnableSecurity=$TerrakubeEnableSecurity" >>.envExecutor
-	echo "InternalSecret=" >>.envExecutor
-	echo "InternalSecretFile=$InternalSecretFile" >>.envExecutor
-	echo "ExecutorSecretsFile=/tmp/terrakube-executor-secrets/executor.env" >>.envExecutor
+	if [ "$zero_secret_executor" = "true" ]; then
+		echo "TerrakubeEnableSecurity=true" >>.envExecutor
+		echo "ExecutorBootstrapAuthEnabled=true" >>.envExecutor
+		echo "ExecutorRedisEnabled=false" >>.envExecutor
+		echo "LogViaApi=true" >>.envExecutor
+		echo "TerraformStateHttpBackend=true" >>.envExecutor
+		echo "TerraformStateType=ApiTerraformStateImpl" >>.envExecutor
+		echo "AzBuilderApiUrl=$AzBuilderApiUrl" >>.envExecutor
+		echo "ExecutorFlagBatch=$ExecutorFlagBatch" >>.envExecutor
+		echo "ExecutorFlagDisableAcknowledge=$ExecutorFlagDisableAcknowledge" >>.envExecutor
+		echo "TerrakubeToolsRepository=$TerrakubeToolsRepository" >>.envExecutor
+		echo "TerrakubeToolsBranch=$TerrakubeToolsBranch" >>.envExecutor
+		echo "TerrakubeRegistryDomain=$TerrakubeRegistryDomain" >>.envExecutor
+		echo "TerrakubeApiUrl=$TerrakubeApiUrl" >>.envExecutor
+		[ -n "$TerrakubePublicUrl" ] && echo "TerrakubePublicUrl=$TerrakubePublicUrl" >>.envExecutor
+		echo "CustomTerraformReleasesUrl=\"https://releases.hashicorp.com/terraform/index.json\"" >>.envExecutor
+		echo "CustomTofuReleasesUrl=\"https://api.github.com/repos/opentofu/opentofu/releases\"" >>.envExecutor
 
-	echo "TerraformStateType=$TerraformStateType" >>.envExecutor
-	echo "TerraformStateHttpBackend=$TerraformStateHttpBackend" >>.envExecutor
-	echo "AwsTerraformStateBucketName=$AwsTerraformStateBucketName" >>.envExecutor
-	echo "AwsTerraformStateRegion=$AwsTerraformStateRegion" >>.envExecutor
-	echo "AwsEndpoint=$AwsEndpoint" >>.envExecutor
+		rm -f /tmp/terrakube-executor-secrets/executor.env
+	else
+		if [ "$storage_value" = "MINIO" ]; then
+			TerraformStateType=AwsTerraformStateImpl
+			AwsTerraformStateAccessKey="minioadmin"
+			AwsTerraformStateSecretKey="minioadmin"
+			AwsTerraformStateBucketName="sample"
+			AwsTerraformStateRegion="us-east-1"
 
-	echo "TerraformOutputType=$TerraformOutputType" >>.envExecutor
-	echo "AwsTerraformOutputBucketName=$AwsTerraformOutputBucketName" >>.envExecutor
-	echo "AwsTerraformOutputRegion=$AwsTerraformOutputRegion" >>.envExecutor
+			TerraformOutputType=AwsTerraformOutputImpl
+			AwsTerraformOutputAccessKey="minioadmin"
+			AwsTerraformOutputSecretKey="minioadmin"
+			AwsTerraformOutputBucketName="sample"
+			AwsTerraformOutputRegion="us-east-1"
+			AwsEndpoint="http://minio:9000"
+			TerraformStateHttpBackend=false
+		else
+			TerraformStateType=HttpTerraformStateImpl
+			TerraformOutputType=LocalTerraformOutputImpl
+			TerraformStateHttpBackend=true
+		fi
 
-	echo "AzureAccountName=$AzureAccountName" >>.envExecutor
-	echo "AzureConnectionString=$AzureConnectionString" >>.envExecutor
-	echo "AzureCustomConnectionString=true" >>.envExecutor
-	echo "AzureUseStorageEndpoint=true" >>.envExecutor
-	echo "AzureStorageEndpoint=http://azurite-service:10000/devstoreaccount1" >>.envExecutor
-	echo "AzureTerraformStateResourceGroup=fake-rg" >>.envExecutor
-	echo "AzureTerraformStateStorageAccountName=devstoreaccount1" >>.envExecutor
-	echo "AzureTerraformStateStorageContainerName=tfstate" >>.envExecutor
+		TerrakubeRedisHostname=terrakube-redis
+		TerrakubeEnableSecurity=true
+		InternalSecret=S2JeOGNNZXJQTlpWNmhTITkha2NEKkt1VVBVQmFeQjM=
 
-	echo "AzBuilderApiUrl=$AzBuilderApiUrl" >>.envExecutor
-	echo "ExecutorFlagBatch=$ExecutorFlagBatch" >>.envExecutor
-	echo "ExecutorFlagDisableAcknowledge=$ExecutorFlagDisableAcknowledge" >>.envExecutor
-	echo "TerrakubeToolsRepository=$TerrakubeToolsRepository" >>.envExecutor
-	echo "TerrakubeToolsBranch=$TerrakubeToolsBranch" >>.envExecutor
-	echo "TerrakubeRegistryDomain=$TerrakubeRegistryDomain" >>.envExecutor
-	echo "TerrakubeApiUrl=$TerrakubeApiUrl" >>.envExecutor
-	[ -n "$TerrakubePublicUrl" ] && echo "TerrakubePublicUrl=$TerrakubePublicUrl" >>.envExecutor
-	echo "CustomTerraformReleasesUrl=\"https://releases.hashicorp.com/terraform/index.json\"" >>.envExecutor
-	echo "CustomTofuReleasesUrl=\"https://api.github.com/repos/opentofu/opentofu/releases\"" >>.envExecutor
-	echo "TerrakubeRedisHostname=$TerrakubeRedisHostname" >>.envExecutor
-	echo "TerrakubeRedisPort=6379" >>.envExecutor
-	echo "TerrakubeRedisSSL=false" >>.envExecutor
-	echo "TerrakubeRedisUsername=default" >>.envExecutor
+		echo "TerrakubeEnableSecurity=$TerrakubeEnableSecurity" >>.envExecutor
+		echo "ExecutorBootstrapAuthEnabled=false" >>.envExecutor
+		echo "InternalSecret=" >>.envExecutor
+		echo "ExecutorSecretsFile=/tmp/terrakube-executor-secrets/executor.env" >>.envExecutor
 
-	# Populate ephemeral secrets for local devcontainer execution (ingested and shredded on startup)
-	mkdir -p /tmp/terrakube-executor-secrets
-	chmod 700 /tmp/terrakube-executor-secrets 2>/dev/null || true
-	rm -f /tmp/terrakube-executor-secrets/executor.env
-	echo "InternalSecret=$InternalSecret" >> /tmp/terrakube-executor-secrets/executor.env
-	echo "TerrakubeRedisPassword=password123456" >> /tmp/terrakube-executor-secrets/executor.env
-	if [ "$storage_value" = "MINIO" ]; then
-		echo "AwsTerraformStateAccessKey=$AwsTerraformStateAccessKey" >> /tmp/terrakube-executor-secrets/executor.env
-		echo "AwsTerraformStateSecretKey=$AwsTerraformStateSecretKey" >> /tmp/terrakube-executor-secrets/executor.env
-		echo "AwsTerraformOutputAccessKey=$AwsTerraformOutputAccessKey" >> /tmp/terrakube-executor-secrets/executor.env
-		echo "AwsTerraformOutputSecretKey=$AwsTerraformOutputSecretKey" >> /tmp/terrakube-executor-secrets/executor.env
+		echo "TerraformStateType=$TerraformStateType" >>.envExecutor
+		echo "TerraformStateHttpBackend=$TerraformStateHttpBackend" >>.envExecutor
+		echo "AwsTerraformStateBucketName=$AwsTerraformStateBucketName" >>.envExecutor
+		echo "AwsTerraformStateRegion=$AwsTerraformStateRegion" >>.envExecutor
+		echo "AwsEndpoint=$AwsEndpoint" >>.envExecutor
+
+		echo "TerraformOutputType=$TerraformOutputType" >>.envExecutor
+		echo "AwsTerraformOutputBucketName=$AwsTerraformOutputBucketName" >>.envExecutor
+		echo "AwsTerraformOutputRegion=$AwsTerraformOutputRegion" >>.envExecutor
+
+		echo "AzureAccountName=$AzureAccountName" >>.envExecutor
+		echo "AzureConnectionString=$AzureConnectionString" >>.envExecutor
+		echo "AzureCustomConnectionString=true" >>.envExecutor
+		echo "AzureUseStorageEndpoint=true" >>.envExecutor
+		echo "AzureStorageEndpoint=http://azurite-service:10000/devstoreaccount1" >>.envExecutor
+		echo "AzureTerraformStateResourceGroup=fake-rg" >>.envExecutor
+		echo "AzureTerraformStateStorageAccountName=devstoreaccount1" >>.envExecutor
+		echo "AzureTerraformStateStorageContainerName=tfstate" >>.envExecutor
+
+		echo "AzBuilderApiUrl=$AzBuilderApiUrl" >>.envExecutor
+		echo "ExecutorFlagBatch=$ExecutorFlagBatch" >>.envExecutor
+		echo "ExecutorFlagDisableAcknowledge=$ExecutorFlagDisableAcknowledge" >>.envExecutor
+		echo "TerrakubeToolsRepository=$TerrakubeToolsRepository" >>.envExecutor
+		echo "TerrakubeToolsBranch=$TerrakubeToolsBranch" >>.envExecutor
+		echo "TerrakubeRegistryDomain=$TerrakubeRegistryDomain" >>.envExecutor
+		echo "TerrakubeApiUrl=$TerrakubeApiUrl" >>.envExecutor
+		[ -n "$TerrakubePublicUrl" ] && echo "TerrakubePublicUrl=$TerrakubePublicUrl" >>.envExecutor
+		echo "CustomTerraformReleasesUrl=\"https://releases.hashicorp.com/terraform/index.json\"" >>.envExecutor
+		echo "CustomTofuReleasesUrl=\"https://api.github.com/repos/opentofu/opentofu/releases\"" >>.envExecutor
+		echo "TerrakubeRedisHostname=$TerrakubeRedisHostname" >>.envExecutor
+		echo "TerrakubeRedisPort=6379" >>.envExecutor
+		echo "TerrakubeRedisSSL=false" >>.envExecutor
+		echo "TerrakubeRedisUsername=default" >>.envExecutor
+
+        bash scripts/prepareExecutorSecrets.sh || return 1
 	fi
-	if [ -n "$AzureAccountKey" ]; then
-		echo "AzureAccountKey=$AzureAccountKey" >> /tmp/terrakube-executor-secrets/executor.env
-		echo "AzureTerraformStateStorageAccessKey=$AzureAccountKey" >> /tmp/terrakube-executor-secrets/executor.env
-	fi
-	chmod 600 /tmp/terrakube-executor-secrets/executor.env 2>/dev/null || true
 }
 
 function generateRegistryVars() {
@@ -541,7 +546,7 @@ function importCACertificateDevContainer() {
 
 generateApiVars
 generateRegistryVars
-generateExecutorVars
+generateExecutorVars || exit 1
 generateUiVars
 generateDexConfiguration
 importCACertificateDevContainer

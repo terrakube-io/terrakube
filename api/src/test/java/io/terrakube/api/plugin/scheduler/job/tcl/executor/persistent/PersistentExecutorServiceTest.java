@@ -46,6 +46,7 @@ import org.springframework.web.reactive.function.client.WebClientRequestExceptio
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutionException;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorBootstrapTokenService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorUnavailableException;
 import io.terrakube.api.repository.GlobalVarRepository;
@@ -393,5 +394,21 @@ public class PersistentExecutorServiceTest {
         service.send(jobOnDefaultExecutor(), context());
         service.send(jobOnDefaultExecutor(), context());
         verify(webClientBuilder, times(2)).clone();
+    }
+
+    @Test
+    public void bootstrapAuthModeSendsBearerBootstrapTokenAndEmptyBody() throws Exception {
+        doReturn(requestHeadersSpec).when(requestBodySpec).bodyValue(any(java.util.Map.class));
+        doReturn(HttpStatus.ACCEPTED).when(responseEntity).getStatusCode();
+        ExecutorBootstrapTokenService bootstrapTokenService = mock(ExecutorBootstrapTokenService.class);
+        ExecutorContext ctx = context();
+        doReturn("tkb_persistent_token").when(bootstrapTokenService).stage(ctx);
+
+        PersistentExecutorService service = subject();
+        service.setBootstrapAuth(true, bootstrapTokenService);
+        service.send(jobOnDefaultExecutor(), ctx);
+
+        verify(requestBodySpec).header("Authorization", "Bearer tkb_persistent_token");
+        verify(requestBodySpec).bodyValue(java.util.Map.of());
     }
 }

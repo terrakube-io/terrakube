@@ -135,14 +135,7 @@ public class TerraformStateController {
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build();
         }
 
-        byte[] stateBytes;
-        try {
-            stateBytes = readBoundedBody(httpServletRequest.getInputStream(), maxStateSizeBytes);
-        } catch (PayloadTooLargeException e) {
-            log.warn("HTTP backend state upload payload exceeded maximum size {} for org={} workspace={}",
-                    maxStateSizeBytes, organizationId, workspaceId);
-            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build();
-        }
+        byte[] stateBytes = readBoundedBody(httpServletRequest.getInputStream(), maxStateSizeBytes);
 
         if (stateBytes.length == 0) {
             log.warn("HTTP backend state upload with empty body rejected for org={} workspace={}", organizationId, workspaceId);
@@ -179,9 +172,13 @@ public class TerraformStateController {
         return ResponseEntity.ok().build();
     }
 
-    private static class PayloadTooLargeException extends Exception {}
+    static class PayloadTooLargeException extends RuntimeException {
+        PayloadTooLargeException(String message) {
+            super(message);
+        }
+    }
 
-    private static byte[] readBoundedBody(InputStream in, long maxBytes) throws IOException, PayloadTooLargeException {
+    private static byte[] readBoundedBody(InputStream in, long maxBytes) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         long totalRead = 0;
@@ -189,7 +186,7 @@ public class TerraformStateController {
         while ((bytesRead = in.read(buffer)) != -1) {
             totalRead += bytesRead;
             if (totalRead > maxBytes) {
-                throw new PayloadTooLargeException();
+                throw new PayloadTooLargeException("State payload exceeded limit of " + maxBytes + " bytes");
             }
             baos.write(buffer, 0, bytesRead);
         }
@@ -260,66 +257,60 @@ public class TerraformStateController {
         log.info("Rolling back workspace {} in organization {} to state {}", workspaceId, organizationId,
                 stateFilename);
 
-        try {
-            // Retrieve the previous JSON state
-            byte[] previousJsonState = storageTypeService.getTerraformStateJson(organizationId, workspaceId,
-                    stateFilename);
-            if (previousJsonState == null || previousJsonState.length == 0) {
-                log.error("Failed to retrieve the JSON state: {}", stateFilename);
-                return ResponseEntity.status(404).body("JSON state not found");
-            }
-
-            // Retrieve the previous raw Terraform state by replacing ".json" with
-            // ".raw.json"
-            String rawStateFilename = stateFilename + ".raw";
-            byte[] previousRawState = storageTypeService.getTerraformStateJson(organizationId, workspaceId,
-                    rawStateFilename);
-            if (previousRawState == null || previousRawState.length == 0) {
-                log.error("Failed to retrieve the raw Terraform state: {}", rawStateFilename);
-                return ResponseEntity.status(404).body("Raw Terraform state not found");
-            }
-
-            // Create a new history entry for the rollback
-            History newHistory = new History();
-            newHistory.setWorkspace(workspaceRepository.findById(UUID.fromString(workspaceId)).orElse(null));
-            newHistory.setSerial(1);
-            newHistory.setMd5("0");
-            newHistory.setLineage("0");
-            newHistory.setOutput(""); // Output will be updated with the new state URL
-            newHistory.setJobReference(stateFilename.replace(".json", "")); // Use the previous history id as the job reference
-            historyRepository.save(newHistory);
-
-            // Upload the previous JSON state as the current state
-            String jsonStateContent = new String(previousJsonState, StandardCharsets.UTF_8);
-            storageTypeService.uploadTerraformStateJson(
-                    organizationId,
-                    workspaceId,
-                    jsonStateContent,
-                    newHistory.getId().toString());
-
-            // Upload the previous raw Terraform state as the current state
-            String rawStateContent = new String(previousRawState, StandardCharsets.UTF_8);
-            storageTypeService.uploadState(
-                    organizationId,
-                    workspaceId,
-                    rawStateContent,
-                    newHistory.getId().toString());
-
-            // Update history output with new state URL
-            newHistory.setOutput(String.format("%s/tfstate/v1/organization/%s/workspace/%s/state/%s.json",
-                    apiBaseUrl,
-                    organizationId,
-                    workspaceId,
-                    newHistory.getId().toString()));
-            historyRepository.save(newHistory);
-
-            log.info("State rollback successful for workspace: {}", workspaceId);
-            return ResponseEntity.status(201).body("Rollback successful");
-
-        } catch (Exception e) {
-            log.error("Error during rollback: {}", e.getMessage());
-            return ResponseEntity.status(500).body("Rollback failed");
+        // Retrieve the previous JSON state
+        byte[] previousJsonState = storageTypeService.getTerraformStateJson(organizationId, workspaceId,
+                stateFilename);
+        if (previousJsonState == null || previousJsonState.length == 0) {
+            log.error("Failed to retrieve the JSON state: {}", stateFilename);
+            return ResponseEntity.status(404).body("JSON state not found");
         }
+
+        // Retrieve the previous raw Terraform state by replacing ".json" with
+        // ".raw.json"
+        String rawStateFilename = stateFilename + ".raw";
+        byte[] previousRawState = storageTypeService.getTerraformStateJson(organizationId, workspaceId,
+                rawStateFilename);
+        if (previousRawState == null || previousRawState.length == 0) {
+            log.error("Failed to retrieve the raw Terraform state: {}", rawStateFilename);
+            return ResponseEntity.status(404).body("Raw Terraform state not found");
+        }
+
+        // Create a new history entry for the rollback
+        History newHistory = new History();
+        newHistory.setWorkspace(workspaceRepository.findById(UUID.fromString(workspaceId)).orElse(null));
+        newHistory.setSerial(1);
+        newHistory.setMd5("0");
+        newHistory.setLineage("0");
+        newHistory.setOutput(""); // Output will be updated with the new state URL
+        newHistory.setJobReference(stateFilename.replace(".json", "")); // Use the previous history id as the job reference
+        historyRepository.save(newHistory);
+
+        // Upload the previous JSON state as the current state
+        String jsonStateContent = new String(previousJsonState, StandardCharsets.UTF_8);
+        storageTypeService.uploadTerraformStateJson(
+                organizationId,
+                workspaceId,
+                jsonStateContent,
+                newHistory.getId().toString());
+
+        // Upload the previous raw Terraform state as the current state
+        String rawStateContent = new String(previousRawState, StandardCharsets.UTF_8);
+        storageTypeService.uploadState(
+                organizationId,
+                workspaceId,
+                rawStateContent,
+                newHistory.getId().toString());
+
+        // Update history output with new state URL
+        newHistory.setOutput(String.format("%s/tfstate/v1/organization/%s/workspace/%s/state/%s.json",
+                apiBaseUrl,
+                organizationId,
+                workspaceId,
+                newHistory.getId().toString()));
+        historyRepository.save(newHistory);
+
+        log.info("State rollback successful for workspace: {}", workspaceId);
+        return ResponseEntity.status(201).body("Rollback successful");
     }
 
 }

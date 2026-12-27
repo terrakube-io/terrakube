@@ -136,6 +136,16 @@ public class PolicyResolutionService {
         for (PolicySet ps : sortedPolicySets) {
             String accessToken = null;
             if (ps.getVcs() != null) {
+                UUID jobOrgId = job.getOrganization().getId();
+                UUID vcsOrgId = ps.getVcs().getOrganization() != null
+                        ? ps.getVcs().getOrganization().getId()
+                        : null;
+                if (jobOrgId == null || vcsOrgId == null || !jobOrgId.equals(vcsOrgId)) {
+                    log.error("VCS {} for policy set {} ({}) does not belong to job organization {}",
+                            ps.getVcs().getId(), ps.getName(), ps.getId(), jobOrgId);
+                    throw new IllegalStateException(
+                            "VCS for policy set " + ps.getName() + " does not belong to the job organization");
+                }
                 try {
                     accessToken = tokenService.getReadOnlyRepositoryAccessToken(ps.getRepository(), ps.getVcs());
                 } catch (JsonProcessingException | NoSuchAlgorithmException | InvalidKeySpecException

@@ -8,7 +8,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -28,7 +27,6 @@ public class LogsController {
     private final LogsProperties properties;
     private final JobLogAccessService jobLogAccessService;
 
-    @Transactional
     @PostMapping(produces = "application/vnd.api+json", value = "/{jobId}/setup-consumer-groups")
     public ResponseEntity<Void> setupConsumerGroups(@PathVariable("jobId") String jobId, Principal principal) {
         if (!jobLogAccessService.canWriteLogs(principal instanceof Authentication auth ? auth : null, jobId)) {
@@ -39,7 +37,6 @@ public class LogsController {
         return ResponseEntity.ok().build();
     }
 
-    @Transactional
     @PostMapping(produces = "application/vnd.api+json", value = "")
     public ResponseEntity<Void> appendLogs(@RequestBody LogsRequest logsRequest, Principal principal) {
         Authentication authentication = principal instanceof Authentication auth ? auth : null;
@@ -71,8 +68,39 @@ public class LogsController {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
                     "The log request is larger than " + properties.getAppendMaxBytes() + " bytes");
         }
-        log.info("Appending logs in Redis for job {}", logsRequest.getData().get(0).getJobId());
+        log.debug("Appending logs in Redis for job {}", logsRequest.getData().get(0).getJobId());
         logsService.appendLogs(logsRequest.getData());
+        for (Integer jobId : jobIds) {
+            logsService.refreshExecutorHeartbeat(jobId);
+        }
         return ResponseEntity.ok().build();
+    }
+
+    @PostMapping(produces = "application/vnd.api+json", value = "/{jobId}/heartbeat")
+    public ResponseEntity<Void> refreshHeartbeat(@PathVariable("jobId") String jobId, Principal principal) {
+        Authentication authentication = principal instanceof Authentication auth ? auth : null;
+        if (!jobLogAccessService.canWriteLogs(authentication, jobId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_THE_EXECUTOR_OF_THE_JOB);
+        }
+        logsService.refreshExecutorHeartbeat(parseJobId(jobId));
+        return ResponseEntity.ok().build();
+    }
+
+    @DeleteMapping(produces = "application/vnd.api+json", value = "/{jobId}/heartbeat")
+    public ResponseEntity<Void> deleteHeartbeat(@PathVariable("jobId") String jobId, Principal principal) {
+        Authentication authentication = principal instanceof Authentication auth ? auth : null;
+        if (!jobLogAccessService.canWriteLogs(authentication, jobId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_THE_EXECUTOR_OF_THE_JOB);
+        }
+        logsService.deleteExecutorHeartbeat(parseJobId(jobId));
+        return ResponseEntity.ok().build();
+    }
+
+    private static int parseJobId(String jobId) {
+        try {
+            return Integer.parseInt(jobId.trim());
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid jobId");
+        }
     }
 }

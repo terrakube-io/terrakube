@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -43,12 +45,25 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
     String registryDomain;
 
     String apiUrl;
+    private final String remoteStateUrl;
 
     String internalSecret;
 
     private final boolean providerMirrorEnabled;
     private final boolean providerMirrorOnly;
     private final String providerMirrorRegistryUrl;
+    private ExecutorTokenManager executorTokenManager;
+    private boolean bootstrapAuthEnabled;
+
+    @Autowired(required = false)
+    public void setExecutorTokenManager(ExecutorTokenManager executorTokenManager) {
+        this.executorTokenManager = executorTokenManager;
+    }
+
+    @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}")
+    public void setBootstrapAuthEnabled(boolean bootstrapAuthEnabled) {
+        this.bootstrapAuthEnabled = bootstrapAuthEnabled;
+    }
 
     @Autowired
     public WorkspaceSecurityImpl(
@@ -61,6 +76,7 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
         this.clientProperties = restClientProperties;
         this.registryDomain = resolveRegistryDomain(registryDomain, publicUrl);
         this.apiUrl = apiUrl;
+        this.remoteStateUrl = publicUrl == null || publicUrl.isBlank() ? apiUrl : publicUrl.trim();
         this.internalSecret = secretLoader.getInternalSecret();
         this.providerMirrorEnabled = providerMirror.isEnabled();
         this.providerMirrorOnly = providerMirror.isOnly();
@@ -139,6 +155,10 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
 
     @Override
     public String generateServiceToken(int minutes, String organizationId, String jobId, String stepId) {
+        if (bootstrapAuthEnabled) {
+            if (executorTokenManager == null) throw new IllegalStateException("Bootstrap token manager required");
+            return executorTokenManager.getExecutorServiceToken(organizationId, jobId, stepId);
+        }
         if (jobId == null || jobId.isBlank()) {
             throw new IllegalArgumentException("An executor service token is always for one job: jobId is required");
         }
@@ -148,6 +168,10 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
 
     @Override
     public String generateAccessToken(int minutes, String organizationId, String workspaceId, String jobId, String stepId) {
+        if (bootstrapAuthEnabled) {
+            if (executorTokenManager == null) throw new IllegalStateException("Bootstrap token manager required");
+            return executorTokenManager.runnerToken(minutes == 1 ? "remote" : "script", workspaceId, jobId, stepId);
+        }
         // Without a workspace this would not be a runner token but the executor's own, and it is handed to
         // the code of a job.
         if (workspaceId == null || workspaceId.isBlank()) {
@@ -196,6 +220,7 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
     public void addTerraformCredentials(String organizationId, String organizationName, String workspaceId,
                                         String jobId, String stepId) {
 
+        if (bootstrapAuthEnabled) return;
         String token = generateAccessToken(60, organizationId, workspaceId, jobId, stepId);
         String credentialFileContent = String.format(CREDENTIALS_CONTENT, registryDomain, token);
         String credentialFileContent2 = "";
@@ -232,13 +257,41 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
         }
     }
 
-    /**
-     * Purges ~/.terraformrc created for the executing job.
-     * In Terrakube, persistent executor instances process a single job at a time due to capacity limits
-     * and concurrency gating (ExecutorCapacityGate), and ephemeral executor runs use isolated 1:1
-     * Kubernetes Job pods. Therefore, ~/.terraformrc belongs exclusively to the currently running
-     * job and deleting it post-execution ensures no residual tokens linger on disk.
-     */
+    @Override
+    public String stateToken(String workspaceId, String jobId, String stepId) {
+        return bootstrapAuthEnabled ? executorTokenManager.getWorkspaceToken(null, workspaceId, jobId, stepId) : null;
+    }
+
+    @Override
+    public Path initCredentials(io.terrakube.executor.service.mode.TerraformJob job) throws IOException {
+        if (!bootstrapAuthEnabled) return null;
+        String token = executorTokenManager.runnerToken("registry", job.getWorkspaceId(), job.getJobId(), job.getStepId());
+        String contents = String.format(CREDENTIALS_CONTENT, registryDomain, token)
+                + "\n" + providerInstallationBlock(job.getOrganizationName());
+        return temporaryConfig(contents);
+    }
+
+    @Override
+    public Path remoteStateCredentials(io.terrakube.executor.service.mode.TerraformJob job) throws IOException {
+        if (!bootstrapAuthEnabled) return null;
+        var api = java.net.URI.create(remoteStateUrl);
+        if (api.getHost() == null || api.getUserInfo() != null) {
+            throw new IOException("Invalid Terrakube remote state host");
+        }
+        String token = executorTokenManager.runnerToken("remote-state-read", job.getWorkspaceId(), job.getJobId(), job.getStepId());
+        return temporaryConfig(String.format(CREDENTIALS_CONTENT, api.getRawAuthority(), token));
+    }
+
+    private static Path temporaryConfig(String contents) throws IOException {
+        var file = Files.createTempFile("terrakube-cli-", ".tfrc");
+        try {
+            return Files.writeString(file, contents);
+        } catch (IOException error) {
+            Files.deleteIfExists(file);
+            throw error;
+        }
+    }
+
     @Override
     public void cleanTerraformCredentials() {
         try {

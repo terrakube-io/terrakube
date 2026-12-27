@@ -2,6 +2,7 @@ package io.terrakube.executor.service.infracost;
 
 import io.terrakube.executor.configuration.InfracostExecutorProperties;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
 import io.terrakube.executor.service.common.BinaryPlatformUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -69,6 +70,7 @@ public class InfracostBinaryService {
     private final HttpClient httpClient;
     private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
     private final ConcurrentMap<Path, VerifiedBinaryEntry> verifiedLocalHashes = new ConcurrentHashMap<>();
+    private ApiBinaryCacheClient apiBinaryCacheClient;
 
     @Autowired
     public InfracostBinaryService(
@@ -128,6 +130,11 @@ public class InfracostBinaryService {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
+    }
+
+    @Autowired(required = false)
+    public void setApiBinaryCacheClient(ApiBinaryCacheClient apiBinaryCacheClient) {
+        this.apiBinaryCacheClient = apiBinaryCacheClient;
     }
 
     public String normalizeAndValidateVersion(String version) {
@@ -232,7 +239,19 @@ public class InfracostBinaryService {
         ensureDeadlineNotExceeded(deadline, "before storage cache restore");
         ensureDirectoryExists(cacheDir);
 
-        // 2. Restore from storage cache and validate SHA-256 against storage sidecar
+        // 2. Restore from read-only API binary cache when enabled, or cloud storage cache
+        if (apiBinaryCacheClient != null && apiBinaryCacheClient.isEnabled()) {
+            log.info("Downloading verified Infracost binary version {} ({}_{}) via API binary cache", effectiveVersion, os, arch);
+            Optional<ApiBinaryCacheClient.DownloadedBinary> downloaded = apiBinaryCacheClient.downloadVerifiedBinary(
+                    "infracost", effectiveVersion, os, arch, localBinary, deadline);
+            if (downloaded.isPresent()) {
+                writeChecksumFile(localChecksumFile, downloaded.get().sha256Hex());
+                memoizeVerifiedBinary(localBinary, downloaded.get().sha256Hex());
+                return downloaded.get().file();
+            }
+            throw new IllegalStateException("API binary cache did not provide Infracost binary version " + effectiveVersion);
+        }
+
         boolean forceStorageRefresh = false;
         log.info("Attempting to download Infracost binary version {} ({}_{}) from storage cache", effectiveVersion, os, arch);
         if (terraformState != null && terraformState.downloadInfracostBinary(effectiveVersion, os, arch, localBinary)) {

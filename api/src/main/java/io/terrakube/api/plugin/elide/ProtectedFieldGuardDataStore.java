@@ -6,10 +6,16 @@ import com.yahoo.elide.core.datastore.DataStoreIterable;
 import com.yahoo.elide.core.datastore.DataStoreTransaction;
 import com.yahoo.elide.core.datastore.wrapped.TransactionWrapper;
 import com.yahoo.elide.core.dictionary.EntityDictionary;
+import com.yahoo.elide.core.exceptions.BadRequestException;
 import com.yahoo.elide.core.request.EntityProjection;
 import com.yahoo.elide.core.request.Relationship;
 
+import io.terrakube.api.rs.checks.project.PolicyProjectAccess;
+
 import java.io.Serializable;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Applies {@link ProtectedFieldQueryGuard#checkLoad} to every load, root or nested, for JSON:API and GraphQL alike.
@@ -23,7 +29,10 @@ public class ProtectedFieldGuardDataStore implements DataStore {
 
     private final DataStore delegate;
 
-    public ProtectedFieldGuardDataStore(DataStore delegate) {
+    private final PolicyProjectAccess access;
+
+    public ProtectedFieldGuardDataStore(DataStore delegate, PolicyProjectAccess access) {
+        this.access = access;
         this.delegate = delegate;
     }
 
@@ -42,7 +51,21 @@ public class ProtectedFieldGuardDataStore implements DataStore {
         return new GuardedTransaction(delegate.beginReadTransaction());
     }
 
-    static final class GuardedTransaction extends TransactionWrapper {
+    final class GuardedTransaction extends TransactionWrapper {
+
+        // A preflight repeats the same project filter for each policy set and its children.
+        private final Set<UUID> readableProjects = new HashSet<>();
+
+        private void checkLoad(EntityProjection projection, RequestScope scope) {
+            var projects = ProtectedFieldQueryGuard.checkLoad(projection, scope.getDictionary());
+            if (projects.isEmpty() || readableProjects.containsAll(projects)) {
+                return;
+            }
+            if (!access.canReadAll(scope.getUser(), projects)) {
+                throw new BadRequestException("Invalid policy project filter");
+            }
+            readableProjects.addAll(projects);
+        }
 
         GuardedTransaction(DataStoreTransaction tx) {
             super(tx);
@@ -50,27 +73,27 @@ public class ProtectedFieldGuardDataStore implements DataStore {
 
         @Override
         public <T> T loadObject(EntityProjection projection, Serializable id, RequestScope scope) {
-            ProtectedFieldQueryGuard.checkLoad(projection, scope.getDictionary());
+            checkLoad(projection, scope);
             return super.loadObject(projection, id, scope);
         }
 
         @Override
         public <T> DataStoreIterable<T> loadObjects(EntityProjection projection, RequestScope scope) {
-            ProtectedFieldQueryGuard.checkLoad(projection, scope.getDictionary());
+            checkLoad(projection, scope);
             return super.loadObjects(projection, scope);
         }
 
         @Override
         public <T, R> DataStoreIterable<R> getToManyRelation(DataStoreTransaction relationTx, T entity,
                                                              Relationship relationship, RequestScope scope) {
-            ProtectedFieldQueryGuard.checkLoad(relationship.getProjection(), scope.getDictionary());
+            checkLoad(relationship.getProjection(), scope);
             return super.getToManyRelation(relationTx, entity, relationship, scope);
         }
 
         @Override
         public <T, R> R getToOneRelation(DataStoreTransaction relationTx, T entity,
                                          Relationship relationship, RequestScope scope) {
-            ProtectedFieldQueryGuard.checkLoad(relationship.getProjection(), scope.getDictionary());
+            checkLoad(relationship.getProjection(), scope);
             return super.getToOneRelation(relationTx, entity, relationship, scope);
         }
     }

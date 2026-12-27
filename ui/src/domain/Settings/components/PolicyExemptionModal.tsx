@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button, DatePicker, Flex, Form, Input, Modal, Select, Space, Switch, Typography, message } from "antd";
 import dayjs, { Dayjs } from "dayjs";
 import axiosInstance, { getErrorMessage } from "../../../config/axiosConfig";
@@ -65,7 +65,12 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
   const [loadingRefs, setLoadingRefs] = useState(false);
 
   const scopeType = Form.useWatch("scopeType", form) || lockedScope?.scopeType || "ORGANIZATION";
-  const [isIndefinite, setIsIndefinite] = useState<boolean>(false);
+  const isIndefinite = Form.useWatch("isIndefinite", form) ?? false;
+  const prevInitRef = useRef<{ visible: boolean; mode: "create" | "edit"; editId?: string }>({
+    visible: false,
+    mode,
+    editId: undefined,
+  });
 
   useEffect(() => {
     if (visible && organizationId) {
@@ -94,51 +99,59 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
   }, [visible, organizationId]);
 
   useEffect(() => {
-    if (visible) {
-      if (mode === "edit" && initialData) {
-        const indefinite = !initialData.expiresAt;
-        setIsIndefinite(indefinite);
-        form.setFieldsValue({
-          policySetId: initialData.policySetId,
-          ruleId: initialData.ruleId,
-          scopeType: initialData.scopeType || "ORGANIZATION",
-          workspaceId: initialData.workspaceId,
-          projectId: initialData.projectId,
-          ticketReference: initialData.ticketReference,
-          justification: initialData.justification,
-          isIndefinite: indefinite,
-          expiresAt: initialData.expiresAt ? dayjs(initialData.expiresAt) : undefined,
-        });
-      } else {
-        setIsIndefinite(false);
-        form.resetFields();
-        form.setFieldsValue({
-          policySetId: initialData?.policySetId,
-          ruleId: initialData?.ruleId || "",
-          scopeType: lockedScope ? "WORKSPACE" : initialData?.scopeType || "ORGANIZATION",
-          workspaceId: lockedScope?.workspaceId || initialData?.workspaceId,
-          projectId: initialData?.projectId,
-          ticketReference: initialData?.ticketReference || "",
-          justification: initialData?.justification || "",
-          isIndefinite: false,
-          expiresAt: dayjs().add(90, "day"),
-        });
-      }
+    const prev = prevInitRef.current;
+    const currentEditId = mode === "edit" ? initialData?.id : undefined;
+    const shouldInitialize =
+      visible && (!prev.visible || prev.mode !== mode || (mode === "edit" && prev.editId !== currentEditId));
+
+    prevInitRef.current = { visible, mode, editId: currentEditId };
+
+    if (!shouldInitialize) {
+      return;
+    }
+
+    if (mode === "edit" && initialData) {
+      const indefinite = !initialData.expiresAt;
+      form.resetFields();
+      form.setFieldsValue({
+        policySetId: initialData.policySetId,
+        ruleId: initialData.ruleId,
+        scopeType: initialData.scopeType || "ORGANIZATION",
+        workspaceId: initialData.workspaceId,
+        projectId: initialData.projectId,
+        ticketReference: initialData.ticketReference,
+        justification: initialData.justification,
+        isIndefinite: indefinite,
+        expiresAt: initialData.expiresAt ? dayjs(initialData.expiresAt) : undefined,
+      });
+    } else {
+      form.resetFields();
+      form.setFieldsValue({
+        policySetId: initialData?.policySetId,
+        ruleId: initialData?.ruleId || "",
+        scopeType: lockedScope ? "WORKSPACE" : initialData?.scopeType || "ORGANIZATION",
+        workspaceId: lockedScope?.workspaceId || initialData?.workspaceId,
+        projectId: initialData?.projectId,
+        ticketReference: initialData?.ticketReference || "",
+        justification: initialData?.justification || "",
+        isIndefinite: false,
+        expiresAt: dayjs().add(90, "day"),
+      });
     }
   }, [visible, mode, initialData, lockedScope, form]);
 
   const toggleIndefinite = (checked: boolean) => {
-    setIsIndefinite(checked);
-    form.setFieldsValue({ isIndefinite: checked });
     if (checked) {
-      form.setFieldsValue({ expiresAt: undefined });
-    } else if (!form.getFieldValue("expiresAt")) {
-      form.setFieldsValue({ expiresAt: dayjs().add(90, "day") });
+      form.setFieldsValue({ isIndefinite: true, expiresAt: undefined });
+    } else {
+      form.setFieldsValue({
+        isIndefinite: false,
+        expiresAt: form.getFieldValue("expiresAt") || dayjs().add(90, "day"),
+      });
     }
   };
 
   const handleQuickDuration = (days: number) => {
-    setIsIndefinite(false);
     form.setFieldsValue({
       isIndefinite: false,
       expiresAt: dayjs().add(days, "day"),
@@ -148,8 +161,7 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
   const onFinish = async (values: ExemptionFormData) => {
     setSubmitting(true);
     try {
-      const formattedExpiresAt =
-        isIndefinite || values.isIndefinite || !values.expiresAt ? null : values.expiresAt.toISOString();
+      const formattedExpiresAt = values.isIndefinite || !values.expiresAt ? null : values.expiresAt.toISOString();
 
       const payload: any = {
         data: {
@@ -320,7 +332,7 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
 
         <Space align="center" className="policy-exemption-indefinite">
           <Form.Item name="isIndefinite" valuePropName="checked" noStyle>
-            <Switch checked={isIndefinite} onChange={toggleIndefinite} aria-label="Never expires" />
+            <Switch onChange={toggleIndefinite} aria-label="Never expires" />
           </Form.Item>
           <Text className="policy-exemption-indefinite-label" onClick={() => toggleIndefinite(!isIndefinite)}>
             Never expires

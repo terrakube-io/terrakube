@@ -4,6 +4,8 @@ import { ApiResponse } from "@/modules/api/types";
 import { isPlanOnlyTemplate } from "@/domain/Jobs/planOnlyTemplate";
 import quoteRsql from "@/modules/workspaces/utils/quoteRsql";
 
+import { Connection, nestedPages, organizationPages, page, ProjectQueryError } from "./projectQuery";
+
 export type ProjectCollection = {
   id: string;
   name: string;
@@ -18,40 +20,40 @@ export async function listCollectionsForProject(
   organizationId: string,
   projectId: string
 ): Promise<ApiResponse<ProjectCollection[]>> {
-  const body = {
-    query: `query ($orgId: String!, $filter: String) {
-      organization(ids: [$orgId]) {
-        edges { node { collection {
-          edges { node {
-            id name description priority
-            item(first: "1", after: "0") { pageInfo { totalRecords } }
-            reference(filter: $filter) { edges { node { id } } }
-          } }
-        } } }
-      }
-    }`,
-    variables: { orgId: organizationId, filter: `scope=='PROJECT';project.id==${quoteRsql(projectId)}` },
-  };
-  const result = await apiPost<unknown, any>("/graphql/api/v1", body, {
-    dataWrapped: true,
-    contentType: "application/json",
-  });
-  if (result.isError) {
-    return { isError: true, responseCode: result.responseCode, error: result.error, data: [] };
+  type Link = { id: string };
+  type Option = Pick<ProjectCollection, "id" | "name" | "description" | "priority">;
+  type Attached = Link & { item: Connection<Link>; reference: Connection<Link> };
+  const target = `project.id==${quoteRsql(projectId)}`;
+  const filter = `scope=='PROJECT';${target}`;
+  try {
+    // The picker needs every option, but only attached collections display an item count.
+    // Elide rejects totalRecords for items with in-memory read permissions. Count IDs only.
+    const [options, attached] = await Promise.all([
+      organizationPages<Option>(organizationId, "collection", "id name description priority"),
+      organizationPages<Attached>(
+        organizationId,
+        "collection",
+        `id ${page("item", "id")} ${page("reference", "id", filter)}`,
+        `reference.scope=='PROJECT';reference.${target}`
+      ),
+    ]);
+    const details = new Map<string, { referenceId: string; variableCount: number }>();
+    for (const { id, item, reference } of attached) {
+      const referenceId = reference.edges[0]?.node.id;
+      if (!referenceId) throw new Error("Missing project reference");
+      const items = await nestedPages(organizationId, "collection", id, "item", "id", undefined, item);
+      details.set(id, { referenceId, variableCount: items.length });
+    }
+    return {
+      isError: false,
+      responseCode: 200,
+      data: options.map((option) => ({ ...option, variableCount: 0, ...details.get(option.id) })),
+    };
+  } catch (error) {
+    if (error instanceof ProjectQueryError)
+      return { isError: true, responseCode: error.responseCode, error: error.detail, data: [] };
+    return { isError: true, responseCode: 0, error, data: [] };
   }
-  const edges = result.data?.organization?.edges?.[0]?.node?.collection?.edges ?? [];
-  return {
-    isError: false,
-    responseCode: result.responseCode,
-    data: edges.map((edge: any) => ({
-      id: edge.node.id,
-      name: edge.node.name,
-      description: edge.node.description ?? undefined,
-      priority: edge.node.priority ?? 0,
-      variableCount: edge.node.item?.pageInfo?.totalRecords ?? 0,
-      referenceId: edge.node.reference?.edges?.[0]?.node?.id,
-    })),
-  };
 }
 
 export async function attachCollectionToProject(

@@ -20,11 +20,10 @@ import java.util.function.BiConsumer;
 public final class AwsProviderConfigFiles {
     public static final String DIRECTORY = ".terrakube-aws";
     private static final String EMPTY_CONFIG = "empty.config";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private AwsProviderConfigFiles() {}
 
-    static void prepare(Path workingDirectory, TerraformJob job) throws IOException {
+    static void prepare(Path workingDirectory, TerraformJob job, ObjectMapper objectMapper) throws IOException {
         Path dir = Files.createDirectory(workingDirectory.resolve(DIRECTORY),
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         try {
@@ -32,7 +31,7 @@ public final class AwsProviderConfigFiles {
             var references = write(workingDirectory, dir, identities);
             Path empty = writePrivateFile(dir.resolve(EMPTY_CONFIG), "");
             Path defaultConfig = identities.containsKey("") ? dir.resolve("default.config") : empty;
-            job.getEnvironmentVariables().put("TF_VAR_tfc_aws_dynamic_credentials", MAPPER.writeValueAsString(references));
+            job.getEnvironmentVariables().put("TF_VAR_tfc_aws_dynamic_credentials", objectMapper.writeValueAsString(references));
             job.setAwsProviderDefaultConfig(defaultConfig);
         } catch (IOException | RuntimeException e) {
             try {

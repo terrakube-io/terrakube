@@ -1,7 +1,6 @@
 package io.terrakube.executor.plugin.tfstate.configuration;
 
 import com.azure.storage.blob.BlobServiceClient;
-import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.google.cloud.storage.Storage;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.executor.plugin.tfstate.StorageRetryMetrics;
@@ -9,8 +8,10 @@ import io.terrakube.executor.plugin.tfstate.TerraformOutputPathService;
 import io.terrakube.executor.plugin.tfstate.TerraformState;
 import io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService;
 import io.terrakube.executor.plugin.tfstate.TerraformStatePathService;
+import io.terrakube.executor.plugin.tfstate.api.ApiTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateProperties;
+import io.terrakube.executor.plugin.tfstate.azure.AzureStorageClients;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.gcp.GcpStorageClients;
@@ -18,8 +19,11 @@ import io.terrakube.executor.plugin.tfstate.gcp.GcpTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.gcp.GcpTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.http.HttpTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.local.LocalTerraformStateImpl;
-import lombok.AllArgsConstructor;
+import io.terrakube.executor.service.common.ApiBinaryCacheClient;
+import io.terrakube.executor.service.workspace.security.ExecutorTokenManager;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -40,7 +44,6 @@ import java.net.URI;
 import java.util.function.Supplier;
 
 @Slf4j
-@AllArgsConstructor
 @Configuration
 @EnableConfigurationProperties({
         TerraformStateProperties.class,
@@ -50,6 +53,31 @@ import java.util.function.Supplier;
 })
 @ConditionalOnMissingBean(TerraformState.class)
 public class TerraformStateAutoConfiguration {
+
+    private ExecutorTokenManager executorTokenManager;
+    private ApiBinaryCacheClient apiBinaryCacheClient;
+    private String apiClientUrl = "";
+    private boolean bootstrapAuthEnabled = false;
+
+    @Autowired(required = false)
+    void setExecutorTokenManager(ExecutorTokenManager executorTokenManager) {
+        this.executorTokenManager = executorTokenManager;
+    }
+
+    @Autowired(required = false)
+    void setApiBinaryCacheClient(ApiBinaryCacheClient apiBinaryCacheClient) {
+        this.apiBinaryCacheClient = apiBinaryCacheClient;
+    }
+
+    @Value("${io.terrakube.client.url:}")
+    void setApiClientUrl(String apiClientUrl) {
+        this.apiClientUrl = apiClientUrl != null ? apiClientUrl : "";
+    }
+
+    @Value("${io.terrakube.executor.bootstrap-auth.enabled:false}")
+    void setBootstrapAuthEnabled(boolean bootstrapAuthEnabled) {
+        this.bootstrapAuthEnabled = bootstrapAuthEnabled;
+    }
 
     @Bean
     public TerraformState terraformState(
@@ -68,12 +96,9 @@ public class TerraformStateAutoConfiguration {
         if (terraformStateProperties != null)
             switch (terraformStateProperties.getType()) {
                 case AzureTerraformStateImpl:
-                    BlobServiceClient blobServiceClient = new BlobServiceClientBuilder()
-                            .connectionString(
-                                    String.format("DefaultEndpointsProtocol=https;AccountName=%s;AccountKey=%s;EndpointSuffix=core.windows.net",
-                                            azureTerraformStateProperties.getStorageAccountName(),
-                                            azureTerraformStateProperties.getStorageAccessKey())
-                            ).buildClient();
+                    BlobServiceClient blobServiceClient = AzureStorageClients.blobServiceClient(
+                            azureTerraformStateProperties.getStorageAccountName(),
+                            azureTerraformStateProperties.getStorageAccessKey());
 
                     terraformState = AzureTerraformStateImpl.builder()
                             .resourceGroupName(azureTerraformStateProperties.getResourceGroupName())
@@ -188,6 +213,26 @@ public class TerraformStateAutoConfiguration {
                             .tokenTtlMinutes(terraformStateProperties != null ? terraformStateProperties.getHttpTokenTtlMinutes() : 360)
                             .build();
                     break;
+                case ApiTerraformStateImpl:
+                    TerraformState apiDelegate = ApiTerraformStateImpl.builder()
+                            .terrakubeClient(terrakubeClient)
+                            .terraformStatePathService(terraformStatePathService)
+                            .terraformOutputPathService(terraformOutputPathService)
+                            .terraformStateMetadataService(terraformStateMetadataService)
+                            .storageRetryMetrics(storageRetryMetrics)
+                            .workspaceSecurity(workspaceSecurity)
+                            .executorTokenManager(executorTokenManager)
+                            .bootstrapAuthEnabled(bootstrapAuthEnabled)
+                            .apiBinaryCacheClient(apiBinaryCacheClient)
+                            .apiBaseUrl(apiClientUrl != null ? apiClientUrl : "")
+                            .build();
+                    terraformState = HttpTerraformStateImpl.builder()
+                            .terraformStatePathService(terraformStatePathService)
+                            .workspaceSecurity(workspaceSecurity)
+                            .delegate(apiDelegate)
+                            .tokenTtlMinutes(terraformStateProperties != null ? terraformStateProperties.getHttpTokenTtlMinutes() : 360)
+                            .build();
+                    break;
                 default:
                     terraformState = LocalTerraformStateImpl.builder()
                             .terrakubeClient(terrakubeClient)
@@ -206,7 +251,7 @@ public class TerraformStateAutoConfiguration {
                     .storageRetryMetrics(storageRetryMetrics)
                     .workspaceSecurity(workspaceSecurity)
                     .build();
-        if (terraformStateProperties != null && terraformStateProperties.isHttpBackend()
+        if (terraformStateProperties != null && usesHttpBackend(terraformStateProperties, azureTerraformStateProperties)
                 && terraformState != null && !(terraformState instanceof HttpTerraformStateImpl)) {
             log.info("Wrapping {} with HttpTerraformStateImpl for HTTP backend override generation",
                     terraformState.getClass().getSimpleName());
@@ -218,6 +263,18 @@ public class TerraformStateAutoConfiguration {
                     .build();
         }
         return terraformState;
+    }
+
+    /**
+     * Azure storage without an account key always uses the HTTP backend. An azurerm backend with
+     * Microsoft Entra ID would sign in with the ARM_* identity of the run, which workspace variables and
+     * Azure dynamic credentials can change. Through the HTTP backend, Terraform reaches the state only with
+     * the workspace scoped token, and the API reads and writes it with its own identity.
+     */
+    static boolean usesHttpBackend(TerraformStateProperties props, AzureTerraformStateProperties azureProps) {
+        return props.isHttpBackend()
+                || (props.getType() == TerraformStateType.AzureTerraformStateImpl
+                && AzureStorageClients.usesEntraId(azureProps.getStorageAccessKey()));
     }
 
     static boolean usesStaticAwsCredentials(AwsTerraformStateProperties props) {

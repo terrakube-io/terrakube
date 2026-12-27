@@ -304,4 +304,38 @@ class PolicyResolutionServiceTest {
         PolicyContext defaultCtx = resolved.stream().filter(p -> "Default-Opa-Policy".equals(p.getPolicyName())).findFirst().orElseThrow();
         assertNull(defaultCtx.getOpaVersion());
     }
+
+    @Test
+    void testResolvePoliciesForJob_RejectsForeignOrgVcsWithoutTokenFetch() {
+        Organization orgA = new Organization();
+        orgA.setId(UUID.randomUUID());
+        Organization orgB = new Organization();
+        orgB.setId(UUID.randomUUID());
+
+        Workspace ws = new Workspace();
+        ws.setId(UUID.randomUUID());
+        ws.setOrganization(orgA);
+
+        Job job = new Job();
+        job.setId(500);
+        job.setOrganization(orgA);
+        job.setWorkspace(ws);
+
+        io.terrakube.api.rs.vcs.Vcs foreignVcs = new io.terrakube.api.rs.vcs.Vcs();
+        foreignVcs.setId(UUID.randomUUID());
+        foreignVcs.setOrganization(orgB);
+
+        PolicySet policySet = new PolicySet();
+        policySet.setId(UUID.randomUUID());
+        policySet.setName("Cross-Org-Policy");
+        policySet.setVcs(foreignVcs);
+
+        PolicyAttachment pa = new PolicyAttachment();
+        pa.setPolicySet(policySet);
+        when(policyAttachmentRepository.findByWorkspace(ws)).thenReturn(List.of(pa));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> policyResolutionService.resolvePoliciesForJob(job));
+        Mockito.verifyNoInteractions(tokenService);
+    }
 }

@@ -66,6 +66,7 @@ public class PolicyDriftDispatchTransactions {
             job.setStatus(JobStatus.pending);
             job.setPlanChanges(true);
             job.setTerraformPlan(terraformPlan);
+            job.setEvaluationSourceStep(io.terrakube.api.plugin.storage.controller.ExecutorStorageController.sourceStep(terraformPlan));
             job.setCreatedBy(username != null ? username : "serviceAccount");
             job.setUpdatedBy(username != null ? username : "serviceAccount");
             job.setVia(via != null ? via : JobVia.DRIFT.getValue());

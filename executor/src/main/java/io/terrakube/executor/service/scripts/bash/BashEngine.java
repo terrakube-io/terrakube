@@ -78,7 +78,7 @@ public class BashEngine implements CommandExecution {
             FileUtils.writeStringToFile(bashScript, script, Charset.defaultCharset());
 
             ProcessLauncher processLauncher = setupBashProcess(terraformJob, terraformWorkingDir, bashScript, output, output);
-            Integer exitCode = processLauncher.launch().get();
+            Integer exitCode = CommandExecution.launch(processLauncher, terraformJob, workspaceSecurity);
             log.info("Exit code {}", exitCode);
             if(exitCode != 0) {
                 log.error("Script Exit Code {} \n Script \n {}", terraformJob.getJobId(), script);
