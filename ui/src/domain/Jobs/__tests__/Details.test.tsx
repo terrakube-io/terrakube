@@ -27,16 +27,23 @@ window._env_ = {
 };
 
 const getMock = jest.fn();
+const postMock = jest.fn();
 const patchMock = jest.fn();
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
-  default: { get: (...args: unknown[]) => getMock(...args), patch: (...args: unknown[]) => patchMock(...args) },
+  default: {
+    get: (...args: unknown[]) => getMock(...args),
+    post: (...args: unknown[]) => postMock(...args),
+    patch: (...args: unknown[]) => patchMock(...args),
+  },
   axiosClient: { get: (...args: unknown[]) => getMock(...args) },
   axiosAuxiliary: {
     get: (...args: unknown[]) => getMock(...args),
     head: (...args: unknown[]) => getMock(...args),
   },
+  axiosRegistry: { get: jest.fn().mockResolvedValue({ data: { data: [] } }) },
+  getErrorMessage: (err: any) => err?.message || "Error",
 }));
 
 const useStructuredOutputStreamMock = jest.fn();
@@ -1625,5 +1632,216 @@ describe("DetailsJob links the run to version control", () => {
     render(<DetailsJob jobId="1" />);
 
     expect(await screen.findByRole("link", { name: "2d75a3a" })).toHaveAttribute("href", `${repo}/commit/${sha}`);
+  });
+});
+
+describe("DetailsJob policy exemption workspace scoping", () => {
+  const policyEvaluationContext = {
+    policyEvaluation: {
+      jobId: "1",
+      status: "FAILED",
+      passedRules: 0,
+      warningRules: 0,
+      softMandatoryViolations: 0,
+      hardMandatoryViolations: 1,
+      results: [
+        {
+          policySetId: "ps-1",
+          policySetName: "security-baseline",
+          enforcementLevel: "HARD_MANDATORY",
+          status: "FAILED",
+          hardMandatoryViolations: 1,
+          violations: [
+            {
+              ruleId: "no_public_ssh",
+              address: "aws_security_group.web",
+              message: "Public SSH is not allowed",
+              status: "FAILED",
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useStructuredOutputStreamMock.mockReturnValue(null);
+    sessionStorage.setItem("ORGANIZATION_ARCHIVE", "org-1");
+    postMock.mockResolvedValue({ data: { data: { id: "ex-1" } } });
+  });
+
+  afterEach(() => {
+    sessionStorage.clear();
+  });
+
+  it("uses the included workspace matching the job workspace ID instead of the route workspaceName prop", async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/context/v1/")) {
+        return Promise.resolve({ data: policyEvaluationContext });
+      }
+      if (url.includes("/teams/permissions/organization/")) {
+        return Promise.resolve({ data: { managePolicies: true } });
+      }
+      if (url.includes("/policySet")) {
+        return Promise.resolve({
+          data: { data: [{ id: "ps-1", attributes: { name: "security-baseline" } }] },
+        });
+      }
+      if (url.includes("/workspace/ws-prod-b")) {
+        return Promise.resolve({ data: { data: { relationships: { vcs: { data: null } } } } });
+      }
+      return Promise.resolve({
+        data: {
+          data: {
+            id: "1",
+            attributes: { status: "failed" },
+            relationships: {
+              organization: { data: { id: "org-1", type: "organization" } },
+              workspace: { data: { id: "ws-prod-b", type: "workspace" } },
+            },
+          },
+          included: [
+            {
+              id: "ws-prod-b",
+              type: "workspace",
+              attributes: { name: "Production B", source: "", branch: "main" },
+            },
+            { id: "step-1", type: "step", attributes: { name: "Plan", status: "failed", stepNumber: 1 } },
+          ],
+        },
+      });
+    });
+
+    render(<DetailsJob jobId="1" workspaceName="Staging A" />);
+
+    const addExemptionBtn = await screen.findByTestId("add-exemption-no_public_ssh");
+    await waitFor(() => {
+      expect(addExemptionBtn).not.toBeDisabled();
+    });
+
+    getMock.mockClear();
+    fireEvent.click(addExemptionBtn);
+
+    const modal = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith("organization/org-1/policySet");
+    });
+
+    expect(within(modal).getByText("Production B")).toBeInTheDocument();
+    expect(within(modal).queryByText("Staging A")).not.toBeInTheDocument();
+    expect(getMock).not.toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
+    expect(getMock).not.toHaveBeenCalledWith("organization/org-1/project");
+
+    fireEvent.change(within(modal).getByPlaceholderText("SEC-8842"), { target: { value: "SEC-4257" } });
+    fireEvent.click(within(modal).getByRole("button", { name: "Create exemption" }));
+
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        "policy_exemption",
+        expect.objectContaining({
+          data: expect.objectContaining({
+            relationships: expect.objectContaining({
+              workspace: {
+                data: {
+                  type: "workspace",
+                  id: "ws-prod-b",
+                },
+              },
+              project: { data: null },
+            }),
+          }),
+        }),
+        expect.anything()
+      );
+    });
+  });
+
+  it("falls back to workspace lookup when included data has no workspace matching the job workspace ID", async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url.includes("/context/v1/")) {
+        return Promise.resolve({ data: policyEvaluationContext });
+      }
+      if (url.includes("/teams/permissions/organization/")) {
+        return Promise.resolve({ data: { managePolicies: true } });
+      }
+      if (url.includes("/policySet")) {
+        return Promise.resolve({
+          data: { data: [{ id: "ps-1", attributes: { name: "security-baseline" } }] },
+        });
+      }
+      if (url === "organization/org-1/workspace?fields[workspace]=name") {
+        return Promise.resolve({
+          data: { data: [{ id: "ws-prod-b", attributes: { name: "Production B" } }] },
+        });
+      }
+      if (url.includes("/workspace/ws-other")) {
+        return Promise.resolve({ data: { data: { relationships: { vcs: { data: null } } } } });
+      }
+      return Promise.resolve({
+        data: {
+          data: {
+            id: "1",
+            attributes: { status: "failed" },
+            relationships: {
+              organization: { data: { id: "org-1", type: "organization" } },
+              workspace: { data: { id: "ws-prod-b", type: "workspace" } },
+            },
+          },
+          included: [
+            {
+              id: "ws-other",
+              type: "workspace",
+              attributes: { name: "Other Workspace", source: "", branch: "main" },
+            },
+            { id: "step-1", type: "step", attributes: { name: "Plan", status: "failed", stepNumber: 1 } },
+          ],
+        },
+      });
+    });
+
+    render(<DetailsJob jobId="1" workspaceName="Staging A" />);
+
+    const addExemptionBtn = await screen.findByTestId("add-exemption-no_public_ssh");
+    await waitFor(() => {
+      expect(addExemptionBtn).not.toBeDisabled();
+    });
+
+    getMock.mockClear();
+    fireEvent.click(addExemptionBtn);
+
+    const modal = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith("organization/org-1/policySet");
+      expect(getMock).toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
+      expect(within(modal).getByText("Production B")).toBeInTheDocument();
+    });
+
+    expect(within(modal).queryByText("Staging A")).not.toBeInTheDocument();
+    expect(within(modal).queryByText("Other Workspace")).not.toBeInTheDocument();
+    expect(getMock).not.toHaveBeenCalledWith("organization/org-1/project");
+
+    fireEvent.change(within(modal).getByPlaceholderText("SEC-8842"), { target: { value: "SEC-4258" } });
+    fireEvent.click(within(modal).getByRole("button", { name: "Create exemption" }));
+
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        "policy_exemption",
+        expect.objectContaining({
+          data: expect.objectContaining({
+            relationships: expect.objectContaining({
+              workspace: {
+                data: {
+                  type: "workspace",
+                  id: "ws-prod-b",
+                },
+              },
+              project: { data: null },
+            }),
+          }),
+        }),
+        expect.anything()
+      );
+    });
   });
 });

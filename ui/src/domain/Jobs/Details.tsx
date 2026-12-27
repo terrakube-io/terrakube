@@ -115,6 +115,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   // One flag for approve, discard and cancel: a second click while the PATCH is in flight is a bug, not intent.
   const [actionPending, setActionPending] = useState(false);
   const [job, setJob] = useState<AxiosResponse<Job>>();
+  const [jobWorkspaceName, setJobWorkspaceName] = useState<string>();
   const [workspaceSource, setWorkspaceSource] = useState<string>();
   const [workspaceVcsType, setWorkspaceVcsType] = useState<string>();
   const [workspaceDefaultBranch, setWorkspaceDefaultBranch] = useState<string>();
@@ -535,9 +536,14 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
 
       const included = response.data.included ?? [];
       const stepEntries = included.filter((item: any) => item.type === "step");
+      const jobWorkspaceId = response.data.data.relationships?.workspace?.data?.id;
       const workspaceEntry: Workspace | undefined = included.find(
         (item: IncludedItem<Workspace>) => item.type === "workspace"
       );
+      const matchedWorkspace: Workspace | undefined = jobWorkspaceId
+        ? included.find((item: IncludedItem<Workspace>) => item.type === "workspace" && item.id === jobWorkspaceId)
+        : undefined;
+      setJobWorkspaceName(matchedWorkspace?.attributes?.name);
       const incompleteVariableGuard = parseIncompleteVariableGuard(response.data.data.attributes.output);
 
       // Steps render immediately from their entity data; each StepConsole fetches its own log
@@ -722,6 +728,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     setRecoveryGaveUp(false);
     lastContextDataRef.current = undefined;
     setInfracost(undefined);
+    setJobWorkspaceName(undefined);
 
     if (!jobId) {
       setLoading(false);
@@ -1176,6 +1183,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
                   jobId={jobId}
                   organizationId={organizationId || job.data.relationships?.organization?.data?.id}
                   workspaceId={job.data.relationships?.workspace?.data?.id}
+                  workspaceName={jobWorkspaceName}
                   status={attributes.status}
                   approvalTeam={attributes.approvalTeam}
                   canApprove={canApprove}

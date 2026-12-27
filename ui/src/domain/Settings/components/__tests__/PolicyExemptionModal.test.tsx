@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PolicyExemptionModal } from "../PolicyExemptionModal";
 import axiosInstance from "../../../../config/axiosConfig";
 
@@ -70,13 +70,14 @@ describe("PolicyExemptionModal", () => {
     expect(screen.getByText("Never expires")).toBeInTheDocument();
 
     await waitFor(() => {
+      expect(axiosInstance.get).toHaveBeenCalledTimes(3);
       expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/policySet");
       expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
       expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/project");
     });
   });
 
-  it("handles locked workspace scope properly", () => {
+  it("handles locked workspace scope with workspaceName without fetching workspaces or projects", async () => {
     render(
       <PolicyExemptionModal
         visible={true}
@@ -85,7 +86,7 @@ describe("PolicyExemptionModal", () => {
         lockedScope={{
           scopeType: "WORKSPACE",
           workspaceId: "ws-1",
-          workspaceName: "frontend-prod",
+          workspaceName: "my-ws",
         }}
         initialData={{
           ruleId: "aws_s3_bucket_no_public_access",
@@ -96,6 +97,124 @@ describe("PolicyExemptionModal", () => {
     );
 
     expect(screen.getByDisplayValue("aws_s3_bucket_no_public_access")).toBeInTheDocument();
+    expect(screen.getByText("my-ws")).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/policySet");
+    });
+    expect(axiosInstance.get).toHaveBeenCalledTimes(1);
+    expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
+    expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/project");
+  });
+
+  it("fetches workspaces but skips projects when lockedScope omits workspaceName", async () => {
+    render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        lockedScope={{
+          scopeType: "WORKSPACE",
+          workspaceId: "ws-1",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/policySet");
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
+      expect(screen.getByText("frontend-prod")).toBeInTheDocument();
+    });
+    expect(axiosInstance.get).toHaveBeenCalledTimes(2);
+    expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/project");
+  });
+
+  it("falls back to fetching workspaces when lockedScope has an empty or whitespace-only workspaceName", async () => {
+    render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        lockedScope={{
+          scopeType: "WORKSPACE",
+          workspaceId: "ws-1",
+          workspaceName: "   ",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/policySet");
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
+      expect(screen.getByText("frontend-prod")).toBeInTheDocument();
+    });
+    expect(axiosInstance.get).toHaveBeenCalledTimes(2);
+    expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/project");
+  });
+
+  it("submits locked workspace relationship when lockedScope provides workspaceName without fetching workspaces", async () => {
+    (axiosInstance.post as jest.Mock).mockResolvedValueOnce({
+      data: { data: { id: "ex-locked-1" } },
+    });
+
+    const onSuccessMock = jest.fn();
+
+    render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        lockedScope={{
+          scopeType: "WORKSPACE",
+          workspaceId: "ws-locked-42",
+          workspaceName: "prod-network",
+        }}
+        initialData={{
+          policySetId: "ps-1",
+          ruleId: "aws_s3_no_public",
+          ticketReference: "SEC-300",
+          justification: "Locked workspace exemption",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={onSuccessMock}
+      />
+    );
+
+    await waitFor(() => {
+      expect(axiosInstance.get).toHaveBeenCalledWith("organization/org-1/policySet");
+    });
+
+    const submitBtn = screen.getByRole("button", { name: "Create exemption" });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(axiosInstance.post).toHaveBeenCalledWith(
+        "policy_exemption",
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: "policy_exemption",
+            relationships: expect.objectContaining({
+              workspace: {
+                data: {
+                  type: "workspace",
+                  id: "ws-locked-42",
+                },
+              },
+              project: { data: null },
+            }),
+          }),
+        }),
+        expect.anything()
+      );
+    });
+
+    expect(axiosInstance.get).toHaveBeenCalledTimes(1);
+    expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/workspace?fields[workspace]=name");
+    expect(onSuccessMock).toHaveBeenCalled();
   });
 
   it("submits create exemption payload", async () => {
@@ -519,5 +638,164 @@ describe("PolicyExemptionModal", () => {
     await waitFor(() => {
       expect(screen.queryByText("Expires on")).not.toBeInTheDocument();
     });
+  });
+
+  it("keeps Workspace select out of loading state while Policy set select is loading when lockedScope provides workspaceName", async () => {
+    let resolvePolicySets!: (value: unknown) => void;
+    (axiosInstance.get as jest.Mock).mockImplementation((url: string) => {
+      if (url.includes("/policySet")) {
+        return new Promise((resolve) => {
+          resolvePolicySets = resolve;
+        });
+      }
+      return Promise.resolve({ data: { data: [] } });
+    });
+
+    render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        lockedScope={{
+          scopeType: "WORKSPACE",
+          workspaceId: "ws-1",
+          workspaceName: "my-ws",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    const policySetSelect = screen.getByLabelText("Policy set").closest(".ant-select");
+    const workspaceSelect = screen.getByLabelText("Workspace").closest(".ant-select");
+
+    expect(policySetSelect).toHaveClass("ant-select-loading");
+    expect(workspaceSelect).not.toHaveClass("ant-select-loading");
+
+    await act(async () => {
+      resolvePolicySets({
+        data: { data: [{ id: "ps-1", attributes: { name: "AWS Security Baseline" } }] },
+      });
+    });
+
+    await waitFor(() => {
+      expect(policySetSelect).not.toHaveClass("ant-select-loading");
+    });
+    expect(workspaceSelect).not.toHaveClass("ant-select-loading");
+  });
+
+  it("cancels pending ref fetch cleanly on close and resets loadingRefs without applying stale state", async () => {
+    let resolvePolicySets!: (value: unknown) => void;
+    (axiosInstance.get as jest.Mock).mockImplementation((url: string) => {
+      if (url.includes("/policySet")) {
+        return new Promise((resolve) => {
+          resolvePolicySets = resolve;
+        });
+      }
+      return Promise.resolve({ data: { data: [] } });
+    });
+
+    const { rerender } = render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    expect(screen.getByLabelText("Policy set").closest(".ant-select")).toHaveClass("ant-select-loading");
+
+    rerender(
+      <PolicyExemptionModal
+        visible={false}
+        mode="create"
+        organizationId="org-1"
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    await act(async () => {
+      resolvePolicySets({
+        data: { data: [{ id: "ps-stale", attributes: { name: "Stale Policy Set" } }] },
+      });
+    });
+
+    rerender(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId=""
+        initialData={{ policySetId: "ps-stale" }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    expect(screen.getByLabelText("Policy set").closest(".ant-select")).not.toHaveClass("ant-select-loading");
+    expect(screen.queryByText("Stale Policy Set")).not.toBeInTheDocument();
+  });
+
+  it("updates Workspace select label when lockedScope workspaceName arrives on rerender while visible", async () => {
+    let resolveWorkspaces!: (value: unknown) => void;
+    (axiosInstance.get as jest.Mock).mockImplementation((url: string) => {
+      if (url.includes("/policySet")) {
+        return Promise.resolve({
+          data: { data: [{ id: "ps-1", attributes: { name: "AWS Security Baseline" } }] },
+        });
+      }
+      if (url.includes("/workspace")) {
+        return new Promise((resolve) => {
+          resolveWorkspaces = resolve;
+        });
+      }
+      return Promise.resolve({ data: { data: [] } });
+    });
+
+    const { rerender } = render(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        lockedScope={{
+          scopeType: "WORKSPACE",
+          workspaceId: "ws-1",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    expect(screen.getByLabelText("Workspace").closest(".ant-select")).toHaveClass("ant-select-loading");
+    expect(screen.queryByText("resolved-workspace")).not.toBeInTheDocument();
+
+    rerender(
+      <PolicyExemptionModal
+        visible={true}
+        mode="create"
+        organizationId="org-1"
+        lockedScope={{
+          scopeType: "WORKSPACE",
+          workspaceId: "ws-1",
+          workspaceName: "resolved-workspace",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText("resolved-workspace")).toBeInTheDocument();
+    expect(screen.getByLabelText("Workspace").closest(".ant-select")).not.toHaveClass("ant-select-loading");
+
+    await act(async () => {
+      resolveWorkspaces({
+        data: { data: [{ id: "ws-1", attributes: { name: "stale-workspace" } }] },
+      });
+    });
+
+    expect(screen.getByText("resolved-workspace")).toBeInTheDocument();
+    expect(screen.queryByText("stale-workspace")).not.toBeInTheDocument();
   });
 });

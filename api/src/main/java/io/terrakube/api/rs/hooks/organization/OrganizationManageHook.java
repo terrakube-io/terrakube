@@ -1,8 +1,9 @@
 package io.terrakube.api.rs.hooks.organization;
 
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
 import io.terrakube.api.repository.ProjectRepository;
-import io.terrakube.api.rs.project.Project;
 import org.springframework.http.HttpStatus;
 
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
@@ -33,6 +34,10 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
     ProjectRepository projectRepository;
 
     ScheduleWorkspaceMigrationService scheduleWorkspaceMigrationService;
+
+    WorkspaceMigrationPending workspaceMigrationPending;
+
+    ExecutionModeGuard executionModeGuard;
 
     @Override
     public void execute(LifeCycleHookBinding.Operation operation, LifeCycleHookBinding.TransactionPhase transactionPhase, Organization organization, RequestScope requestScope, Optional<ChangeSpec> optional) {
@@ -70,8 +75,11 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
                                 validateOrganizationNameConflict(organization);
                             } else if ("disabled".equals(fieldName) && organization.isDisabled()) {
                                 softDeleteService.disableOrganization(organization);
+                                workspaceMigrationPending.clearOrganization(organization.getId());
                             } else if ("default_project_id".equals(fieldName)) {
+                                executionModeGuard.lockOrganization(organization);
                                 validateDefaultProject(organization);
+                                workspaceMigrationPending.replace(organization);
                             }
                         } else if (transactionPhase == LifeCycleHookBinding.TransactionPhase.POSTCOMMIT) {
                             if ("default_project_id".equals(fieldName)
@@ -105,8 +113,7 @@ public class OrganizationManageHook implements LifeCycleHook<Organization> {
             throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), "The provided default project id is not valid.");
         }
 
-        Optional<Project> projectOpt = projectRepository.findById(projectUuid);
-        if (projectOpt.isEmpty() || projectOpt.get().getOrganization() == null || !projectOpt.get().getOrganization().getId().equals(organization.getId())) {
+        if (projectRepository.findOrganizationId(projectUuid).filter(organization.getId()::equals).isEmpty()) {
             throw new OrganizationManagementException(HttpStatus.BAD_REQUEST.value(), "The provided default project id is not valid for this organization.");
         }
     }

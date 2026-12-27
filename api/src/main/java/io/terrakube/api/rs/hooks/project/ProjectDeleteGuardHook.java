@@ -7,6 +7,7 @@ import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
 
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.repository.PolicyAttachmentRepository;
 import io.terrakube.api.repository.PolicyExemptionRepository;
 import io.terrakube.api.repository.ReferenceRepository;
@@ -27,11 +28,15 @@ public class ProjectDeleteGuardHook implements LifeCycleHook<Project> {
     ReferenceRepository referenceRepository;
     PolicyAttachmentRepository policyAttachmentRepository;
     PolicyExemptionRepository policyExemptionRepository;
+    ExecutionModeGuard executionModeGuard;
+    ProjectDefaultReferenceGuard defaultReferenceGuard;
 
     @Override
     public void execute(LifeCycleHookBinding.Operation operation,
             LifeCycleHookBinding.TransactionPhase transactionPhase, Project project, RequestScope requestScope,
             Optional<ChangeSpec> changeSpec) {
+        executionModeGuard.lockOrganization(project.getOrganization());
+        defaultReferenceGuard.checkLocked(project, project.getOrganization());
         String projectId = project.getId().toString();
         long references = referenceRepository.countByProjectId(projectId);
         if (references > 0) {
