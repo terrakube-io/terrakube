@@ -174,8 +174,58 @@ describe("VCS providers", () => {
       ...attributes,
     },
   });
-  const renderList = () =>
-    renderAt("/organizations/org-1/settings/vcs", "/organizations/:orgid/settings/vcs", <VCSSettings />);
+  const renderList = (managePermission = true) =>
+    renderAt(
+      "/organizations/org-1/settings/vcs",
+      "/organizations/:orgid/settings/vcs",
+      <VCSSettings managePermission={managePermission} />
+    );
+
+  it.each([
+    ["GITLAB", "OAUTH"],
+    ["BITBUCKET", "OAUTH"],
+    ["AZURE_DEVOPS", "OAUTH"],
+    ["GITHUB", "OAUTH"],
+    ["GITLAB", null],
+  ])(
+    "lets a manager reconnect a completed %s connection (%s) without resetting it",
+    async (vcsType, connectionType) => {
+      get.mockResolvedValueOnce({ data: { data: [provider({ vcsType, connectionType, status: "COMPLETED" })] } });
+      const post = axiosInstance.post as jest.Mock;
+      post.mockReturnValueOnce(new Promise(() => {}));
+      renderList();
+
+      const reconnect = await screen.findByRole("button", { name: /Reconnect to/ });
+      expect(screen.getByText("Configured")).toBeVisible();
+      expect(screen.getByText(/Reconnecting replaces the token/)).toBeVisible();
+      fireEvent.click(reconnect);
+      fireEvent.click(reconnect);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith("https://terrakube-api.test/vcs/v1/v1/oauth-state");
+      expect(axiosInstance.patch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("hides Reconnect from viewers", async () => {
+    get.mockResolvedValueOnce({ data: { data: [provider({ status: "COMPLETED" })] } });
+    renderList(false);
+    expect(await screen.findByText("Configured")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Reconnect to/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps Reconnect disabled without a callback URL", async () => {
+    mockVcsConfigGet.mockRejectedValueOnce(new Error("unavailable"));
+    get.mockResolvedValueOnce({ data: { data: [provider({ status: "COMPLETED" })] } });
+    renderList();
+    expect(await screen.findByRole("button", { name: /Reconnect to/ })).toBeDisabled();
+  });
+
+  it("does not offer Reconnect for completed non-OAuth connections", async () => {
+    get.mockResolvedValueOnce({ data: { data: [provider({ status: "COMPLETED", connectionType: "STANDALONE" })] } });
+    renderList();
+    expect(await screen.findByRole("heading", { name: "VCS providers (1)" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Reconnect to/ })).not.toBeInTheDocument();
+  });
 
   it("offers to connect pending OAuth providers but not managed identities", async () => {
     get.mockResolvedValueOnce({

@@ -209,8 +209,8 @@ export const startVcsConnect = async (
 // connections never go through the OAuth flow. Matches VcsOAuthStateService.usesOAuth in the API.
 const OAUTH_VCS_TYPES: VcsType[] = [VcsType.GITHUB, VcsType.GITLAB, VcsType.BITBUCKET, VcsType.AZURE_DEVOPS];
 
-export const usesOAuthFlow = (vcsType: VcsType, connectionType: VcsConnectionType) =>
-  connectionType === VcsConnectionType.OAUTH && OAUTH_VCS_TYPES.includes(vcsType);
+export const usesOAuthFlow = (vcsType: VcsType, connectionType: VcsConnectionType | null | undefined) =>
+  (connectionType == null || connectionType === VcsConnectionType.OAUTH) && OAUTH_VCS_TYPES.includes(vcsType);
 
 // A GitLab connection outside the OAuth flow holds an access token that the user enters and renews.
 export const usesAccessToken = (vcsType: VcsType, connectionType: VcsConnectionType) =>

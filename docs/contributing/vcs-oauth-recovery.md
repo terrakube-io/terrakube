@@ -77,6 +77,13 @@ Inspect `terrakube.vcs.oauth.refresh` by provider, trigger and outcome.
   the unusable credentials and marks the connection `ERROR`. Reauthorize it
   in VCS settings. Existing errors without refresh tokens also need this step.
 
+In organization VCS settings, **Configured** means OAuth setup completed.
+The token may have expired since then. A user with **Manage VCS** permission
+can choose **Reconnect** if the refresh token is missing. For repeated
+`invalid_client` errors, check the OAuth client ID and secret before
+reconnecting. Successful authorization replaces the shared credentials for
+the organization. For a temporary provider outage, let scheduled retries run.
+
 Repository discovery returns HTTP 503 for temporary failures and HTTP 422
 when reconnection is needed. Temporary OAuth responses include a 15-second
 retry hint. Job dispatch uses its own bounded retry budget for temporary
@@ -100,6 +107,12 @@ then restore service and check that the connection recovers. Confirm that a
 healthy connection outside the renewal window makes no refresh request.
 
 ## Manual rollback to 2.34.x
+
+These checks cover **VCS OAuth renewal jobs only**. A successful VCS renewal
+does not verify module polling or the browser's OAuth callback URL.
+Version 2.35 removes legacy module refresh jobs, and 2.34 skips modules that
+already have versions at startup. Verify [module refresh schedules](https://github.com/terrakube-io/terrakube/issues/3807)
+and [OAuth callback URLs](https://github.com/terrakube-io/terrakube/issues/3810) separately.
 
 Plan API downtime and arrange access to the original provider accounts.
 A fully migrated installation may need every renewable connection reauthorized.
