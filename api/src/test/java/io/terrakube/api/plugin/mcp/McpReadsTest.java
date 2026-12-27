@@ -39,7 +39,7 @@ class McpReadsTest {
     private final MockHttpServletRequest request = new MockHttpServletRequest();
     private final McpReads reads = new McpReads(api, routes, new PublicUrls("", "api.example.com", "", ""),
             mapper, null, null, state, storage);
-    private final ReadDefinition outputs = new ReadDefinition("get_workspace_outputs", "", "", "",
+    private final ReadDefinition outputTool = new ReadDefinition("get_workspace_outputs", "", "", "",
             List.of(), List.of(), false, Map.of(), Map.of());
     private final Map<String,Object> outputArgs = Map.of("organizationId", ORG_ID, WORKSPACE, WS_ID);
 
@@ -101,9 +101,9 @@ class McpReadsTest {
     void verifiesPermissionAndWorkspaceBindingBeforeReadingState() {
         when(state.hasReadStatePermission(auth, ORG_ID, WS_ID)).thenReturn(false, true);
         when(api.get(any(), any(), any())).thenReturn(new ElideResponse<>(200, "{\"data\":{\"id\":\"other\"}}"));
-        assertThatThrownBy(() -> reads.execute(outputs, outputArgs, request)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> reads.execute(outputTool, outputArgs, request)).isInstanceOf(SecurityException.class);
         verifyNoInteractions(api);
-        assertThatThrownBy(() -> reads.execute(outputs, outputArgs, request)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> reads.execute(outputTool, outputArgs, request)).isInstanceOf(SecurityException.class);
         verifyNoInteractions(storage);
     }
 
@@ -116,8 +116,8 @@ class McpReadsTest {
         byte[] json = "{\"version\":4,\"outputs\":{}}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         System.arraycopy(json, 0, exact, 0, json.length);
         when(storage.readCurrentStatePrefix(ORG_ID, WS_ID, STATE_LIMIT + 1)).thenReturn(exact, new byte[STATE_LIMIT + 1]);
-        assertThat(reads.execute(outputs, outputArgs, request)).isEqualTo(Map.of("outputs", Map.of()));
-        assertThatThrownBy(() -> reads.execute(outputs, outputArgs, request)).isInstanceOf(McpReads.StateTooLargeException.class);
+        assertThat(reads.execute(outputTool, outputArgs, request)).isEqualTo(Map.of("outputs", Map.of()));
+        assertThatThrownBy(() -> reads.execute(outputTool, outputArgs, request)).isInstanceOf(McpReads.StateTooLargeException.class);
         verify(storage, never()).getCurrentTerraformState(any(), any());
     }
 
