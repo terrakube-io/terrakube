@@ -463,35 +463,36 @@ export const CreateWorkspace = () => {
     if (creating) return;
     setCreating(true);
 
-    const workspace_lid = crypto.randomUUID();
+    const relationships: Record<string, { data: { type: string; id: string } | null }> = {};
     const body = {
-      "atomic:operations": [
-        {
-          op: "add",
-          href: `/organization/${organizationId}/workspace`,
-          data: {
-            type: "workspace",
-            lid: workspace_lid,
-            attributes: {
-              source: values.source,
-              folder: values.folder,
-              name: values.name,
-              terraformVersion: values.terraformVersion,
-              branch: values.branch,
-              iacType: iacType.id,
-              defaultTemplate: values.defaultTemplate,
-              executionMode: executionMode ? (projectDefaultMode ?? executionMode) : executionMode,
-              inheritExecutionMode: !executionMode || Boolean(projectDefaultMode),
-              inheritAgent: true,
-            },
-            relationships: {},
-          },
+      data: {
+        type: "workspace",
+        attributes: {
+          source: values.source,
+          folder: values.folder,
+          name: values.name,
+          terraformVersion: values.terraformVersion,
+          branch: values.branch,
+          iacType: iacType.id,
+          defaultTemplate: values.defaultTemplate,
+          executionMode: executionMode ? (projectDefaultMode ?? executionMode) : executionMode,
+          inheritExecutionMode: !executionMode || Boolean(projectDefaultMode),
+          inheritAgent: true,
         },
-      ],
+        relationships,
+      },
     };
 
+    if (values.project === "none") {
+      relationships.project = { data: null };
+    } else if (values.project) {
+      relationships.project = {
+        data: { type: "project", id: values.project },
+      };
+    }
+
     if (vcsId !== "") {
-      (body["atomic:operations"][0].data.relationships as any)["vcs"] = {
+      relationships.vcs = {
         data: {
           type: "vcs",
           id: vcsId,
@@ -500,19 +501,10 @@ export const CreateWorkspace = () => {
     }
 
     if (values.sshKey) {
-      (body["atomic:operations"][0].data.relationships as any)["ssh"] = {
+      relationships.ssh = {
         data: {
           type: "ssh",
           id: values.sshKey,
-        },
-      };
-    }
-
-    if (values.project && values.project !== "none") {
-      (body["atomic:operations"][0].data.relationships as any)["project"] = {
-        data: {
-          type: "project",
-          id: values.project,
         },
       };
     }
@@ -521,13 +513,13 @@ export const CreateWorkspace = () => {
       // axios only resolves for 2xx responses, so getting here always means success —
       // checking for one specific status code risks silently doing nothing if the API
       // ever returns a different 2xx.
-      const response = await axiosInstance.post(`/operations`, body, {
+      const response = await axiosInstance.post(`/organization/${organizationId}/workspace`, body, {
         headers: {
-          "Content-Type": 'application/vnd.api+json;ext="https://jsonapi.org/ext/atomic"',
-          Accept: 'application/vnd.api+json;ext="https://jsonapi.org/ext/atomic"',
+          "Content-Type": "application/vnd.api+json",
+          Accept: "application/vnd.api+json",
         },
       });
-      const workspaceId = response.data["atomic:results"][0].data.id;
+      const workspaceId = response.data.data.id;
       message.success("Workspace created successfully");
       navigate(`/organizations/${organizationId}/workspaces/${workspaceId}`);
     } catch (error: any) {

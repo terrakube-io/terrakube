@@ -50,6 +50,12 @@ import { RunDiagnostics } from "./RunDiagnostics";
 import { collectRunDiagnostics } from "./collectDiagnostics";
 import { apiUrl } from "@/config/apiUrls";
 import { hasBlockingPolicyViolations } from "./policyViolations";
+import {
+  StoredPolicyEvaluation,
+  hasUnresolvedPolicyBlock,
+  isContextEvaluationOverridden,
+  listRunPolicyEvaluations,
+} from "./policyOverride";
 import { extractInfracostFromContext, infracostFingerprint } from "./infracostContext";
 import { parseClosedByTerrakube } from "./closedByTerrakube";
 import { shouldStepBeCollapsible, shouldStepBeExpandedByDefault } from "./stepExpansion";
@@ -115,6 +121,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   // One flag for approve, discard and cancel: a second click while the PATCH is in flight is a bug, not intent.
   const [actionPending, setActionPending] = useState(false);
   const [job, setJob] = useState<AxiosResponse<Job>>();
+  const [jobWorkspaceName, setJobWorkspaceName] = useState<string>();
   const [workspaceSource, setWorkspaceSource] = useState<string>();
   const [workspaceVcsType, setWorkspaceVcsType] = useState<string>();
   const [workspaceDefaultBranch, setWorkspaceDefaultBranch] = useState<string>();
@@ -181,8 +188,26 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   const [terraformOutputs, setTerraformOutputs] = useState<StructuredOutputsByStep>({});
   const [jobDiagnostics, setJobDiagnostics] = useState<JobDiagnosticsByStep>({});
   const [policyEvaluation, setPolicyEvaluation] = useState<PolicyEvaluationContext | undefined>(undefined);
+  // The API's stored evaluations of this run, which carry the override the context document never
+  // learns about. Undefined until they have been read successfully.
+  const [storedPolicyEvaluations, setStoredPolicyEvaluations] = useState<StoredPolicyEvaluation[] | undefined>(
+    undefined
+  );
   const [infracost, setInfracost] = useState<InfracostContext | undefined>(undefined);
-  const hasPolicyBlockingViolations = useMemo(() => hasBlockingPolicyViolations(policyEvaluation), [policyEvaluation]);
+  const policyOverridden = useMemo(
+    () => isContextEvaluationOverridden(storedPolicyEvaluations, policyEvaluation),
+    [storedPolicyEvaluations, policyEvaluation]
+  );
+  const hasPolicyBlockingViolations = useMemo(() => {
+    const contextBlocks = hasBlockingPolicyViolations(policyEvaluation);
+    // The context's block stays in place until a stored override matches the step the context
+    // names. Evaluations read for an earlier plan say nothing about a later plan's new violation,
+    // and they are all that is left when the refresh for the later plan fails.
+    if (contextBlocks && !policyOverridden) return true;
+    // The API's approval guard decides from the stored evaluations; agree with it whenever they
+    // could be read, and fall back to the context alone when they could not.
+    return hasUnresolvedPolicyBlock(storedPolicyEvaluations) ?? contextBlocks;
+  }, [storedPolicyEvaluations, policyEvaluation, policyOverridden]);
   const [contextAvailability, setContextAvailability] = useState<ContextAvailability>("pending");
   // Sticky: once a persisted context has been seen, a later transient 503 does not un-see it.
   const [contextEverPersisted, setContextEverPersisted] = useState(false);
@@ -203,6 +228,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
   const { getSignal: getStepDeliverySignal, abort: abortStepDeliveryRequests } = useAbortController();
   const jobRequestRef = useRef(0);
   const contextRequestRef = useRef(0);
+  const policyEvaluationRequestRef = useRef(0);
   const stepDeliveryRequestRef = useRef(0);
   const pollRequestRef = useRef(0);
 
@@ -535,9 +561,14 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
 
       const included = response.data.included ?? [];
       const stepEntries = included.filter((item: any) => item.type === "step");
+      const jobWorkspaceId = response.data.data.relationships?.workspace?.data?.id;
       const workspaceEntry: Workspace | undefined = included.find(
         (item: IncludedItem<Workspace>) => item.type === "workspace"
       );
+      const matchedWorkspace: Workspace | undefined = jobWorkspaceId
+        ? included.find((item: IncludedItem<Workspace>) => item.type === "workspace" && item.id === jobWorkspaceId)
+        : undefined;
+      setJobWorkspaceName(matchedWorkspace?.attributes?.name);
       const incompleteVariableGuard = parseIncompleteVariableGuard(response.data.data.attributes.output);
 
       // Steps render immediately from their entity data; each StepConsole fetches its own log
@@ -685,8 +716,19 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
       }));
       setTerraformOutputs(normalizeStructuredOutputs(response?.data?.terraformOutputs));
       setJobDiagnostics((previous) => ({ ...previous, ...normalizeJobDiagnostics(response?.data?.jobDiagnostics) }));
-      if (response?.data?.policyEvaluation) {
-        setPolicyEvaluation(response.data.policyEvaluation);
+      const contextPolicyEvaluation = response?.data?.policyEvaluation as PolicyEvaluationContext | undefined;
+      if (contextPolicyEvaluation) {
+        setPolicyEvaluation(contextPolicyEvaluation);
+        if (hasBlockingPolicyViolations(contextPolicyEvaluation)) {
+          // An override is recorded on the stored evaluation, not in this context document; read it
+          // so an overridden run stops offering the override at every later approval gate.
+          const policyRequestId = ++policyEvaluationRequestRef.current;
+          void listRunPolicyEvaluations(organizationId ?? "", jobId, signal).then((evaluations) => {
+            if (evaluations && policyRequestId === policyEvaluationRequestRef.current) {
+              setStoredPolicyEvaluations(evaluations);
+            }
+          });
+        }
       }
       const rawData = response?.data as Record<string, unknown> | undefined;
       lastContextDataRef.current = rawData;
@@ -704,7 +746,7 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
       const httpStatus = (error as { response?: { status?: number } })?.response?.status;
       setContextAvailability(httpStatus != null && httpStatus >= 500 ? "unavailable" : "pending");
     }
-  }, [getContextSignal, jobId]);
+  }, [getContextSignal, jobId, organizationId]);
 
   const refreshJobDetails = useCallback(async () => {
     const requestId = ++pollRequestRef.current;
@@ -722,6 +764,9 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     setRecoveryGaveUp(false);
     lastContextDataRef.current = undefined;
     setInfracost(undefined);
+    setJobWorkspaceName(undefined);
+    policyEvaluationRequestRef.current += 1;
+    setStoredPolicyEvaluations(undefined);
 
     if (!jobId) {
       setLoading(false);
@@ -914,9 +959,11 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
     ? null
     : (policyEvaluation.hardMandatoryViolations ?? 0) > 0
       ? { color: "error", text: "Failed" }
-      : (policyEvaluation.softMandatoryViolations ?? 0) > 0
-        ? { color: "warning", text: "Action required" }
-        : { color: "success", text: "Compliant" };
+      : policyOverridden
+        ? { color: "warning", text: "Overridden" }
+        : (policyEvaluation.softMandatoryViolations ?? 0) > 0
+          ? { color: "warning", text: "Action required" }
+          : { color: "success", text: "Compliant" };
 
   const renderActionBar = () => {
     const status = job?.data?.attributes.status;
@@ -1176,9 +1223,11 @@ export const DetailsJob = ({ jobId, workspaceName, canApprove = false }: Props) 
                   jobId={jobId}
                   organizationId={organizationId || job.data.relationships?.organization?.data?.id}
                   workspaceId={job.data.relationships?.workspace?.data?.id}
+                  workspaceName={jobWorkspaceName}
                   status={attributes.status}
                   approvalTeam={attributes.approvalTeam}
                   canApprove={canApprove}
+                  overridden={policyOverridden}
                   onOverrideSuccess={() => {
                     void refreshJobDetails();
                   }}
