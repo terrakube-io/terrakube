@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useMatch, useNavigate } from "react-router-dom";
 import { isOrgId } from "@/config/orgId";
 import { withBasePath } from "@/config/basePath";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import { ErrorState } from "@/components/feedback/ErrorState";
-import { WorkspaceLocation } from "./workspaceAddress";
+import { WorkspaceRouter } from "./workspaceAddress";
 import { findWorkspaceByName, resolveOrganization } from "./navigationService";
 
 function ResolveNames({ org, workspace }: { org: string; workspace: string }) {
@@ -57,10 +57,12 @@ function ResolveNames({ org, workspace }: { org: string; workspace: string }) {
 // React Router retains the readable URL in history while useParams() exposes UUIDs.
 export function WorkspaceAddressBoundary({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const router = useMemo(() => ({ location, navigate }), [location, navigate]);
   const match = useMatch("/organizations/:orgid/workspaces/:id/*");
   const { orgid, id } = match?.params ?? {};
   if (orgid && id && !["create", "import"].includes(id.toLowerCase()) && !(isOrgId(orgid) && isOrgId(id))) {
     return <ResolveNames key={JSON.stringify([orgid, id])} org={orgid} workspace={id} />;
   }
-  return <WorkspaceLocation.Provider value={location}>{children}</WorkspaceLocation.Provider>;
+  return <WorkspaceRouter.Provider value={router}>{children}</WorkspaceRouter.Provider>;
 }

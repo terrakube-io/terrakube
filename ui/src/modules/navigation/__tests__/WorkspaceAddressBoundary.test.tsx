@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { createBrowserRouter, Outlet, RouterProvider, useLocation, useParams } from "react-router-dom";
+import { createBrowserRouter, Outlet, RouterProvider, useLocation, useParams, useRoutes } from "react-router-dom";
 import { useNamedWorkspacePath } from "../workspaceAddress";
 import { workspacePage } from "@/domain/Home/pageKey";
 import { WorkspaceAddressBoundary } from "../WorkspaceAddressBoundary";
@@ -15,7 +15,13 @@ function Page() {
   useNamedWorkspacePath(params.orgid!, params.id, "example", "networking");
   return <output>{JSON.stringify([params.orgid, params.id, useLocation().pathname])}</output>;
 }
-function open(path: string, base = "/") {
+// A tab renders its own routes with a location override. Its inner navigator
+// drops masks, so address changes must use the outer browser router.
+function WorkspaceTab() {
+  return useRoutes([{ path: ":id/states", element: <Page /> }], useLocation().pathname);
+}
+
+function open(path: string, base = "/", nested = false) {
   window._env_.REACT_APP_BASE_PATH = base;
   window.history.replaceState(null, "", path);
   const router = createBrowserRouter(
@@ -26,11 +32,13 @@ function open(path: string, base = "/") {
             <Outlet />
           </WorkspaceAddressBoundary>
         ),
-        children: ["runs/:runid", "states"].map((section) => ({
-          path: "/organizations/:orgid/workspaces/:id/" + section,
-          element: <Page />,
-          handle: workspacePage,
-        })),
+        children: nested
+          ? [{ path: "/organizations/:orgid/workspaces/*", element: <WorkspaceTab /> }]
+          : ["runs/:runid", "states"].map((section) => ({
+              path: "/organizations/:orgid/workspaces/:id/" + section,
+              element: <Page />,
+              handle: workspacePage,
+            })),
       },
     ],
     { basename: base }
@@ -64,8 +72,8 @@ it.each(["runs/42", "states"])(
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(path);
   }
 );
-it("opens a legacy UUID link without a name lookup", async () => {
-  open(internal + "/states");
+it.each([true, false])("opens a legacy UUID link without a name lookup (nested router: %s)", async (nested) => {
+  open(internal + "/states", "/", nested);
   expect(await screen.findByRole("status")).toHaveTextContent(workspaceId);
   await waitFor(() => expect(window.location.pathname).toBe(named + "/states"));
   expect(resolveOrganization).not.toHaveBeenCalled();
