@@ -35,6 +35,8 @@ class BuildpackImageConfigTest {
         assertEquals("25", eval(xpath, executorPom, IMAGE_BASE + "/env/BP_JVM_VERSION"));
         assertEquals("-XX:MaxDirectMemorySize=64M",
                 eval(xpath, executorPom, IMAGE_BASE + "/env/BPE_PREPEND_JAVA_TOOL_OPTIONS"));
+        assertEquals("-XX:+DisableAttachMechanism",
+                eval(xpath, executorPom, IMAGE_BASE + "/env/BPE_APPEND_JAVA_TOOL_OPTIONS"));
     }
 
     private static Document parsePom(Path pomPath) throws Exception {
