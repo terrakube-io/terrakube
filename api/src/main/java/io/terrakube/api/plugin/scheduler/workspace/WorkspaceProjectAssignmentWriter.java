@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.scheduler.workspace;
 
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.execution.ExecutionSettings;
+import io.terrakube.api.plugin.project.ProjectDefaultTagService;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.ExecutionMode;
@@ -11,6 +12,8 @@ import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.engine.spi.EntityEntry;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +27,8 @@ public class WorkspaceProjectAssignmentWriter {
     private final ProjectRepository projects;
     private final ExecutionModeGuard guard;
     private final EntityManager entityManager;
+    private final WorkspaceMigrationPending pending;
+    private final ProjectDefaultTagService projectDefaultTags;
 
     @Transactional
     public Workspace create(Workspace workspace) {
@@ -39,6 +44,43 @@ public class WorkspaceProjectAssignmentWriter {
     }
 
     @Transactional
+    public void applyOrganizationDefaultProject(Workspace workspace) {
+        if (workspace.getProject() != null) {
+            return;
+        }
+        Organization requestedOrganization = workspace.getOrganization();
+        guard.lockOrganization(requestedOrganization);
+        Organization organization = entityManager.find(Organization.class, requestedOrganization.getId());
+        if (!hasUnflushedChanges(organization)) {
+            entityManager.refresh(organization);
+        }
+        workspace.setOrganization(organization);
+
+        String defaultProjectId = organization.getDefault_project_id();
+        if (defaultProjectId == null || defaultProjectId.isBlank()) {
+            return;
+        }
+
+        Project project = projects.findById(UUID.fromString(defaultProjectId)).orElseThrow(
+                () -> new IllegalStateException("The organization's default project does not exist"));
+        if (project.getOrganization() == null
+                || !organization.getId().equals(project.getOrganization().getId())) {
+            throw new IllegalStateException("The organization's default project belongs to another organization");
+        }
+        workspace.setProject(project);
+    }
+
+    private boolean hasUnflushedChanges(Organization organization) {
+        SessionImplementor session = entityManager.unwrap(SessionImplementor.class);
+        EntityEntry entry = session.getPersistenceContextInternal().getEntry(organization);
+        if (entry == null || !entry.isExistsInDatabase() || entry.getLoadedState() == null) {
+            return true;
+        }
+        return entry.getPersister().findDirty(entry.getPersister().getPropertyValues(organization),
+                entry.getLoadedState(), organization, session) != null;
+    }
+
+    @Transactional
     public void assign(UUID workspaceId, Project project) {
         Workspace workspace = workspaces.findById(workspaceId).orElseThrow();
         guard.lockOrganization(workspace.getOrganization());
@@ -51,6 +93,26 @@ public class WorkspaceProjectAssignmentWriter {
     public boolean assignIfUnchanged(UUID workspaceId, Organization organization, Project project,
             UUID expectedProjectId) {
         guard.lockOrganization(organization);
+        return assignIfUnchangedLocked(workspaceId, organization, project, expectedProjectId);
+    }
+
+    @Transactional
+    public boolean assignPendingIfUnchanged(UUID workspaceId, Organization organization, Project project,
+            UUID expectedProjectId) {
+        guard.lockOrganization(organization);
+        if (!pending.contains(workspaceId, organization.getId(), project.getId())) {
+            return false;
+        }
+        boolean assigned = assignIfUnchangedLocked(workspaceId, organization, project, expectedProjectId);
+        if (assigned) {
+            projectDefaultTags.copyDefaults(workspaces.findById(workspaceId).orElseThrow());
+        }
+        pending.complete(workspaceId, organization.getId(), project.getId());
+        return assigned;
+    }
+
+    private boolean assignIfUnchangedLocked(UUID workspaceId, Organization organization, Project project,
+            UUID expectedProjectId) {
         if (!workspaces.lockOrganizationId(workspaceId).filter(organization.getId()::equals).isPresent()) {
             return false;
         }
