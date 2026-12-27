@@ -106,6 +106,7 @@ class TerraformExecutorServiceWiringTest {
 
     @Configuration
     static class ConfigWithoutOpa {
+        @Bean WorkspaceSecurity workspaceSecurity() { return Mockito.mock(WorkspaceSecurity.class); }
         @Bean ObjectMapper objectMapper() { return new ObjectMapper(); }
         @Bean MeterRegistry meterRegistry() { return new SimpleMeterRegistry(); }
         @Bean StructuredOutputProperties structuredOutputProperties() { return new StructuredOutputProperties(); }

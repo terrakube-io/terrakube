@@ -12,11 +12,11 @@ import io.terrakube.api.rs.project.Project;
 import io.terrakube.api.rs.workspace.Workspace;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
-import org.apache.hc.core5.http.HttpStatus;
 import org.hibernate.engine.spi.SessionImplementor;
 import org.hibernate.engine.spi.Status;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
@@ -147,7 +147,7 @@ public class ExecutionModeGuard {
     }
 
     private void refuse(String setting) {
-        throw new WorkspaceManagementException(HttpStatus.SC_CONFLICT,
+        throw new WorkspaceManagementException(HttpStatus.CONFLICT.value(),
                 setting + " cannot be changed while an affected workspace has active runs");
     }
 }

@@ -41,6 +41,7 @@ public class Ssh extends GenericAuditFields {
     @Column(name = "ssh_type")
     private SshType sshType;
 
+    @UpdatePermission(expression = "user is a superuser")
     @ManyToOne
     private Organization organization;
 }

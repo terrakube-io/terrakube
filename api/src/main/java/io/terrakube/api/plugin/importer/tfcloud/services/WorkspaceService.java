@@ -30,8 +30,10 @@ import io.terrakube.api.repository.VariableRepository;
 import io.terrakube.api.repository.VcsRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.repository.WorkspaceTagRepository;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.collection.Collection;
 import io.terrakube.api.rs.collection.Reference;
+import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.validation.ResourceNameValidator;
 import io.terrakube.api.rs.workspace.history.History;
@@ -43,6 +45,7 @@ import io.terrakube.api.rs.tag.Tag;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -520,17 +523,44 @@ public class WorkspaceService {
     }
 
     private Workspace createWorkspaceFromRequest(WorkspaceImportRequest workspaceImportRequest) {
+        if (workspaceImportRequest.getOrganizationId() == null || workspaceImportRequest.getOrganizationId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Organization not found or access denied");
+        }
+        UUID organizationId;
+        try {
+            organizationId = UUID.fromString(workspaceImportRequest.getOrganizationId().trim());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Organization not found or access denied");
+        }
+        Organization organization = organizationRepository.findById(organizationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Organization not found or access denied"));
+
         Workspace workspace = new Workspace();
         workspace.setName(workspaceImportRequest.getName());
         workspace.setDescription(workspaceImportRequest.getDescription());
         workspace.setTerraformVersion(workspaceImportRequest.getTerraformVersion());
         String executionMode = workspaceImportRequest.getExecutionMode();
         workspace.setExecutionMode("local".equals(executionMode) ? ExecutionMode.local : ExecutionMode.remote);
+        workspace.setOrganization(organization);
 
-        // If the workspace has a VCS, set it
-        if (workspaceImportRequest.getVcsId() != null && !workspaceImportRequest.getVcsId().isEmpty()) {
-            UUID vcsId = UUID.fromString(workspaceImportRequest.getVcsId());
-            vcsRepository.findById(vcsId).ifPresent(workspace::setVcs);
+        // If the workspace has a VCS, verify it exists and belongs to the destination organization
+        if (workspaceImportRequest.getVcsId() != null && !workspaceImportRequest.getVcsId().isBlank()) {
+            UUID vcsId;
+            try {
+                vcsId = UUID.fromString(workspaceImportRequest.getVcsId().trim());
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid VCS connection");
+            }
+            Vcs vcs = vcsRepository.findById(vcsId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.FORBIDDEN,
+                            "VCS connection not found or does not belong to the destination organization"));
+            if (vcs.getOrganization() == null || !organization.getId().equals(vcs.getOrganization().getId())) {
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "VCS connection does not belong to the destination organization");
+            }
+            workspace.setVcs(vcs);
             // if branch is not set, set it to main
             workspace.setBranch(
                     workspaceImportRequest.getBranch() == null ? "main" : workspaceImportRequest.getBranch());
@@ -541,9 +571,6 @@ public class WorkspaceService {
             workspace.setSource("empty");
         }
 
-        // Set the organization
-        organizationRepository.findById(UUID.fromString(workspaceImportRequest.getOrganizationId()))
-                .ifPresent(workspace::setOrganization);
         workspace.setIacType("terraform");
 
         return workspace;
@@ -555,7 +582,7 @@ public class WorkspaceService {
             return "<li>No variable collections selected.</li>";
         }
 
-        UUID organizationId = UUID.fromString(workspaceImportRequest.getOrganizationId());
+        UUID organizationId = workspace.getOrganization().getId();
         LinkedHashSet<String> uniqueCollectionIds = variableCollectionIds.stream()
                 .filter(collectionId -> collectionId != null && !collectionId.trim().isEmpty())
                 .collect(Collectors.toCollection(LinkedHashSet::new));

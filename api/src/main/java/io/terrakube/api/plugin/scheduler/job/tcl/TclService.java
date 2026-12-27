@@ -1,10 +1,12 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.*;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.TemplateRepository;
 import io.terrakube.api.repository.VcsRepository;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
@@ -41,6 +43,7 @@ public class TclService {
     private static final String IMPORT_DIRECTORY = "%s/.terraform-spring-boot/importCommands/%s";
 
     JobRepository jobRepository;
+    private final JobOutcomeMetrics outcomes;
     StepRepository stepRepository;
     TemplateRepository templateRepository;
     VcsRepository vcsRepository;
@@ -62,8 +65,11 @@ public class TclService {
                 String tcl = getTemplateTcl(job.getTemplateReference(), job);
                 if (tcl == null) {
                     log.error("Template {} not found or does not belong to job organization for job {}", job.getTemplateReference(), job.getId());
+                    JobStatus before = job.getStatus();
                     job.setStatus(JobStatus.failed);
-                    return jobRepository.save(job);
+                    Job saved = jobRepository.save(job);
+                    outcomes.afterWrite(job, before);
+                    return saved;
                 }
                 job.setTcl(tcl);
                 jobRepository.save(job);
@@ -176,7 +182,7 @@ public class TclService {
                 ImportCommands importCommands = finalFlow.getImportCommands();
                 if (importCommands != null) {
                     log.info("Import commands from {} branch {} folder {} VcsId {}", importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId());
-                    finalFlow.setCommands(importCommands(importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
+                    finalFlow.setCommands(importCommands(job.getOrganization(), importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
                 }
 
                 return finalFlow;
@@ -188,12 +194,12 @@ public class TclService {
             return null;
     }
 
-    private List<Command> importCommands(String repository, String branch, String folder, String vcsId) {
+    private List<Command> importCommands(Organization organization, String repository, String branch, String folder, String vcsId) {
         List<Command> commands = new ArrayList<>();
         try {
             File importFolder = generateImportFolder();
             log.info("Get commands text");
-            String commandsText = getCommandList(repository, branch, folder, generateImportFolder(), vcsId);
+            String commandsText = getCommandList(organization, repository, branch, folder, generateImportFolder(), vcsId);
 
             log.info("Parsing yaml file");
             Yaml yaml = new Yaml(new Constructor(CommandConfig.class, new LoaderOptions()));
@@ -211,7 +217,7 @@ public class TclService {
         return commands;
     }
 
-    private String getCommandList(String repository, String branch, String folder, File folderImport, String vcsId) {
+    private String getCommandList(Organization organization, String repository, String branch, String folder, File folderImport, String vcsId) {
         String commandList = "";
         try {
 
@@ -221,7 +227,7 @@ public class TclService {
                         .setURI(repository)
                         .setDirectory(folderImport)
                         .setBranch(branch)
-                        .setCredentialsProvider(setupImportCredentials(vcsId))
+                        .setCredentialsProvider(setupImportCredentials(organization, vcsId))
                         .call();
             } else {
                 log.info("Importing from public repository");
@@ -246,10 +252,15 @@ public class TclService {
         return commandList;
     }
 
-    private CredentialsProvider setupImportCredentials(String vcsId) {
+    private CredentialsProvider setupImportCredentials(Organization organization, String vcsId) {
         CredentialsProvider importCredentialProvider = null;
         Vcs vcs = vcsRepository.findById(UUID.fromString(vcsId)).orElse(null);
-        assert vcs != null;
+        if (vcs == null || organization == null || organization.getId() == null
+                || vcs.getOrganization() == null || !organization.getId().equals(vcs.getOrganization().getId())) {
+            log.error("VCS {} for template import does not belong to job organization {}",
+                    vcsId, organization != null ? organization.getId() : "null");
+            throw new IllegalStateException("VCS for template import does not belong to the job organization");
+        }
         log.info("Import using VCS id: {}", vcs.getId());
         switch (vcs.getVcsType().toString()) {
             case "GITHUB":
@@ -489,6 +500,46 @@ public class TclService {
             }
         }
         return false;
+    }
+
+    /** Only a fresh plan, optional policy/team gates and one apply may run unattended. */
+    public static boolean isValidAutoRemediateFlow(String tcl, boolean requireApprovalTeam) {
+        try {
+            List<Flow> steps = parseFlowConfig(tcl).getFlow().stream()
+                    .sorted(Comparator.comparingInt(Flow::getStep)).toList();
+            return validRemediationSteps(steps, requireApprovalTeam);
+        } catch (RuntimeException _) {
+            // A malformed template must never authorize an unattended job.
+            return false;
+        }
+    }
+
+    private static boolean validRemediationSteps(List<Flow> steps, boolean requireApprovalTeam) {
+        if (steps.size() < 2 || FlowType.valueOf(steps.getFirst().getType()) != FlowType.terraformPlan
+                || FlowType.valueOf(steps.getLast().getType()) != FlowType.terraformApply) {
+            return false;
+        }
+        int previous = Integer.MIN_VALUE;
+        for (Flow flow : steps) {
+            if (flow.getStep() <= previous || flow.isIgnoreError()) {
+                return false;
+            }
+            previous = flow.getStep();
+        }
+        return validRemediationGates(steps.subList(1, steps.size() - 1), requireApprovalTeam);
+    }
+
+    private static boolean validRemediationGates(List<Flow> gates, boolean requireApprovalTeam) {
+        boolean approved = false;
+        for (Flow flow : gates) {
+            FlowType type = FlowType.valueOf(flow.getType());
+            if (type == FlowType.approval && flow.getTeam() != null && !flow.getTeam().isBlank()) {
+                approved = true;
+            } else if (type != FlowType.policyEvaluation || approved) {
+                return false;
+            }
+        }
+        return !requireApprovalTeam || approved;
     }
 
     /** The steps of a template by step number, or null when the template cannot be read. */

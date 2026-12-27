@@ -251,6 +251,20 @@ class DriftFieldsPermissionTest extends ServerApplicationTests {
     }
 
     @Test
+    void changedOnlyAutoRemediatePatchValidatesTheExistingApprovalRequirement() {
+        Workspace original = workspace();
+        jdbcTemplate.update("update workspace set drift_detection_enabled=true, require_approve_to_apply=true, default_template=null where id=?", WORKSPACE_ID);
+        try {
+            assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftAutoRemediate\":true}"))
+                    .isEqualTo(HttpStatus.BAD_REQUEST.value());
+            assertThat(workspace().isDriftAutoRemediate()).isFalse();
+        } finally {
+            jdbcTemplate.update("update workspace set require_approve_to_apply=?, default_template=? where id=?",
+                    original.isRequireApproveToApply(), original.getDefaultTemplate(), WORKSPACE_ID);
+        }
+    }
+
+    @Test
     void invalidDriftTimezoneOrCronReturnsBadRequest() {
         assertThat(patchWorkspace(generatePAT("TERRAKUBE_DEVELOPERS"), "{\"driftTimezone\":null}"))
                 .isEqualTo(HttpStatus.BAD_REQUEST.value());

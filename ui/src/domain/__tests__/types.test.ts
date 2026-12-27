@@ -18,6 +18,10 @@ describe("formatJobVia", () => {
     expect(formatJobVia("Schedule")).toBe("Schedule");
     expect(formatJobVia(JobVia.Ui)).toBe("UI");
     expect(formatJobVia("UI")).toBe("UI");
+    expect(formatJobVia(JobVia.WorkspaceDrift)).toBe("Drift detection");
+    expect(formatJobVia("WorkspaceDrift")).toBe("Drift detection");
+    expect(formatJobVia(JobVia.WorkspaceDriftRemediate)).toBe("Drift remediation");
+    expect(formatJobVia("WorkspaceDriftRemediate")).toBe("Drift remediation");
   });
 
   it("falls back to UI when input is undefined or empty", () => {

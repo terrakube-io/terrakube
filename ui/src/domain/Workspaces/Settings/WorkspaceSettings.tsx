@@ -4,6 +4,7 @@ import { WorkspaceLocking } from "./Locking";
 import { WorkspaceSSHKey } from "./SSHKey";
 import { WorkspaceWebhook } from "./Webhook";
 import { WorkspaceNotifications } from "./Notifications";
+import { WorkspaceDriftDetection } from "./DriftDetection";
 import { WorkspaceAdvanced } from "./Advanced";
 import { WorkspaceStateShared } from "./StateShared";
 import { WorkspaceTeamAccess } from "./TeamAccess";
@@ -18,6 +19,7 @@ type Props = {
   orgTemplates: Template[];
   manageWorkspace: boolean;
   planJob?: boolean;
+  approveJob?: boolean;
   vcsProvider?: VcsType;
   onWorkspaceUpdate?: () => void;
   activeSection: string;
@@ -28,6 +30,7 @@ export const WorkspaceSettings = ({
   orgTemplates,
   manageWorkspace,
   planJob = false,
+  approveJob = false,
   vcsProvider,
   onWorkspaceUpdate,
   activeSection,
@@ -87,6 +90,16 @@ export const WorkspaceSettings = ({
         );
       case "notifications":
         return <WorkspaceNotifications workspace={workspace} manageWorkspace={manageWorkspace} />;
+      case "drift":
+        return (
+          <WorkspaceDriftDetection
+            workspace={workspace}
+            manageWorkspace={manageWorkspace}
+            planJob={planJob}
+            approveJob={approveJob}
+            onWorkspaceUpdate={handleWorkspaceUpdate}
+          />
+        );
       case "advanced":
         return <WorkspaceAdvanced workspace={workspace} manageWorkspace={manageWorkspace} />;
       case "state-shared":

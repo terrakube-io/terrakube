@@ -183,9 +183,12 @@ describe("OrganizationDetailsPage project filter", () => {
     );
   });
 
-  it("renders the full organization spend rollup from getCostSummary, shows filter hint, and refreshes on poll", async () => {
+  it.each([
+    ["filterValue", "failed"],
+    ["driftFilter", "drifted"],
+  ])("shows the full organization spend hint with %s and refreshes on poll", async (filter, value) => {
     (projectService.listProjects as jest.Mock).mockResolvedValue({ isError: false, data: [] });
-    sessionStorage.setItem("filterValue", "failed");
+    sessionStorage.setItem(filter, value);
     (workspaceService.getCostSummary as jest.Mock).mockResolvedValue({
       isError: false,
       responseCode: 200,

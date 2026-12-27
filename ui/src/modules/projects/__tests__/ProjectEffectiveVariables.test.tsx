@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import workspaceService from "@/modules/workspaces/workspaceService";
 import projectService from "../projectService";
@@ -90,6 +90,43 @@ describe("ProjectEffectiveVariables", () => {
     renderIt();
 
     expect(await screen.findByText("Variables could not be loaded for this workspace.")).toBeInTheDocument();
+  });
+
+  it("retries the selected workspace without showing a partial table", async () => {
+    load.mockResolvedValueOnce({ isError: true });
+    renderIt();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(await screen.findByText("eu-west-1")).toBeInTheDocument();
+    expect(load).toHaveBeenNthCalledWith(2, "org", "w1");
+    expect(screen.queryByText("Retry")).not.toBeInTheDocument();
+  });
+
+  it("ignores an old retry after a workspace change", async () => {
+    list.mockResolvedValue({
+      isError: false,
+      data: {
+        workspaces: [
+          { id: "w1", name: "ledger-db" },
+          { id: "w2", name: "gateway-eu" },
+        ],
+      },
+    });
+    let finish!: (response: unknown) => void;
+    load.mockResolvedValueOnce({ isError: true }).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    renderIt();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Workspace" }));
+    fireEvent.click(await screen.findByTitle("gateway-eu"));
+    expect(await screen.findByText("eu-west-1")).toBeInTheDocument();
+    await act(async () => finish({ isError: true }));
+    expect(screen.getByText("eu-west-1")).toBeInTheDocument();
+    expect(screen.queryByText("Retry")).not.toBeInTheDocument();
   });
 
   it("reloads when another workspace is chosen", async () => {

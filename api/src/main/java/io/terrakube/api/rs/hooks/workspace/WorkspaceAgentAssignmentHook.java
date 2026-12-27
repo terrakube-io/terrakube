@@ -9,7 +9,7 @@ import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.rs.hooks.ExecutionAgentAssignment;
 import io.terrakube.api.rs.workspace.Workspace;
 import lombok.RequiredArgsConstructor;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -34,7 +34,7 @@ public class WorkspaceAgentAssignmentHook implements LifeCycleHook<Workspace> {
                 && (workspace.getOrganization() == null || workspace.getOrganization().getId() == null
                 || workspace.getAgent().getOrganization() == null
                 || !workspace.getOrganization().getId().equals(workspace.getAgent().getOrganization().getId()))) {
-            throw new WorkspaceManagementException(HttpStatus.SC_FORBIDDEN,
+            throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                     "Agent does not belong to the workspace organization");
         }
         assignment.validate(workspace.getOrganization(), workspace.getAgent());

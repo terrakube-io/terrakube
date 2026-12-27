@@ -207,6 +207,7 @@ public class StateService {
    private boolean validateInternalTokenStateAccess(JwtAuthenticationToken jwt, String organizationId, String workspaceId, boolean readOnly) {
       InternalTokenType tokenType = InternalTokenClassifier.classify(jwt.getTokenAttributes());
       if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {
+         if (jwt.getTokenAttributes().containsKey("executorPurpose")) return false;
          // The executor daemon, for the workspace of the job its token names and no other
          boolean covered = executorServiceScope != null
                  && executorServiceScope.coversWorkspaceInOrganization(jwt.getTokenAttributes(), organizationId, workspaceId);
@@ -228,6 +229,10 @@ public class StateService {
               || !tokenOrgId.toString().equalsIgnoreCase(organizationId)) {
          log.warn("Workspace executor token organization mismatch or missing claim: tokenWs={} tokenOrg={} reqOrg={}",
                  tokenWorkspaceId, tokenOrgId, organizationId);
+         return false;
+      }
+
+      if (!readOnly && "remote-state-read".equals(jwt.getTokenAttributes().get("executorPurpose"))) {
          return false;
       }
 
@@ -396,6 +401,9 @@ public class StateService {
          return HttpBackendAccessDecision.UNAUTHORIZED;
       }
 
+      if (claims.containsKey("executorPurpose") && !"state".equals(claims.get("executorPurpose"))) {
+         return HttpBackendAccessDecision.FORBIDDEN;
+      }
       InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
       if (tokenType != InternalTokenType.WORKSPACE_EXECUTOR) {
          log.warn("Non-workspace-executor token ({}) denied on HTTP backend endpoint for org={} workspace={}",

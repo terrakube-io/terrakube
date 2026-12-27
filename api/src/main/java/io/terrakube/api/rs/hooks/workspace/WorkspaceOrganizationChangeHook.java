@@ -7,7 +7,7 @@ import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.workspace.Workspace;
-import org.apache.hc.core5.http.HttpStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -26,7 +26,7 @@ public class WorkspaceOrganizationChangeHook implements LifeCycleHook<Workspace>
         if (source.getId().equals(target.getId())) {
             return;
         }
-        throw new WorkspaceManagementException(HttpStatus.SC_BAD_REQUEST,
+        throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
                 "Move workspaces between organizations using the workspace migration endpoint");
     }
 }

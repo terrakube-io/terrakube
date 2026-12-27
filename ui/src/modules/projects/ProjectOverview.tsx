@@ -3,7 +3,7 @@ import { NEVER_RUN_LABEL } from "@/modules/utils/dates";
 import { Alert, Button, Card, Skeleton, Tooltip, Typography } from "antd";
 import { projectOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
 import { useEffect, useState } from "react";
-import { ClockCircleOutlined, CloseCircleOutlined, SafetyOutlined } from "@ant-design/icons";
+import { ClockCircleOutlined, CloseCircleOutlined, SafetyOutlined, SwapOutlined } from "@ant-design/icons";
 import { Action, ActionCard, HealthRing, StatusBadge, Tone } from "@/components/display/OverviewCards/OverviewCards";
 import { RingSegment } from "@/components/display/OverviewCards/overviewModel";
 import { badgeForStatusTone } from "@/components/display/OverviewCards/statusBadge";
@@ -16,6 +16,7 @@ import { describeWorkspace } from "./projectStatus";
 import DisabledReason from "./DisabledReason";
 import { SourceMix } from "./SourceMix";
 import { attentionFilter, attentionLinkLabel, projectWorkspacesLink, statusForHealth } from "./projectLinks";
+import { formatDriftCounts, formatDriftCountsAccessible } from "@/modules/workspaces/driftService";
 import ProjectDelivery from "./ProjectDelivery";
 
 type Props = {
@@ -52,10 +53,26 @@ function StatusLine({
   /** A workspace that needs attention opens on its runs, which is where a failure or a pending approval is read. */
   opens?: "workspace" | "runs";
 }) {
-  const { label, tone } = describeWorkspace(workspace.lastJobStatus, workspace.policyComplianceStatus);
+  const isDriftedOnly =
+    workspace.driftStatus === "drifted" &&
+    !["failed", "waitingApproval", "pending", "running", "queue", "queued", "approved"].includes(
+      workspace.lastJobStatus ?? ""
+    ) &&
+    workspace.policyComplianceStatus !== "NON_COMPLIANT";
+  const { label: baseLabel, tone } = describeWorkspace(workspace.lastJobStatus, workspace.policyComplianceStatus);
+  const driftSummary = isDriftedOnly
+    ? formatDriftCounts(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
+    : null;
+  const driftAccessible = isDriftedOnly
+    ? formatDriftCountsAccessible(workspace.driftAdd, workspace.driftChange, workspace.driftDestroy)
+    : null;
+  const label = isDriftedOnly ? `Drifted${driftSummary ? ` (${driftSummary})` : ""}` : baseLabel;
   // A policy violation is the one amber state that is not a clock: nothing is waiting, a rule is broken.
-  const badge =
-    label === "Non-compliant" ? { tone: "warning" as Tone, icon: <SafetyOutlined /> } : badgeForStatusTone(tone);
+  const badge = isDriftedOnly
+    ? { tone: "warning" as Tone, icon: <SwapOutlined /> }
+    : label === "Non-compliant"
+      ? { tone: "warning" as Tone, icon: <SafetyOutlined /> }
+      : badgeForStatusTone(tone);
   const remember = () => rememberWorkspaceOrigin(workspace.id, projectOrigin(orgid, projectId));
   return (
     <li className="overview-row">
@@ -67,16 +84,51 @@ function StatusLine({
         >
           <strong>{workspace.name}</strong>
         </Link>
-        <Tooltip title={workspace.lastJobDate ? new Date(workspace.lastJobDate).toLocaleString() : "No runs yet"}>
-          <Typography.Text type="secondary" className="overview-row-sub">
-            {label}
-            {workspace.lastJobDate ? ` · ${shortAgo(workspace.lastJobDate)}` : ""}
-            {workspace.lastJobDate && (
+        <Typography.Text type="secondary" className="overview-row-sub">
+          {isDriftedOnly ? "Drifted" : baseLabel}
+          {isDriftedOnly && driftSummary && (
+            <>
+              {" "}
+              (
+              <Tooltip title={driftAccessible ?? undefined}>
+                <button
+                  type="button"
+                  aria-label={driftAccessible ?? undefined}
+                  style={{
+                    background: "none",
+                    border: 0,
+                    padding: 0,
+                    font: "inherit",
+                    color: "inherit",
+                    cursor: "help",
+                  }}
+                >
+                  {driftSummary}
+                </button>
+              </Tooltip>
+              )
+            </>
+          )}
+          {workspace.lastJobDate && (
+            <>
+              {" · "}
+              <Tooltip title={new Date(workspace.lastJobDate).toLocaleString()}>
+                <span>{shortAgo(workspace.lastJobDate)}</span>
+              </Tooltip>
               <span className="project-sr-only"> ({new Date(workspace.lastJobDate).toLocaleString()})</span>
-            )}
-          </Typography.Text>
-        </Tooltip>
+            </>
+          )}
+        </Typography.Text>
       </span>
+      {isDriftedOnly && workspace.driftJobId != null && (
+        <Link
+          to={`/organizations/${orgid}/workspaces/${workspace.id}/runs/${workspace.driftJobId}`}
+          onClick={remember}
+          aria-label={`View drift plan for ${workspace.name}`}
+        >
+          View plan
+        </Link>
+      )}
     </li>
   );
 }
@@ -215,6 +267,15 @@ export default function ProjectOverview({
       label: "Policy violations",
       cta: "View",
       to: projectWorkspacesLink(orgid, summary.id, { policy: "NON_COMPLIANT" }),
+    },
+    {
+      key: "drifted",
+      icon: <SwapOutlined />,
+      tone: "warning",
+      count: summary.driftedCount ?? 0,
+      label: "Drifted",
+      cta: "View",
+      to: projectWorkspacesLink(orgid, summary.id, { drift: "drifted" }),
     },
   ];
 

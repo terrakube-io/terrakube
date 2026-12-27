@@ -15,7 +15,8 @@ public record NotificationContext(
         String configurationName,
         String workspaceUrl,
         NotificationMessageStyle messageStyle,
-        InfracostSummary costSummary) {
+        InfracostSummary costSummary,
+        DriftNotificationSummary driftSummary) {
 
     public NotificationContext(
             String organizationName,
@@ -29,6 +30,22 @@ public record NotificationContext(
             String workspaceUrl,
             NotificationMessageStyle messageStyle) {
         this(organizationName, workspaceName, jobId, jobStatus, runUrl, commitId, failureReason,
-                configurationName, workspaceUrl, messageStyle, null);
+                configurationName, workspaceUrl, messageStyle, null, null);
+    }
+
+    public NotificationContext(
+            String organizationName,
+            String workspaceName,
+            int jobId,
+            JobStatus jobStatus,
+            String runUrl,
+            String commitId,
+            String failureReason,
+            String configurationName,
+            String workspaceUrl,
+            NotificationMessageStyle messageStyle,
+            InfracostSummary costSummary) {
+        this(organizationName, workspaceName, jobId, jobStatus, runUrl, commitId, failureReason,
+                configurationName, workspaceUrl, messageStyle, costSummary, null);
     }
 }

@@ -54,6 +54,14 @@ Default-project migrations defer affected workspaces and retry with exponential 
 to a maximum of 15 minutes until their active runs finish. Retries only revisit deferred workspaces
 that still have their original project; later project assignments and changes to the organization
 default take precedence when the retry runs.
+Migration recovery schedules each organization and target project separately, so a stale retry for an
+older default cannot block the current default. Retries also pick up pending work if a default changes back.
+Migrated workspaces receive the default project's missing tags; existing tag values are preserved.
+To create a workspace without a project when an organization has a default, use JSON:API with
+`"project": {"data": null}` in `relationships`. Elide GraphQL does not support `project: null` in
+workspace creation inputs; omitting `project` instead selects the organization's default.
+An organization's default project cannot be deleted or moved to another organization until the
+default is cleared or changed to another project.
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
 To migrate a workspace to another organization, first remove any project or explicitly selected agent

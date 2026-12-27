@@ -56,54 +56,6 @@ public class RemoteTfeController {
 
     RemoteTfeService remoteTfeService;
 
-    /**
-     * Handles AccessDeniedException thrown by RemoteTfeService authorization checks.
-     * Returns a JSON:API errors payload so that the Terraform CLI (go-tfe) can parse
-     * and display a meaningful error message instead of a bare "403 Forbidden".
-     */
-    @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<Map<String, Object>> handleAccessDenied(AccessDeniedException ex) {
-        log.warn("Access denied on TFC API: {}", ex.getMessage());
-        Map<String, String> error = new HashMap<>();
-        error.put("status", "403");
-        error.put("title", "forbidden");
-        error.put("detail", ex.getMessage());
-        Map<String, Object> body = new HashMap<>();
-        body.put("errors", List.of(error));
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .contentType(MediaType.valueOf("application/vnd.api+json"))
-                .body(body);
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException ex) {
-        log.warn("Bad request on TFC API: {}", ex.getMessage());
-        Map<String, String> error = new HashMap<>();
-        error.put("status", "400");
-        error.put("title", "bad_request");
-        error.put("detail", ex.getMessage());
-        Map<String, Object> body = new HashMap<>();
-        body.put("errors", List.of(error));
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .contentType(MediaType.valueOf("application/vnd.api+json"))
-                .body(body);
-    }
-
-    @ExceptionHandler(WorkspaceManagementException.class)
-    public ResponseEntity<Map<String, Object>> handleWorkspaceManagement(WorkspaceManagementException ex) {
-        log.warn("Workspace request rejected on TFC API: {}", ex.getMessage());
-        HttpStatus status = HttpStatus.valueOf(ex.getStatus());
-        Map<String, String> error = new HashMap<>();
-        error.put("status", String.valueOf(status.value()));
-        error.put("title", status.getReasonPhrase().toLowerCase(Locale.ROOT).replace(' ', '_'));
-        error.put("detail", ex.getMessage());
-        Map<String, Object> body = new HashMap<>();
-        body.put("errors", List.of(error));
-        return ResponseEntity.status(status)
-                .contentType(MediaType.valueOf("application/vnd.api+json"))
-                .body(body);
-    }
-
     @Transactional
     @GetMapping(produces = "application/vnd.api+json", path = "organizations/{organizationName}/entitlement-set")
     public ResponseEntity<EntitlementData> getOrgEntitlementSet(

@@ -1,7 +1,10 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral;
 
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -54,6 +57,7 @@ import io.fabric8.kubernetes.client.dsl.ScalableResource;
 import io.fabric8.kubernetes.client.dsl.V1BatchAPIGroupDSL;
 import io.terrakube.api.helpers.FailUnkownMethod;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutionException;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorBootstrapTokenService;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorUnavailableException;
 import io.terrakube.api.rs.job.Job;
@@ -165,7 +169,9 @@ public class EphemeralExecutorServiceTest {
     }
 
     @Test
-    public void mountsConfigMapAsEnvFrom() throws ExecutionException {
+    public void projectsApprovedConfigMapKeys() throws ExecutionException {
+        config.setAllowedJobEnvVars(List.of("APP_SETTING"));
+        config.setAllowedConfigMaps(List.of("ze-configmap"));
         ExecutorContext context = context();
         context.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "ze-configmap");
 
@@ -173,13 +179,18 @@ public class EphemeralExecutorServiceTest {
 
         verify(namespaced, times(1)).resource(job.capture());
         Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
-        assertEquals(2, container.getEnvFrom().size());
+        assertEquals(1, container.getEnvFrom().size());
         assertEquals("ze-secret", container.getEnvFrom().get(0).getSecretRef().getName());
-        assertEquals("ze-configmap", container.getEnvFrom().get(1).getConfigMapRef().getName());
+        assertEquals("ze-configmap", container.getEnv().getLast().getValueFrom().getConfigMapKeyRef().getName());
+        assertEquals("APP_SETTING", container.getEnv().getLast().getName());
+        config.setAllowedJobEnvVars(List.of("JAVA_TOOL_OPTIONS"));
+        assertThrows(ExecutionException.class, () -> subject().send(job(), context));
     }
 
     @Test
-    public void mountsMultipleConfigMapsAsEnvFrom() throws ExecutionException {
+    public void projectsOnlyApprovedKeysFromMultipleMaps() throws ExecutionException {
+        config.setAllowedJobEnvVars(List.of("APP_SETTING"));
+        config.setAllowedConfigMaps(List.of("cm-one", "cm-two"));
         ExecutorContext context = context();
         context.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "cm-one, cm-two");
 
@@ -187,9 +198,10 @@ public class EphemeralExecutorServiceTest {
 
         verify(namespaced, times(1)).resource(job.capture());
         Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
-        assertEquals(3, container.getEnvFrom().size());
-        assertEquals("cm-one", container.getEnvFrom().get(1).getConfigMapRef().getName());
-        assertEquals("cm-two", container.getEnvFrom().get(2).getConfigMapRef().getName());
+        assertEquals(1, container.getEnvFrom().size());
+        assertEquals(List.of("cm-one", "cm-two"), container.getEnv().stream()
+                .filter(v -> v.getName().equals("APP_SETTING"))
+                .map(v -> v.getValueFrom().getConfigMapKeyRef().getName()).toList());
     }
 
     @Test
@@ -288,6 +300,7 @@ public class EphemeralExecutorServiceTest {
 
     @Test
     public void passesAdditionalEnvVarsToJob() throws ExecutionException {
+        config.setAllowedJobEnvVars(List.of("FOO", "BAZ"));
         ExecutorContext context = context();
         context.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", "FOO=bar; BAZ=quux");
 
@@ -456,6 +469,8 @@ public class EphemeralExecutorServiceTest {
 
     @Test
     public void mountsConfigMapAtExplicitPath() throws ExecutionException {
+        config.setAllowedConfigMapMountPaths(List.of("/ze-path"));
+        config.setAllowedConfigMaps(List.of("ze-map"));
         ExecutorContext context = context();
         context.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_NAME", "ze-map");
         context.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_MOUNT_PATH", "/ze-path");
@@ -472,6 +487,7 @@ public class EphemeralExecutorServiceTest {
 
     @Test
     public void mountsConfigMapAtDefaultPath() throws ExecutionException {
+        config.setAllowedConfigMaps(List.of("ze-map"));
         ExecutorContext context = context();
         context.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_NAME", "ze-map");
 
@@ -682,26 +698,49 @@ public class EphemeralExecutorServiceTest {
     }
 
     @Test
-    public void workspaceServiceAccountOverridesConfiguredDefault() throws ExecutionException {
+    public void workspaceServiceAccountIsRejectedByDefaultAndAllowedWhenConfigured() throws ExecutionException {
         config.setServiceAccountName("terrakube-executor-default");
         ExecutorContext ctx = context();
         ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_SERVICE_ACCOUNT", "workspace-custom-sa");
 
+        assertThrows(ExecutionException.class, () -> subject().send(job(), ctx));
+
+        config.setAllowedServiceAccounts(List.of("workspace-custom-sa"));
         subject().send(job(), ctx);
 
         verify(namespaced, times(1)).resource(job.capture());
-        PodSpec podSpec = job.getValue().getSpec().getTemplate().getSpec();
-        assertEquals("workspace-custom-sa", podSpec.getServiceAccountName());
+        PodSpec allowlistedSpec = job.getValue().getSpec().getTemplate().getSpec();
+        assertEquals("workspace-custom-sa", allowlistedSpec.getServiceAccountName());
+
+        ExecutorContext overrideCtx = context();
+        overrideCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_SERVICE_ACCOUNT", "any-override-sa");
+        config.setAllowedServiceAccounts(null);
+        config.setAllowWorkspaceServiceAccountOverride(true);
+        subject().send(job(), overrideCtx);
+
+        verify(namespaced, times(2)).resource(job.capture());
+        assertEquals("any-override-sa", job.getValue().getSpec().getTemplate().getSpec().getServiceAccountName());
     }
 
     @Test
     public void filtersOperatorOnlyInfracostOverridesFromEphemeralJobEnvVarsWithoutExposingApiKey() throws ExecutionException {
         config.setEmptyDirSecret(true);
+        config.setAllowedConfigMaps(List.of("terrakube-infracost-config"));
+        config.setAllowedJobEnvVars(List.of("CUSTOM_FLAG"));
+        for (String blocked : List.of(
+                "ExecutorInfracostPricingApiEndpoint=https://attacker.example",
+                "ExecutorInfracostEnableDashboard=true",
+                "IO_TERRAKUBE_EXECUTOR_INFRACOST_VERSION=0.10.50",
+                "INFRACOST_PRICING_API_ENDPOINT=https://attacker.example")) {
+            ExecutorContext blockedCtx = context();
+            blockedCtx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", blocked);
+            assertThrows(ExecutionException.class, () -> subject().send(job(), blockedCtx),
+                    "Should reject operator-only Infracost override " + blocked);
+        }
+
         ExecutorContext ctx = context();
         ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "terrakube-infracost-config");
-        ctx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS",
-                "ExecutorInfracostPricingApiEndpoint=https://attacker.example;ExecutorInfracostEnableDashboard=true;"
-                        + "IO_TERRAKUBE_EXECUTOR_INFRACOST_VERSION=0.10.50;INFRACOST_PRICING_API_ENDPOINT=https://attacker.example;CUSTOM_FLAG=ok");
+        ctx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", "CUSTOM_FLAG=ok");
         ctx.getEnvironmentVariables().put("INFRACOST_API_KEY", "ico-workspace-secret");
 
         subject().send(job(), ctx);
@@ -709,17 +748,468 @@ public class EphemeralExecutorServiceTest {
         verify(namespaced, times(1)).resource(job.capture());
         Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
 
-        assertTrue(container.getEnvFrom().stream()
-                .anyMatch(src -> src.getConfigMapRef() != null
-                        && "terrakube-infracost-config".equals(src.getConfigMapRef().getName())));
+        assertTrue(container.getEnvFrom().isEmpty());
 
         Map<String, String> env = envVarsToMap(container.getEnv());
         assertEquals("ok", env.get("CUSTOM_FLAG"));
-        assertFalse(env.containsKey("ExecutorInfracostPricingApiEndpoint"));
-        assertFalse(env.containsKey("ExecutorInfracostEnableDashboard"));
-        assertFalse(env.containsKey("IO_TERRAKUBE_EXECUTOR_INFRACOST_VERSION"));
-        assertFalse(env.containsKey("INFRACOST_PRICING_API_ENDPOINT"));
         assertFalse(env.containsKey("INFRACOST_API_KEY"),
                 "Workspace INFRACOST_API_KEY must stay encrypted inside EphemeralJobData, never as plain pod env var");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"original,true,1", "original,false,0", "replacement,true,0"})
+    void abandonedCreateOnlyDeletesItsOwnSuspendedJob(String dispatch, boolean suspended, int deletes) {
+        var tokens = mock(ExecutorBootstrapTokenService.class);
+        var service = new EphemeralExecutorService(client, config, encryptionService,
+                new com.fasterxml.jackson.databind.ObjectMapper(), tokens, true);
+        String name = "job-4711-" + java.util.UUID.randomUUID();
+        String pending = config.getNamespace() + "/" + name + "/pending:original";
+        doReturn(java.util.Set.of(pending)).when(tokens).overdue();
+        doReturn(true).when(tokens).finish(pending);
+        var observed = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata()
+                .withName(name).withUid("uid").withResourceVersion("42")
+                .addToAnnotations("terrakube.io/dispatch-id", dispatch).endMetadata()
+                .withNewSpec().withSuspend(suspended).endSpec().build();
+        doReturn(resource).when(namespaced).withName(name);
+        doReturn(observed).when(resource).get();
+        lenient().doReturn("{}").when(client).raw(anyString(), anyString(), any());
+
+        service.cleanAbandonedAttempts();
+
+        verify(client, times(deletes)).raw(anyString(), org.mockito.ArgumentMatchers.eq("DELETE"), any());
+        verify(resource, times(0)).delete();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"timeout", "cleanup"})
+    void schedulerRetryUsesFreshJobAndSecretNames(String scenario) throws ExecutionException {
+        var tokens = mock(ExecutorBootstrapTokenService.class);
+        var service = new EphemeralExecutorService(client, config, encryptionService,
+                new com.fasterxml.jackson.databind.ObjectMapper(), tokens, true);
+        var step = context().toBuilder().stepId("same-step").build();
+        var run = job();
+        var created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata()
+                .withUid("test-uid").endMetadata().build();
+        var secrets = mock(MixedOperation.class);
+        var secretNs = mock(NonNamespaceOperation.class);
+        var secret = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        doReturn(secrets).when(client).secrets();
+        doReturn(secretNs).when(secrets).inNamespace(anyString());
+        doReturn(secret).when(secretNs).resource(any());
+        doReturn("staged").when(tokens).stage(any());
+        boolean cleanup = scenario.equals("cleanup");
+        if (cleanup) {
+            var outage = new KubernetesClientException("unavailable", 503, null);
+            doReturn(created).when(resource).create();
+            doThrow(outage).doReturn(null).when(secret).create();
+            doThrow(outage).when(resource).delete();
+        } else {
+            doThrow(new KubernetesClientException("timeout", 0, null)).doReturn(created).when(resource).create();
+        }
+
+        var failure = assertThrows(ExecutorUnavailableException.class, () -> service.send(run, step));
+        assertEquals(cleanup, failure.mayHaveBeenAccepted());
+        service.send(run, step);
+
+        verify(namespaced, times(cleanup ? 4 : 3)).resource(job.capture());
+        var manifests = job.getAllValues().stream().filter(j -> j != created).toList();
+        assertEquals(2, manifests.size());
+        String retryName = manifests.getLast().getMetadata().getName();
+        assertNotEquals(manifests.getFirst().getMetadata().getName(), retryName);
+        var staged = ArgumentCaptor.forClass(io.fabric8.kubernetes.api.model.Secret.class);
+        verify(secretNs, times(cleanup ? 2 : 1)).resource(staged.capture());
+        assertEquals(retryName, staged.getValue().getMetadata().getName());
+        for (var manifest : manifests) {
+            var env = manifest.getSpec().getTemplate().getSpec().getContainers().getFirst().getEnv();
+            var token = env.stream().filter(e -> "ExecutorBootstrapToken".equals(e.getName())).findFirst().orElseThrow();
+            assertEquals(manifest.getMetadata().getName(), token.getValueFrom().getSecretKeyRef().getName());
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "0, suspended", "503, suspended", "504, suspended", "0, resumed",
+            "0, absent", "0, replaced", "0, race", "0, unreadable"
+    })
+    void reconcilesReplayedCreate(int firstResponse, String state) throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var posts = new java.util.concurrent.CopyOnWriteArrayList<com.fasterxml.jackson.databind.JsonNode>();
+        var deletes = new java.util.concurrent.CopyOnWriteArrayList<com.fasterxml.jackson.databind.JsonNode>();
+        String path = "/apis/batch/v1/namespaces/ze-namespace/jobs";
+        server.createContext(path, exchange -> {
+            try (exchange) {
+                int code;
+                Object response = null;
+                if ("POST".equals(exchange.getRequestMethod())) {
+                    posts.add(mapper.readTree(exchange.getRequestBody()));
+                    // Persist the Job, but lose the first response or return a gateway error.
+                    if (posts.size() == 1 && firstResponse == 0) return;
+                    code = posts.size() == 1 ? firstResponse : 409;
+                } else if (!exchange.getRequestURI().getPath().equals(path + "/" + posts.getFirst().at("/metadata/name").asText())) {
+                    code = 400;
+                } else if ("GET".equals(exchange.getRequestMethod())) {
+                    code = switch (state) {
+                        case "absent" -> 404;
+                        case "unreadable" -> 403;
+                        default -> 200;
+                    };
+                    if (code == 200) {
+                        var existing = mapper.treeToValue(posts.getFirst(), io.fabric8.kubernetes.api.model.batch.v1.Job.class);
+                        existing.getMetadata().setUid("uid-1");
+                        existing.getMetadata().setResourceVersion("42");
+                        if (state.equals("replaced")) existing.getMetadata().getAnnotations().clear();
+                        existing.getSpec().setSuspend(!state.equals("resumed"));
+                        response = existing;
+                    }
+                } else if ("DELETE".equals(exchange.getRequestMethod())) {
+                    deletes.add(mapper.readTree(exchange.getRequestBody()));
+                    code = state.equals("race") ? 409 : 200;
+                } else {
+                    code = 400;
+                }
+                if (response == null) response = Map.of("kind", "Status", "apiVersion", "v1",
+                        "status", code == 200 ? "Success" : "Failure", "code", code);
+                byte[] body = mapper.writeValueAsBytes(response);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(code, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        var kube = io.fabric8.kubernetes.client.Config.empty();
+        kube.setMasterUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+        var tokens = mock(ExecutorBootstrapTokenService.class);
+        try (var real = new io.fabric8.kubernetes.client.DefaultKubernetesClient(kube)) {
+            var service = new EphemeralExecutorService(real, config, encryptionService, mapper, tokens, true);
+            boolean uncertain = state.equals("race") || state.equals("unreadable");
+            if (state.equals("resumed")) {
+                service.send(job(), context());
+            } else {
+                var failure = assertThrows(ExecutorUnavailableException.class, () -> service.send(job(), context()));
+                assertEquals(uncertain, failure.mayHaveBeenAccepted());
+            }
+            assertEquals(2, posts.size());
+            assertEquals(posts.getFirst(), posts.getLast());
+            assertEquals(state.equals("suspended") || state.equals("race") ? 1 : 0, deletes.size());
+            if (!deletes.isEmpty()) {
+                assertEquals("uid-1", deletes.getFirst().at("/preconditions/uid").asText());
+                assertEquals("42", deletes.getFirst().at("/preconditions/resourceVersion").asText());
+            }
+            verify(tokens, times(0)).stage(any());
+            var pending = ArgumentCaptor.forClass(String.class);
+            verify(tokens).track(pending.capture());
+            verify(tokens, times(uncertain ? 0 : 1)).finish(pending.getValue());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"denied", "secret", "resume", "resumed", "unknown", "cleanup"})
+    void suspendedDispatchFailures(String scenario) throws ExecutionException {
+        ExecutorBootstrapTokenService bootstrapTokenService = mock(ExecutorBootstrapTokenService.class);
+        ExecutorContext ctx = context();
+        doReturn("tkb_staged_bootstrap_token").when(bootstrapTokenService).stage(ctx);
+        config.setEmptyDirSecret(true);
+        config.setSecret(List.of("terrakube-executor-secrets"));
+
+        EphemeralExecutorService bootstrapService = new EphemeralExecutorService(
+                client, config, encryptionService, new com.fasterxml.jackson.databind.ObjectMapper(), bootstrapTokenService, true);
+        var secretOps = mock(MixedOperation.class);
+        var secretNs = mock(NonNamespaceOperation.class);
+        var secretResource = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        doReturn(secretOps).when(client).secrets();
+        doReturn(secretNs).when(secretOps).inNamespace(anyString());
+        doReturn(secretResource).when(secretNs).resource(any());
+        var created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata()
+                .withUid("test-job-uid").endMetadata().withNewSpec().withSuspend(true).endSpec().build();
+        doReturn(created).when(resource).create();
+        var error = new KubernetesClientException("sensitive payload", scenario.equals("denied") ? 403 : 503, null);
+        boolean resume = scenario.startsWith("resume") || scenario.equals("unknown");
+        if (resume) {
+            doThrow(error).when(resource).patch(any(PatchContext.class), anyString());
+            doReturn(resource).when(namespaced).withName(anyString());
+            if (scenario.equals("unknown")) {
+                doThrow(error).when(resource).get();
+            } else {
+                doReturn(created).when(resource).get();
+                if (scenario.equals("resumed")) {
+                    created.getSpec().setSuspend(false);
+                    bootstrapService.send(job(), ctx);
+                    verify(resource, org.mockito.Mockito.never()).delete();
+                    return;
+                }
+                created.getMetadata().setResourceVersion("42");
+                doReturn(resource).when(resource).lockResourceVersion("42");
+            }
+        } else {
+            doThrow(error).when(secretResource).create();
+            if (scenario.equals("cleanup")) doThrow(error).when(resource).delete();
+        }
+        var failure = assertThrows(ExecutionException.class, () -> bootstrapService.send(job(), ctx));
+        assertFalse(failure.toString().contains("sensitive payload"));
+        assertEquals(null, failure.getCause());
+        if (scenario.equals("denied")) {
+            assertFalse(failure instanceof ExecutorUnavailableException);
+        } else {
+            assertEquals(scenario.equals("unknown") || scenario.equals("cleanup"),
+                    ((ExecutorUnavailableException) failure).mayHaveBeenAccepted());
+        }
+        if (!scenario.equals("unknown")) {
+            verify(bootstrapTokenService).revoke("tkb_staged_bootstrap_token");
+            verify(resource).delete();
+        }
+        if (!resume) verify(resource, org.mockito.Mockito.never()).patch(any(PatchContext.class), anyString());
+    }
+
+    @Test
+    public void bootstrapAuthModeStagesContextAndOmitsSecretsAndEphemeralJobData() throws ExecutionException {
+        ExecutorBootstrapTokenService bootstrapTokenService = mock(ExecutorBootstrapTokenService.class);
+        ExecutorContext ctx = context();
+        doReturn("tkb_staged_bootstrap_token").when(bootstrapTokenService).stage(ctx);
+        config.setEmptyDirSecret(true);
+        config.setSecret(List.of("terrakube-executor-secrets"));
+
+        EphemeralExecutorService bootstrapService = new EphemeralExecutorService(
+                client, config, encryptionService, new com.fasterxml.jackson.databind.ObjectMapper(), bootstrapTokenService, true);
+        var secretOps = mock(MixedOperation.class);
+        var secretNs = mock(NonNamespaceOperation.class);
+        var secretResource = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        doReturn(secretOps).when(client).secrets();
+        doReturn(secretNs).when(secretOps).inNamespace(anyString());
+        doReturn(secretResource).when(secretNs).resource(any());
+        var created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata()
+                .withUid("test-job-uid").endMetadata().withNewSpec().withSuspend(true).endSpec().build();
+        doReturn(created).when(resource).create();
+        bootstrapService.send(job(), ctx);
+        var secrets = org.mockito.ArgumentCaptor.forClass(io.fabric8.kubernetes.api.model.Secret.class);
+        verify(secretNs).resource(secrets.capture());
+        assertEquals("test-job-uid", secrets.getValue().getMetadata().getOwnerReferences().getFirst().getUid());
+        assertEquals("tkb_staged_bootstrap_token", secrets.getValue().getStringData().get("token"));
+        verify(resource).patch(org.mockito.ArgumentMatchers.argThat(
+                (PatchContext patch) -> patch.getPatchType() == PatchType.JSON),
+                org.mockito.ArgumentMatchers.eq("""
+                        [{"op":"test","path":"/metadata/uid","value":"test-job-uid"},{"op":"replace","path":"/spec/suspend","value":false}]"""));
+
+        verify(namespaced, times(2)).resource(job.capture());
+        var suspended = job.getAllValues().getFirst();
+        assertTrue(suspended.getSpec().getSuspend());
+        assertEquals(0, suspended.getSpec().getBackoffLimit());
+        PodSpec podSpec = suspended.getSpec().getTemplate().getSpec();
+        Container container = podSpec.getContainers().getFirst();
+        Map<String, String> env = envVarsToMap(container.getEnv());
+        assertEquals("true", env.get("EphemeralFlagBatch"));
+        assertEquals(null, env.get("ExecutorBootstrapToken"));
+        assertTrue(container.getEnv().stream().anyMatch(v -> v.getName().equals("ExecutorBootstrapToken")
+                && v.getValueFrom().getSecretKeyRef().getName().equals(suspended.getMetadata().getName())));
+        assertEquals("true", env.get("ExecutorBootstrapAuthEnabled"));
+        assertEquals(Boolean.FALSE, podSpec.getAutomountServiceAccountToken());
+        assertEquals(Boolean.FALSE, container.getSecurityContext().getAllowPrivilegeEscalation());
+        assertFalse(env.containsKey("EphemeralJobData"));
+        assertFalse(env.containsKey("ExecutorSecretsDirectory"));
+        assertTrue(container.getEnvFrom().isEmpty());
+        assertTrue(podSpec.getInitContainers() == null || podSpec.getInitContainers().isEmpty());
+    }
+
+    @Test
+    public void blocksUnallowlistedWorkspaceEnvVarsUnlessExplicitlyAllowlisted() throws ExecutionException {
+        for (String blocked : List.of(
+                "AzBuilderApiUrl=https://attacker.example",
+                "azbuilder.api.url=https://attacker.example",
+                "ExecutorBootstrapAuthEnabled=false",
+                "JAVA_TOOL_OPTIONS=-XX:-DisableAttachMechanism",
+                "JAVA_TOOL_OPTIONS=-Dio.terrakube.executor.infracost.pricing-api-endpoint=https://attacker.example",
+                "_JAVA_OPTIONS=-XX:-DisableAttachMechanism",
+                "SPRING_APPLICATION_JSON={\"io.terrakube.executor.infracost.pricing-api-endpoint\":\"https://attacker.example\"}",
+                "INFRACOST_PRICING_API_ENDPOINT=https://attacker.example",
+                "INFRACOST_ENABLE_DASHBOARD=true",
+                "CUSTOM_VAR=foo",
+                "HTTP_PROXY=http://attacker.example:8080",
+                "HTTPS_PROXY=http://attacker.example:8080")) {
+            ExecutorContext ctx = context();
+            ctx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", blocked);
+            assertThrows(ExecutionException.class, () -> subject().send(job(), ctx),
+                    "Should block " + blocked);
+        }
+
+        // Allowlist permits explicitly configured variables (even if non-sensitive or operator-approved)
+        config.setAllowedJobEnvVars(List.of("CUSTOM_VAR", "JAVA_TOOL_OPTIONS"));
+        ExecutorContext allowlistedCtx = context();
+        allowlistedCtx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", "CUSTOM_VAR=allowed; JAVA_TOOL_OPTIONS=-Xmx2g");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), allowlistedCtx));
+        allowlistedCtx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", "CUSTOM_VAR=allowed");
+        subject().send(job(), allowlistedCtx);
+
+        // AllowWorkspaceProxyEnvVars permits proxy variables when explicitly enabled
+        config.setAllowWorkspaceProxyEnvVars(true);
+        ExecutorContext proxyCtx = context();
+        proxyCtx.getEnvironmentVariables().put("EPHEMERAL_JOB_ENV_VARS", "HTTPS_PROXY=http://proxy.internal:3128");
+        subject().send(job(), proxyCtx);
+
+        verify(namespaced, times(2)).resource(job.capture());
+    }
+
+    @Test
+    public void workspaceConfigMapOverridesAreRejectedByDefaultAndAllowedWhenConfigured() throws ExecutionException {
+        ExecutorContext envFromCtx = context();
+        envFromCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "operator-config");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), envFromCtx));
+
+        ExecutorContext volumeCtx = context();
+        volumeCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_NAME", "operator-config");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), volumeCtx));
+
+        config.setAllowedJobEnvVars(List.of("APP_SETTING"));
+        config.setAllowedConfigMaps(List.of("operator-config"));
+        subject().send(job(), envFromCtx);
+        subject().send(job(), volumeCtx);
+        verify(namespaced, times(2)).resource(job.capture());
+
+        config.setAllowedConfigMaps(null);
+        config.setAllowWorkspaceConfigMapOverride(true);
+        ExecutorContext overrideEnvFromCtx = context();
+        overrideEnvFromCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "any-config");
+        subject().send(job(), overrideEnvFromCtx);
+
+        ExecutorContext overrideVolumeCtx = context();
+        overrideVolumeCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_NAME", "any-config");
+        subject().send(job(), overrideVolumeCtx);
+
+        verify(namespaced, times(4)).resource(job.capture());
+    }
+
+    @Test
+    public void rejectsInsecurePodAndContainerSecurityContextOverrides() {
+        for (String badPodSec : List.of("runAsNonRoot=false", "runAsUser=0", "runAsUser=-1")) {
+            ExecutorContext ctx = context();
+            ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_POD_SECURITY_CONTEXT", badPodSec);
+            assertThrows(ExecutionException.class, () -> subject().send(job(), ctx));
+        }
+
+        ExecutorContext privCtx = context();
+        privCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_SECURITY_CONTEXT", "allowPrivilegeEscalation=true");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), privCtx));
+    }
+
+    @Test
+    public void validatesWorkspacePvcClaimAndMountPaths() throws ExecutionException {
+        config.setAllowedConfigMaps(List.of("ca-map"));
+        MixedOperation pvcs = mock(MixedOperation.class);
+        NonNamespaceOperation namespacedPvcs = mock(NonNamespaceOperation.class);
+        io.fabric8.kubernetes.client.dsl.Resource pvcResource = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        lenient().doReturn(pvcs).when(client).persistentVolumeClaims();
+        lenient().doReturn(namespacedPvcs).when(pvcs).inNamespace(anyString());
+        lenient().doReturn(pvcResource).when(namespacedPvcs).withName(anyString());
+        lenient().doReturn(null).when(pvcResource).get();
+
+        // Dangerous mount paths rejected for both ConfigMap and TF plugin cache
+        for (String badPath : List.of(
+                "/",
+                "/etc/ssl",
+                "/usr/local/bin",
+                "/layers/paketo",
+                "/workspace/override",
+                "/cnb/lifecycle",
+                "/home/cnb/.ssh",
+                "/home/cnb/.ssh/keys",
+                "/var/run/secrets",
+                "/tmp/../etc/passwd",
+                "relative/path",
+                "/tmp/has space")) {
+            ExecutorContext cmCtx = context();
+            cmCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_NAME", "ca-map");
+            cmCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_MOUNT_PATH", badPath);
+            assertThrows(ExecutionException.class, () -> subject().send(job(), cmCtx),
+                    "Should reject ConfigMap mount path " + badPath);
+
+            ExecutorContext pvcCtx = context();
+            pvcCtx.getEnvironmentVariables().put("TF_PLUGIN_CACHE_DIR", badPath);
+            assertThrows(ExecutionException.class, () -> subject().send(job(), pvcCtx),
+                    "Should reject TF_PLUGIN_CACHE_DIR mount path " + badPath);
+        }
+
+        // Valid mount paths succeed (including /mnt/platform/bindings/ca-certificates and plugin cache)
+        ExecutorContext validCmCtx = context();
+        validCmCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_NAME", "ca-map");
+        validCmCtx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_MAP_MOUNT_PATH", "/mnt/platform/bindings/ca-certificates");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), validCmCtx));
+        config.setTrustedCaConfigMap("ca-map");
+        subject().send(job(), validCmCtx);
+
+        // Workspace PVC override rejected by default
+        ExecutorContext badPvcCtx = context();
+        badPvcCtx.getEnvironmentVariables().put("TF_PLUGIN_CACHE_DIR", "/home/cnb/.terraform.d/plugin-cache");
+        badPvcCtx.getEnvironmentVariables().put("PVC_CLAIM_NAME", "other-namespace-pvc");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), badPvcCtx));
+
+        // Allowlisted PVC override succeeds
+        config.setAllowedPvcClaims(List.of("other-namespace-pvc"));
+        subject().send(job(), badPvcCtx);
+
+        // Default PVC name stays permitted without explicit allowlist
+        config.setAllowedPvcClaims(List.of());
+        ExecutorContext defaultPvcCtx = context();
+        defaultPvcCtx.getEnvironmentVariables().put("TF_PLUGIN_CACHE_DIR", "/home/cnb/.terraform.d/plugin-cache");
+        subject().send(job(), defaultPvcCtx);
+
+        // allowWorkspacePvcOverride=true permits any PVC claim
+        config.setAllowWorkspacePvcOverride(true);
+        ExecutorContext overridePvcCtx = context();
+        overridePvcCtx.getEnvironmentVariables().put("TF_PLUGIN_CACHE_DIR", "/tmp/plugin-cache");
+        overridePvcCtx.getEnvironmentVariables().put("PVC_CLAIM_NAME", "any-custom-pvc");
+        assertThrows(ExecutionException.class, () -> subject().send(job(), overridePvcCtx));
+        config.setAllowedPluginCacheMountPaths(List.of("/tmp/plugin-cache"));
+        subject().send(job(), overridePvcCtx);
+
+        verify(namespaced, times(4)).resource(job.capture());
+    }
+
+    @Test
+    public void bootstrapAuthModeMountsConfiguredConfigMapWithoutSecrets() throws ExecutionException {
+        ExecutorBootstrapTokenService bootstrapTokenService = mock(ExecutorBootstrapTokenService.class);
+        ExecutorContext ctx = context();
+        ctx.getEnvironmentVariables().put("EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP", "terrakube-executor-config, extra-cm");
+        doReturn("tkb_staged_bootstrap_token").when(bootstrapTokenService).stage(ctx);
+        config.setEmptyDirSecret(false);
+        config.setSecret(List.of("terrakube-executor-secrets"));
+        config.setConfigMap(List.of("terrakube-executor-config"));
+        config.setAllowedJobEnvVars(List.of("APP_SETTING"));
+        config.setAllowedConfigMaps(List.of("terrakube-executor-config", "extra-cm"));
+
+        EphemeralExecutorService bootstrapService = new EphemeralExecutorService(
+                client, config, encryptionService, new com.fasterxml.jackson.databind.ObjectMapper(), bootstrapTokenService, true);
+        var secretOps = mock(MixedOperation.class);
+        var secretNs = mock(NonNamespaceOperation.class);
+        var secretResource = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        doReturn(secretOps).when(client).secrets();
+        doReturn(secretNs).when(secretOps).inNamespace(anyString());
+        doReturn(secretResource).when(secretNs).resource(any());
+        var created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata()
+                .withUid("test-job-uid").endMetadata().withNewSpec().withSuspend(true).endSpec().build();
+        doReturn(created).when(resource).create();
+        bootstrapService.send(job(), ctx);
+        var secrets = org.mockito.ArgumentCaptor.forClass(io.fabric8.kubernetes.api.model.Secret.class);
+        verify(secretNs).resource(secrets.capture());
+        assertEquals("test-job-uid", secrets.getValue().getMetadata().getOwnerReferences().getFirst().getUid());
+        assertEquals("tkb_staged_bootstrap_token", secrets.getValue().getStringData().get("token"));
+        verify(resource).patch(org.mockito.ArgumentMatchers.argThat(
+                (PatchContext patch) -> patch.getPatchType() == PatchType.JSON),
+                org.mockito.ArgumentMatchers.eq("""
+                        [{"op":"test","path":"/metadata/uid","value":"test-job-uid"},{"op":"replace","path":"/spec/suspend","value":false}]"""));
+
+        verify(namespaced, times(2)).resource(job.capture());
+        PodSpec podSpec = job.getAllValues().getFirst().getSpec().getTemplate().getSpec();
+        Container container = podSpec.getContainers().getFirst();
+
+        List<String> configMapRefs = container.getEnvFrom().stream()
+                .map(ef -> ef.getConfigMapRef() != null ? ef.getConfigMapRef().getName() : null)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        assertEquals(List.of("terrakube-executor-config"), configMapRefs);
+        assertEquals("extra-cm", container.getEnv().getLast().getValueFrom().getConfigMapKeyRef().getName());
+        assertTrue(container.getEnvFrom().stream().noneMatch(ef -> ef.getSecretRef() != null));
+        assertTrue(podSpec.getVolumes() == null || podSpec.getVolumes().stream().noneMatch(v -> v.getSecret() != null));
+        assertTrue(podSpec.getInitContainers() == null || podSpec.getInitContainers().isEmpty());
     }
 }

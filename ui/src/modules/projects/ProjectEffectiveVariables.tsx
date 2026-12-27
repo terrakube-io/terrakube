@@ -1,4 +1,4 @@
-import { Alert, Select, Skeleton, Table, Tag, Typography } from "antd";
+import { Alert, Button, Select, Skeleton, Table, Tag, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import workspaceService from "@/modules/workspaces/workspaceService";
@@ -30,6 +30,7 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
   const workspaceIdRef = useRef<string | undefined>(undefined);
   workspaceIdRef.current = workspaceId;
   const [rows, setRows] = useState<EffectiveVariable[] | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   // Only the newest search may fill the list, and the workspace being looked at stays in it while searching.
   const latestSearch = useRef(0);
@@ -79,7 +80,7 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [orgid, workspaceId]);
+  }, [orgid, workspaceId, attempt]);
 
   const workspaceName = workspaces.find((workspace) => workspace.id === workspaceId)?.name;
 
@@ -98,7 +99,18 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
         options={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))}
         notFoundContent="No workspaces in this project"
       />
-      {failed && <Alert type="warning" showIcon title="Variables could not be loaded for this workspace." />}
+      {failed && (
+        <Alert
+          type="warning"
+          showIcon
+          title="Variables could not be loaded for this workspace."
+          action={
+            <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          }
+        />
+      )}
       {!workspaceId ? null : rows === null && !failed ? (
         <Skeleton active paragraph={{ rows: 3 }} />
       ) : (

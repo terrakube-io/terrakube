@@ -34,6 +34,7 @@ const preflight: DeletePreflight = {
   exemptions: [{ id: "e1", policySetId: "ps1" }],
   collections: [{ id: "c1", name: "payments-common", referenceId: "r1" }],
   defaultTagCount: 0,
+  isDefaultProject: false,
   failed: [],
 };
 
@@ -44,6 +45,25 @@ describe("deleteProjectWithContents", () => {
     jest.clearAllMocks();
     remove.mockResolvedValue({ succeeded: [], failed: [] });
     service.deleteProject.mockResolvedValue(undefined);
+  });
+
+  it("refuses an incomplete preflight before any mutations", async () => {
+    await expect(deleteProjectWithContents("org", "p1", { ...preflight, failed: ["policy sets"] })).rejects.toThrow();
+    expect(list).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.detachCollectionFromProject).not.toHaveBeenCalled();
+  });
+
+  it("leaves everything in place when the project is the organization's default project", async () => {
+    await expect(deleteProjectWithContents("org", "p1", { ...preflight, isDefaultProject: true })).rejects.toThrow(
+      /default project/
+    );
+    expect(list).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.deletePolicyExemption).not.toHaveBeenCalled();
+    expect(service.deletePolicyAttachment).not.toHaveBeenCalled();
+    expect(service.detachCollectionFromProject).not.toHaveBeenCalled();
+    expect(service.deleteProject).not.toHaveBeenCalled();
   });
 
   it("moves workspaces out page by page, removes what points at the project, then deletes it", async () => {
@@ -196,6 +216,34 @@ describe("ProjectDeleteDialog", () => {
     expect(await screen.findByText(/policy sets could not be read/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "payments-prod" } });
     expect(screen.getByRole("button", { name: "Move to Unassigned, then delete" })).toBeDisabled();
+  });
+
+  it("blocks deleting the organization's default project before anything is moved", async () => {
+    service.getDeletePreflight.mockResolvedValue({ ...preflight, isDefaultProject: true });
+    renderDialog();
+
+    expect(await screen.findByText(/organization's default project/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "payments-prod" } });
+    expect(screen.getByRole("button", { name: "Move to Unassigned, then delete" })).toBeDisabled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.deleteProject).not.toHaveBeenCalled();
+  });
+
+  it("retries failed reads and requires fresh confirmation before moving workspaces", async () => {
+    service.getDeletePreflight.mockRejectedValueOnce(new Error("page failed"));
+    renderDialog();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText(/policy sets, variable collections, and default tags could not be read/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing attached")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "payments-prod" } });
+    fireEvent.click(retry);
+    expect(await screen.findByText("2 attachments, 1 exemption would be removed")).toBeInTheDocument();
+    expect(service.getDeletePreflight).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Move to Unassigned, then delete" })).toBeDisabled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(service.deleteProject).not.toHaveBeenCalled();
   });
 
   it("blocks moving the workspaces when the person cannot manage policies or collections", async () => {

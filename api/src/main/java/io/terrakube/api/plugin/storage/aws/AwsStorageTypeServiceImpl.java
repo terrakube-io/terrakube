@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.storage.aws;
 
+import io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import lombok.Builder;
 import lombok.NonNull;
@@ -10,6 +11,7 @@ import io.terrakube.api.plugin.storage.StorageRetryMetrics;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.storage.UploadSpool;
 import io.terrakube.api.plugin.storage.model.ByteRange;
+import io.terrakube.api.plugin.storage.model.PresignedUrl;
 import io.terrakube.api.plugin.storage.model.StepOutputPart;
 import io.terrakube.api.plugin.storage.model.StepOutputStream;
 import software.amazon.awssdk.core.ResponseInputStream;
@@ -17,6 +19,11 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.*;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,7 +32,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Builder
@@ -35,8 +46,11 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
     // Written by the executor (ArtifactStorageKeys): plan-artifacts/<organization>/<workspace>/<job>/<step>/...
     private static final String ARTIFACTS_WORKSPACE_FOLDER = "plan-artifacts/%s/%s/";
     private static final String ARTIFACTS_JOB_FOLDER = "plan-artifacts/%s/%s/%d/";
+    private static final String ARTIFACTS_BUNDLE_KEY = "plan-artifacts/%s/%s/%d/plan-artifacts.tar.gz";
+    private static final String BINARY_CACHE_KEY = "tfbinary/%s/%s/%s_%s/%s";
     private static final String BUCKET_LOCATION_OUTPUT = "tfoutput/%s/%s/%s.tfoutput";
     private static final String BUCKET_STATE_LOCATION = "tfstate/%s/%s/%s/%s/" + TERRAFORM_PLAN_FILE;
+    private static final String BUCKET_STATE_PLAN_JSON_LOCATION = BUCKET_STATE_LOCATION + ".json";
 
     private static final String BUCKET_STATE_JSON = "tfstate/%s/%s/state/%s.json";
     private static final String CONTEXT_JSON = "tfoutput/context/%s/context.json";
@@ -47,6 +61,8 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
 
     @NonNull
     private S3Client s3client;
+
+    private S3Presigner s3Presigner;
 
     @NonNull
     private String bucketName;
@@ -168,6 +184,19 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
         return "*".equals(tail) ? -1L : Long.parseLong(tail);
     }
 
+
+    @Override
+    public Optional<InputStream> openPlan(String org, String ws, String job, String step, boolean json) throws java.io.IOException {
+        String key = String.format(BUCKET_STATE_LOCATION, org, ws, job, step) + (json ? ".json" : "");
+        return openStreamIfPresent(key);
+    }
+
+    @Override
+    public Optional<PresignedUrl> signPlan(String org, String ws, String job, String step, boolean json, Duration ttl) {
+        String key = String.format(BUCKET_STATE_LOCATION, org, ws, job, step) + (json ? ".json" : "");
+        return presignGetUrl(key, ttl);
+    }
+
     @Override
     public byte[] getTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId) {
         return downloadObjectFromBucket(bucketName, String.format(BUCKET_STATE_LOCATION, organizationId, workspaceId, jobId, stepId));
@@ -219,6 +248,54 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
         log.info("terraformRawStateFile: {}", rawBlobKey);
         uploadStringToBucket(bucketName, blobKey, terraformState);
         uploadStringToBucket(bucketName, rawBlobKey, terraformState);
+    }
+
+    @Override
+    public void saveTerraformStateJsonHistory(
+            String organizationId, String workspaceId, String historyId, Path file, long contentLength) {
+        String blobKey = String.format(BUCKET_STATE_JSON, organizationId, workspaceId, historyId);
+        log.info("terraformJsonStateFile (write-once): {}", blobKey);
+        uploadWriteOnceJsonFile(blobKey, file, contentLength);
+    }
+
+    @Override
+    public void saveRawStateHistory(
+            String organizationId, String workspaceId, String historyId, Path file, long contentLength) {
+        String rawBlobKey = String.format("tfstate/%s/%s/state/%s.raw.json", organizationId, workspaceId, historyId);
+        log.info("terraformRawStateFile (write-once): {}", rawBlobKey);
+        uploadWriteOnceJsonFile(rawBlobKey, file, contentLength);
+    }
+
+    private void uploadWriteOnceJsonFile(String blobKey, Path file, long contentLength) {
+        Duration timeout;
+        try {
+            long effectiveLength = contentLength >= 0 ? contentLength : Files.size(file);
+            timeout = registryWriteTimeout(effectiveLength);
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to read " + file, e);
+        }
+        boolean created = Boolean.TRUE.equals(storageRetryMetrics.withRetry("aws", "write", () -> {
+            PutObjectRequest request = PutObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(blobKey)
+                    .contentType("application/json")
+                    .ifNoneMatch("*")
+                    .overrideConfiguration(override -> override.apiCallTimeout(timeout).apiCallAttemptTimeout(timeout))
+                    .build();
+            try {
+                s3client.putObject(request, RequestBody.fromFile(file));
+                log.info("Upload Object {} completed", blobKey);
+                return true;
+            } catch (S3Exception e) {
+                if (e.statusCode() == 412 || e.statusCode() == 409) {
+                    return false;
+                }
+                throw e;
+            }
+        }));
+        if (!created && !StorageTypeService.identical(file, () -> openStreamIfPresent(blobKey))) {
+            throw new StateHistoryAlreadyExistsException("State history snapshot already exists: " + blobKey);
+        }
     }
 
     @Override
@@ -502,5 +579,326 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
             log.warn("Error probing spooled context patch in S3: {}", e.getMessage());
             return false;
         }
+    }
+
+    private void uploadFileToBucket(String bucketName, String blobKey, Path file, String contentType) {
+        Duration timeout;
+        try {
+            timeout = registryWriteTimeout(Files.size(file));
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Unable to read " + file, e);
+        }
+        storageRetryMetrics.withRetry("aws", "write", () -> {
+            PutObjectRequest.Builder requestBuilder = PutObjectRequest.builder().bucket(bucketName).key(blobKey)
+                    .overrideConfiguration(override -> override.apiCallTimeout(timeout).apiCallAttemptTimeout(timeout));
+            if (contentType != null) {
+                requestBuilder.contentType(contentType);
+            }
+            s3client.putObject(requestBuilder.build(), RequestBody.fromFile(file));
+            log.info("Upload Object {} completed", blobKey);
+            return null;
+        });
+    }
+
+    private void uploadStreamToBucket(String spoolId, String blobKey, InputStream content, String contentType) {
+        Path spooled = UploadSpool.spool(spoolId, content, null);
+        try {
+            uploadFileToBucket(bucketName, blobKey, spooled, contentType);
+        } finally {
+            UploadSpool.delete(spooled);
+        }
+    }
+
+    private static Map<String, String> flattenSignedHeaders(Map<String, List<String>> signedHeaders) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        if (signedHeaders == null) {
+            return headers;
+        }
+        signedHeaders.forEach((name, values) -> {
+            if (name != null && !"host".equalsIgnoreCase(name) && values != null && !values.isEmpty()) {
+                headers.put(name, String.join(",", values));
+            }
+        });
+        return headers;
+    }
+
+    @Override
+    public void saveTerraformPlan(String organizationId, String workspaceId, String jobId, String stepId,
+                                  InputStream content, long contentLength) {
+        String key = String.format(BUCKET_STATE_LOCATION, organizationId, workspaceId, jobId, stepId);
+        uploadStreamToBucket("plan-" + jobId + "-" + stepId, key, content, "application/octet-stream");
+    }
+
+    @Override
+    public void saveTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId,
+                                      InputStream content, long contentLength) {
+        String key = String.format(BUCKET_STATE_PLAN_JSON_LOCATION, organizationId, workspaceId, jobId, stepId);
+        uploadStreamToBucket("plan-json-" + jobId + "-" + stepId, key, content, "application/json");
+    }
+
+    @Override
+    public byte[] getTerraformPlanJson(String organizationId, String workspaceId, String jobId, String stepId) {
+        return downloadObjectFromBucket(bucketName,
+                String.format(BUCKET_STATE_PLAN_JSON_LOCATION, organizationId, workspaceId, jobId, stepId));
+    }
+
+    @Override
+    public void saveStepOutput(String organizationId, String jobId, String stepId,
+                               InputStream content, long contentLength) {
+        String key = String.format(BUCKET_LOCATION_OUTPUT, organizationId, jobId, stepId);
+        uploadStreamToBucket("output-" + jobId + "-" + stepId, key, content, "text/plain");
+    }
+
+    @Override
+    public void saveStepOutputPart(String organizationId, String jobId, String stepId, int partNumber,
+                                   InputStream content, long contentLength) {
+        String partName = StorageTypeService.formatOutputPartName(partNumber);
+        String key = outputPartsPrefix(organizationId, jobId, stepId) + partName;
+        uploadStreamToBucket("output-part-" + jobId + "-" + stepId + "-" + partNumber, key, content, "text/plain");
+    }
+
+    @Override
+    public void deleteStepOutputPart(String organizationId, String jobId, String stepId, int partNumber) {
+        String partName = StorageTypeService.formatOutputPartName(partNumber);
+        String key = outputPartsPrefix(organizationId, jobId, stepId) + partName;
+        storageRetryMetrics.withRetry("aws", "delete", () -> {
+            try {
+                s3client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build());
+            } catch (NoSuchKeyException e) {
+                log.debug("Output part already absent: {}", key);
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void deleteStepOutputParts(String organizationId, String jobId, String stepId) {
+        deleteAllUnder(outputPartsPrefix(organizationId, jobId, stepId));
+    }
+
+    private static String artifactBundleKey(String organizationId, String workspaceId, int jobId, String stepId) {
+        if (stepId != null && !stepId.isBlank()) {
+            return String.format("plan-artifacts/%s/%s/%d/%s/plan-artifacts.tar.gz",
+                    organizationId, workspaceId, jobId, stepId.trim());
+        }
+        return String.format(ARTIFACTS_BUNDLE_KEY, organizationId, workspaceId, jobId);
+    }
+
+    private boolean artifactObjectExists(String key) {
+        try {
+            s3client.headObject(HeadObjectRequest.builder().bucket(bucketName).key(key).build());
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw new StorageUnavailableException("Unable to check object " + key + " in S3", e);
+        }
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateArtifactUploadUrl(String organizationId, String workspaceId,
+                                                            int jobId, Duration ttl) {
+        return generateArtifactUploadUrl(organizationId, workspaceId, jobId, null, ttl);
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateArtifactUploadUrl(String organizationId, String workspaceId,
+                                                            int jobId, String stepId, Duration ttl) {
+        if (s3Presigner == null) {
+            return Optional.empty();
+        }
+        String key = artifactBundleKey(organizationId, workspaceId, jobId, stepId);
+        PutObjectRequest putRequest = PutObjectRequest.builder()
+                .bucket(bucketName)
+                .key(key)
+                .contentType("application/gzip")
+                .build();
+        PresignedPutObjectRequest presigned = s3Presigner.presignPutObject(PutObjectPresignRequest.builder()
+                .signatureDuration(ttl)
+                .putObjectRequest(putRequest)
+                .build());
+        Instant expiresAt = presigned.expiration() != null ? presigned.expiration() : Instant.now().plus(ttl);
+        return Optional.of(new PresignedUrl(
+                presigned.url().toExternalForm(),
+                "PUT",
+                flattenSignedHeaders(presigned.signedHeaders()),
+                expiresAt));
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateArtifactDownloadUrl(String organizationId, String workspaceId,
+                                                              int jobId, Duration ttl) {
+        return generateArtifactDownloadUrl(organizationId, workspaceId, jobId, null, ttl);
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateArtifactDownloadUrl(String organizationId, String workspaceId,
+                                                              int jobId, String stepId, Duration ttl) {
+        String key = artifactBundleKey(organizationId, workspaceId, jobId, stepId);
+        if (stepId != null && !stepId.isBlank() && !artifactObjectExists(key)) {
+            String legacyKey = artifactBundleKey(organizationId, workspaceId, jobId, null);
+            if (artifactObjectExists(legacyKey)) {
+                key = legacyKey;
+            }
+        }
+        return presignGetUrl(key, ttl);
+    }
+
+    private Optional<PresignedUrl> presignGetUrl(String key, Duration ttl) {
+        if (s3Presigner == null) {
+            return Optional.empty();
+        }
+        GetObjectRequest getRequest = GetObjectRequest.builder()
+                .bucket(bucketName)
+                .key(key)
+                .build();
+        PresignedGetObjectRequest presigned = s3Presigner.presignGetObject(GetObjectPresignRequest.builder()
+                .signatureDuration(ttl)
+                .getObjectRequest(getRequest)
+                .build());
+        Instant expiresAt = presigned.expiration() != null ? presigned.expiration() : Instant.now().plus(ttl);
+        return Optional.of(new PresignedUrl(
+                presigned.url().toExternalForm(),
+                "GET",
+                flattenSignedHeaders(presigned.signedHeaders()),
+                expiresAt));
+    }
+
+    @Override
+    public void saveJobArtifactsStream(String organizationId, String workspaceId, int jobId,
+                                       InputStream content, long contentLength) {
+        saveJobArtifactsStream(organizationId, workspaceId, jobId, null, content, contentLength);
+    }
+
+    @Override
+    public void saveJobArtifactsStream(String organizationId, String workspaceId, int jobId, String stepId,
+                                       InputStream content, long contentLength) {
+        String key = artifactBundleKey(organizationId, workspaceId, jobId, stepId);
+        uploadStreamToBucket("artifacts-" + jobId, key, content, "application/gzip");
+    }
+
+    @Override
+    public Optional<InputStream> openJobArtifactsStream(String organizationId, String workspaceId, int jobId) {
+        return openJobArtifactsStream(organizationId, workspaceId, jobId, null);
+    }
+
+    @Override
+    public Optional<InputStream> openJobArtifactsStream(String organizationId, String workspaceId,
+                                                          int jobId, String stepId) {
+        String key = artifactBundleKey(organizationId, workspaceId, jobId, stepId);
+        Optional<InputStream> stream = openStreamIfPresent(key);
+        if (stream.isEmpty() && stepId != null && !stepId.isBlank()) {
+            return openStreamIfPresent(artifactBundleKey(organizationId, workspaceId, jobId, null));
+        }
+        return stream;
+    }
+
+    private Optional<InputStream> openStreamIfPresent(String key) {
+        Duration streamTimeout = Duration.ofMinutes(10);
+        return storageRetryMetrics.withRetry("aws", "read", () -> {
+            try {
+                return Optional.of(s3client.getObject(
+                        GetObjectRequest.builder()
+                                .bucket(bucketName)
+                                .key(key)
+                                .overrideConfiguration(o -> o.apiCallTimeout(streamTimeout).apiCallAttemptTimeout(streamTimeout))
+                                .build(),
+                        ResponseTransformer.toInputStream()));
+            } catch (NoSuchKeyException e) {
+                return Optional.empty();
+            } catch (S3Exception e) {
+                if (e.statusCode() == 404) {
+                    return Optional.empty();
+                }
+                throw e;
+            }
+        });
+    }
+
+    private boolean objectExists(String key) {
+        try {
+            s3client.headObject(HeadObjectRequest.builder().bucket(bucketName).key(key).build());
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw new StorageUnavailableException("Unable to check object " + key + " in S3", e);
+        }
+    }
+
+    private static String binaryKey(String tool, String version, String os, String arch) {
+        return String.format(BINARY_CACHE_KEY, tool, version, os, arch, tool);
+    }
+
+    private static String binaryChecksumKey(String tool, String version, String os, String arch) {
+        return binaryKey(tool, version, os, arch) + ".sha256";
+    }
+
+    @Override
+    public void inventoryBinaries(java.util.function.Consumer<String> accept) {
+        s3client.listObjectsV2Paginator(r -> r.bucket(bucketName).prefix("tfbinary/"))
+                .contents().forEach(o -> accept.accept(o.key().substring(9)));
+    }
+
+    @Override
+    public Optional<String> binaryIdentity(String key) {
+        try {
+            var head = s3client.headObject(r -> r.bucket(bucketName).key("tfbinary/" + key));
+            return Optional.of(head.eTag() + "|" + java.util.Objects.toString(head.versionId(), ""));
+        } catch (software.amazon.awssdk.services.s3.model.S3Exception e) {
+            if (e.statusCode() == 404) return Optional.empty();
+            throw e;
+        }
+    }
+
+    @Override public boolean supportsPinnedBinary() { return true; }
+
+    @Override
+    public InputStream pinnedBinary(String key, String identity) {
+        int separator = identity.indexOf('|');
+        var request = GetObjectRequest.builder().bucket(bucketName).key("tfbinary/" + key)
+                .ifMatch(identity.substring(0, separator));
+        String version = identity.substring(separator + 1);
+        if (!version.isBlank() && !"null".equals(version)) request.versionId(version);
+        return s3client.getObject(request.build());
+    }
+
+    @Override
+    public boolean cachedBinaryExists(String tool, String version, String os, String arch) {
+        return objectExists(binaryKey(tool, version, os, arch))
+                && objectExists(binaryChecksumKey(tool, version, os, arch));
+    }
+
+    @Override
+    public void saveCachedBinary(String tool, String version, String os, String arch, Path file, String sha256) {
+        uploadFileToBucket(bucketName, binaryKey(tool, version, os, arch), file, "application/octet-stream");
+        uploadToBucket(bucketName, binaryChecksumKey(tool, version, os, arch),
+                RequestBody.fromString(sha256, StandardCharsets.UTF_8), "text/plain");
+    }
+
+    @Override
+    public Optional<String> getCachedBinaryChecksum(String tool, String version, String os, String arch) {
+        byte[] bytes = downloadObjectFromBucket(bucketName, binaryChecksumKey(tool, version, os, arch));
+        if (bytes == null || bytes.length == 0) {
+            return Optional.empty();
+        }
+        String trimmed = new String(bytes, StandardCharsets.UTF_8).trim();
+        return trimmed.isEmpty() ? Optional.empty() : Optional.of(trimmed);
+    }
+
+    @Override
+    public Optional<PresignedUrl> generateBinaryDownloadUrl(String tool, String version, String os, String arch, Duration ttl) {
+        return presignGetUrl(binaryKey(tool, version, os, arch), ttl);
+    }
+
+    @Override
+    public Optional<InputStream> openCachedBinaryStream(String tool, String version, String os, String arch) {
+        return openStreamIfPresent(binaryKey(tool, version, os, arch));
     }
 }

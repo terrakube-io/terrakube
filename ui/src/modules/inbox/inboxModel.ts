@@ -14,6 +14,9 @@ export type InboxItem = {
   at?: string;
   /** The run to open for this item, when there is a particular one (the plan of a drift check). */
   runId?: string;
+  driftAdd?: number | null;
+  driftChange?: number | null;
+  driftDestroy?: number | null;
 };
 
 export type InboxCounts = Record<InboxKind, number>;

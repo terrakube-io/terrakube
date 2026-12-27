@@ -2,6 +2,9 @@ package io.terrakube.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.SignedJWT;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner;
@@ -118,6 +121,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "jwkData", null);
+        ReflectionTestUtils.setField(openIdConfigurationController, "signingProvider", signer);
         // The properties bean is shared by every test class in the cached context: restored in restoreProperties().
         boundHostname = dynamicCredentialsProperties.getHostname();
         boundKid = dynamicCredentialsProperties.getKid();
@@ -191,6 +195,28 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertTrue(result.containsKey("TERRAKUBE_GCP_CREDENTIALS_FILE"));
         assertTrue(result.containsKey("TERRAKUBE_GCP_CREDENTIALS_CONFIG_FILE"));
         assertTrue(result.get("TERRAKUBE_GCP_CREDENTIALS_FILE").contains("access_token"));
+    }
+
+    @Test
+    void anRs256SignerSignsTheGcpTokenAndAdvertisesRs256() throws Exception {
+        var signer = new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString(), JWSAlgorithm.RS256);
+        ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
+        ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
+        ReflectionTestUtils.setField(openIdConfigurationController, "signingProvider", signer);
+
+        HashMap<String, String> envVariables = new HashMap<>();
+        envVariables.put("WORKLOAD_IDENTITY_AUDIENCE_GCP", "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/pool/providers/provider");
+        envVariables.put("WORKLOAD_IDENTITY_SERVICE_ACCOUNT_EMAIL", "sa@project.iam.gserviceaccount.com");
+        String credentials = dynamicCredentialsService.generateDynamicCredentialsGcp(createMockJob(), envVariables, null)
+                .get("TERRAKUBE_GCP_CREDENTIALS_FILE");
+        SignedJWT token = SignedJWT.parse(new ObjectMapper().readTree(credentials).get("access_token").asText());
+
+        assertEquals(JWSAlgorithm.RS256, token.getHeader().getAlgorithm());
+        assertTrue(token.verify(new RSASSAVerifier(signer.publicKey())));
+        given().when().get("/.well-known/jwks").then()
+                .body("keys[0].alg", org.hamcrest.Matchers.equalTo("RS256"));
+        given().when().get("/.well-known/openid-configuration").then()
+                .body("id_token_signing_alg_values_supported", org.hamcrest.Matchers.contains("RS256"));
     }
 
     // GHSA-46v9-49r4-cgrj: the subject joins names with ':', so "prod:run_phase:apply" would get the subject of
@@ -497,6 +523,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void jwksSignalsUnavailableKeysWithoutCachingOrExposingTheFailure(boolean retryable) {
         var signer = org.mockito.Mockito.mock(io.terrakube.api.plugin.token.dynamic.DynamicCredentialSigner.class);
+        when(signer.algorithm()).thenReturn(JWSAlgorithm.RS512);
         when(signer.publicKey()).thenThrow(new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException(
                 "private failure details", null, retryable)).thenReturn(
                         new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString()).publicKey());

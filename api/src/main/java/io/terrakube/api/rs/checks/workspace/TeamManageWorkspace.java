@@ -33,6 +33,9 @@ public class TeamManageWorkspace extends OperationCheck<Workspace> {
     @Override
     public boolean ok(Workspace workspace, RequestScope requestScope, Optional<ChangeSpec> optional) {
         log.debug("team manage workspace {}", workspace.getId());
+        if (workspace.getOrganization() == null) {
+            return false;
+        }
         boolean isServiceAccount = authenticatedUser.isServiceAccount(requestScope.getUser());
         List<Team> teamList = workspace.getOrganization().getTeam();
         for (Team team : teamList) {

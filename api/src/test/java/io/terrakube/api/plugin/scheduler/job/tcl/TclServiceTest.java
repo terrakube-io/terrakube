@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -47,7 +48,7 @@ public class TclServiceTest {
     }
 
     private TclService subject() {
-        return new TclService(jobRepository, stepRepository, templateRepository, vcsRepository);
+        return new TclService(jobRepository, mock(JobOutcomeMetrics.class), stepRepository, templateRepository, vcsRepository);
     }
 
     private String encodeYaml(String yaml) {
@@ -526,5 +527,64 @@ public class TclServiceTest {
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow("not base64 %%%"));
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow(null));
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow(""));
+    }
+
+    @Test
+    void getNextFlowRejectsForeignOrgOrMissingImportVcs() {
+        UUID foreignVcsId = UUID.randomUUID();
+        UUID missingVcsId = UUID.randomUUID();
+
+        io.terrakube.api.rs.Organization orgA = new io.terrakube.api.rs.Organization();
+        orgA.setId(UUID.randomUUID());
+        io.terrakube.api.rs.Organization orgB = new io.terrakube.api.rs.Organization();
+        orgB.setId(UUID.randomUUID());
+
+        io.terrakube.api.rs.vcs.Vcs foreignVcs = new io.terrakube.api.rs.vcs.Vcs();
+        foreignVcs.setId(foreignVcsId);
+        foreignVcs.setOrganization(orgB);
+
+        doReturn(java.util.Optional.of(foreignVcs)).when(vcsRepository).findById(foreignVcsId);
+        doReturn(java.util.Optional.empty()).when(vcsRepository).findById(missingVcsId);
+
+        Step pending = new Step();
+        pending.setId(UUID.randomUUID());
+        pending.setStepNumber(100);
+        pending.setStatus(JobStatus.pending);
+
+        Job foreignJob = new Job();
+        foreignJob.setId(90);
+        foreignJob.setOrganization(orgA);
+        foreignJob.setTcl(encodeYaml(
+                "flow:\n"
+                        + "  - type: customScripts\n"
+                        + "    step: 100\n"
+                        + "    importCommands:\n"
+                        + "      repository: https://github.com/acme/commands.git\n"
+                        + "      branch: main\n"
+                        + "      folder: /\n"
+                        + "      vcsId: " + foreignVcsId + "\n"));
+        doReturn(List.of(pending)).when(stepRepository).findByJobId(90);
+
+        IllegalStateException foreignEx = Assertions.assertThrows(IllegalStateException.class,
+                () -> subject().getNextFlow(foreignJob));
+        Assertions.assertEquals("VCS for template import does not belong to the job organization", foreignEx.getMessage());
+
+        Job missingJob = new Job();
+        missingJob.setId(91);
+        missingJob.setOrganization(orgA);
+        missingJob.setTcl(encodeYaml(
+                "flow:\n"
+                        + "  - type: customScripts\n"
+                        + "    step: 100\n"
+                        + "    importCommands:\n"
+                        + "      repository: https://github.com/acme/commands.git\n"
+                        + "      branch: main\n"
+                        + "      folder: /\n"
+                        + "      vcsId: " + missingVcsId + "\n"));
+        doReturn(List.of(pending)).when(stepRepository).findByJobId(91);
+
+        IllegalStateException missingEx = Assertions.assertThrows(IllegalStateException.class,
+                () -> subject().getNextFlow(missingJob));
+        Assertions.assertEquals("VCS for template import does not belong to the job organization", missingEx.getMessage());
     }
 }

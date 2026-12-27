@@ -2,7 +2,9 @@ package io.terrakube.api;
 
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.AccessRepository;
+import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ProjectAccessRepository;
+import io.terrakube.api.repository.SshRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.agent.Agent;
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.UUID;
@@ -33,6 +36,8 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
     private static final UUID TARGET_ID = UUID.fromString("f5365c9e-bc11-4781-b649-45a281ccdd4a");
     private static final String JSON_API = "application/vnd.api+json";
 
+    @Autowired private ModuleRepository moduleRepository;
+    @Autowired private SshRepository sshRepository;
     @Autowired private AccessRepository accessRepository;
     @Autowired private ProjectAccessRepository projectAccessRepository;
     @MockitoBean private StorageTypeService storage;
@@ -109,6 +114,134 @@ class OrganizationMovePermissionTests extends ServerApplicationTests {
                 .isEqualTo(SOURCE_ID);
         assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getOrganization().getId())
                 .isEqualTo(SOURCE_ID);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"module", "vcs", "ssh", "template"})
+    void resourceOwnershipIsIndependentOfOrganizationRoles(String type) {
+        UUID id = createResource(type);
+        try {
+            assertThat(patchDescription(type, id)).isEqualTo(204);
+            assertResource(type, id, SOURCE_ID, "updated");
+
+            // A manager in the source organization can edit the resource, but cannot transfer it.
+            assertOwnershipProtected(type, id);
+            assertInverseReplacementDenied(type, id);
+
+            Team reader = team(organizationRepository.findById(SOURCE_ID).orElseThrow(), "read");
+            try {
+                token = generatePAT(reader.getName(), targetReader.getName());
+                assertOwnershipProtected(type, id);
+            } finally {
+                teamRepository.delete(reader);
+            }
+
+            Team manager = team(organizationRepository.findById(TARGET_ID).orElseThrow(), "admin");
+            try {
+                token = generatePAT(sourceManager.getName(), manager.getName());
+                assertOwnershipProtected(type, id);
+                token = generatePAT("TERRAKUBE_ADMIN", sourceManager.getName(), manager.getName());
+                assertThat(move(type, id, false)).isEqualTo(204);
+                assertResource(type, id, TARGET_ID, "updated");
+            } finally {
+                teamRepository.delete(manager);
+            }
+        } finally {
+            resourceRepository(type).deleteById(id);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"module", "vcs", "ssh", "template"})
+    void deniedOwnershipChangeRollsBackOtherEdits(String type) {
+        UUID id = createResource(type);
+        try {
+            String body = """
+                    {"data":{"type":"%s","id":"%s","attributes":{"description":"must roll back"},
+                    "relationships":{"organization":{"data":{"type":"organization","id":"%s"}}}}}
+                    """.formatted(type, id, TARGET_ID);
+            given().headers("Authorization", "Bearer " + token, "Content-Type", JSON_API)
+                    .body(body).patch("/api/v1/organization/" + SOURCE_ID + "/" + type + "/" + id)
+                    .then().statusCode(403);
+            assertResource(type, id, SOURCE_ID, "initial");
+        } finally {
+            resourceRepository(type).deleteById(id);
+        }
+    }
+
+    private void assertOwnershipProtected(String type, UUID id) {
+        assertThat(move(type, id, false)).as("resource update").isEqualTo(403);
+        assertThat(move(type, id, true)).as("relationship update").isEqualTo(403);
+        assertThat(addToTargetCollection(type, id)).as("inverse addition").isEqualTo(403);
+        String data = """
+                {"data":[{"type":"%s","id":"%s"}]}
+                """.formatted(type, id);
+        assertThat(given().headers("Authorization", "Bearer " + token, "Content-Type", JSON_API)
+                .body(data).delete("/api/v1/organization/" + SOURCE_ID + "/relationships/" + type)
+                .statusCode()).as("inverse removal").isEqualTo(403);
+        assertResource(type, id, SOURCE_ID, "updated");
+    }
+
+    private void assertInverseReplacementDenied(String type, UUID id) {
+        // Replace only an empty fixture collection, leaving the seeded organizations untouched.
+        Organization empty = new Organization();
+        empty.setName("empty-" + UUID.randomUUID().toString().substring(0, 12));
+        empty = organizationRepository.save(empty);
+        Team member = team(empty, "read");
+        try {
+            String membership = generatePAT(sourceManager.getName(), member.getName());
+            String body = """
+                    {"data":[{"type":"%s","id":"%s"}]}
+                    """.formatted(type, id);
+            given().headers("Authorization", "Bearer " + membership, "Content-Type", JSON_API)
+                    .body(body).patch("/api/v1/organization/" + empty.getId() + "/relationships/" + type)
+                    .then().statusCode(403);
+            assertResource(type, id, SOURCE_ID, "updated");
+        } finally {
+            teamRepository.delete(member);
+            organizationRepository.delete(empty);
+        }
+    }
+
+    private UUID createResource(String type) {
+        String attributes = switch (type) {
+            case "module" -> """
+                    "provider":"azurerm","source":"https://example.invalid/test.git"
+                    """;
+            case "vcs" -> """
+                    "vcsType":"GITHUB","clientId":"fixture","clientSecret":"fixture"
+                    """;
+            case "ssh" -> """
+                    "sshType":"rsa","privateKey":"fixture"
+                    """;
+            case "template" -> """
+                    "version":"1.0.0","tcl":"flow: []"
+                    """;
+            default -> throw new IllegalArgumentException(type);
+        };
+        String body = """
+                {"data":{"type":"%s","attributes":{"name":"test-%s","description":"initial",%s}}}
+                """.formatted(type, UUID.randomUUID(), attributes);
+        String id = given().headers("Authorization", "Bearer " + token, "Content-Type", JSON_API)
+                .body(body).post("/api/v1/organization/" + SOURCE_ID + "/" + type)
+                .then().statusCode(201).extract().path("data.id");
+        return UUID.fromString(id);
+    }
+
+    private void assertResource(String type, UUID id, UUID expectedOwner, String expectedDescription) {
+        // Read the persisted owning side after the HTTP transaction. Both inverse lists are mapped by it.
+        assertThat(resourceRepository(type).findById(id).orElseThrow())
+                .extracting("organization.id", "description").containsExactly(expectedOwner, expectedDescription);
+    }
+
+    private JpaRepository<?, UUID> resourceRepository(String type) {
+        return switch (type) {
+            case "module" -> moduleRepository;
+            case "vcs" -> vcsRepository;
+            case "ssh" -> sshRepository;
+            case "template" -> templateRepository;
+            default -> throw new IllegalArgumentException(type);
+        };
     }
 
     @Test

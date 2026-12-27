@@ -2,6 +2,8 @@ package io.terrakube.api.plugin.scheduler.module;
 
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
+import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -162,11 +164,15 @@ class ModuleRefreshWorkerTest {
         ModuleRefreshWorker workerWithTokenService =
                 new ModuleRefreshWorker(transactions, metrics, tokenService, null, null);
 
+        Organization org = new Organization();
+        org.setId(UUID.randomUUID());
         Vcs vcs = new Vcs();
         vcs.setVcsType(VcsType.GITHUB);
         vcs.setConnectionType(VcsConnectionType.STANDALONE);
+        vcs.setOrganization(org);
         when(transactions.loadTarget(id)).thenReturn(
-                new ModuleRefreshTarget(id, "network", "acme", "https://attacker.example.com/acme/r.git", null, vcs, null));
+                new ModuleRefreshTarget(id, "network", org.getId(), "acme",
+                        "https://attacker.example.com/acme/r.git", null, vcs, null));
 
         workerWithTokenService.refresh(id, lease);
 
@@ -175,7 +181,44 @@ class ModuleRefreshWorkerTest {
         verify(transactions, never()).recordSuccess(any(), any(), anyMap(), anyMap());
     }
 
+    @Test
+    void rejectsForeignOrgVcsAndSshBeforeLsRemote() throws Exception {
+        UUID id = UUID.randomUUID();
+        UUID moduleOrgId = UUID.randomUUID();
+        Date lease = new Date();
+        Organization otherOrg = new Organization();
+        otherOrg.setId(UUID.randomUUID());
+
+        Vcs foreignVcs = new Vcs();
+        foreignVcs.setVcsType(VcsType.GITHUB);
+        foreignVcs.setConnectionType(VcsConnectionType.STANDALONE);
+        foreignVcs.setOrganization(otherOrg);
+        when(transactions.loadTarget(id)).thenReturn(
+                new ModuleRefreshTarget(id, "network", moduleOrgId, "acme",
+                        "https://github.com/acme/r.git", null, foreignVcs, null));
+
+        worker.refresh(id, lease);
+
+        verify(metrics, never()).timeLsRemote(any());
+        verify(transactions).recordFailure(eq(id), eq(lease), startsWith("other: "));
+        verify(transactions, never()).recordSuccess(any(), any(), anyMap(), anyMap());
+
+        UUID sshModuleId = UUID.randomUUID();
+        Ssh foreignSsh = new Ssh();
+        foreignSsh.setId(UUID.randomUUID());
+        foreignSsh.setOrganization(otherOrg);
+        when(transactions.loadTarget(sshModuleId)).thenReturn(
+                new ModuleRefreshTarget(sshModuleId, "network", moduleOrgId, "acme",
+                        "git@github.com:acme/r.git", null, null, foreignSsh));
+
+        worker.refresh(sshModuleId, lease);
+
+        verify(metrics, never()).timeLsRemote(any());
+        verify(transactions).recordFailure(eq(sshModuleId), eq(lease), startsWith("other: "));
+    }
+
     private static ModuleRefreshTarget target(UUID id) {
-        return new ModuleRefreshTarget(id, "network", "acme", "https://x.test/r.git", null, null, null);
+        return new ModuleRefreshTarget(id, "network", UUID.randomUUID(), "acme", "https://x.test/r.git", null, null,
+                null);
     }
 }

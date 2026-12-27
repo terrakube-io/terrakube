@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import io.terrakube.api.plugin.notification.NotificationDispatchService;
 import io.terrakube.api.plugin.notification.NotificationOutboxTransactions;
 import io.terrakube.api.plugin.notification.NotificationProperties;
+import io.terrakube.api.plugin.scheduler.drift.DriftRecordingService;
 import io.terrakube.api.repository.NotificationOutboxRepository;
 import io.terrakube.api.rs.notification.NotificationOutbox;
 import io.terrakube.api.rs.notification.NotificationOutboxStatus;
@@ -31,6 +32,7 @@ public class NotificationOutboxPollerJob implements Job {
     private final NotificationOutboxRepository notificationOutboxRepository;
     private final NotificationDispatchService notificationDispatchService;
     private final NotificationOutboxTransactions notificationOutboxTransactions;
+    private final DriftRecordingService driftRecording;
     private final int batchSize;
     private final long stuckSendingThresholdMillis;
 
@@ -38,7 +40,8 @@ public class NotificationOutboxPollerJob implements Job {
     public NotificationOutboxPollerJob(NotificationOutboxRepository notificationOutboxRepository,
             NotificationDispatchService notificationDispatchService,
             NotificationOutboxTransactions notificationOutboxTransactions,
-            NotificationProperties notificationProperties) {
+            NotificationProperties notificationProperties, DriftRecordingService driftRecording) {
+        this.driftRecording = driftRecording;
         this.notificationOutboxRepository = notificationOutboxRepository;
         this.notificationDispatchService = notificationDispatchService;
         this.notificationOutboxTransactions = notificationOutboxTransactions;
@@ -57,6 +60,7 @@ public class NotificationOutboxPollerJob implements Job {
         notificationOutboxTransactions.sweepStuckSendingRows(
                 new Date(System.currentTimeMillis() - stuckSendingThresholdMillis), MAX_ATTEMPTS);
         dispatchDueRows();
+        driftRecording.retryPending(batchSize);
     }
 
     private void dispatchDueRows() {

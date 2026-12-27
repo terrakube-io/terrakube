@@ -44,7 +44,7 @@ public class WebHookController {
     WebhookProperties webhookProperties;
 
     @PostMapping("/webhook/v1/{webhookId}")
-    public ResponseEntity<String> processWebhook(@PathVariable String webhookId,@RequestBody Map<String, Object> payload,@RequestHeader Map<String, String> headers) {
+    public ResponseEntity<String> processWebhook(@PathVariable String webhookId, @RequestBody Map<String, Object> payload, @RequestHeader Map<String, String> headers) throws Exception {
         if (webhookProperties != null && webhookProperties.getV1().isDisabled()) {
             log.debug("Webhook v1 is disabled, returning 404");
             return ResponseEntity.notFound().build();
@@ -53,33 +53,19 @@ public class WebHookController {
             return ResponseEntity.status(401).build();
         }
         log.info("Processing webhook {}", webhookId);
-        try {
-            String jsonPayload = objectMapper.writeValueAsString(payload);
-            webhookService.processWebhook(webhookId, jsonPayload,headers);
-        } catch (Exception e) {
-            log.error("Error processing webhook", e);
-            return ResponseEntity.internalServerError().build();
-        }
+        String jsonPayload = objectMapper.writeValueAsString(payload);
+        webhookService.processWebhook(webhookId, jsonPayload, headers);
         return ResponseEntity.ok().build();
     }
 
     @PostMapping("/webhook/v2/{repoWebhookId}")
-    public ResponseEntity<String> processV2Webhook(@PathVariable String repoWebhookId, @RequestBody Map<String, Object> payload, @RequestHeader Map<String, String> headers) {
+    public ResponseEntity<String> processV2Webhook(@PathVariable String repoWebhookId, @RequestBody Map<String, Object> payload, @RequestHeader Map<String, String> headers) throws Exception {
         if (!UUID_PATTERN.matcher(repoWebhookId).matches()) {
             return ResponseEntity.status(401).build();
         }
         log.info("Processing v2 webhook");
-        UUID deliveryId;
-        try {
-            String jsonPayload = objectMapper.writeValueAsString(payload);
-            deliveryId = repoWebhookService.acceptV2Webhook(repoWebhookId, jsonPayload, headers);
-        } catch (IllegalArgumentException | SecurityException e) {
-            log.warn("V2 webhook request rejected");
-            return ResponseEntity.status(401).build();
-        } catch (Exception e) {
-            log.error("Error processing v2 webhook", e);
-            return ResponseEntity.internalServerError().build();
-        }
+        String jsonPayload = objectMapper.writeValueAsString(payload);
+        UUID deliveryId = repoWebhookService.acceptV2Webhook(repoWebhookId, jsonPayload, headers);
         try {
             repoWebhookDispatchService.dispatchAsync(deliveryId);
         } catch (RejectedExecutionException e) {

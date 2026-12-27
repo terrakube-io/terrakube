@@ -81,6 +81,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * Guidelines: [.agents/skills/terrakube-ui/SKILL.md](.agents/skills/terrakube-ui/SKILL.md)
 
 ## 12. Security & Authorization Invariants
+* In bootstrap mode the API owns deployment secrets and the binary digest inventory. Enforce job, step and source bindings at the gateway. Keep zero-secret workers free of legacy Secrets in both dispatch modes. See [operator checks](docs/ops/zero-secret-executor.md).
 * All security-critical code across API and Executor modules must strictly adhere to the Security Invariants:
   - Fail closed by default on missing tickets, tokens, or security parameters (never allow missing input to bypass checks).
   - Classify all tokens via `InternalTokenClassifier` (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
@@ -120,6 +121,7 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * Guidelines: [.agents/skills/terrakube-templates/SKILL.md](.agents/skills/terrakube-templates/SKILL.md)
 
 ## 15. Internal Token Architecture & Microservice Access Controls (`io.terrakube.api.plugin.security.token`)
+* Bootstrap credentials also carry a purpose and absolute execution deadline. Restrict refresh to active service tokens. State, registry, script and remote credentials have different consumers. Never expose service credentials to hooks or pass an API bearer to a signed URL.
 * Tokens are classified into 5 discrete tiers (`NOT_INTERNAL`, `WORKSPACE_EXECUTOR`, `EXECUTOR_SERVICE`, `REGISTRY_SERVICE`, `UNKNOWN_INTERNAL`).
 * Internal machine tokens are barred from user group membership and platform superuser status.
 * Microservice permissions for Executor and Registry are partitioned using dedicated Elide checks (`IsExecutorService`, `IsRegistryService`), while `WORKSPACE_EXECUTOR` step tokens use UUID-scoped checks (`ExecutorReadJob`, `ExecutorReadJobStep`, `ExecutorReadHistory`).

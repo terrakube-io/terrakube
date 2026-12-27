@@ -84,6 +84,12 @@ public class TerraformJob {
     // Set by the plan step once it stored the bundle: where, and its sha256. Recorded on the job.
     private String artifactsUrl;
     private String artifactsChecksum;
+    @ToString.Exclude
+    private String workspaceToken;
+    @ToString.Exclude
+    private String executorServiceToken;
+    private Long executorServiceTokenExpiresAtEpochSeconds;
+    private boolean useApiStorageStreaming;
 
     public String firstFolder() {
         return folder == null ? "/" : folder.split(",", -1)[0];

@@ -64,13 +64,13 @@ public class DestinationUrlValidator {
             throw blocked(channelLabel, "destination host could not be resolved");
         }
         for (InetAddress address : addresses) {
-            if (isDisallowed(address)) {
+            if (isDisallowedAddress(address)) {
                 throw blocked(channelLabel, "destination resolves to a private/reserved address");
             }
         }
     }
 
-    private static boolean isDisallowed(InetAddress address) {
+    public static boolean isDisallowedAddress(InetAddress address) {
         if (address.isLoopbackAddress() || address.isLinkLocalAddress() || address.isSiteLocalAddress()
                 || address.isAnyLocalAddress() || address.isMulticastAddress()) {
             return true;

@@ -8,7 +8,8 @@ const ROWS_PER_KIND = 10;
 // One request each, so a person in many organizations does not start them all together.
 const MAX_PARALLEL_ORGANIZATIONS = 5;
 
-const WORKSPACE_FIELDS = "id name lastJobDate driftFirstSeen driftJobId project { edges { node { name ownerTeam } } }";
+const WORKSPACE_FIELDS =
+  "id name lastJobDate driftFirstSeen driftJobId driftAdd driftChange driftDestroy project { edges { node { name ownerTeam } } }";
 
 const BASE_FILTERS: Record<InboxKind, string> = {
   waiting: "lastJobStatus=='waitingApproval'",
@@ -100,6 +101,9 @@ function toItem(kind: InboxKind, org: Org, node: any): InboxItem {
     ownerTeam: node.project?.edges?.[0]?.node?.ownerTeam ?? undefined,
     at: (kind === "drifted" ? node.driftFirstSeen : node.lastJobDate) ?? undefined,
     runId: kind === "drifted" && node.driftJobId != null ? String(node.driftJobId) : undefined,
+    driftAdd: kind === "drifted" ? (node.driftAdd ?? null) : undefined,
+    driftChange: kind === "drifted" ? (node.driftChange ?? null) : undefined,
+    driftDestroy: kind === "drifted" ? (node.driftDestroy ?? null) : undefined,
   };
 }
 

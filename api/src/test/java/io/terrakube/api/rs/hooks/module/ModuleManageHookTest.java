@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +32,7 @@ import io.terrakube.api.plugin.vcs.provider.github.GitHubTokenService;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
+import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -59,11 +61,13 @@ class ModuleManageHookTest {
         module.setProvider("aws");
         module.setSource(REPO + ".git");
         Organization organization = new Organization();
+        organization.setId(UUID.randomUUID());
         organization.setName("acme");
         module.setOrganization(organization);
         if (vcsType != null) {
             Vcs vcs = new Vcs();
             vcs.setVcsType(vcsType);
+            vcs.setOrganization(organization);
             module.setVcs(vcs);
         }
         return module;
@@ -194,5 +198,45 @@ class ModuleManageHookTest {
 
         assertDoesNotThrow(() ->
                 hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+    }
+
+    @Test
+    void rejectsForeignOrgVcsAndSshOnCreateAndUpdate() {
+        Module module = module(VcsType.GITHUB);
+        Organization otherOrg = new Organization();
+        otherOrg.setId(UUID.randomUUID());
+        module.getVcs().setOrganization(otherOrg);
+
+        ModuleManagementException createVcsEx = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertEquals(HttpStatus.FORBIDDEN.value(), createVcsEx.getStatus());
+        verifyNoInteractions(gitHubTokenService);
+
+        ModuleManagementException updateVcsEx = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertEquals(HttpStatus.FORBIDDEN.value(), updateVcsEx.getStatus());
+
+        module.setVcs(null);
+        Ssh foreignSsh = new Ssh();
+        foreignSsh.setId(UUID.randomUUID());
+        foreignSsh.setOrganization(otherOrg);
+        module.setSsh(foreignSsh);
+
+        ModuleManagementException createSshEx = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertEquals(HttpStatus.FORBIDDEN.value(), createSshEx.getStatus());
+
+        ModuleManagementException updateSshEx = assertThrows(ModuleManagementException.class, () ->
+                hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertEquals(HttpStatus.FORBIDDEN.value(), updateSshEx.getStatus());
+
+        Ssh sameOrgSsh = new Ssh();
+        sameOrgSsh.setId(UUID.randomUUID());
+        sameOrgSsh.setOrganization(module.getOrganization());
+        module.setSsh(sameOrgSsh);
+        assertDoesNotThrow(() ->
+                hook.execute(Operation.CREATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
+        assertDoesNotThrow(() ->
+                hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, module, null, Optional.empty()));
     }
 }

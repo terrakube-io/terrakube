@@ -16,6 +16,7 @@ import io.terrakube.api.plugin.scheduler.module.ModuleRefreshProperties;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.webhook.RepoWebhookSyncScheduler;
 import io.terrakube.api.repository.ModuleRepository;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -37,10 +38,15 @@ class ModuleSyncControllerTest {
         repoWebhookSyncScheduler = mock(RepoWebhookSyncScheduler.class);
         controller = new ModuleSyncController(transactions, properties, moduleRepository, repoWebhookSyncScheduler);
 
+        Organization organization = new Organization();
+        organization.setId(UUID.randomUUID());
+
         Module module = new Module();
         module.setSource("https://github.com/acme/network.git");
+        module.setOrganization(organization);
         Vcs vcs = new Vcs();
         vcs.setVcsType(VcsType.GITHUB);
+        vcs.setOrganization(organization);
         module.setVcs(vcs);
         when(moduleRepository.findById(moduleId)).thenReturn(Optional.of(module));
     }
@@ -61,5 +67,28 @@ class ModuleSyncControllerTest {
 
         verify(transactions).markDue(moduleId);
         verify(repoWebhookSyncScheduler).scheduleSync("https://github.com/acme/network", null);
+    }
+
+    @Test
+    void syncDoesNotRegisterWebhookWhenVcsBelongsToAnotherOrganization() {
+        properties.getWebhook().setEnabled(true);
+        Organization orgA = new Organization();
+        orgA.setId(UUID.randomUUID());
+        Organization orgB = new Organization();
+        orgB.setId(UUID.randomUUID());
+
+        Module module = new Module();
+        module.setSource("https://github.com/acme/network.git");
+        module.setOrganization(orgA);
+        Vcs foreignVcs = new Vcs();
+        foreignVcs.setVcsType(VcsType.GITHUB);
+        foreignVcs.setOrganization(orgB);
+        module.setVcs(foreignVcs);
+        when(moduleRepository.findById(moduleId)).thenReturn(Optional.of(module));
+
+        controller.sync("org", moduleId.toString());
+
+        verify(transactions).markDue(moduleId);
+        verify(repoWebhookSyncScheduler, never()).scheduleSync(any(), any());
     }
 }

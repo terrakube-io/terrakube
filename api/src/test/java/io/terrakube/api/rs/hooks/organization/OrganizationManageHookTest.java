@@ -20,13 +20,14 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding.Operation;
 import com.yahoo.elide.annotation.LifeCycleHookBinding.TransactionPhase;
 import com.yahoo.elide.core.security.ChangeSpec;
 
+import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.manage.OrganizationManageService;
 import io.terrakube.api.plugin.scheduler.workspace.ScheduleWorkspaceMigrationService;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
 import io.terrakube.api.plugin.softdelete.SoftDeleteService;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.rs.Organization;
-import io.terrakube.api.rs.project.Project;
 
 class OrganizationManageHookTest {
 
@@ -35,9 +36,12 @@ class OrganizationManageHookTest {
     private final ScheduleWorkspaceMigrationService scheduleWorkspaceMigrationService = mock(
             ScheduleWorkspaceMigrationService.class);
     private final SoftDeleteService softDeleteService = mock(SoftDeleteService.class);
+    private final ExecutionModeGuard executionModeGuard = mock(ExecutionModeGuard.class);
+    private final WorkspaceMigrationPending workspaceMigrationPending = mock(WorkspaceMigrationPending.class);
     private final OrganizationManageHook hook = new OrganizationManageHook(
             mock(OrganizationManageService.class), softDeleteService, organizationRepository,
-            projectRepository, scheduleWorkspaceMigrationService);
+            projectRepository, scheduleWorkspaceMigrationService, workspaceMigrationPending,
+            executionModeGuard);
 
     private static Organization organization(String name) {
         Organization organization = new Organization();
@@ -105,6 +109,7 @@ class OrganizationManageHookTest {
                 Optional.of(new ChangeSpec(null, "disabled", false, true)));
 
         verify(softDeleteService).disableOrganization(organization);
+        verify(workspaceMigrationPending).clearOrganization(organization.getId());
         verify(organizationRepository, never()).existsByNameIgnoreCaseAndIdNot(anyString(), any());
     }
 
@@ -127,7 +132,7 @@ class OrganizationManageHookTest {
         assertThatCode(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, organization, null,
                 Optional.of(new ChangeSpec(null, "default_project_id", null, "   ")))).doesNotThrowAnyException();
 
-        verify(projectRepository, never()).findById(any());
+        verify(projectRepository, never()).findOrganizationId(any());
     }
 
     @Test
@@ -146,12 +151,8 @@ class OrganizationManageHookTest {
         Organization organization = organization("Acme");
         Organization otherOrg = organization("Other");
         UUID projectId = UUID.randomUUID();
-        Project project = new Project();
-        project.setId(projectId);
-        project.setOrganization(otherOrg);
-
         organization.setDefault_project_id(projectId.toString());
-        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        when(projectRepository.findOrganizationId(projectId)).thenReturn(Optional.of(otherOrg.getId()));
 
         assertThatThrownBy(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, organization, null,
                 Optional.of(new ChangeSpec(null, "default_project_id", null, projectId.toString()))))
@@ -163,16 +164,13 @@ class OrganizationManageHookTest {
     void defaultProjectPrecommitAllowsProjectInSameOrganization() {
         Organization organization = organization("Acme");
         UUID projectId = UUID.randomUUID();
-        Project project = new Project();
-        project.setId(projectId);
-        project.setOrganization(organization);
-
         organization.setDefault_project_id(projectId.toString());
-        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        when(projectRepository.findOrganizationId(projectId)).thenReturn(Optional.of(organization.getId()));
 
         assertThatCode(() -> hook.execute(Operation.UPDATE, TransactionPhase.PRECOMMIT, organization, null,
                 Optional.of(new ChangeSpec(null, "default_project_id", null, projectId.toString()))))
                 .doesNotThrowAnyException();
+        verify(executionModeGuard).lockOrganization(organization);
     }
 
     @Test

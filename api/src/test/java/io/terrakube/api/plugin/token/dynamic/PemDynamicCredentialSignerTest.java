@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.token.dynamic;
 
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jwt.JWTClaimsSet;
@@ -33,11 +34,12 @@ class PemDynamicCredentialSignerTest {
         Files.writeString(publicKey, "-----BEGIN PUBLIC KEY-----\r\n"
                 + encoder.encodeToString(keys.getPublic().getEncoded()) + "\r\n-----END PUBLIC KEY-----\r\n");
         var provider = new PemDynamicCredentialSigner(publicKey.toString(), privateKey.toString());
-        var jwt = new SignedJWT(new JWSHeader(DynamicCredentialSigner.ALGORITHM),
+        var jwt = new SignedJWT(new JWSHeader(provider.algorithm()),
                 new JWTClaimsSet.Builder().subject("workspace").build());
         jwt.sign(provider.signer());
         assertThat(jwt.verify(new RSASSAVerifier(provider.publicKey()))).isTrue();
         assertThat(provider.publicKey().getEncoded()).isEqualTo(keys.getPublic().getEncoded());
+        assertThat(provider.algorithm()).isEqualTo(JWSAlgorithm.RS512);
     }
 
     @Test

@@ -5,6 +5,7 @@ import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.status.UpdateJobStatus;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.availability.AvailabilityChangeEvent;
 import org.springframework.boot.availability.LivenessState;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -41,16 +43,25 @@ public class JobExecutionWatchdog {
     private final Duration maxJobDuration;
     private final RedisTemplate<String, Object> redisTemplate;
     private final UpdateJobStatus updateJobStatus;
+    private final ExecutorHeartbeatClient executorHeartbeatClient;
     private final AtomicReference<Instant> busySince = new AtomicReference<>();
     private final AtomicReference<TerraformJob> currentJob = new AtomicReference<>();
 
+    @Autowired
     public JobExecutionWatchdog(ApplicationEventPublisher eventPublisher,
             @Value("${io.terrakube.executor.job.maxDurationMinutes}") long maxDurationMinutes,
-            RedisTemplate<String, Object> redisTemplate, UpdateJobStatus updateJobStatus) {
+            @Autowired(required = false) RedisTemplate<String, Object> redisTemplate,
+            UpdateJobStatus updateJobStatus,
+            ExecutorHeartbeatClient executorHeartbeatClient) {
         this.eventPublisher = eventPublisher;
         this.maxJobDuration = Duration.ofMinutes(maxDurationMinutes);
         this.redisTemplate = redisTemplate;
         this.updateJobStatus = updateJobStatus;
+        this.executorHeartbeatClient = executorHeartbeatClient;
+    }
+
+    public Optional<TerraformJob> currentJob() {
+        return Optional.ofNullable(currentJob.get());
     }
 
     void markBusy(TerraformJob job) {
@@ -67,7 +78,7 @@ public class JobExecutionWatchdog {
         }
     }
 
-    @Scheduled(fixedDelay = 60_000)
+    @Scheduled(fixedDelay = 60_000, scheduler = "watchdogTaskScheduler")
     void checkForWedgedJob() {
         Instant since = busySince.get();
         if (since != null && Duration.between(since, Instant.now()).compareTo(maxJobDuration) > 0) {
@@ -76,9 +87,9 @@ public class JobExecutionWatchdog {
         }
     }
 
-    // Runs on Spring's own scheduled-task thread, never the thread doing the actual terraform
-    // work - a legitimately slow apply must never be able to starve its own heartbeat.
-    @Scheduled(fixedDelay = 15_000)
+    // Runs on its own dedicated watchdog scheduler thread, separate from log batch flushes and
+    // terraform execution, so neither a slow apply nor a stalled log flush can starve the heartbeat.
+    @Scheduled(fixedDelay = 15_000, scheduler = "watchdogTaskScheduler")
     void refreshHeartbeat() {
         TerraformJob job = currentJob.get();
         if (job == null) {
@@ -87,18 +98,31 @@ public class JobExecutionWatchdog {
         try {
             if (redisTemplate != null && redisTemplate.opsForValue() != null) {
                 redisTemplate.opsForValue().set(HEARTBEAT_PREFIX + job.getJobId(), "1", HEARTBEAT_TTL);
+            } else if (executorHeartbeatClient != null && job.getJobId() != null && !job.getJobId().isBlank()) {
+                executorHeartbeatClient.refreshExecutorHeartbeat(job.getJobId());
             }
         } catch (DataAccessException e) {
             log.warn("Could not refresh heartbeat for Job {}: {}", job.getJobId(), e.getMessage());
+        } catch (Exception e) {
+            log.warn("Could not refresh API heartbeat for Job {}: {}", job.getJobId(), e.getMessage());
         }
     }
 
     private void deleteHeartbeat(String jobId) {
+        if (jobId == null || jobId.isBlank()) {
+            return;
+        }
         try {
-            redisTemplate.delete(HEARTBEAT_PREFIX + jobId);
+            if (redisTemplate != null) {
+                redisTemplate.delete(HEARTBEAT_PREFIX + jobId);
+            } else if (executorHeartbeatClient != null) {
+                executorHeartbeatClient.deleteExecutorHeartbeat(jobId);
+            }
         } catch (DataAccessException e) {
             // The heartbeat's own TTL self-heals this; nothing else to do here.
             log.warn("Could not delete heartbeat for Job {}: {}", jobId, e.getMessage());
+        } catch (Exception e) {
+            log.warn("Could not delete API heartbeat for Job {}: {}", jobId, e.getMessage());
         }
     }
 

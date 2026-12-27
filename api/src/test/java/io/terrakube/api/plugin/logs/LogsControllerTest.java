@@ -289,4 +289,28 @@ class LogsControllerTest {
         assertEquals(HttpStatus.FORBIDDEN, thrown.getStatusCode());
         verify(logsService, never()).setupConsumerGroups("42");
     }
+
+    @Test
+    void appendLogsRefreshesExecutorHeartbeatForWrittenJobs() {
+        controller.appendLogs(request("hello"), executorServiceToken(42));
+
+        verify(logsService).appendLogs(any());
+        verify(logsService).refreshExecutorHeartbeat(42);
+    }
+
+    @Test
+    void heartbeatEndpointsAllowActiveExecutorAndRejectOthers() {
+        assertEquals(HttpStatus.OK, controller.refreshHeartbeat("42", executorServiceToken(42)).getStatusCode());
+        verify(logsService).refreshExecutorHeartbeat(42);
+
+        assertEquals(HttpStatus.OK, controller.deleteHeartbeat("42", executorServiceToken(42)).getStatusCode());
+        verify(logsService).deleteExecutorHeartbeat(42);
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> controller.refreshHeartbeat("42", executorServiceToken(43))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> controller.refreshHeartbeat("42", workspaceExecutorToken(42))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> controller.deleteHeartbeat("42", userPatToken())).getStatusCode());
+    }
 }

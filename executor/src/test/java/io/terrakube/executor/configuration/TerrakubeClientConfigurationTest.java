@@ -9,7 +9,9 @@ import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.organization.job.step.StepRequest;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
 import io.terrakube.executor.configuration.security.InternalSecretLoader;
+import io.terrakube.executor.service.executor.ExecutorHeartbeatClient;
 import io.terrakube.executor.service.mode.TerraformJob;
+import io.terrakube.executor.service.ssh.SshHostKeyPinClient;
 import io.terrakube.executor.service.workspace.security.JobContextHolder;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurityImpl;
@@ -258,5 +260,41 @@ class TerrakubeClientConfigurationTest {
                 .parseClaimsJws(realWorkspaceSecurity.generateAccessToken(5, "org-123", "ws-456", "42", "step"))
                 .getBody();
         assertEquals("ws-456", runner.get("workspaceId"));
+    }
+
+    @Test
+    void heartbeatClientAndPinClientDoNotRetryOnServerErrorAndSendScopedTokens() throws IOException {
+        java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+        HttpServer errorServer = HttpServer.create(new InetSocketAddress(0), 0);
+        int errorPort = errorServer.getAddress().getPort();
+        errorServer.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            lastAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.sendResponseHeaders(503, -1);
+        });
+        errorServer.start();
+        try {
+            RestClientProperties properties = new RestClientProperties();
+            properties.setUrl("http://localhost:" + errorPort);
+            properties.setEnableSecurity(true);
+            TerrakubeClientConfiguration config = new TerrakubeClientConfiguration();
+
+            when(mockWorkspaceSecurity.generateServiceToken(1, null, "42", null)).thenReturn("hb-token");
+            ExecutorHeartbeatClient heartbeatClient = config.executorHeartbeatClient(
+                    properties, mockWorkspaceSecurity, new com.fasterxml.jackson.databind.ObjectMapper());
+            assertThrows(feign.FeignException.class, () -> heartbeatClient.refreshExecutorHeartbeat("42"));
+            assertEquals(1, requests.get(), "heartbeatClient must not retry on 503");
+            assertEquals("Bearer hb-token", lastAuthHeader.get());
+
+            JobContextHolder.set(job("org-123", "ws-456", "42", "step-1"));
+            when(mockWorkspaceSecurity.generateServiceToken(1, "org-123", "42", "step-1")).thenReturn("pin-token");
+            SshHostKeyPinClient pinClient = config.sshHostKeyPinClient(
+                    properties, mockWorkspaceSecurity, new com.fasterxml.jackson.databind.ObjectMapper());
+            assertThrows(feign.FeignException.class, () -> pinClient.getPin("git.example.com"));
+            assertEquals(2, requests.get(), "sshHostKeyPinClient must not retry on 503");
+            assertEquals("Bearer pin-token", lastAuthHeader.get());
+        } finally {
+            errorServer.stop(0);
+        }
     }
 }

@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +38,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class JobApprovalSecurityChecksTest {
+
+    private static final String INSTANCE_OWNER = "TERRAKUBE_ADMIN";
 
     private AuthenticatedUser authenticatedUser;
     private GroupService groupService;
@@ -85,22 +89,67 @@ class JobApprovalSecurityChecksTest {
     }
 
     @Test
-    void teamApproveJobRequiresApprovalTransitionAndAllowsOpenStep() {
-        Organization organization = organization();
-        Workspace workspace = new Workspace();
-        workspace.setOrganization(organization);
-        Job openStepJob = jobIn(workspace);
-
-        TeamApproveJob check = new TeamApproveJob();
-        check.authenticatedUser = authenticatedUser;
-        check.groupService = groupService;
+    void teamApproveJobIsOpenWhenNoTeamIsDesignatedByDefault() {
+        Job openStepJob = jobWithoutApprovalTeam();
+        TeamApproveJob check = teamApproveJob(false);
 
         assertTrue(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.approved)));
         assertTrue(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.rejected)));
+        verifyNoInteractions(authenticatedUser, groupService);
+    }
+
+    @Test
+    void teamApproveJobRefusesAnyoneButTheInstanceOwnerWhenNoTeamIsDesignatedAndPermissionIsRequired() {
+        Job openStepJob = jobWithoutApprovalTeam();
+        TeamApproveJob check = teamApproveJob(true);
+
+        assertFalse(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.approved)));
+        assertFalse(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.rejected)));
+    }
+
+    @Test
+    void teamApproveJobAllowsTheInstanceOwnerWhenNoTeamIsDesignatedAndPermissionIsRequired() {
+        Job openStepJob = jobWithoutApprovalTeam();
+        TeamApproveJob check = teamApproveJob(true);
+        when(groupService.isMember(user, INSTANCE_OWNER)).thenReturn(true);
+
+        assertTrue(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.approved)));
+        assertTrue(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.rejected)));
+    }
+
+    @Test
+    void teamApproveJobAllowsAnOwnerServiceAccountWhenNoTeamIsDesignatedAndPermissionIsRequired() {
+        Job openStepJob = jobWithoutApprovalTeam();
+        TeamApproveJob check = teamApproveJob(true);
+        when(authenticatedUser.isServiceAccount(user)).thenReturn(true);
+        when(groupService.isServiceMember(user, INSTANCE_OWNER)).thenReturn(true);
+
+        assertTrue(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.approved)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void teamApproveJobRequiresMembershipOfTheDesignatedTeam(boolean requirePermissionWithoutTeam) {
+        Job job = jobWithoutApprovalTeam();
+        job.setApprovalTeam("approvers");
+        TeamApproveJob check = teamApproveJob(requirePermissionWithoutTeam);
+        Optional<ChangeSpec> approval = change(JobStatus.waitingApproval, JobStatus.approved);
+
+        assertFalse(check.ok(job, requestScope, approval));
+        when(groupService.isMember(user, "approvers")).thenReturn(true);
+        assertTrue(check.ok(job, requestScope, approval));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void teamApproveJobRequiresAnApprovalTransition(boolean requirePermissionWithoutTeam) {
+        Job openStepJob = jobWithoutApprovalTeam();
+        TeamApproveJob check = teamApproveJob(requirePermissionWithoutTeam);
+        when(groupService.isMember(user, INSTANCE_OWNER)).thenReturn(true);
+
         assertFalse(check.ok(openStepJob, requestScope, change(JobStatus.waitingApproval, JobStatus.cancelled)));
         assertFalse(check.ok(openStepJob, requestScope,
                 Optional.of(new ChangeSpec(null, "status", JobStatus.waitingApproval, null))));
-        verifyNoInteractions(authenticatedUser, groupService);
     }
 
     @Test
@@ -215,6 +264,21 @@ class JobApprovalSecurityChecksTest {
         assertFalse(organizationCheck.ok(
                 job, requestScope, change(JobStatus.notExecuted, JobStatus.cancelled)));
         verifyNoInteractions(authenticatedUser, groupService, rbacService);
+    }
+
+    private TeamApproveJob teamApproveJob(boolean requirePermissionWithoutTeam) {
+        TeamApproveJob check = new TeamApproveJob();
+        check.authenticatedUser = authenticatedUser;
+        check.groupService = groupService;
+        ReflectionTestUtils.setField(check, "instanceOwner", INSTANCE_OWNER);
+        ReflectionTestUtils.setField(check, "requirePermissionWithoutTeam", requirePermissionWithoutTeam);
+        return check;
+    }
+
+    private static Job jobWithoutApprovalTeam() {
+        Workspace workspace = new Workspace();
+        workspace.setOrganization(organization());
+        return jobIn(workspace);
     }
 
     private static Optional<ChangeSpec> change(JobStatus original, JobStatus modified) {

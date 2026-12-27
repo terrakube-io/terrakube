@@ -5,8 +5,15 @@ import com.azure.core.util.Context;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
 import com.azure.storage.blob.BlobServiceClient;
+import com.azure.storage.blob.models.BlobHttpHeaders;
 import com.azure.storage.blob.models.BlobItem;
+import com.azure.storage.blob.models.BlobRequestConditions;
+import com.azure.storage.blob.models.BlobStorageException;
+import io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException;
 import com.azure.storage.blob.models.ListBlobsOptions;
+import com.azure.storage.blob.sas.BlobServiceSasSignatureValues;
+import com.azure.storage.blob.specialized.BlobInputStream;
+import io.terrakube.api.plugin.storage.model.PresignedUrl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,9 +27,11 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -396,5 +405,132 @@ class AzureStorageTypeServiceImplTest {
 
         azureStorageTypeService.deleteCurrentTerraformState("org1", "ws1");
         verify(blobClient).deleteIfExists();
+    }
+
+    @Test
+    void savesReadsAndDeletesPlanPlanJsonAndOutputs() {
+        when(blobServiceClient.getBlobContainerClient("tfstate")).thenReturn(containerClient);
+        when(blobServiceClient.getBlobContainerClient("tfoutput")).thenReturn(containerClient);
+        when(containerClient.getBlobClient(anyString())).thenReturn(blobClient);
+
+        azureStorageTypeService.saveTerraformPlan("org1", "ws1", "10", "step1",
+                new ByteArrayInputStream("plan".getBytes(StandardCharsets.UTF_8)), 4);
+        azureStorageTypeService.saveTerraformPlanJson("org1", "ws1", "10", "step1",
+                new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2);
+        azureStorageTypeService.saveStepOutput("org1", "10", "step1",
+                new ByteArrayInputStream("log".getBytes(StandardCharsets.UTF_8)), 3);
+        azureStorageTypeService.saveStepOutputPart("org1", "10", "step1", 1,
+                new ByteArrayInputStream("part".getBytes(StandardCharsets.UTF_8)), 4);
+
+        verify(containerClient).getBlobClient("org1/ws1/10/step1/terraformLibrary.tfPlan");
+        verify(containerClient).getBlobClient("org1/ws1/10/step1/terraformLibrary.tfPlan.json");
+        verify(containerClient).getBlobClient("org1/10/step1.tfoutput");
+        verify(containerClient).getBlobClient("org1/10/step1.parts/000001.part");
+        verify(blobClient, times(4)).uploadFromFile(anyString(), eq(true));
+
+        when(blobClient.downloadContent()).thenReturn(BinaryData.fromString("{\"v\":1}"));
+        assertEquals("{\"v\":1}", new String(azureStorageTypeService.getTerraformPlanJson("org1", "ws1", "10", "step1"), StandardCharsets.UTF_8));
+
+        azureStorageTypeService.deleteStepOutputPart("org1", "10", "step1", 1);
+        verify(blobClient).deleteIfExists();
+    }
+
+    @Test
+    void generatesSasUrlsFallsBackOnErrorAndStreamsArtifacts() {
+        when(blobServiceClient.getBlobContainerClient("tfstate")).thenReturn(containerClient);
+        when(containerClient.getBlobClient("plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz")).thenReturn(blobClient);
+        when(blobClient.getBlobUrl()).thenReturn("https://acct.blob.core.windows.net/tfstate/plan-artifacts/org1/ws1/12/plan-artifacts.tar.gz");
+        when(blobClient.generateSas(any(BlobServiceSasSignatureValues.class))).thenReturn("sv=2024&sig=abc");
+
+        Optional<PresignedUrl> uploadUrl = azureStorageTypeService.generateArtifactUploadUrl("org1", "ws1", 12, Duration.ofMinutes(15));
+        assertTrue(uploadUrl.isPresent());
+        assertEquals("PUT", uploadUrl.get().method());
+        assertEquals("BlockBlob", uploadUrl.get().headers().get("x-ms-blob-type"));
+        assertTrue(uploadUrl.get().url().contains("?sv=2024&sig=abc"));
+
+        Optional<PresignedUrl> downloadUrl = azureStorageTypeService.generateArtifactDownloadUrl("org1", "ws1", 12, Duration.ofMinutes(15));
+        assertTrue(downloadUrl.isPresent());
+        assertEquals("GET", downloadUrl.get().method());
+
+        when(blobClient.generateSas(any(BlobServiceSasSignatureValues.class)))
+                .thenThrow(new IllegalStateException("No account key"));
+        assertTrue(azureStorageTypeService.generateArtifactUploadUrl("org1", "ws1", 12, Duration.ofMinutes(15)).isEmpty());
+
+        BlobInputStream stream = mock(BlobInputStream.class);
+        when(blobClient.openInputStream()).thenReturn(stream);
+        assertSame(stream, azureStorageTypeService.openJobArtifactsStream("org1", "ws1", 12).orElseThrow());
+
+        BlobStorageException notFound = mock(BlobStorageException.class);
+        when(notFound.getStatusCode()).thenReturn(404);
+        when(blobClient.openInputStream()).thenThrow(notFound);
+        assertTrue(azureStorageTypeService.openJobArtifactsStream("org1", "ws1", 12).isEmpty());
+    }
+
+    @Test
+    void cachesVerifiesAndServesBinariesReadOnly() throws IOException {
+        when(blobServiceClient.getBlobContainerClient("tfbinary")).thenReturn(containerClient);
+        BlobClient binClient = mock(BlobClient.class);
+        BlobClient sumClient = mock(BlobClient.class);
+        when(containerClient.getBlobClient("terraform/1.9.5/linux_amd64/terraform")).thenReturn(binClient);
+        when(containerClient.getBlobClient("terraform/1.9.5/linux_amd64/terraform.sha256")).thenReturn(sumClient);
+
+        Path binFile = Files.createTempFile("az-bin-", ".tmp");
+        try {
+            Files.writeString(binFile, "binary-data");
+            azureStorageTypeService.saveCachedBinary("terraform", "1.9.5", "linux", "amd64", binFile, "abc123");
+            verify(binClient).uploadFromFile(binFile.toString(), true);
+            verify(sumClient).upload(any(BinaryData.class), eq(true));
+        } finally {
+            Files.deleteIfExists(binFile);
+        }
+
+        when(binClient.exists()).thenReturn(true);
+        when(sumClient.exists()).thenReturn(true);
+        assertTrue(azureStorageTypeService.cachedBinaryExists("terraform", "1.9.5", "linux", "amd64"));
+
+        when(sumClient.downloadContent()).thenReturn(BinaryData.fromString("abc123"));
+        assertEquals(Optional.of("abc123"), azureStorageTypeService.getCachedBinaryChecksum("terraform", "1.9.5", "linux", "amd64"));
+
+        when(binClient.getBlobUrl()).thenReturn("https://acct.blob.core.windows.net/tfbinary/terraform/1.9.5/linux_amd64/terraform");
+        when(binClient.generateSas(any(BlobServiceSasSignatureValues.class))).thenReturn("sv=2024&sig=bin");
+        assertEquals("https://acct.blob.core.windows.net/tfbinary/terraform/1.9.5/linux_amd64/terraform?sv=2024&sig=bin",
+                azureStorageTypeService.generateBinaryDownloadUrl("terraform", "1.9.5", "linux", "amd64", Duration.ofMinutes(15))
+                        .orElseThrow().url());
+    }
+
+    @Test
+    void writesWriteOnceStateHistoryWithoutTouchingLiveStateAndThrowsConflictOnDuplicate() throws IOException {
+        when(blobServiceClient.getBlobContainerClient("tfstate")).thenReturn(containerClient);
+        BlobClient jsonClient = mock(BlobClient.class);
+        BlobClient rawClient = mock(BlobClient.class);
+        BlobClient dupClient = mock(BlobClient.class);
+        when(containerClient.getBlobClient("org1/ws1/state/hist-1.json")).thenReturn(jsonClient);
+        when(containerClient.getBlobClient("org1/ws1/state/hist-1.raw.json")).thenReturn(rawClient);
+        when(containerClient.getBlobClient("org1/ws1/state/hist-dup.raw.json")).thenReturn(dupClient);
+
+        Path stateFile = Files.createTempFile("az-state-", ".json");
+        try {
+            Files.writeString(stateFile, "{\"version\":4}");
+            azureStorageTypeService.saveTerraformStateJsonHistory("org1", "ws1", "hist-1", stateFile, 13L);
+            azureStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-1", stateFile, 13L);
+
+            verify(jsonClient).uploadFromFile(eq(stateFile.toString()), isNull(), any(BlobHttpHeaders.class),
+                    isNull(), isNull(), argThat((BlobRequestConditions c) -> "*".equals(c.getIfNoneMatch())), isNull());
+            verify(rawClient).uploadFromFile(eq(stateFile.toString()), isNull(), any(BlobHttpHeaders.class),
+                    isNull(), isNull(), argThat((BlobRequestConditions c) -> "*".equals(c.getIfNoneMatch())), isNull());
+            verify(containerClient, never()).getBlobClient("org1/ws1/terraform.tfstate");
+
+            BlobStorageException conflict = mock(BlobStorageException.class);
+            when(conflict.getStatusCode()).thenReturn(409);
+            doThrow(conflict).when(dupClient).uploadFromFile(anyString(), isNull(), any(BlobHttpHeaders.class),
+                    isNull(), isNull(), any(BlobRequestConditions.class), isNull());
+
+            assertThrows(StateHistoryAlreadyExistsException.class,
+                    () -> azureStorageTypeService.saveRawStateHistory("org1", "ws1", "hist-dup", stateFile, 13L));
+            verify(dupClient, times(1)).uploadFromFile(anyString(), isNull(), any(BlobHttpHeaders.class),
+                    isNull(), isNull(), any(BlobRequestConditions.class), isNull());
+        } finally {
+            Files.deleteIfExists(stateFile);
+        }
     }
 }

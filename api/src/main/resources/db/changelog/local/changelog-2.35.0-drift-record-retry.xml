@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-drift-record-retry" author="terrakube">
+        <createTable tableName="drift_record_retry">
+            <column name="job_id" type="bigint"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="failed_run" type="boolean"><constraints nullable="false"/></column>
+            <column name="due_at" type="bigint"><constraints nullable="false"/></column>
+            <column name="attempts" type="int" defaultValueNumeric="0"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex indexName="idx_drift_record_retry_due" tableName="drift_record_retry">
+            <column name="due_at"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
@@ -202,6 +203,8 @@ public class RemoteTfeService {
     @Autowired
     private JobStatusChangeService jobStatusChangeService;
 
+    private final JobOutcomeMetrics outcomes;
+
     @Autowired
     private JobApprovalService jobApprovalService;
 
@@ -232,8 +235,7 @@ public class RemoteTfeService {
     @Autowired
     private TclService tclService;
 
-    @Autowired
-    private WorkspaceBranchPolicy workspaceBranchPolicy;
+    private final WorkspaceBranchPolicy workspaceBranchPolicy;
 
     // Checks access to a configuration archive in a short transaction, so the storage read holds no connection.
     @Autowired(required = false)
@@ -298,7 +300,10 @@ public class RemoteTfeService {
                             TeamTokenService teamTokenService,
                             ArchiveRepository archiveRepository,
                             AccessRepository accessRepository,
-                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService, ObjectMapper objectMapper) {
+                            EncryptionService encryptionService, AddressRepository addressRepository, ProjectRepository projectRepository, VariableRepository variableRepository, GlobalVarRepository globalVarRepository, RbacService rbacService, JobNotificationTrigger jobNotificationTrigger, ProjectDefaultTagService projectDefaultTagService, ObjectMapper objectMapper,
+                            WorkspaceBranchPolicy workspaceBranchPolicy, JobOutcomeMetrics outcomes) {
+        this.workspaceBranchPolicy = workspaceBranchPolicy;
+        this.outcomes = outcomes;
         this.jobRepository = jobRepository;
         this.contentRepository = contentRepository;
         this.organizationRepository = organizationRepository;
@@ -606,10 +611,22 @@ public class RemoteTfeService {
         return userCanApprove.get() || hasProjectAccess(workspace, currentUser, rbacService::canApproveJob);
     }
 
+    private static boolean isRemoteStateReader(JwtAuthenticationToken user) {
+        return user != null && "remote-state-read".equals(user.getTokenAttributes().get("executorPurpose"));
+    }
+
+    private static boolean matchesReaderOrganization(Organization organization, JwtAuthenticationToken user) {
+        return organization != null && organization.getId() != null
+                && InternalTokenClassifier.classify(user.getTokenAttributes()) == InternalTokenType.WORKSPACE_EXECUTOR
+                && organization.getId().toString().equals(user.getTokenAttributes().get("organizationId"));
+    }
+
     EntitlementData getOrgEntitlementSet(String organizationName, JwtAuthenticationToken currentUser) {
         Organization organization = organizationRepository.getOrganizationByName(organizationName);
 
-        if (organization != null && (validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
+        if (organization != null && (isRemoteStateReader(currentUser)
+                ? matchesReaderOrganization(organization, currentUser)
+                : validateUserIsMemberOrg(organization, currentUser) || validateUserLimitedWorkspaceAccess(organization, currentUser))) {
             EntitlementModel entitlementModel = new EntitlementModel();
             entitlementModel.setId("org-" + organizationName);
             Map<String, Object> entitlementAttributes = new HashMap<>();
@@ -707,6 +724,19 @@ public class RemoteTfeService {
     WorkspaceData getWorkspace(String organizationName, String workspaceName, Map<String, Object> otherAttributes,
                                JwtAuthenticationToken currentUser) {
         Workspace workspace = workspaceRepository.getByOrganizationNameAndName(organizationName, workspaceName);
+        if (workspace != null && isRemoteStateReader(currentUser)) {
+            authorizeStateRead(workspace, currentUser);
+            // Omit VCS, sharing and run metadata from remote state lookups.
+            WorkspaceModel model = new WorkspaceModel();
+            model.setId(workspace.getId().toString());
+            model.setType("workspaces");
+            model.setAttributes(Map.of("name", workspace.getName(),
+                    "terraform-version", toExposedTerraformVersion(workspace.getTerraformVersion()),
+                    "permissions", Map.of("can-read-state-versions", true)));
+            WorkspaceData data = new WorkspaceData();
+            data.setData(model);
+            return data;
+        }
         return getWorkspace(workspace, otherAttributes, currentUser);
     }
 
@@ -1350,11 +1380,23 @@ public class RemoteTfeService {
             }
             newWorkspace.setExecutionMode(executionMode);
 
-            if (workspaceData.getData().getRelationships() != null && workspaceData.getData().getRelationships().getProject() != null) {
-                log.info("Setting project for workspace {}", newWorkspace.getName());
-                String projectId = workspaceData.getData().getRelationships().getProject().getData().getId();
-                log.info("Project Id: {}", projectId);
-                Project project = projectRepository.getReferenceById(UUID.fromString(projectId));
+            io.terrakube.api.plugin.state.model.workspace.Relationships relationships =
+                    workspaceData.getData().getRelationships();
+            Project project = null;
+            if (relationships != null && relationships.getProject() != null) {
+                Resource projectData = relationships.getProject().getData();
+                if (projectData != null && projectData.getId() != null) {
+                    log.info("Setting project for workspace {}", newWorkspace.getName());
+                    String projectId = projectData.getId();
+                    log.info("Project Id: {}", projectId);
+                    project = projectRepository.getReferenceById(UUID.fromString(projectId));
+                    newWorkspace.setProject(project);
+                }
+            } else {
+                workspaceProjectAssignmentWriter.applyOrganizationDefaultProject(newWorkspace);
+                project = newWorkspace.getProject();
+            }
+            if (project != null) {
                 newWorkspace.setProject(project);
                 // Request, then project, then organization: the same rule the Elide create applies.
                 ExecutionMode projectMode = ProjectWorkspaceDefaults.executionMode(project);
@@ -1372,7 +1414,6 @@ public class RemoteTfeService {
                 }
             }
             // go-tfe sends list-style tags as "tags" and key/value tags as "tag-bindings"
-            io.terrakube.api.plugin.state.model.workspace.Relationships relationships = workspaceData.getData().getRelationships();
             if (relationships != null) {
                 // Both lists count toward the workspace limit; checked before anything is saved
                 Set<String> requestedKeys = new HashSet<>(keyOnlyTagNames(relationships.getTags()));
@@ -1694,6 +1735,9 @@ public class RemoteTfeService {
         }
         if (workspace == null) {
             return;
+        }
+        if (isRemoteStateReader(currentUser) && !matchesReaderOrganization(workspace.getOrganization(), currentUser)) {
+            throw new org.springframework.security.access.AccessDeniedException("Remote state organization mismatch");
         }
         InternalTokenType tokenType = InternalTokenClassifier.classify(currentUser.getTokenAttributes());
         if (tokenType == InternalTokenType.WORKSPACE_EXECUTOR) {
@@ -2621,8 +2665,10 @@ public class RemoteTfeService {
         }
 
         try {
+            JobStatus before = job.getStatus();
             job.setStatus(JobStatus.cancelled);
             job = jobRepository.save(job);
+            outcomes.afterWrite(job, before);
             jobNotificationTrigger.notifyStatusChanged(job);
             scheduleJobService.deleteJobContext(job.getId());
         } catch (ParseException | SchedulerException e) {

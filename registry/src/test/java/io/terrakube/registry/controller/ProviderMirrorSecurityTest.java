@@ -60,7 +60,7 @@ class ProviderMirrorSecurityTest {
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(
                         new ProviderMirrorWebServiceImpl(mirrorService, storageService, ticketService, moduleAuthorizationService))
-                .setControllerAdvice(new StorageExceptionHandler())
+                .setControllerAdvice(new StorageExceptionHandler(), new ProviderMirrorExceptionHandler())
                 .build();
     }
 

@@ -1,8 +1,8 @@
 package io.terrakube.api.plugin.elide;
 
 import com.yahoo.elide.Elide;
-import com.yahoo.elide.ElideSettings;
 import com.yahoo.elide.ElideSettings.ElideSettingsBuilder;
+import com.yahoo.elide.ElideSettings;
 import com.yahoo.elide.RefreshableElide;
 import com.yahoo.elide.core.TransactionRegistry;
 import com.yahoo.elide.core.datastore.DataStore;
@@ -10,6 +10,9 @@ import com.yahoo.elide.core.dictionary.EntityDictionary;
 import com.yahoo.elide.core.utils.ClassScanner;
 import com.yahoo.elide.graphql.GraphQLSettingsBuilderCustomizer;
 import com.yahoo.elide.jsonapi.JsonApiSettingsBuilderCustomizer;
+
+import io.terrakube.api.rs.checks.project.PolicyProjectAccess;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -49,9 +52,9 @@ public class ProtectedFieldElideConfiguration {
 
     @Bean
     public RefreshableElide refreshableElide(ElideSettingsBuilder elideSettingsBuilder, EntityDictionary dictionary,
-                                             TransactionRegistry transactionRegistry) {
+                                             TransactionRegistry transactionRegistry, PolicyProjectAccess access) {
         return new RefreshableElide(new ProtectedFieldGuardElide(elideSettingsBuilder.build(), transactionRegistry,
-                dictionary.getScanner()));
+                dictionary.getScanner(), access));
     }
 
     static final class ProtectedFieldGuardElide extends Elide {
@@ -59,9 +62,9 @@ public class ProtectedFieldElideConfiguration {
         private final DataStore guardedDataStore;
 
         ProtectedFieldGuardElide(ElideSettings settings, TransactionRegistry transactionRegistry,
-                                 ClassScanner scanner) {
+                                 ClassScanner scanner, PolicyProjectAccess access) {
             super(settings, transactionRegistry, scanner, true);
-            this.guardedDataStore = new ProtectedFieldGuardDataStore(super.getDataStore());
+            this.guardedDataStore = new ProtectedFieldGuardDataStore(super.getDataStore(), access);
         }
 
         @Override

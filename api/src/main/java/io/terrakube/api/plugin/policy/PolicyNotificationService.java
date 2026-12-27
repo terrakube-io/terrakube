@@ -42,6 +42,13 @@ public class PolicyNotificationService {
         for (PolicySet policySet : violatedPolicySets) {
             NotificationConfiguration config = policySet.getNotificationConfiguration();
             if (config != null) {
+                UUID jobOrgId = job.getOrganization() != null ? job.getOrganization().getId() : null;
+                UUID configOrgId = config.getOrganization() != null ? config.getOrganization().getId() : null;
+                if (jobOrgId == null || configOrgId == null || !jobOrgId.equals(configOrgId)) {
+                    log.error("Skipping policy notification for PolicySet {} Job {}: notification configuration {} does not belong to job organization {}",
+                            policySet.getName(), job.getId(), config.getId(), jobOrgId);
+                    continue;
+                }
                 try {
                     // UI links, built like JobNotificationTrigger (the API host does not serve UI routes).
                     String workspaceUrl = String.format("%s/organizations/%s/workspaces/%s", uiUrl,

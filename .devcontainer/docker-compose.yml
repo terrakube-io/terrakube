@@ -28,6 +28,7 @@ x-api: &api_env
   AzBuilderExecutorUrl: http://terrakube-executor:8090/api/v1/terraform-rs
   PatSecret: ${PAT_SECRET}
   InternalSecret: ${INTERNAL_SECRET}
+  ExecutorBootstrapAuthEnabled: "true"
   DexIssuerUri: https://terrakube-dex.${DOMAIN}/dex
   StorageType: AWS
   AwsStorageAccessKey: $TK_OUTPUT_ACCESS_KEY
@@ -49,18 +50,11 @@ x-api: &api_env
 
 x-executor: &executor_env
   TerrakubeEnableSecurity: "true"
-  InternalSecret: ${INTERNAL_SECRET}
-  TerraformStateType: AwsTerraformStateImpl
-  AwsTerraformStateAccessKey: $TK_OUTPUT_ACCESS_KEY
-  AwsTerraformStateSecretKey: $TK_OUTPUT_SECRET_KEY
-  AwsTerraformStateBucketName: $TK_OUTPUT_BUCKET_NAME
-  AwsTerraformStateRegion: ${TK_OUTPUT_BUCKET_REGION}
-  AwsEndpoint: $TK_OUTPUT_ENDPOINT
-  TerraformOutputType: AwsTerraformOutputImpl
-  AwsTerraformOutputAccessKey: $TK_OUTPUT_ACCESS_KEY
-  AwsTerraformOutputSecretKey: $TK_OUTPUT_SECRET_KEY
-  AwsTerraformOutputBucketName: $TK_OUTPUT_BUCKET_NAME
-  AwsTerraformOutputRegion: ${TK_OUTPUT_BUCKET_REGION}
+  ExecutorBootstrapAuthEnabled: "true"
+  ExecutorRedisEnabled: "false"
+  LogViaApi: "true"
+  TerraformStateHttpBackend: "true"
+  TerraformStateType: ApiTerraformStateImpl
   AzBuilderApiUrl: https://terrakube-api.${DOMAIN}
   ExecutorFlagBatch: "false"
   ExecutorFlagDisableAcknowledge: "false"
@@ -69,9 +63,6 @@ x-executor: &executor_env
   TerrakubeRegistryDomain: terrakube-registry.${DOMAIN}
   TerrakubeApiUrl: https://terrakube-api.${DOMAIN}
   CustomTerraformReleasesUrl: "https://releases.hashicorp.com/terraform/index.json"
-  TerrakubeRedisHostname: ${TK_REDIS_CONTAINER_NAME}
-  TerrakubeRedisPort: 6379
-  TerrakubeRedisPassword: ${TK_REDIS_PASSWORD}
   SERVICE_BINDING_ROOT: /mnt/platform/bindings
 
 x-registry: &registry_env
@@ -219,10 +210,10 @@ x-traefik_dev_labels: &traefik_dev_labels
   traefik.http.middlewares.terrakube-dex-redirect-https.redirectscheme.scheme: https
   ## Allow CORs from Terrakube UI
   traefik.http.middlewares.terrakube-dex-allow-origin.headers.accesscontrolallowmethods: GET, PATCH, PUT, POST, DELETE, HEAD, OPTIONS
-  traefik.http.middlewares.terrakube-dex-allow-origin.headers.accesscontrolallowheaders: Content-Type, Accept, Authorization, X-Requested-With, Origin, *
+  traefik.http.middlewares.terrakube-dex-allow-origin.headers.accesscontrolallowheaders: Content-Type, Accept, Authorization, Range, X-Requested-With, Origin, *
   traefik.http.middlewares.terrakube-dex-allow-origin.headers.accesscontrolalloworiginlist: https://terrakube.${DOMAIN}
   traefik.http.middlewares.terrakube-dex-allow-origin.headers.accesscontrolallowcredentials: true
-  traefik.http.middlewares.terrakube-dex-allow-origin.headers.accessControlExposeHeaders: Cache-Control, Content-Language, Content-Length, Content-Type, Expires, Last-Modified, Pragma, x-amz-server-side-encryption, x-amz-request-id, x-amz-id-2, ETag, x-terraform-get, X-Terrakube-Output-Incomplete
+  traefik.http.middlewares.terrakube-dex-allow-origin.headers.accessControlExposeHeaders: Cache-Control, Content-Language, Content-Length, Content-Range, Content-Type, Expires, Last-Modified, Pragma, x-amz-server-side-encryption, x-amz-request-id, x-amz-id-2, ETag, x-terraform-get, X-Terrakube-Output-Incomplete
   traefik.http.middlewares.terrakube-dex-allow-origin.headers.accesscontrolmaxage: 86400
   traefik.http.middlewares.terrakube-dex-allow-origin.headers.addvaryheader: true
 

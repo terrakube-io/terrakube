@@ -247,7 +247,7 @@ Downstream triggers fire **only** when upstream work actually altered infrastruc
 1. **Flow Type Qualification**: A step with flow type `terraformApply`, `terraformDestroy`, or `customScripts` must have completed successfully. Plan-only runs never fire run triggers.
 2. **Terraform State Identity Check**:
    - Queries `historyRepository.findFirstByWorkspaceAndJobReferenceOrderByCreatedDateDesc` for the state produced by the current job.
-   - Queries `historyRepository.findFirstByWorkspaceAndCreatedDateLessThanOrderByCreatedDateDesc` for the baseline state prior to state write time.
+   - Queries `historyRepository.findFirstByWorkspaceAndCreatedDateLessThanEqualAndIdNotOrderByCreatedDateDescIdDesc` for the baseline: the newest other state not later than the job's own state, the job's own history row excluded by id.
    - Compares state identity:
      ```java
      boolean serialChanged = jobHistory.get().getSerial() > baseline.get().getSerial();

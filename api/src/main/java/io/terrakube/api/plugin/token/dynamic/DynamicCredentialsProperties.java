@@ -21,6 +21,9 @@ public class DynamicCredentialsProperties {
     /** Lifetime of issued dynamic-credential JWTs in minutes. */
     private int ttl = 30;
 
+    /** JWS algorithm of issued dynamic-credential JWTs: {@code RS256} or {@code RS512}. */
+    private String algorithm = "RS512";
+
     /** Signing backend: {@code pem} or {@code aws-kms}. */
     private String signingProvider = "pem";
 

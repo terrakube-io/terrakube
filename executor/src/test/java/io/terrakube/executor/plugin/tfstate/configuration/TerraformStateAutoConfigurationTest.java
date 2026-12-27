@@ -8,6 +8,7 @@ import io.terrakube.executor.plugin.tfstate.TerraformStateMetadataService;
 import io.terrakube.executor.plugin.tfstate.TerraformStatePathService;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.aws.AwsTerraformStateProperties;
+import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateImpl;
 import io.terrakube.executor.plugin.tfstate.azure.AzureTerraformStateProperties;
 import io.terrakube.executor.plugin.tfstate.gcp.GcpStorageClientsTest;
 import io.terrakube.executor.plugin.tfstate.gcp.GcpTerraformStateImpl;
@@ -98,6 +99,67 @@ class TerraformStateAutoConfigurationTest {
         HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
         assertInstanceOf(AwsTerraformStateImpl.class, httpState.getDelegate());
         assertEquals(360, httpState.getTokenTtlMinutes());
+    }
+
+    @Test
+    void terraformStateUsesHttpBackendForAzureWithoutAnAccessKey() {
+        TerraformStateAutoConfiguration config = new TerraformStateAutoConfiguration();
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.AzureTerraformStateImpl);
+        props.setHttpBackend(false);
+
+        AzureTerraformStateProperties azureProps = new AzureTerraformStateProperties();
+        azureProps.setStorageAccountName("terrakubestorage");
+        azureProps.setStorageContainerName("tfstate");
+        azureProps.setStorageAccessKey("");
+
+        TerraformState state = config.terraformState(
+                mock(TerrakubeClient.class),
+                props,
+                azureProps,
+                new AwsTerraformStateProperties(),
+                new GcpTerraformStateProperties(),
+                new TerraformStatePathService(),
+                new TerraformOutputPathService(),
+                mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class),
+                mock(WorkspaceSecurity.class)
+        );
+
+        // Without a key the azurerm backend would sign in with the run's ARM_* identity, so state goes
+        // through the Terrakube API even though TerraformStateHttpBackend is false.
+        HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
+        AzureTerraformStateImpl azureState = assertInstanceOf(AzureTerraformStateImpl.class, httpState.getDelegate());
+        assertEquals("https://terrakubestorage.blob.core.windows.net", azureState.getBlobServiceClient().getAccountUrl());
+    }
+
+    @Test
+    void terraformStateKeepsAzurermBackendWhenAnAzureAccessKeyIsConfigured() {
+        TerraformStateAutoConfiguration config = new TerraformStateAutoConfiguration();
+        TerraformStateProperties props = new TerraformStateProperties();
+        props.setType(TerraformStateType.AzureTerraformStateImpl);
+        props.setHttpBackend(false);
+
+        AzureTerraformStateProperties azureProps = new AzureTerraformStateProperties();
+        azureProps.setStorageAccountName("terrakubestorage");
+        azureProps.setStorageContainerName("tfstate");
+        azureProps.setStorageAccessKey("dGVycmFrdWJlLXRlc3QtYWNjb3VudC1rZXk=");
+
+        TerraformState state = config.terraformState(
+                mock(TerrakubeClient.class),
+                props,
+                azureProps,
+                new AwsTerraformStateProperties(),
+                new GcpTerraformStateProperties(),
+                new TerraformStatePathService(),
+                new TerraformOutputPathService(),
+                mock(TerraformStateMetadataService.class),
+                mock(StorageRetryMetrics.class),
+                mock(WorkspaceSecurity.class)
+        );
+
+        AzureTerraformStateImpl azureState = assertInstanceOf(AzureTerraformStateImpl.class, state);
+        assertEquals("dGVycmFrdWJlLXRlc3QtYWNjb3VudC1rZXk=", azureState.getStorageAccessKey());
     }
 
     @Test

@@ -16,6 +16,7 @@ public class ExecutorSecretEnvironmentPostProcessor implements EnvironmentPostPr
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        if (BootstrapConfigurationGuard.enabled(environment)) return;
         if (environment.getPropertySources().contains(PROPERTY_SOURCE_NAME)) {
             return;
         }

@@ -1,4 +1,4 @@
-import type { API_SCHEMA, ApiTypeName } from "../generated/apiResources";
+import type { API_SCHEMA, ApiAttributes, ApiTypeName } from "../generated/apiResources";
 
 type Schema = typeof API_SCHEMA;
 
@@ -9,7 +9,7 @@ type Relationships<N extends ApiTypeName> = Schema[N]["relationships"];
 type Relationship<N extends ApiTypeName, R extends RelationshipName<N>> = Relationships<N>[R & keyof Relationships<N>];
 
 /** The attribute names the API serves for a type. */
-export type AttributeName<N extends ApiTypeName> = Schema[N]["attributes"][number];
+export type AttributeName<N extends ApiTypeName> = N extends ApiTypeName ? keyof ApiAttributes[N] & string : never;
 
 /** The relationship names the API serves for a type. */
 export type RelationshipName<N extends ApiTypeName> = keyof Relationships<N> & string;

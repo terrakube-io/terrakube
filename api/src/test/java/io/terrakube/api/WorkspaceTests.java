@@ -8,6 +8,10 @@ import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import io.terrakube.api.repository.HistoryRepository;
+import io.terrakube.api.repository.SshRepository;
+import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.ssh.Ssh;
+import io.terrakube.api.rs.ssh.SshType;
 import io.terrakube.api.rs.team.Team;
 
 import java.io.File;
@@ -23,6 +27,9 @@ class WorkspaceTests extends ServerApplicationTests {
 
     @Autowired
     private HistoryRepository historyRepository;
+
+    @Autowired
+    private SshRepository sshRepository;
 
     @BeforeEach
     public void setup() {
@@ -861,6 +868,137 @@ class WorkspaceTests extends ServerApplicationTests {
                     .statusCode(HttpStatus.CREATED.value());
         } finally {
             workspaceRepository.deleteById(legacy.getId());
+        }
+    }
+
+    @Test
+    void moduleSshKeyMustBelongToWorkspaceOrganization() {
+        Organization orgA = organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8"))
+                .orElseThrow();
+        Organization orgB = new Organization();
+        orgB.setName("other-ssh-org-" + UUID.randomUUID().toString().substring(0, 8));
+        orgB.setDescription("Other org for SSH key isolation test");
+        orgB = organizationRepository.save(orgB);
+
+        Ssh sshA = new Ssh();
+        sshA.setName("org-a-key");
+        sshA.setDescription("Org A key");
+        sshA.setPrivateKey("org-a-private-key");
+        sshA.setSshType(SshType.ed25519);
+        sshA.setOrganization(orgA);
+        sshA = sshRepository.save(sshA);
+
+        Ssh sshB = new Ssh();
+        sshB.setName("org-b-key");
+        sshB.setDescription("Org B key");
+        sshB.setPrivateKey("org-b-private-key");
+        sshB.setSshType(SshType.ed25519);
+        sshB.setOrganization(orgB);
+        sshB = sshRepository.save(sshB);
+
+        io.terrakube.api.rs.workspace.Workspace ws = new io.terrakube.api.rs.workspace.Workspace();
+        ws.setName("ssh-scope-ws-" + UUID.randomUUID().toString().substring(0, 8));
+        ws.setSource("empty");
+        ws.setBranch("remote-content");
+        ws.setTerraformVersion("1.0.11");
+        ws.setOrganization(orgA);
+        ws = workspaceRepository.save(ws);
+
+        String pat = generatePAT("TERRAKUBE_DEVELOPERS");
+        String orgPath = "/api/v1/organization/" + orgA.getId();
+        try {
+            // CREATE with foreign-org moduleSshKey -> 403
+            given()
+                    .headers("Authorization", "Bearer " + pat, "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"name\": \"ssh-create-blocked-" + UUID.randomUUID().toString().substring(0, 8) + "\",\n" +
+                            "      \"source\": \"empty\",\n" +
+                            "      \"branch\": \"remote-content\",\n" +
+                            "      \"terraformVersion\": \"1.0.11\",\n" +
+                            "      \"moduleSshKey\": \"" + sshB.getId() + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .post(orgPath + "/workspace")
+                    .then()
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+
+            // PATCH with foreign-org moduleSshKey -> 403
+            given()
+                    .headers("Authorization", "Bearer " + pat, "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + ws.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"moduleSshKey\": \"" + sshB.getId() + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch(orgPath + "/workspace/" + ws.getId())
+                    .then()
+                    .statusCode(HttpStatus.FORBIDDEN.value());
+
+            // PATCH with malformed moduleSshKey -> 400
+            given()
+                    .headers("Authorization", "Bearer " + pat, "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + ws.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"moduleSshKey\": \"not-a-uuid\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch(orgPath + "/workspace/" + ws.getId())
+                    .then()
+                    .statusCode(HttpStatus.BAD_REQUEST.value());
+
+            // PATCH with same-org moduleSshKey -> 204
+            given()
+                    .headers("Authorization", "Bearer " + pat, "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + ws.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"moduleSshKey\": \"" + sshA.getId() + "\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch(orgPath + "/workspace/" + ws.getId())
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+
+            // PATCH clearing moduleSshKey with empty string (UI behavior) -> 204
+            given()
+                    .headers("Authorization", "Bearer " + pat, "Content-Type", "application/vnd.api+json")
+                    .body("{\n" +
+                            "  \"data\": {\n" +
+                            "    \"type\": \"workspace\",\n" +
+                            "    \"id\": \"" + ws.getId() + "\",\n" +
+                            "    \"attributes\": {\n" +
+                            "      \"moduleSshKey\": \"\"\n" +
+                            "    }\n" +
+                            "  }\n" +
+                            "}")
+                    .when()
+                    .patch(orgPath + "/workspace/" + ws.getId())
+                    .then()
+                    .statusCode(HttpStatus.NO_CONTENT.value());
+        } finally {
+            workspaceRepository.deleteById(ws.getId());
+            sshRepository.deleteById(sshA.getId());
+            sshRepository.deleteById(sshB.getId());
+            organizationRepository.deleteById(orgB.getId());
         }
     }
 

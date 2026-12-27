@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.storage.controller;
 
+import io.terrakube.api.plugin.storage.PayloadTooLargeException;
+import io.terrakube.api.plugin.storage.StateHistoryAlreadyExistsException;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -22,5 +24,17 @@ public class StorageExceptionHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(HttpHeaders.RETRY_AFTER, "5")
                 .build();
+    }
+
+    @ExceptionHandler(PayloadTooLargeException.class)
+    public ResponseEntity<Void> handlePayloadTooLarge(PayloadTooLargeException exception) {
+        log.warn("Rejected oversized storage payload: {}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build();
+    }
+
+    @ExceptionHandler(StateHistoryAlreadyExistsException.class)
+    public ResponseEntity<Void> handleStateHistoryAlreadyExists(StateHistoryAlreadyExistsException exception) {
+        log.warn("Rejected immutable state history overwrite: {}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).build();
     }
 }

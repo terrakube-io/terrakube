@@ -67,7 +67,7 @@ public class JwksController {
         jwkElement.setE(rsa.getPublicExponent().toString());
         jwkElement.setKid(properties.getKid());
         jwkElement.setUse("sig");
-        jwkElement.setAlg(DynamicCredentialSigner.ALGORITHM.getName());
+        jwkElement.setAlg(signingProvider.algorithm().getName());
 
         JwkData jwkData = new JwkData();
         jwkData.setKeys(List.of(jwkElement));
