@@ -29,6 +29,7 @@ window._env_ = {
 const getMock = jest.fn();
 const postMock = jest.fn();
 const patchMock = jest.fn();
+const graphqlPostMock = jest.fn();
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
@@ -44,7 +45,12 @@ jest.mock("../../../config/axiosConfig", () => ({
   },
   axiosRegistry: { get: jest.fn().mockResolvedValue({ data: { data: [] } }) },
   getErrorMessage: (err: any) => err?.message || "Error",
+  axiosGraphQL: { post: (...args: unknown[]) => graphqlPostMock(...args) },
 }));
+
+// No stored policy evaluations unless a test asks for them; Details must then decide from the run
+// context alone, as before stored evaluations were read.
+graphqlPostMock.mockResolvedValue({ data: { data: { organization: { edges: [] } } } });
 
 const useStructuredOutputStreamMock = jest.fn();
 
@@ -927,6 +933,154 @@ describe("run actions", () => {
     rerender(<DetailsJob jobId="8" />);
 
     await waitFor(() => expect(screen.queryByText("Cancel this run?")).not.toBeInTheDocument());
+  });
+});
+
+describe("policy override at a later approval gate (#4222)", () => {
+  beforeEach(() => {
+    useStructuredOutputStreamMock.mockReturnValue(null);
+    sessionStorage.setItem("ORGANIZATION_ARCHIVE", "org-1");
+  });
+
+  afterEach(() => {
+    graphqlPostMock.mockReset();
+    graphqlPostMock.mockResolvedValue({ data: { data: { organization: { edges: [] } } } });
+  });
+
+  // The run context still lists the soft-mandatory violation the policy gate was overridden for; it
+  // is written by the plan step and never updated by the override.
+  const contextWithSoftViolation = {
+    policyEvaluation: {
+      jobId: 7,
+      stepId: "step-plan",
+      softMandatoryViolations: 1,
+      hardMandatoryViolations: 0,
+      results: [
+        {
+          policySetName: "tagging-rules",
+          enforcementLevel: "soft-mandatory",
+          softMandatoryViolations: 1,
+          violations: [
+            { ruleId: "require_owner_tag", address: "aws_instance.web", message: "Resource group missing owner tag" },
+          ],
+        },
+      ],
+    },
+  };
+
+  const storedEvaluations = (overridden: boolean) => ({
+    data: {
+      data: {
+        organization: {
+          edges: [
+            {
+              node: {
+                job: {
+                  edges: [
+                    {
+                      node: {
+                        id: "7",
+                        policyEvaluation: {
+                          edges: [
+                            {
+                              node: {
+                                id: "eval-1",
+                                status: "FAILED",
+                                hardMandatoryViolations: 0,
+                                softMandatoryViolations: 1,
+                                step: { edges: [{ node: { id: "step-plan" } }] },
+                                override: { edges: overridden ? [{ node: { id: "override-1" } }] : [] },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  const mockWaitingRun = (context: () => object = () => contextWithSoftViolation) =>
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.includes("/context/v1/")
+          ? context()
+          : {
+              data: { id: "7", attributes: { status: "waitingApproval", createdBy: "runner@example.com" } },
+              included: [
+                {
+                  id: "step-plan",
+                  type: "step",
+                  attributes: { name: "Terraform Plan", status: "completed", stepNumber: "100" },
+                },
+                {
+                  id: "step-approve",
+                  type: "step",
+                  attributes: { name: "Approve Infrastructure Changes", status: "waitingApproval", stepNumber: "200" },
+                },
+              ],
+            },
+      })
+    );
+
+  it("shows the normal plan approval bar and an Overridden verdict at the downstream approval step", async () => {
+    mockWaitingRun();
+    graphqlPostMock.mockResolvedValueOnce(storedEvaluations(true));
+    render(<DetailsJob jobId="7" canApprove />);
+
+    const bar = await screen.findByRole("region", { name: "Run approval" });
+    await waitFor(() => expect(within(bar).getByText("Overridden")).toBeInTheDocument());
+    expect(screen.getByTestId("approve-run")).toBeInTheDocument();
+    expect(screen.getByTestId("policy-overridden-note")).toBeInTheDocument();
+    expect(screen.queryByTestId("override-button")).not.toBeInTheDocument();
+    expect(screen.queryByText("Action required")).not.toBeInTheDocument();
+  });
+
+  it("keeps the policy override gate while the soft-mandatory violation is not overridden", async () => {
+    mockWaitingRun();
+    graphqlPostMock.mockResolvedValueOnce(storedEvaluations(false));
+    render(<DetailsJob jobId="7" canApprove />);
+
+    expect(await screen.findByTestId("override-button")).toBeInTheDocument();
+    expect(screen.getByText("Action required")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Run approval" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("approve-run")).not.toBeInTheDocument();
+  });
+
+  it("keeps the gate when a later plan reports a new violation and the stored evaluations cannot be re-read", async () => {
+    // Plan A was overridden; the same run then reaches plan B, whose context carries a new
+    // soft-mandatory violation. The GraphQL refresh for plan B fails, so only plan A's evaluation is
+    // known - it says nothing about plan B, so the context's block must stay in place.
+    let contextStepId = "step-plan";
+    let storedEvaluationsReadable = true;
+    mockWaitingRun(() => ({
+      policyEvaluation: { ...contextWithSoftViolation.policyEvaluation, stepId: contextStepId },
+    }));
+    graphqlPostMock.mockImplementation(() =>
+      storedEvaluationsReadable ? Promise.resolve(storedEvaluations(true)) : Promise.reject(new Error("GraphQL down"))
+    );
+    const { rerender } = render(<DetailsJob jobId="7" canApprove />);
+
+    const bar = await screen.findByRole("region", { name: "Run approval" });
+    await waitFor(() => expect(within(bar).getByText("Overridden")).toBeInTheDocument());
+    expect(screen.getByTestId("approve-run")).toBeInTheDocument();
+
+    contextStepId = "step-plan-2";
+    storedEvaluationsReadable = false;
+    // A live push from the executor makes the page re-read the run context, in the same mounted component.
+    useStructuredOutputStreamMock.mockReturnValue({ phase: "plan", changes: {}, jobDiagnostics: {} });
+    rerender(<DetailsJob jobId="7" canApprove />);
+
+    await waitFor(() => expect(screen.queryByTestId("approve-run")).not.toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Run approval" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("override-button")).toBeInTheDocument();
+    expect(screen.getByText("Action required")).toBeInTheDocument();
   });
 });
 
