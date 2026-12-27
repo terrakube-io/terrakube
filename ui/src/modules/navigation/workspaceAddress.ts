@@ -10,11 +10,13 @@ export const WorkspaceRouter = createContext<{ location: Location; navigate: Nav
 function namedWorkspacePath(org: string, workspace: string) {
   // These names collide with static routes or URL path normalization.
   if ([org, workspace].some((name) => !name || [".", ".."].includes(name) || /[/*]/.test(name))) return null;
-  if (["create", "import"].includes(workspace.toLowerCase()) || isOrgId(org)) return null;
+  if (["create", "import"].includes(workspace.toLowerCase()) || isOrgId(org) || isOrgId(workspace)) return null;
   return `/organizations/${encodeURIComponent(org)}/workspaces/${encodeURIComponent(workspace)}`;
 }
 
-export function useNamedWorkspacePath(organizationId: string, id?: string, orgName?: string, workspaceName?: string) {
+export type RunLink = (id: string) => { to: string; mask?: string };
+
+export function useWorkspaceLink(organizationId: string, id?: string, orgName?: string, workspaceName?: string) {
   const router = useContext(WorkspaceRouter);
   const idPath = `/organizations/${organizationId}/workspaces/${id}`;
   const namedPath = orgName && workspaceName ? namedWorkspacePath(orgName, workspaceName) : null;
@@ -34,5 +36,9 @@ export function useNamedWorkspacePath(organizationId: string, id?: string, orgNa
     );
   }, [namedPath, organizationId, id, router, idPath]);
 
-  return namedPath ?? idPath;
+  // Links expose the readable href, but navigating inside the app must keep the UUID params.
+  return (suffix = "") => ({
+    to: idPath + suffix,
+    mask: namedPath ? namedPath + suffix : undefined,
+  });
 }

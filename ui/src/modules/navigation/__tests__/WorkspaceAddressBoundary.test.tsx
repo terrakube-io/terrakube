@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createBrowserRouter, Outlet, RouterProvider, useLocation, useParams, useRoutes } from "react-router-dom";
-import { useNamedWorkspacePath } from "../workspaceAddress";
+import { useWorkspaceLink } from "../workspaceAddress";
 import { workspacePage } from "@/domain/Home/pageKey";
 import { WorkspaceAddressBoundary } from "../WorkspaceAddressBoundary";
 import { findWorkspaceByName, resolveOrganization } from "../navigationService";
@@ -12,7 +12,7 @@ const internal = `/organizations/${orgId}/workspaces/${workspaceId}`;
 const named = "/organizations/example/workspaces/networking";
 function Page() {
   const params = useParams();
-  useNamedWorkspacePath(params.orgid!, params.id, "example", "networking");
+  useWorkspaceLink(params.orgid!, params.id, "example", "networking");
   return <output>{JSON.stringify([params.orgid, params.id, useLocation().pathname])}</output>;
 }
 // A tab renders its own routes with a location override. Its inner navigator
@@ -85,4 +85,27 @@ it.each(["organization", "workspace"])("shows the same rename guidance for a mis
   expect(await screen.findByText("Workspace not found")).toBeInTheDocument();
   expect(screen.getByText(/organization or workspace may have been renamed/i)).toBeInTheDocument();
   expect(screen.queryByText(workspaceId, { exact: false })).toBeNull();
+});
+
+it.each([
+  [`/organizations/example/workspaces/${workspaceId}`, 1, 0],
+  [`/organizations/${orgId}/workspaces/networking`, 0, 1],
+] as const)("resolves only the name in %s", async (path, orgLookups, workspaceLookups) => {
+  open(path + "/states");
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    JSON.stringify([orgId, workspaceId, internal + "/states"])
+  );
+  await waitFor(() => expect(window.location.pathname).toBe(named + "/states"));
+  expect(resolveOrganization).toHaveBeenCalledTimes(orgLookups);
+  expect(findWorkspaceByName).toHaveBeenCalledTimes(workspaceLookups);
+});
+
+it("retries a failed lookup without leaving the shared link", async () => {
+  jest.mocked(findWorkspaceByName).mockRejectedValueOnce(new Error("GraphQL request failed"));
+  const path = named + "/runs/42?tab=logs#output";
+  open(path);
+  fireEvent.click(await screen.findByRole("button", { name: /Try again/ }));
+  expect(await screen.findByRole("status")).toHaveTextContent(internal + "/runs/42");
+  expect(findWorkspaceByName).toHaveBeenCalledTimes(2);
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(path);
 });

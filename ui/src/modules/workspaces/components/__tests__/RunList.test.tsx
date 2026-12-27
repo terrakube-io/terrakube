@@ -33,10 +33,12 @@ const job = (id: string, status: JobStatus, extra: Partial<FlatJob> = {}): FlatJ
   ...extra,
 });
 
+const runLink = (id: string) => ({ to: `/runs/${id}` });
+
 const renderList = (jobs: FlatJob[], source?: string) =>
   render(
     <MemoryRouter>
-      <RunList jobs={jobs} source={source} onRunClick={jest.fn()} runLink={(id) => `/runs/${id}`} />
+      <RunList jobs={jobs} source={source} onRunClick={jest.fn()} runLink={runLink} />
     </MemoryRouter>
   );
 
@@ -48,7 +50,7 @@ describe("RunList", () => {
     const jobs = [job("1", JobStatus.Completed), job("2", JobStatus.Failed)];
     const inWorkspace = (workspaceId: string) => (
       <MemoryRouter>
-        <RunList workspaceId={workspaceId} jobs={jobs} onRunClick={jest.fn()} runLink={(id) => `/runs/${id}`} />
+        <RunList workspaceId={workspaceId} jobs={jobs} onRunClick={jest.fn()} runLink={runLink} />
       </MemoryRouter>
     );
     const first = render(inWorkspace("ws-a"));
@@ -69,7 +71,7 @@ describe("RunList", () => {
         <RunList
           jobs={[job("5", JobStatus.WaitingApproval, { planAdd: 2, planChange: 1, planDestroy: 4 })]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
           policyByRun={{ "5": "OVERRIDDEN" }}
         />
@@ -90,7 +92,7 @@ describe("RunList", () => {
         <RunList
           jobs={[job("5", JobStatus.WaitingApproval)]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
           policyByRun={{ "5": "FAILED" }}
         />
@@ -108,7 +110,7 @@ describe("RunList", () => {
         <RunList
           jobs={[job("5", JobStatus.WaitingApproval)]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
           policyByRun={{ "5": "WARNING" }}
         />
@@ -124,7 +126,7 @@ describe("RunList", () => {
         <RunList
           jobs={[job("5", JobStatus.WaitingApproval)]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
           policyState="loading"
         />
@@ -141,7 +143,7 @@ describe("RunList", () => {
         <RunList
           jobs={[job("5", JobStatus.WaitingApproval, { planAdd: 1, planChange: 0, planDestroy: 0 })]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
           policyState="failed"
         />
@@ -194,13 +196,7 @@ describe("RunList", () => {
     const jobs = [job("1", JobStatus.Completed), job("2", JobStatus.WaitingApproval)];
     const { unmount } = render(
       <MemoryRouter>
-        <RunList
-          jobs={jobs}
-          onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
-          canApprove
-          onApproved={onApproved}
-        />
+        <RunList jobs={jobs} onRunClick={jest.fn()} runLink={runLink} canApprove onApproved={onApproved} />
       </MemoryRouter>
     );
 
@@ -225,7 +221,7 @@ describe("RunList", () => {
             job("2", JobStatus.WaitingApproval, { planAdd: 3, planChange: 1, planDestroy: 0 }),
           ]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
         />
       </MemoryRouter>
@@ -254,7 +250,7 @@ describe("RunList", () => {
         <RunList
           jobs={[job("5", JobStatus.WaitingApproval, { planAdd: 1, planChange: 0, planDestroy: 0 })]}
           onRunClick={jest.fn()}
-          runLink={(id) => `/runs/${id}`}
+          runLink={runLink}
           canApprove
           policyByRun={{}}
         />
@@ -320,7 +316,7 @@ describe("RunList", () => {
           <RunList
             jobs={[job("1", JobStatus.Completed), job("2", JobStatus.Completed), job("3", JobStatus.Completed)]}
             onRunClick={jest.fn()}
-            runLink={(id) => `/runs/${id}`}
+            runLink={runLink}
             policyByRun={policyByRun}
           />
         </MemoryRouter>

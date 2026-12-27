@@ -1,7 +1,8 @@
 import { ArrowLeftOutlined, LeftOutlined, RightOutlined, RollbackOutlined, UserOutlined } from "@ant-design/icons";
 import { Alert, Avatar, Button, Empty, Skeleton, Space, Tabs, Typography, message } from "antd";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import type { RunLink } from "@/modules/navigation/workspaceAddress";
+import { Link } from "react-router-dom";
 import ReactFlow, {
   Background,
   Controls,
@@ -16,7 +17,6 @@ import ReactFlow, {
 import "reactflow/dist/style.css";
 import JsonViewer from "@/components/display/JsonViewer";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
-import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { ErrorResource, FlatJobHistory, Resource, StateOutput, StateOutputResource, Workspace } from "../types";
 import { ResourceDrawer } from "../Workspaces/ResourceDrawer";
@@ -28,6 +28,7 @@ import { diffState } from "./stateDiff";
 
 type Props = {
   history: FlatJobHistory[];
+  runLink: RunLink;
   setStateDetailsVisible: (val: boolean) => void;
   stateDetailsVisible: boolean;
   workspace: Workspace;
@@ -54,15 +55,7 @@ const rawUrl = (output: string) => output.replace(/\.json(\?|$)/, ".raw.json$1")
 const UNAVAILABLE: NonNullable<Loaded> = { unavailable: true };
 const UNAVAILABLE_TEXT = "Raw state and version comparison are not available for this storage.";
 
-function VersionMeta({
-  item,
-  organizationId,
-  workspaceId,
-}: {
-  item: FlatJobHistory;
-  organizationId: string;
-  workspaceId: string;
-}) {
+function VersionMeta({ item, runLink }: { item: FlatJobHistory; runLink: RunLink }) {
   return (
     <p className="state-version-meta">
       <span>
@@ -76,9 +69,7 @@ function VersionMeta({
           Rollback to <code>#{item.jobReference}</code>
         </span>
       ) : (
-        <Link to={`/organizations/${organizationId}/workspaces/${workspaceId}/runs/${item.jobReference}`}>
-          Run #{item.jobReference}
-        </Link>
+        <Link {...runLink(item.jobReference)}>Run #{item.jobReference}</Link>
       )}
     </p>
   );
@@ -86,14 +77,13 @@ function VersionMeta({
 
 export const States = ({
   history,
+  runLink,
   setStateDetailsVisible,
   stateDetailsVisible,
   workspace,
   onRollback,
   manageState,
 }: Props) => {
-  const { orgid } = useParams();
-  const organizationId = orgid ?? sessionStorage.getItem(ORGANIZATION_ARCHIVE) ?? "";
   const [selectedId, setSelectedId] = useState<string>();
   const [stateJson, setStateJson] = useState<Loaded>();
   const [rawState, setRawState] = useState<Loaded>();
@@ -331,7 +321,7 @@ export const States = ({
                   <button type="button" className="state-version-title" onClick={() => select(item)}>
                     {item.title}
                   </button>
-                  <VersionMeta item={item} organizationId={organizationId} workspaceId={workspace.id} />
+                  <VersionMeta item={item} runLink={runLink} />
                 </div>
               </li>
             ))}
@@ -349,7 +339,7 @@ export const States = ({
           <Typography.Title level={3} id="state-version-title">
             {current.title}
           </Typography.Title>
-          <VersionMeta item={current} organizationId={organizationId} workspaceId={workspace.id} />
+          <VersionMeta item={current} runLink={runLink} />
         </div>
       </header>
 

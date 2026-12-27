@@ -23,6 +23,7 @@ type Props = {
   breadcrumbs?: {
     label: string;
     path?: string;
+    mask?: string;
   }[];
   actions?: React.ReactNode;
   width?: PageWidth;
@@ -71,7 +72,13 @@ export default function PageWrapper({
             return {
               // Two crumbs can link to the same page (the organization and "Workspaces" both open the list).
               key: `${index}:${bc.path ?? label}`,
-              title: bc.path ? <NavLink to={bc.path}>{label}</NavLink> : label,
+              title: bc.path ? (
+                <NavLink to={bc.path} mask={bc.mask}>
+                  {label}
+                </NavLink>
+              ) : (
+                label
+              ),
             };
           })}
         />

@@ -8,22 +8,28 @@ import { WorkspaceRouter } from "./workspaceAddress";
 import { findWorkspaceByName, resolveOrganization } from "./navigationService";
 
 function ResolveNames({ org, workspace }: { org: string; workspace: string }) {
-  const [error, setError] = useState<number>();
+  const [error, setError] = useState<404 | 503>();
+  const [attempt, setAttempt] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
     let active = true;
     async function lookup() {
-      const organization = await resolveOrganization(org);
-      const found = organization && (await findWorkspaceByName(organization.id, workspace));
+      const orgId = isOrgId(org) ? org : (await resolveOrganization(org))?.id;
       if (!active) return;
-      if (!organization || !found) {
+      if (!orgId) {
+        setError(404);
+        return;
+      }
+      const workspaceId = isOrgId(workspace) ? workspace : (await findWorkspaceByName(orgId, workspace))?.id;
+      if (!active) return;
+      if (!workspaceId) {
         setError(404);
         return;
       }
       const segments = location.pathname.split("/");
-      segments[2] = organization.id;
-      segments[4] = found.id;
+      segments[2] = orgId;
+      segments[4] = workspaceId;
       const { search, hash, state } = location;
       await navigate(
         { pathname: segments.join("/"), search, hash },
@@ -40,7 +46,7 @@ function ResolveNames({ org, workspace }: { org: string; workspace: string }) {
     return () => {
       active = false;
     };
-  }, [org, workspace, location, navigate]);
+  }, [org, workspace, location, navigate, attempt]);
   if (error === 404) {
     return (
       <ErrorState
@@ -50,10 +56,23 @@ function ResolveNames({ org, workspace }: { org: string; workspace: string }) {
       />
     );
   }
-  return error ? <ErrorState status={error} /> : <LoadingFallback />;
+  if (error === 503) {
+    return (
+      <ErrorState
+        status={503}
+        title="Could not open the workspace"
+        message="The workspace lookup failed. Try again in a moment."
+        onRetry={() => {
+          setError(undefined);
+          setAttempt((value) => value + 1);
+        }}
+      />
+    );
+  }
+  return <LoadingFallback />;
 }
 
-// A shared name URL resolves before any workspace or shell component sees the params.
+// A shared name URL resolves inside the themed layout, before the workspace sees the params.
 // React Router retains the readable URL in history while useParams() exposes UUIDs.
 export function WorkspaceAddressBoundary({ children }: { children: ReactNode }) {
   const location = useLocation();
