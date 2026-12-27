@@ -832,10 +832,10 @@ public class ScheduleJobTest {
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
-        verify(tclService, never()).getNextFlow(any());
         // Still in backoff: must not even check dispatch order or call the executor.
         Assert.assertFalse(subject().runExecution(job));
 
+        verify(tclService, never()).getNextFlow(any());
         verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt(), anyBoolean());
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
