@@ -2,7 +2,6 @@ package io.terrakube.api.plugin.scheduler;
 
 import io.terrakube.api.plugin.vcs.OAuthRecoverySweep;
 import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.DisallowConcurrentExecution;
@@ -23,10 +22,6 @@ import org.quartz.impl.matchers.GroupMatcher;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-
 @Slf4j
 @Component
 public class OAuthRecoveryScheduler {
@@ -35,13 +30,6 @@ public class OAuthRecoveryScheduler {
 
     private final Scheduler scheduler;
     private final boolean enabled;
-
-    @Value("${io.terrakube.vcs.recovery.rollout:}")
-    String rollout = "";
-    @Value("${io.terrakube.vcs.recovery.pod:}")
-    String pod = "";
-    Path approval = Path.of("/var/run/terrakube-rollout/approved");
-    private Thread waiter;
 
     public OAuthRecoveryScheduler(Scheduler scheduler,
             @Value("${io.terrakube.vcs.recovery.enabled:true}") boolean enabled) {
@@ -56,43 +44,6 @@ public class OAuthRecoveryScheduler {
             scheduler.deleteJob(JOB);
             return;
         }
-        if (rollout.isEmpty()) {
-            install();
-        } else if (!scheduler.checkExists(TRIGGER)) {
-            // ConfigMap projection is asynchronous. Stop watching once any replica registers.
-            waiter = Thread.startVirtualThread(() -> {
-                while (!Thread.currentThread().isInterrupted()) {
-                    try {
-                        if (scheduler.checkExists(TRIGGER)) return;
-                        if (approved()) {
-                            install();
-                            return;
-                        }
-                    } catch (IOException | SchedulerException e) {
-                        log.warn("Waiting for VCS rollout approval", e);
-                    }
-                    try {
-                        Thread.sleep(5000);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                }
-            });
-        }
-    }
-
-    @PreDestroy
-    void stop() {
-        if (waiter != null) waiter.interrupt();
-    }
-
-    boolean approved() throws IOException {
-        if (pod.isBlank() || !Files.isRegularFile(approval)) return false;
-        var lines = Files.readAllLines(approval);
-        return lines.size() > 1 && rollout.equals(lines.getFirst()) && lines.subList(1, lines.size()).contains(pod);
-    }
-
-    private void install() throws SchedulerException {
         // A new replica must not reset a running cluster's schedule or discard a missed fire.
         if (scheduler.checkExists(TRIGGER)) {
             return;

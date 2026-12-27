@@ -3,41 +3,34 @@
 GitLab, Bitbucket and Azure DevOps OAuth connections share one renewal path.
 GitHub, standalone connections and Azure managed identities keep their existing flows.
 
-## Rolling upgrade to 2.35.0
+## Upgrade to 2.35.0
 
-Use the chart with `api.oauthMigration.mode=auto` and a versioned API image
-(`api.version=2.35.0`). Set the mode to `enabled` for a compatible custom tag.
-Keep one API Deployment per Terrakube database and one clustered JDBC Quartz
-store. Liquibase adds three nullable internal columns. Existing authorizations
-and workspace references stay in place.
+Plan brief API downtime. Use one API Deployment per database and a shared
+clustered JDBC Quartz store. Disable unattended downgrades. A 2.34.x API
+cannot load the new Quartz job class.
 
-1. During overlap, both versions understand the existing individual Quartz jobs.
-   New authorizations still get individual schedules. Keep the previous hourly
-   cadence for GitLab and Bitbucket and half-hourly cadence for Azure DevOps.
-2. A chart Job waits for all desired API replicas to be updated, available and
-   ready. It includes terminating pods in the count, checks the image and
-   rollout marker, and rereads the Deployment generation. It patches a
-   dedicated ConfigMap with the marker and verified pod UIDs. No API endpoint
-   or Kubernetes permissions on API pods are needed for the handoff.
-3. An approved API pod registers the shared job. Concurrent starts converge
-   on the same Quartz key. Once persisted, the job survives pod replacement
-   without a second approval. A successful Redis lease, database query and
-   dispatch (including an empty result) mark the switch in Quartz job data.
-4. On a subsequent successful scan, Quartz removes only default-group
-   `ScheduleVcs` jobs prefixed `TerrakubeV2_Vcs_`, including callback keys.
-   Interrupted cleanup retries. Check the API log for
-   `Completed migration to clustered VCS OAuth recovery`. Job completion in
-   Kubernetes alone only confirms approval. Allow time for ConfigMap projection.
-
-If verification stalls, check the verifier logs, namespace RBAC, pod readiness
-and old terminating replicas. Existing schedules continue during the wait.
-If the Job times out or all approved pods disappear before registration,
-delete only the matching verifier Job and reapply the chart to verify again.
-Preserve the verifier-owned `data.approved` key in GitOps reconciliation.
-Without the chart or the rollout setting, registration is immediate. For an
-unmanaged upgrade drain all old API pods before starting the first new one.
-Never start a 2.34.x pod against a store containing the new Quartz class.
-Disable unattended version rollback during this upgrade.
+1. Upgrade the chart and API image together. Confirm the rendered API
+   Deployment uses `strategy.type: Recreate`. With the updated chart,
+   `api.deploymentStrategy=auto` selects this for `api.version=2.35.0`.
+   If using a different deployment method, drain all old API replicas
+   before starting the first 2.35.0 replica.
+2. Liquibase adds nullable internal columns. Existing authorizations and
+   workspace references stay in place. Each API replica checks the same
+   Quartz trigger at startup. The first registration starts the global
+   job immediately. Joining replicas reuse the persisted schedule.
+3. Individual schedules continue at their previous cadence until the
+   first successful global scan. A scan must acquire the Redis lease,
+   query the database and queue any due work. An empty result counts as
+   success. Provider requests finish independently. If the scan fails,
+   check Redis and database connectivity. Quartz retries every 15 seconds.
+4. Quartz records the first success. New authorizations then use the global
+   schedule. On the next successful scan, the API removes default-group
+   `ScheduleVcs` jobs prefixed `TerrakubeV2_Vcs_`, including custom callback
+   keys. If cleanup stops midway, a later scan retries it.
+5. Check the API log for `Completed migration to clustered VCS OAuth recovery`
+   and verify the global trigger is running. For future upgrades between
+   compatible versions, set `api.deploymentStrategy=RollingUpdate` to avoid
+   downtime. Leaving `auto` in place keeps `Recreate` for later versions.
 
 ## What happens after an outage
 
@@ -89,8 +82,13 @@ when reconnection is needed.
 
 ## Verify in staging
 
-Use a test connection for each provider. Stop all API replicas across a
-renewal deadline, then start two replicas and open repository discovery.
+Start with two 2.34.x replicas and a test connection for each provider.
+Upgrade with Recreate and confirm the last old pod exits before any new API
+replica starts. Verify a single global trigger, no legacy VCS refresh jobs
+after cleanup and no changes to unrelated schedules.
+
+Stop all API replicas across a renewal deadline, then start two replicas
+and open repository discovery.
 Before renewal finishes, confirm that an expired connection returns HTTP 503
 without sending a refresh request. Confirm one scheduled renewal per due
 connection and a successful lookup on retry. Repeat with a provider outage,
@@ -102,10 +100,10 @@ healthy connection outside the renewal window makes no refresh request.
 Plan API downtime and arrange access to the original provider accounts.
 A fully migrated installation may need every renewable connection reauthorized.
 
-1. Suspend GitOps, autoscaling and the verifier. Back up the database. Drain
+1. Suspend GitOps and autoscaling. Back up the database. Drain
    all API pods and their workers. Keep the same database and Quartz scheduler
    name. Run one isolated 2.35.0 API replica without ingress and with
-   `IO_TERRAKUBE_VCS_RECOVERY_ENABLED=false` (chart mode `disabled`).
+   `IO_TERRAKUBE_VCS_RECOVERY_ENABLED=false`.
    This removes the shared job on startup. It does not recreate old schedules.
 2. Verify both queries return zero rows, then stop the isolated replica.
    Leave the nullable columns in place. Do not edit Quartz tables directly.
@@ -163,5 +161,4 @@ RETURNING id, name, vcs_type;
    Repeat the preview and confirm `COMPLETED` and one live trigger with a next
    fire for each connection. Check the API logs for scheduling errors and test
    repository access before reopening traffic. Reconcile automation to the
-   restored version. For another upgrade, use the rolling procedure above
-   with a fresh verifier Job.
+   restored version. For another upgrade, use the Recreate procedure above.

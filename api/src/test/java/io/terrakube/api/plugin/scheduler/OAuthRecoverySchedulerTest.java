@@ -47,18 +47,20 @@ class OAuthRecoverySchedulerTest {
     }
 
     @Test
-    void approvalRequiresCurrentRolloutAndPod(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
-            throws Exception {
-        registration.rollout = "release";
-        registration.pod = "pod";
-        registration.approval = dir.resolve("approved");
-        assertThat(registration.approved()).isFalse();
-        for (String stale : java.util.List.of("old\npod", "release\nold")) {
-            java.nio.file.Files.writeString(registration.approval, stale);
-            assertThat(registration.approved()).isFalse();
-        }
-        java.nio.file.Files.writeString(registration.approval, "release\nother\npod");
-        assertThat(registration.approved()).isTrue();
+    void firstSuccessRecordsDispatchBeforeCleanup() throws Exception {
+        var detail = JobBuilder.newJob(OAuthRecoveryScheduler.SweepJob.class).withIdentity(JOB).build();
+        var context = mock(JobExecutionContext.class);
+        when(context.getJobDetail()).thenReturn(detail);
+        var sweep = mock(OAuthRecoverySweep.class);
+        when(sweep.scan()).thenReturn(false, true, false);
+        var job = new OAuthRecoveryScheduler.SweepJob(sweep);
+        job.execute(context);
+        assertThat(detail.getJobDataMap().containsKey("dispatched")).isFalse();
+        job.execute(context);
+        assertThat(detail.getJobDataMap().getString("dispatched")).isEqualTo("true");
+        job.execute(context);
+        assertThat(detail.getJobDataMap().containsKey("cleaned")).isFalse();
+        verify(context, never()).getScheduler();
     }
 
     @Test

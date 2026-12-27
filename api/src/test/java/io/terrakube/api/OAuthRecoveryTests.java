@@ -63,7 +63,7 @@ class OAuthRecoveryTests extends ServerApplicationTests {
     }
 
     @Test
-    void legacyCronStillRenewsBeforeTheNextHourlyFireDuringRollout() {
+    void legacyCronStillRenewsBeforeTheNextHourlyFireBeforeMigration() {
         Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
         v.setTokenExpiration(new Date(System.currentTimeMillis() + 1_800_000));
         vcsRepository.save(v);

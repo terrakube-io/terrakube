@@ -84,7 +84,7 @@ public class ScheduleVcs implements org.quartz.Job {
             }
         }
 
-        // Keep the original cadence while 2.34 replicas can still acquire these triggers.
+        // Keep the original cadence until the first successful global scan.
         try {
             if (OAuthRecoveryScheduler.active(jobExecutionContext.getScheduler())) {
                 if (jobExecutionContext.getJobDetail().getKey().getName().startsWith(ScheduleVcsService.PREFIX)) {

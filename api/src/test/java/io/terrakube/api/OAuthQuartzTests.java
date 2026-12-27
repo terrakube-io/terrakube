@@ -34,6 +34,10 @@ class OAuthQuartzTests extends ServerApplicationTests {
             assertThat(scheduler.checkExists(legacy)).isTrue();
             scheduler.triggerJob(job);
             await().until(() -> scheduler.getJobDetail(job).getJobDataMap().containsKey("dispatched"));
+            // A replica joining between dispatch and cleanup must preserve the migration marker.
+            new OAuthRecoveryScheduler(scheduler, true).register();
+            assertThat(scheduler.checkExists(legacy)).isTrue();
+            assertThat(scheduler.getJobDetail(job).getJobDataMap().getString("dispatched")).isEqualTo("true");
             scheduler.triggerJob(job);
             await().until(() -> scheduler.getJobDetail(job).getJobDataMap().containsKey("cleaned"));
             assertThat(scheduler.checkExists(legacy)).isFalse();
