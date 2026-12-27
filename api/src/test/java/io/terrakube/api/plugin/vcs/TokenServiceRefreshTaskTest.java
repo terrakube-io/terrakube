@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.vcs;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -51,17 +53,30 @@ class TokenServiceRefreshTaskTest {
         gitLabTokenService = mock(GitLabTokenService.class);
         scheduleVcsService = mock(ScheduleVcsService.class);
         tokenService = new TokenService(vcsRepository, mock(GitHubTokenService.class), mock(BitbucketTokenService.class),
-                gitLabTokenService, mock(AzDevOpsTokenService.class), scheduleVcsService, Vcs::getAccessToken);
+                gitLabTokenService, mock(AzDevOpsTokenService.class), scheduleVcsService, Vcs::getAccessToken,
+                new TransactionTemplate(org.mockito.Mockito.mock(PlatformTransactionManager.class)));
 
         vcs = new Vcs();
         vcs.setId(UUID.randomUUID());
         vcs.setVcsType(VcsType.GITLAB);
         when(vcsRepository.findById(vcs.getId())).thenReturn(Optional.of(vcs));
+        when(vcsRepository.lockForRefresh(vcs.getId())).thenReturn(Optional.of(vcs));
         GitLabToken token = new GitLabToken();
         token.setAccess_token("glpat");
         token.setRefresh_token("refresh");
         token.setExpires_in(7200);
         when(gitLabTokenService.getAccessToken(anyString(), any(), any(), anyString(), any(), any())).thenReturn(token);
+    }
+
+    @Test
+    void refusesCallbackWhenProviderConfigurationChanged() throws Exception {
+        Vcs changed = new Vcs();
+        changed.setVcsType(vcs.getVcsType());
+        changed.setEndpoint("https://new.example.org");
+        when(vcsRepository.lockForRefresh(vcs.getId())).thenReturn(Optional.of(changed));
+        assertFalse(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertNull(changed.getAccessToken());
+        verify(scheduleVcsService, never()).createTask(anyString(), anyString());
     }
 
     @Test

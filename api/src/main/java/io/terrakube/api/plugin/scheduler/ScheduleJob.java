@@ -451,7 +451,13 @@ public class ScheduleJob implements org.quartz.Job {
             return true;
         }
 
-        Optional<Flow> flow = Optional.ofNullable(tclService.getNextFlow(job));
+        if (isDispatchDeferred(job)) return false;
+        Optional<Flow> flow;
+        try {
+            flow = Optional.ofNullable(tclService.getNextFlow(job));
+        } catch (TclService.ImportTokenException e) {
+            return handleImportFailure(job, e);
+        }
         if (flow.isPresent()) {
             log.info("Execute command: {} \n {}", flow.get().getType(), flow.get().getCommands());
             String stepId = tclService.getCurrentStepId(job);
@@ -611,11 +617,6 @@ public class ScheduleJob implements org.quartz.Job {
     // good - either classified terminal or the dispatch-retry budget exhausted); false to keep
     // the existing 30s trigger alive so a deferred/retryable condition is retried later.
     private boolean dispatchStepOrDefer(Job job, String stepId, Flow flow) {
-        if (isDispatchDeferred(job)) {
-            log.info("Job {} Step {} is in dispatch-retry backoff until {}, will retry", job.getId(), stepId,
-                    job.getDispatchNextRetryAt());
-            return false;
-        }
         boolean poolBypass = false;
         if (!isNextInDispatchOrder(job, stepId)) {
             // The queue is the order in which jobs get a slot of the shared executor pool. A run on an
@@ -806,6 +807,13 @@ public class ScheduleJob implements org.quartz.Job {
         }
     }
 
+    private boolean handleImportFailure(Job job, TclService.ImportTokenException e) {
+        ExecutionException failure = ExecutionException.fromOAuth(e.getCause());
+        return failure instanceof DispatchRetryableException retryable
+                ? onDispatchFailedRetryable(job, e.stepId, retryable)
+                : errorJobAtStep(job, e.stepId, failure);
+    }
+
     private boolean errorJobAtStep(Job job, String stepId, ExecutionException e) {
         UUID stepUuid = UUID.fromString(stepId);
         if (jobRepository.failDispatched(job.getId(), stepUuid, new Date()) == 0) {
@@ -860,7 +868,13 @@ public class ScheduleJob implements org.quartz.Job {
         if (failJobIfWorkspaceVariablesAreIncomplete(job)) {
             return true;
         }
-        Optional<Flow> flow = Optional.ofNullable(tclService.getNextFlow(job));
+        if (isDispatchDeferred(job)) return false;
+        Optional<Flow> flow;
+        try {
+            flow = Optional.ofNullable(tclService.getNextFlow(job));
+        } catch (TclService.ImportTokenException e) {
+            return handleImportFailure(job, e);
+        }
         if (flow.isPresent()) {
             log.info("Execute command: {} \n {}", flow.get().getType(), flow.get().getCommands());
             String stepId = tclService.getCurrentStepId(job);

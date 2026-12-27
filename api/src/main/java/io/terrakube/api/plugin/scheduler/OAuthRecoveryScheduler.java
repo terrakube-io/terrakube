@@ -44,25 +44,38 @@ public class OAuthRecoveryScheduler {
             scheduler.deleteJob(JOB);
             return;
         }
-        // A new replica must not reset a running cluster's schedule or discard a missed fire.
-        if (scheduler.checkExists(TRIGGER)) {
-            return;
-        }
-        var job = JobBuilder.newJob(SweepJob.class).withIdentity(JOB).build();
-        var trigger = TriggerBuilder.newTrigger().withIdentity(TRIGGER).forJob(job).startNow()
+        if (restoreExistingTrigger()) return;
+        var trigger = TriggerBuilder.newTrigger().withIdentity(TRIGGER).forJob(JOB).startNow()
                 .withSchedule(SimpleScheduleBuilder.simpleSchedule()
                         .withIntervalInSeconds(15).repeatForever()
                         .withMisfireHandlingInstructionNowWithExistingCount())
                 .build();
         try {
-            scheduler.scheduleJob(job, trigger);
-        } catch (ObjectAlreadyExistsException race) {
-            // Concurrent starts can both observe an empty store. Only accept the same registration.
-            var existing = scheduler.getTrigger(TRIGGER);
-            if (existing == null || !JOB.equals(existing.getJobKey())) {
-                throw race;
+            var existing = scheduler.getJobDetail(JOB);
+            if (existing == null) {
+                scheduler.scheduleJob(JobBuilder.newJob(SweepJob.class).withIdentity(JOB).build(), trigger);
+            } else {
+                // Keep the persisted dispatch and cleanup markers on an orphaned job.
+                if (existing.getJobClass() != SweepJob.class) throw new SchedulerException("Unexpected OAuth job class");
+                scheduler.scheduleJob(trigger);
             }
+        } catch (ObjectAlreadyExistsException race) {
+            if (!restoreExistingTrigger()) throw race;
         }
+    }
+
+    private boolean restoreExistingTrigger() throws SchedulerException {
+        var trigger = scheduler.getTrigger(TRIGGER);
+        if (trigger == null) return false;
+        var job = scheduler.getJobDetail(JOB);
+        if (!JOB.equals(trigger.getJobKey()) || job == null || job.getJobClass() != SweepJob.class) {
+            throw new SchedulerException("Unexpected registration for VCS OAuth recovery");
+        }
+        // Reset only ERROR. Preserve operator pauses, missed fires and running jobs.
+        if (scheduler.getTriggerState(TRIGGER) == Trigger.TriggerState.ERROR) {
+            scheduler.resetTriggerFromErrorState(TRIGGER);
+        }
+        return true;
     }
 
     static boolean active(Scheduler scheduler) throws SchedulerException {

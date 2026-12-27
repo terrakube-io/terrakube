@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.http;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.migrate.MigrateController;
 import io.terrakube.api.plugin.migrate.MigrateService;
 import io.terrakube.api.plugin.migrate.MigrationValidationException;
@@ -36,6 +37,17 @@ class TerrakubeApiExceptionHandlerTest {
         mockMvc = MockMvcBuilders.standaloneSetup(new MigrateController(migrateService))
                 .setControllerAdvice(new TerrakubeApiExceptionHandler())
                 .build();
+    }
+
+    @Test
+    void onlyTemporaryOAuthFailuresAdvertiseRetry() {
+        var handler = new TerrakubeApiExceptionHandler();
+        var temporary = handler.handleOAuthUnavailable(new OAuthUnavailableException(false));
+        org.junit.jupiter.api.Assertions.assertEquals(503, temporary.getStatusCode().value());
+        org.junit.jupiter.api.Assertions.assertEquals("15", temporary.getHeaders().getFirst("Retry-After"));
+        var reconnect = handler.handleOAuthUnavailable(new OAuthUnavailableException(true));
+        org.junit.jupiter.api.Assertions.assertEquals(422, reconnect.getStatusCode().value());
+        org.junit.jupiter.api.Assertions.assertNull(reconnect.getHeaders().getFirst("Retry-After"));
     }
 
     @Test

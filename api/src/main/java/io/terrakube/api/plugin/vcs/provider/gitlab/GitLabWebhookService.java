@@ -32,7 +32,6 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -334,18 +333,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
                     .defaultHeader("Authorization", "Bearer " + accessToken)
                     .defaultHeader("Content-Type", "application/json")
                     .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
-                    .filter(ExchangeFilterFunction.ofRequestProcessor(clientRequest -> {
-                        log.debug("WebClient Request: {} {}", clientRequest.method(), clientRequest.url());
-                        clientRequest.headers().forEach((name, values) ->
-                                log.debug("Request Header: {}: {}", name, String.join(", ", values)));
-                        return Mono.just(clientRequest);
-                    }))
-                    .filter(ExchangeFilterFunction.ofResponseProcessor(clientResponse -> {
-                        log.debug("WebClient Response: {}", clientResponse.statusCode());
-                        clientResponse.headers().asHttpHeaders().forEach((name, values) ->
-                                log.debug("Response Header: {}: {}", name, String.join(", ", values)));
-                        return Mono.just(clientResponse);
-                    }))
                     .build();
 
             AtomicInteger currentPage = new AtomicInteger(1);
@@ -353,7 +340,6 @@ public class GitLabWebhookService extends WebhookServiceBase {
 
             log.info("Fetching MR changes for merge request {} in project {}", mergeRequestIid, projectId);
             log.info( "{}/projects/{}/merge_requests/{}/diffs", apiUrl, projectId, mergeRequestIid);
-            log.debug("Access Token {}", accessToken);
             log.info("Project ID: {}", projectId);
             log.info("Merge Request ID: {}", mergeRequestIid);
             log.info("Current Page: {}", currentPage.get());
@@ -473,7 +459,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
         HttpHeaders headers = new HttpHeaders();
         headers.set("Accept", "application/json");
         headers.set("Content-Type", "application/json");
-        headers.set("Authorization", "Bearer " + tokens.accessToken(workspace.getVcs()));
+        headers.set("Authorization", "Bearer " + token);
 
         // Check if any event has PR workflow enabled
         boolean hasPrWorkflow = webhook.getEvents() != null && webhook.getEvents().stream()
@@ -661,7 +647,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
     public boolean deleteWebhook(Workspace workspace, String webhookRemoteId) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, tokens.accessToken(workspace.getVcs()), workspace.getVcs().getApiUrl());
+            String token = tokens.accessToken(workspace.getVcs());
+            String projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
             if (projectId == null || projectId.isBlank()) {
                 log.warn("Unable to resolve GitLab project ID for {}; keeping remote hook {}",
                         ownerAndRepo, webhookRemoteId);
@@ -671,7 +658,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
 
             ResponseEntity<String> response;
             try {
-                response = callGitlabApi(tokens.accessToken(workspace.getVcs()), "", apiUrl, HttpMethod.DELETE);
+                response = callGitlabApi(token, "", apiUrl, HttpMethod.DELETE);
             } catch (HttpClientErrorException.NotFound _) {
                 log.info("Webhook {} on repository {} no longer exists on GitLab", webhookRemoteId, ownerAndRepo);
                 return true;
@@ -933,13 +920,14 @@ public class GitLabWebhookService extends WebhookServiceBase {
         Workspace workspace = job.getWorkspace();
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, tokens.accessToken(workspace.getVcs()), workspace.getVcs().getApiUrl());
+            String token = tokens.accessToken(workspace.getVcs());
+            String projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
 
             WebClient webClient = webClientBuilder
                     .clone()
                     .baseUrl(workspace.getVcs().getApiUrl())
                     .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken(workspace.getVcs()))
+                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                     .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
                     .build();
 
@@ -973,13 +961,14 @@ public class GitLabWebhookService extends WebhookServiceBase {
         Workspace workspace = job.getWorkspace();
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, tokens.accessToken(workspace.getVcs()), workspace.getVcs().getApiUrl());
+            String token = tokens.accessToken(workspace.getVcs());
+            String projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
 
             WebClient webClient = webClientBuilder
                     .clone()
                     .baseUrl(workspace.getVcs().getApiUrl())
                     .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken(workspace.getVcs()))
+                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                     .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
                     .build();
 
@@ -1007,13 +996,14 @@ public class GitLabWebhookService extends WebhookServiceBase {
     public void addNoteReaction(Workspace workspace, Number prNumber, String noteId, String emojiName) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(workspace.getSource());
-            String projectId = getGitlabProjectId(ownerAndRepo, tokens.accessToken(workspace.getVcs()), workspace.getVcs().getApiUrl());
+            String token = tokens.accessToken(workspace.getVcs());
+            String projectId = getGitlabProjectId(ownerAndRepo, token, workspace.getVcs().getApiUrl());
 
             WebClient webClient = webClientBuilder
                     .clone()
                     .baseUrl(workspace.getVcs().getApiUrl())
                     .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken(workspace.getVcs()))
+                    .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                     .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
                     .build();
 
@@ -1075,7 +1065,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 workspace.getOrganization().getId(), workspace.getId(), job.getId());
         String ownerAndRepos = extractOwnerAndRepoGitlab(workspace.getSource());
 
-        String projectId = getGitlabProjectId(ownerAndRepos, tokens.accessToken(job.getWorkspace().getVcs()), job.getWorkspace().getVcs().getApiUrl());
+        String token = tokens.accessToken(job.getWorkspace().getVcs());
+        String projectId = getGitlabProjectId(ownerAndRepos, token, job.getWorkspace().getVcs().getApiUrl());
 
         // Create WebClient instance
         WebClient webClient = webClientBuilder
@@ -1083,7 +1074,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 .baseUrl(job.getWorkspace().getVcs().getApiUrl())
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, "application/json")
                 .defaultHeader(HttpHeaders.ACCEPT, "application/json")
-                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + tokens.accessToken(job.getWorkspace().getVcs()))
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(timeout)))
                 .build();
 
@@ -1281,8 +1272,9 @@ public class GitLabWebhookService extends WebhookServiceBase {
     public List<String> fetchPrFileChanges(Vcs vcs, String source, String mergeRequestIid) {
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(source);
-            String projectId = getGitlabProjectId(ownerAndRepo, tokens.accessToken(vcs), vcs.getApiUrl());
-            return getFileChanges(mergeRequestIid, projectId, tokens.accessToken(vcs), vcs.getApiUrl());
+            String token = tokens.accessToken(vcs);
+            String projectId = getGitlabProjectId(ownerAndRepo, token, vcs.getApiUrl());
+            return getFileChanges(mergeRequestIid, projectId, token, vcs.getApiUrl());
         } catch (IOException e) {
             log.error("Error fetching GitLab MR file changes for MR {}: {}", mergeRequestIid, e.getMessage());
         } catch (InterruptedException e) {
@@ -1380,10 +1372,11 @@ public class GitLabWebhookService extends WebhookServiceBase {
         Vcs vcs = repoWebhook.getVcs();
         try {
             String ownerAndRepo = extractOwnerAndRepoGitlab(repoWebhook.getRepositoryUrl());
-            String projectId = getGitlabProjectId(ownerAndRepo, tokens.accessToken(vcs), vcs.getApiUrl());
+            String token = tokens.accessToken(vcs);
+            String projectId = getGitlabProjectId(ownerAndRepo, token, vcs.getApiUrl());
             String apiUrl = vcs.getApiUrl() + "/projects/" + projectId + "/hooks/" + repoWebhook.getRemoteHookId();
 
-            ResponseEntity<String> response = callGitlabApi(tokens.accessToken(vcs), "", apiUrl, HttpMethod.DELETE);
+            ResponseEntity<String> response = callGitlabApi(token, "", apiUrl, HttpMethod.DELETE);
             if (response != null && response.getStatusCode().value() == 204) {
                 log.info("Repo webhook with remote hook id {} deleted successfully", repoWebhook.getRemoteHookId());
             } else {

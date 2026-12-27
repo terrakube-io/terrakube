@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.vcs;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import io.terrakube.api.plugin.scheduler.ScheduleVcsService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
 import io.terrakube.api.plugin.vcs.provider.bitbucket.BitbucketTokenService;
@@ -50,7 +52,8 @@ class TokenServiceTest {
                 bitbucketTokenService,
                 gitLabTokenService,
                 azDevOpsTokenService,
-                scheduleVcsService, Vcs::getAccessToken);
+                scheduleVcsService, Vcs::getAccessToken,
+                new TransactionTemplate(org.mockito.Mockito.mock(PlatformTransactionManager.class)));
     }
 
     @Test

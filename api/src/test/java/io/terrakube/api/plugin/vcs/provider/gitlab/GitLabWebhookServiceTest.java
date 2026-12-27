@@ -735,7 +735,7 @@ public class GitLabWebhookServiceTest {
             try {
                 GitLabWebhookService localSubject = newService();
                 localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
-                Vcs vcs = new Vcs();
+                Vcs vcs = spy(new Vcs());
                 vcs.setApiUrl(server.baseUrl() + "/api/v4");
                 vcs.setAccessToken("gl-token");
                 io.terrakube.api.rs.workspace.Workspace workspace = new io.terrakube.api.rs.workspace.Workspace();
@@ -753,6 +753,7 @@ public class GitLabWebhookServiceTest {
                         com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/7"))
                         .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
                 assertTrue(localSubject.deleteWebhook(workspace, "7"));
+                org.mockito.Mockito.verify(vcs).getAccessToken();
 
                 server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
                         com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/404"))

@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.scheduler;
 
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.quartz.TriggerBuilder;
 import io.terrakube.api.plugin.vcs.OAuthRecoverySweep;
 import org.junit.jupiter.api.Test;
 import org.quartz.JobBuilder;
@@ -81,12 +84,24 @@ class OAuthRecoverySchedulerTest {
         assertThat(schedule.getMisfireInstruction()).isEqualTo(SimpleTrigger.MISFIRE_INSTRUCTION_RESCHEDULE_NOW_WITH_EXISTING_REPEAT_COUNT);
     }
 
-    @Test
-    void joiningReplicaLeavesExistingTriggerAlone() throws Exception {
-        when(scheduler.checkExists(TRIGGER)).thenReturn(true);
+    @ParameterizedTest
+    @EnumSource(value = Trigger.TriggerState.class, names = {"NORMAL", "PAUSED", "BLOCKED", "ERROR"})
+    void onlyErroredTriggersAreReset(Trigger.TriggerState state) throws Exception {
+        when(scheduler.getTrigger(TRIGGER)).thenReturn(TriggerBuilder.newTrigger().forJob(JOB).build());
+        when(scheduler.getJobDetail(JOB)).thenReturn(JobBuilder.newJob(OAuthRecoveryScheduler.SweepJob.class)
+                .withIdentity(JOB).build());
+        when(scheduler.getTriggerState(TRIGGER)).thenReturn(state);
         registration.register();
-        verify(scheduler).checkExists(TRIGGER);
-        verifyNoMoreInteractions(scheduler);
+        verify(scheduler, times(state == Trigger.TriggerState.ERROR ? 1 : 0)).resetTriggerFromErrorState(TRIGGER);
+        verify(scheduler, never()).scheduleJob(any(Trigger.class));
+        verify(scheduler, never()).scheduleJob(any(JobDetail.class), any(Trigger.class));
+    }
+
+    @Test
+    void refusesToRepairUnrelatedJobs() throws Exception {
+        when(scheduler.getJobDetail(JOB)).thenReturn(JobBuilder.newJob(ScheduleJob.class).withIdentity(JOB).build());
+        assertThatThrownBy(registration::register).isInstanceOf(SchedulerException.class);
+        verify(scheduler, never()).scheduleJob(any(Trigger.class));
     }
 
     @Test
@@ -95,7 +110,9 @@ class OAuthRecoverySchedulerTest {
                 .thenThrow(new ObjectAlreadyExistsException("other pod registered"));
         Trigger existing = mock(Trigger.class);
         when(existing.getJobKey()).thenReturn(JOB);
-        when(scheduler.getTrigger(TRIGGER)).thenReturn(existing, null);
+        when(scheduler.getTrigger(TRIGGER)).thenReturn(null, existing, null, null);
+        when(scheduler.getJobDetail(JOB)).thenReturn(null,
+                JobBuilder.newJob(OAuthRecoveryScheduler.SweepJob.class).withIdentity(JOB).build(), null);
         registration.register();
         assertThatThrownBy(registration::register).isInstanceOf(ObjectAlreadyExistsException.class);
     }

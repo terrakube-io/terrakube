@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.rs.job.JobVia;
 import java.net.URI;
@@ -190,6 +191,8 @@ public class ExecutorService {
                     exposeVcsTokenToScripts && scopeToSingleRepo && isScopedGitHubAppVcs(vcs));
             try {
                 executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), vcs));
+            } catch (OAuthUnavailableException e) {
+                throw ExecutionException.fromOAuth(e);
             } catch (VcsTokenAcquisitionException e) {
                 // Previously this exception type could not even be thrown here (RestTemplate's
                 // unchecked HttpClientErrorException escaped uncaught); now it's classified and
@@ -764,7 +767,11 @@ public class ExecutorService {
                             vcs.get().getConnectionType().toString());
 
                     if (vcs.get().getConnectionType() == VcsConnectionType.OAUTH) {
-                        workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", tokenService.currentToken(vcs.get()));
+                        try {
+                            workspaceEnvVariables.put("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", tokenService.currentToken(vcs.get()));
+                        } catch (OAuthUnavailableException e) {
+                            throw ExecutionException.fromOAuth(e);
+                        }
                     } else {
                         if (toolsRepository == null || toolsRepository.isEmpty()) {
                             log.error(

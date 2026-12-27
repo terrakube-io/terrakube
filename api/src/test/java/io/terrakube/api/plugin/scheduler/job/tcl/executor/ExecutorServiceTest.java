@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -586,6 +589,18 @@ class ExecutorServiceTest {
     // Issue #3665: a terminal VcsTokenAcquisitionException (e.g. the GitHub App is not
     // installed) must stop dispatch with a plain terminal ExecutionException, not escape
     // unchecked or be swallowed.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classifiesUnavailableWorkspaceOAuth(boolean reconnect) throws Exception {
+        Job job = jobWithVcsWorkspace();
+        when(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), job.getWorkspace().getVcs()))
+                .thenThrow(new OAuthUnavailableException(reconnect));
+        var error = org.junit.jupiter.api.Assertions.assertThrows(ExecutionException.class,
+                () -> executorService.execute(job, "step", flow(FlowType.terraformPlan)));
+        assertThat(error instanceof DispatchRetryableException).isEqualTo(!reconnect);
+        assertThat(error.getDiagnostic()).isEqualTo(DispatchDiagnostic.VCS_TOKEN);
+    }
+
     @Test
     void shouldRethrowTerminalVcsTokenFailureAsExecutionException() throws Exception {
         Job vcsJob = jobWithVcsWorkspace();
@@ -1535,6 +1550,31 @@ class ExecutorServiceTest {
         ArgumentCaptor<ExecutorContext> oauthCaptor = ArgumentCaptor.forClass(ExecutorContext.class);
         verify(persistentExecutorService, times(4)).send(eq(vcsJob), oauthCaptor.capture());
         assertThat(oauthCaptor.getValue().isExposeVcsTokenToScripts()).isFalse();
+    }
+
+    @Test
+    void expiredExtensionTokenDefersBeforeSubmission() throws Exception {
+        Job job = jobWithVcsWorkspace();
+        job.getWorkspace().setTerraformVersion("1.9.0");
+        Vcs ext = new Vcs();
+        ext.setId(UUID.randomUUID());
+        ext.setVcsType(VcsType.GITLAB);
+        ext.setConnectionType(VcsConnectionType.OAUTH);
+        ext.setOrganization(job.getOrganization());
+        Variable auth = new Variable();
+        auth.setCategory(Category.ENV);
+        auth.setKey("PRIVATE_EXTENSION_VCS_ID_AUTH");
+        auth.setValue(ext.getId().toString());
+        when(variableRepository.findByWorkspace(job.getWorkspace())).thenReturn(Optional.of(List.of(auth)));
+        when(vcsRepository.findById(ext.getId())).thenReturn(Optional.of(ext));
+        when(tokenService.currentToken(ext)).thenThrow(new OAuthUnavailableException(false));
+        Flow script = flow(FlowType.terraformPlan);
+        Command command = new Command();
+        command.setScript("echo hi");
+        script.setCommands(List.of(command));
+        assertThatThrownBy(() -> executorService.execute(job, "step", script))
+                .isInstanceOf(DispatchRetryableException.class);
+        verify(persistentExecutorService, never()).send(any(), any());
     }
 
     @Test

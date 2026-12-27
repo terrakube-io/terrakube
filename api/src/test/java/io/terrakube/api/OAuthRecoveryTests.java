@@ -1,5 +1,13 @@
 package io.terrakube.api;
 
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.junit.jupiter.api.extension.ExtendWith;
+import java.util.concurrent.CountDownLatch;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import io.terrakube.api.plugin.vcs.provider.gitlab.GitLabTokenService;
+import org.junit.jupiter.params.provider.ValueSource;
+import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.OAuthRecovery;
 import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.vcs.discovery.gitlab.GitLabRepositoryDiscoveryService;
@@ -25,6 +33,8 @@ import static org.awaitility.Awaitility.await;
 
 class OAuthRecoveryTests extends ServerApplicationTests {
     @Autowired OAuthRecovery recovery;
+    @Autowired TokenService tokens;
+    @MockitoSpyBean GitLabTokenService gitLab;
     @Autowired GitLabRepositoryDiscoveryService discovery;
     private Vcs connection;
 
@@ -47,9 +57,12 @@ class OAuthRecoveryTests extends ServerApplicationTests {
     }
 
     @AfterEach
-    void cleanup() {
+    void cleanup() throws Exception {
         wireMockServer.resetAll();
-        if (connection != null) vcsRepository.deleteById(connection.getId());
+        if (connection != null) {
+            scheduler.deleteJob(org.quartz.JobKey.jobKey("TerrakubeV2_Vcs_" + connection.getId()));
+            vcsRepository.deleteById(connection.getId());
+        }
     }
 
     private Vcs latest() {
@@ -118,11 +131,51 @@ class OAuthRecoveryTests extends ServerApplicationTests {
         wireMockServer.verify(1, postRequestedFor(anyUrl()));
     }
 
-    @Test
-    void backsOffRateLimitsWithoutLosingRefreshToken() {
+    @ParameterizedTest
+    @ValueSource(strings = {"9999999999999999999999999", "86400", "Fri, 31 Dec 9999 23:59:59 GMT"})
+    void capsProviderDelay(String header) {
         Vcs v = store(VcsType.BITBUCKET, VcsStatus.COMPLETED);
-        wireMockServer.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(429).withHeader("Retry-After", "120")));
+        wireMockServer.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(429).withHeader("Retry-After", header)));
+        long start = System.currentTimeMillis();
         recovery.refresh(v.getId(), "sweep");
+        assertThat(latest().getRefreshAfter().getTime()).isBetween(start + 900_000, System.currentTimeMillis() + 900_000);
+    }
+
+    @Test
+    void callbackSupersedesBackoffWrittenDuringExchange() throws Exception {
+        Vcs v = store(VcsType.GITLAB, VcsStatus.COMPLETED);
+        stubSuccess(0);
+        var exchanging = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            exchanging.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("Callback was blocked");
+            return invocation.callRealMethod();
+        }).when(gitLab).getAccessToken(v.getId().toString(), "client", "secret", "code", null, v.getEndpoint());
+        var callback = CompletableFuture.supplyAsync(() -> tokens.generateAccessToken(v.getId(), "code"));
+        assertThat(exchanging.await(5, TimeUnit.SECONDS)).isTrue();
+        Vcs claimed = latest();
+        claimed.setRefreshClaim(UUID.randomUUID().toString());
+        claimed.setRefreshFailures(2);
+        claimed.setRefreshAfter(new Date(System.currentTimeMillis() + 60_000));
+        vcsRepository.saveAndFlush(claimed);
+        release.countDown();
+        assertThat(callback.get(5, TimeUnit.SECONDS).connected()).isTrue();
+        var saved = latest();
+        assertThat(saved.getRefreshToken()).isEqualTo("rotated");
+        assertThat(saved.getRefreshAfter()).isNull();
+        assertThat(saved.getRefreshFailures()).isNull();
+        assertThat(saved.getRefreshClaim()).isNull();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void backsOffRateLimitsWithoutLosingRefreshToken(CapturedOutput output) {
+        Vcs v = store(VcsType.BITBUCKET, VcsStatus.COMPLETED);
+        wireMockServer.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(429).withHeader("Retry-After", "120")
+                .withBody("sensitive-provider-body")));
+        recovery.refresh(v.getId(), "sweep");
+        assertThat(output.getAll()).contains("reason=HTTP_429").doesNotContain("sensitive-provider-body");
         assertThat(latest().getRefreshAfter()).isAfter(new Date(System.currentTimeMillis() + 110_000));
         assertThat(latest().getRefreshFailures()).isEqualTo(1);
         assertThat(latest().getRefreshToken()).isEqualTo("original");

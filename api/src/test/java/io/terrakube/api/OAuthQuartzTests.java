@@ -18,6 +18,22 @@ class OAuthQuartzTests extends ServerApplicationTests {
     @MockitoBean OAuthRecoverySweep sweep;
 
     @Test
+    void restartReattachesMissingTriggerWithoutResettingMigration() throws Exception {
+        var job = JobKey.jobKey("TerrakubeV2_VcsOAuthRecovery");
+        try {
+            scheduler.addJob(JobBuilder.newJob(OAuthRecoveryScheduler.SweepJob.class).withIdentity(job)
+                    .usingJobData("dispatched", "true").storeDurably().build(), false);
+            var registration = new OAuthRecoveryScheduler(scheduler, true);
+            registration.register();
+            registration.register();
+            assertThat(scheduler.getTriggersOfJob(job)).hasSize(1);
+            assertThat(scheduler.getJobDetail(job).getJobDataMap().getString("dispatched")).isEqualTo("true");
+        } finally {
+            scheduler.deleteJob(job);
+        }
+    }
+
+    @Test
     void jdbcSchedulerInvokesSpringSweepAndReusesOneTrigger() throws Exception {
         var job = JobKey.jobKey("TerrakubeV2_VcsOAuthRecovery");
         var legacy = JobKey.jobKey("TerrakubeV2_Vcs_custom-callback");

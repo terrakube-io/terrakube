@@ -48,7 +48,9 @@ public class TerrakubeApiExceptionHandler extends ResponseEntityExceptionHandler
     @ExceptionHandler(OAuthUnavailableException.class)
     public ResponseEntity<ProblemDetail> handleOAuthUnavailable(OAuthUnavailableException e) {
         HttpStatus status = e.requiresReconnect() ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.SERVICE_UNAVAILABLE;
-        return ResponseEntity.status(status).body(ProblemDetail.forStatusAndDetail(status, e.getMessage()));
+        var response = ResponseEntity.status(status);
+        if (status == HttpStatus.SERVICE_UNAVAILABLE) response.header(HttpHeaders.RETRY_AFTER, "15");
+        return response.body(ProblemDetail.forStatusAndDetail(status, e.getMessage()));
     }
 
     @ExceptionHandler(VcsDiscoveryNotSupportedException.class)

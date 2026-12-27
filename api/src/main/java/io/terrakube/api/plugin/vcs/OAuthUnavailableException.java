@@ -4,7 +4,7 @@ package io.terrakube.api.plugin.vcs;
 public class OAuthUnavailableException extends RuntimeException {
     private final boolean reconnect;
 
-    OAuthUnavailableException(boolean reconnect) {
+    public OAuthUnavailableException(boolean reconnect) {
         super(reconnect ? "Reconnect the VCS OAuth connection" : "VCS token temporarily unavailable");
         this.reconnect = reconnect;
     }

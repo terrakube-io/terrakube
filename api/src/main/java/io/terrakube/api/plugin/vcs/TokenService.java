@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.vcs;
 
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import java.util.Objects;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.security.NoSuchAlgorithmException;
@@ -52,6 +55,7 @@ public class TokenService {
     ScheduleVcsService scheduleVcsService;
 
     OAuthTokenReader recovery;
+    TransactionTemplate transaction;
 
     public String currentToken(Vcs vcs) {
         return recovery.accessToken(vcs);
@@ -70,22 +74,38 @@ public class TokenService {
      * exchange changes no token; a connection that already works stays as it is, any other is marked ERROR. A failure
      * to schedule the token refresh rolls everything back (IllegalStateException).
      */
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ConnectResult generateAccessToken(UUID id, String tempCode) {
-        Vcs vcs = vcsRepository.findById(id).orElseThrow();
+        // Open-in-view is disabled. Keep the original snapshot detached across provider I/O.
+        Vcs snapshot = vcsRepository.findById(id).orElseThrow();
         ExchangedToken token;
         try {
-            token = exchange(vcs, tempCode);
+            token = exchange(snapshot, tempCode);
         } catch (TokenException | RuntimeException e) {
-            // Only the type: a WebClient exception message carries the request URI, client secret included.
-            log.error("Could not exchange the OAuth code for VCS {}: {}", vcs.getId(), e.getClass().getSimpleName());
+            // A WebClient exception message may contain a client secret.
+            log.error("Could not exchange the OAuth code for VCS {}: {}", id, e.getClass().getSimpleName());
+            return transaction.execute(tx -> publish(snapshot, null));
+        }
+        return transaction.execute(tx -> publish(snapshot, token));
+    }
+
+    private ConnectResult publish(Vcs snapshot, ExchangedToken token) {
+        // Read the latest claim and backoff in this short transaction so @DynamicUpdate
+        // clears fields written while the callback was waiting for the provider.
+        Vcs vcs = vcsRepository.lockForRefresh(snapshot.getId()).orElseThrow();
+        if (vcs.getVcsType() != snapshot.getVcsType() || vcs.getConnectionType() != snapshot.getConnectionType()
+                || !Objects.equals(vcs.getEndpoint(), snapshot.getEndpoint())
+                || !Objects.equals(vcs.getCallback(), snapshot.getCallback())
+                || !Objects.equals(vcs.getClientId(), snapshot.getClientId())
+                || !Objects.equals(vcs.getClientSecret(), snapshot.getClientSecret())) {
+            return new ConnectResult(false, "");
+        }
+        if (token == null) {
             if (vcs.getStatus() != VcsStatus.COMPLETED) {
                 vcs.setStatus(VcsStatus.ERROR);
-                vcsRepository.save(vcs);
             }
             return new ConnectResult(false, "");
         }
-
         vcs.setAccessToken(token.accessToken());
         if (token.refreshCron() != null) {
             vcs.setRefreshToken(token.refreshToken());
@@ -96,7 +116,6 @@ public class TokenService {
             scheduleRefresh(token.refreshCron(), vcs);
         }
         vcs.setStatus(VcsStatus.COMPLETED);
-        vcsRepository.save(vcs);
         return new ConnectResult(true, vcs.getRedirectUrl() != null ? vcs.getRedirectUrl() : "");
     }
 

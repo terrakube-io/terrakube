@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs;
 
+import java.time.Instant;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
@@ -31,6 +32,7 @@ import static org.springframework.util.StringUtils.hasText;
 @Service
 @Slf4j
 public class OAuthRecovery implements OAuthTokenReader {
+    private static final int MAX_DELAY_SECONDS = 900;
     static final Duration WINDOW = Duration.ofMinutes(5);
     private final VcsRepository repository;
     private final GitLabTokenService gitLab;
@@ -116,7 +118,7 @@ public class OAuthRecovery implements OAuthTokenReader {
                 v.setStatus(VcsStatus.ERROR);
             } else {
                 int failures = snapshot.getRefreshFailures() == null ? 1 : Math.min(7, snapshot.getRefreshFailures() + 1);
-                long delay = Math.min(900, 15L << (failures - 1));
+                long delay = Math.min(MAX_DELAY_SECONDS, 15L << (failures - 1));
                 long seconds = ThreadLocalRandom.current().nextLong(delay / 2, delay + 1);
                 v.setRefreshFailures(failures);
                 v.setRefreshAfter(Date.from(clock.instant().plusSeconds(Math.max(seconds, result.retryAfter))));
@@ -128,7 +130,12 @@ public class OAuthRecovery implements OAuthTokenReader {
             return;
         }
         String outcome = result.access != null ? "success" : result.revoked ? "reconnect" : "retry";
-        log.info("VCS OAuth refresh provider={} trigger={} outcome={} id={}", published.getVcsType(), trigger, outcome, id);
+        if (result.reason == null) {
+            log.info("VCS OAuth refresh provider={} trigger={} outcome={} id={}", published.getVcsType(), trigger, outcome, id);
+        } else {
+            log.warn("VCS OAuth refresh provider={} trigger={} outcome={} id={} reason={}",
+                    published.getVcsType(), trigger, outcome, id, result.reason);
+        }
         metrics.counter("terrakube.vcs.oauth.refresh", "provider", published.getVcsType().name(),
                 "trigger", trigger, "outcome", outcome).increment();
     }
@@ -140,13 +147,13 @@ public class OAuthRecovery implements OAuthTokenReader {
                 && (legacy || !usable(v) || !v.getTokenExpiration().toInstant().isAfter(clock.instant().plus(WINDOW)))));
     }
 
-    private record Result(String access, String refresh, Date expiration, boolean revoked, long retryAfter) {}
+    private record Result(String access, String refresh, Date expiration, boolean revoked, long retryAfter, String reason) {}
 
     private Result renewed(String access, String refresh, int seconds) {
         if (!hasText(access) || seconds <= 0) {
             throw new IllegalArgumentException("Incomplete OAuth response");
         }
-        return new Result(access, refresh, Date.from(clock.instant().plusSeconds(seconds)), false, 0);
+        return new Result(access, refresh, Date.from(clock.instant().plusSeconds(seconds)), false, 0, null);
     }
 
     private Result exchange(Vcs v) {
@@ -170,10 +177,11 @@ public class OAuthRecovery implements OAuthTokenReader {
                 default -> throw new IllegalArgumentException("Unsupported OAuth provider");
             };
         } catch (WebClientResponseException e) {
-            return new Result(null, null, null, invalidGrant(e), retryAfter(e.getHeaders().getFirst("Retry-After")));
+            return new Result(null, null, null, invalidGrant(e), retryAfter(e.getHeaders().getFirst("Retry-After"), clock.instant()),
+                    "HTTP_" + e.getStatusCode().value());
         } catch (TokenException | RuntimeException e) {
             // OAuth clients may include credentials in exception messages.
-            return new Result(null, null, null, false, 0);
+            return new Result(null, null, null, false, 0, e.getClass().getSimpleName());
         }
     }
 
@@ -188,17 +196,24 @@ public class OAuthRecovery implements OAuthTokenReader {
         }
     }
 
-    private long retryAfter(String header) {
-        if (header == null) return 0;
-        try {
-            return Math.min(Long.parseLong(header), Integer.MAX_VALUE);
-        } catch (NumberFormatException ignored) {
-            try {
-                return Duration.between(clock.instant(), ZonedDateTime.parse(header,
-                        DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()).toSeconds() + 1;
-            } catch (java.time.DateTimeException invalid) {
-                return 0;
+    static long retryAfter(String header, Instant now) {
+        if (header == null || header.isBlank()) return 0;
+        String value = header.trim();
+        if (value.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            // Saturate before parsing an arbitrarily large number can overflow.
+            int seconds = 0;
+            for (int i = 0; i < value.length(); i++) {
+                seconds = seconds * 10 + (value.charAt(i) - '0');
+                if (seconds >= MAX_DELAY_SECONDS) return MAX_DELAY_SECONDS;
             }
+            return seconds;
+        }
+        try {
+            var deadline = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+            Duration delay = Duration.between(now, deadline);
+            return Math.clamp(delay.toSeconds() + (delay.getNano() == 0 ? 0 : 1), 0, MAX_DELAY_SECONDS);
+        } catch (java.time.DateTimeException invalid) {
+            return 0;
         }
     }
 }

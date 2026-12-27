@@ -70,15 +70,19 @@ Inspect `terrakube.vcs.oauth.refresh` by provider, trigger and outcome.
 - **success** means the API committed the renewal and marked the connection
   `COMPLETED`.
 - **retry** preserves credentials. The API stores the next attempt time, with
-  exponential backoff and jitter capped at 15 minutes. A longer provider
-  `Retry-After` takes precedence. Check connectivity, rate limits and OAuth
-  app configuration if this persists.
+  exponential backoff and jitter. Provider `Retry-After` values in seconds
+  or HTTP date format can extend the delay up to 15 minutes per attempt.
+  Check connectivity, rate limits and OAuth app configuration if this persists.
 - **reconnect** means the provider returned `invalid_grant`. The API clears
   the unusable credentials and marks the connection `ERROR`. Reauthorize it
   in VCS settings. Existing errors without refresh tokens also need this step.
 
 Repository discovery returns HTTP 503 for temporary failures and HTTP 422
-when reconnection is needed.
+when reconnection is needed. Temporary OAuth responses include a 15-second
+retry hint. Job dispatch uses its own bounded retry budget for temporary
+credential failures. A required reconnect fails the affected step immediately.
+On shutdown, the API stops queueing renewals and waits up to 25 seconds
+for active exchanges to finish. Forced termination can still interrupt a write.
 
 ## Verify in staging
 

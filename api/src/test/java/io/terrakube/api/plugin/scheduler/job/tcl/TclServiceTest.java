@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import static org.mockito.ArgumentMatchers.any;
@@ -528,6 +529,39 @@ public class TclServiceTest {
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow("not base64 %%%"));
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow(null));
         org.junit.jupiter.api.Assertions.assertFalse(TclService.isDriftCheckFlow(""));
+    }
+
+    @Test
+    void unavailableImportRetainsThePendingStepAndReconnectReason() {
+        Vcs vcs = new Vcs();
+        vcs.setId(UUID.randomUUID());
+        vcs.setVcsType(io.terrakube.api.rs.vcs.VcsType.GITLAB);
+        vcs.setOrganization(new io.terrakube.api.rs.Organization());
+        vcs.getOrganization().setId(UUID.randomUUID());
+        doReturn(java.util.Optional.of(vcs)).when(vcsRepository).findById(vcs.getId());
+        Step pending = new Step();
+        pending.setId(UUID.randomUUID());
+        pending.setStepNumber(100);
+        pending.setStatus(JobStatus.pending);
+        Job job = new Job();
+        job.setId(90);
+        job.setOrganization(vcs.getOrganization());
+        job.setTcl(encodeYaml("""
+                flow:
+                  - type: customScripts
+                    step: 100
+                    importCommands:
+                      repository: https://gitlab.example.org/org/commands.git
+                      branch: main
+                      folder: /
+                      vcsId: %s
+                """.formatted(vcs.getId())));
+        doReturn(List.of(pending)).when(stepRepository).findByJobId(90);
+        var service = new TclService(v -> { throw new OAuthUnavailableException(true); },
+                jobRepository, mock(JobOutcomeMetrics.class), stepRepository, templateRepository, vcsRepository);
+        var error = Assertions.assertThrows(TclService.ImportTokenException.class, () -> service.getNextFlow(job));
+        Assertions.assertEquals(pending.getId().toString(), error.stepId);
+        Assertions.assertTrue(error.getCause().requiresReconnect());
     }
 
     @Test

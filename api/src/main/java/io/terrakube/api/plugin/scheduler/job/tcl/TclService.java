@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.*;
@@ -165,6 +166,22 @@ public class TclService {
         return flowConfig;
     }
 
+    // Import resolution happens before the scheduler receives the flow. Keep the exact
+    // pending step so a concurrent change cannot redirect the failure to a later step.
+    public static final class ImportTokenException extends RuntimeException {
+        public final String stepId;
+
+        public ImportTokenException(String stepId, OAuthUnavailableException cause) {
+            super(cause);
+            this.stepId = stepId;
+        }
+
+        @Override
+        public OAuthUnavailableException getCause() {
+            return (OAuthUnavailableException) super.getCause();
+        }
+    }
+
     public Flow getNextFlow(Job job) {
         TreeMap<Integer, Step> map = getPendingSteps(job);
 
@@ -183,7 +200,11 @@ public class TclService {
                 ImportCommands importCommands = finalFlow.getImportCommands();
                 if (importCommands != null) {
                     log.info("Import commands from {} branch {} folder {} VcsId {}", importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId());
-                    finalFlow.setCommands(importCommands(job.getOrganization(), importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
+                    try {
+                        finalFlow.setCommands(importCommands(job.getOrganization(), importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
+                    } catch (OAuthUnavailableException e) {
+                        throw new ImportTokenException(map.firstEntry().getValue().getId().toString(), e);
+                    }
                 }
 
                 return finalFlow;
@@ -198,9 +219,12 @@ public class TclService {
     private List<Command> importCommands(Organization organization, String repository, String branch, String folder, String vcsId) {
         List<Command> commands = new ArrayList<>();
         try {
+            // Resolve credentials before allocating a checkout directory on every retry.
+            CredentialsProvider credentials = vcsId == null || vcsId.isEmpty()
+                    ? null : setupImportCredentials(organization, vcsId);
             File importFolder = generateImportFolder();
             log.info("Get commands text");
-            String commandsText = getCommandList(organization, repository, branch, folder, generateImportFolder(), vcsId);
+            String commandsText = getCommandList(repository, branch, folder, importFolder, credentials);
 
             log.info("Parsing yaml file");
             Yaml yaml = new Yaml(new Constructor(CommandConfig.class, new LoaderOptions()));
@@ -218,17 +242,17 @@ public class TclService {
         return commands;
     }
 
-    private String getCommandList(Organization organization, String repository, String branch, String folder, File folderImport, String vcsId) {
+    private String getCommandList(String repository, String branch, String folder, File folderImport, CredentialsProvider credentials) {
         String commandList = "";
         try {
 
             log.info("Cloning template import repository");
-            if(vcsId !=null && !vcsId.isEmpty()) {
+            if (credentials != null) {
                 Git.cloneRepository()
                         .setURI(repository)
                         .setDirectory(folderImport)
                         .setBranch(branch)
-                        .setCredentialsProvider(setupImportCredentials(organization, vcsId))
+                        .setCredentialsProvider(credentials)
                         .call();
             } else {
                 log.info("Importing from public repository");

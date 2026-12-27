@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.ssh.TerrakubeSshdSessionFactory;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
@@ -101,7 +102,7 @@ public class ModuleRefreshWorker {
             if (current instanceof SocketTimeoutException) {
                 return "timeout";
             }
-            if (current instanceof VcsTokenAcquisitionException) {
+            if (current instanceof VcsTokenAcquisitionException || current instanceof OAuthUnavailableException) {
                 return "auth";
             }
             messages.append(' ').append(current.getMessage());
