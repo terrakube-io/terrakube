@@ -1,7 +1,12 @@
 package io.terrakube.api.plugin.scheduler.reconciliation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -11,10 +16,12 @@ import org.quartz.Scheduler;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -43,8 +50,19 @@ import io.terrakube.api.rs.workspace.Workspace;
 @Testcontainers
 class JobReconciliationSweepIntegrationTest {
 
-    @MockitoBean
+    @TestBean
     private RedisTemplate<String, Object> redisTemplate;
+
+    // Quartz can still be using the template between tests. Stub it once before Spring exposes it.
+    @SuppressWarnings("unchecked")
+    private static RedisTemplate<String, Object> redisTemplate() {
+        RedisTemplate<String, Object> template = mock(RedisTemplate.class);
+        ValueOperations<String, Object> values = mock(ValueOperations.class);
+        when(values.setIfAbsent(anyString(), any(), any(Duration.class))).thenReturn(true);
+        when(template.opsForValue()).thenReturn(values);
+        when(template.delete(anyString())).thenReturn(true);
+        return template;
+    }
 
     // Without this, ExecutorAvailabilityListener's @PostConstruct subscribe() forces the real
     // container to connect to Redis on context startup - there's no Redis available here.
@@ -84,24 +102,10 @@ class JobReconciliationSweepIntegrationTest {
     private Organization organization;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setup() {
         organization = new Organization();
         organization.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
         organization = organizationRepository.save(organization);
-
-        // The sweep now takes a per-job Redis lock before reconciling a zero-pending job; the
-        // mocked RedisTemplate must let that lock be acquired and released.
-        // doReturn, not when(mock.call()): the live Quartz scheduler can call redisTemplate between
-        // when(...) and thenReturn(...), and Mockito then stubs that call instead (WrongTypeOfReturnValue).
-        // valueOperations is fully stubbed before opsForValue() hands it to those threads, for the same reason.
-        org.springframework.data.redis.core.ValueOperations<String, Object> valueOperations =
-                org.mockito.Mockito.mock(org.springframework.data.redis.core.ValueOperations.class);
-        org.mockito.Mockito.lenient().doReturn(true).when(valueOperations).setIfAbsent(
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(java.time.Duration.class));
-        org.mockito.Mockito.lenient().doReturn(true).when(redisTemplate).delete(org.mockito.ArgumentMatchers.anyString());
-        org.mockito.Mockito.lenient().doReturn(valueOperations).when(redisTemplate).opsForValue();
     }
 
     @Test
