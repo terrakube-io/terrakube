@@ -58,6 +58,10 @@ class McpServerConfiguration {
                         return CallToolResult.builder().isError(true).addTextContent("Result exceeds 64 KiB. Reduce the limit.").build();
                     }
                     return CallToolResult.builder().structuredContent(result).addTextContent(json).build();
+                } catch (McpReads.PaginationException _) {
+                    return CallToolResult.builder().isError(true).addTextContent("Unable to continue pagination safely.").build();
+                } catch (McpReads.StateTooLargeException _) {
+                    return CallToolResult.builder().isError(true).addTextContent("Terraform state exceeds 16 MiB.").build();
                 } catch (Exception ignored) {
                     log.debug("MCP {} rejected: {}", read.name(), ignored.getClass().getSimpleName());
                     // Elide exceptions may contain request arguments and storage locations.

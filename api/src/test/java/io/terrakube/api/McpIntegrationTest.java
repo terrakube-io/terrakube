@@ -1,6 +1,9 @@
 package io.terrakube.api;
 
 import io.restassured.response.Response;
+import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.rs.job.JobStatus;
+import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.plugin.token.login.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.TestPropertySource;
@@ -21,6 +24,7 @@ class McpIntegrationTest extends ServerApplicationTests {
     String prefix() {
         return "";
     }
+    private static final String ITEM_IDS = "result.structuredContent.items.id";
     private static final String CALLBACK = "http://127.0.0.1:32133/callback";
     private static final String COOKIE = "__Host-tk_mcp";
 
@@ -62,8 +66,9 @@ class McpIntegrationTest extends ServerApplicationTests {
         request.formParam("decision","approve").post(prefix() + "/mcp-oauth/consent").then().statusCode(400);
     }
 
-    @Test
-    void brokerAndServlet() {
+    private record Login(String client, String accessToken, String refreshToken) {}
+
+    private Login login() {
         String resource = ORIGIN + prefix() + "/mcp";
         String broker = ORIGIN + prefix() + "/mcp-oauth";
         var identity = new DexExchangeClient.Grant(new DexIdentity("test@terrakube.io","Test",List.of("TERRAKUBE_DEVELOPERS")),"subject","upstream");
@@ -97,7 +102,53 @@ class McpIntegrationTest extends ServerApplicationTests {
             "code",approved.header("Location").split("code=")[1],"code_verifier",verifier,"resource",resource);
         var issued = given().header("Host",HOST).formParams(form).post(prefix() + "/mcp-oauth/token").then().statusCode(200).extract();
         given().header("Host",HOST).formParams(form).post(prefix() + "/mcp-oauth/token").then().statusCode(400);
-        String token = issued.path("access_token");
+        return new Login(client, issued.path("access_token"), issued.path("refresh_token"));
+    }
+
+    @Test
+    void jobsBeyondElidesDefaultPage() {
+        String token = login().accessToken();
+        var org = organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8")).orElseThrow();
+        var workspace = new Workspace();
+        workspace.setName(UUID.randomUUID().toString());
+        workspace.setSource("https://example.com/test.git");
+        workspace.setBranch("main");
+        workspace.setTerraformVersion("1.2.5");
+        workspace.setOrganization(org);
+        workspaceRepository.saveAndFlush(workspace);
+        List<Job> jobs = new ArrayList<>();
+        try {
+            for (int i = 0; i < 521; i++) {
+                Job job = new Job();
+                job.setWorkspace(workspace);
+                job.setOrganization(org);
+                job.setStatus(i == 10 ? JobStatus.failed : JobStatus.completed);
+                jobs.add(job);
+            }
+            jobRepository.saveAllAndFlush(jobs);
+            var ids = jobs.reversed().stream().filter(j -> j.getStatus() == JobStatus.completed)
+                    .map(j -> String.valueOf(j.getId())).toList();
+            var unfiltered = Map.of("workspaceId", workspace.getId().toString(), "offset", 500, "limit", 20);
+            var page = call(token, "tools/call", Map.of("name", "list_jobs", "arguments", unfiltered));
+            assertThat(page.jsonPath().<List<String>>get(ITEM_IDS))
+                    .isEqualTo(jobs.reversed().subList(500, 520).stream().map(j -> String.valueOf(j.getId())).toList());
+            for (int offset : List.of(500, 490, 510, 520)) {
+                var args = Map.of("workspaceId", workspace.getId().toString(), "status", "completed",
+                        "offset", offset, "limit", 20);
+                var response = call(token, "tools/call", Map.of("name", "list_jobs", "arguments", args));
+                assertThat(response.jsonPath().<List<String>>get(ITEM_IDS))
+                        .as("offset %d", offset).isEqualTo(ids.subList(offset, Math.min(offset + 20, ids.size())));
+            }
+        } finally {
+            jobRepository.deleteAllInBatch(jobs);
+            workspaceRepository.delete(workspace);
+        }
+    }
+
+    @Test
+    void brokerAndServlet() {
+        Login login = login();
+        String token = login.accessToken();
         given().auth().oauth2(token).get("/api/v1/organization").then().statusCode(401);
         call(generatePAT("TERRAKUBE_DEVELOPERS"),"tools/list",Map.of()).then().statusCode(401);
         call(token,"initialize",Map.of("protocolVersion","2025-06-18","capabilities",Map.of(),
@@ -110,11 +161,11 @@ class McpIntegrationTest extends ServerApplicationTests {
         String nativeToken = generatePAT("TERRAKUBE_DEVELOPERS");
         var nativeIds = given().auth().oauth2(nativeToken).get("/api/v1/organization/"+simple+"/workspace?sort=id&page[limit]=20")
             .then().statusCode(200).extract().<List<String>>path("data.id");
-        assertThat(call(token,"tools/call",workspaces).jsonPath().<List<String>>get("result.structuredContent.items.id"))
+        assertThat(call(token,"tools/call",workspaces).jsonPath().<List<String>>get(ITEM_IDS))
             .isEqualTo(nativeIds);
         var outsider = new DexExchangeClient.Grant(new DexIdentity("test@terrakube.io","Test",List.of("UNASSIGNED")),"subject","rotated");
         when(dex.refresh("upstream")).thenReturn(outsider);
-        var refresh = Map.of("client_id",client,"grant_type","refresh_token","refresh_token",issued.<String>path("refresh_token"));
+        var refresh = Map.of("client_id",login.client(),"grant_type","refresh_token","refresh_token",login.refreshToken());
         String rotated = given().header("Host",HOST).formParams(refresh).post(prefix() + "/mcp-oauth/token").then()
             .statusCode(200).extract().path("access_token");
         assertThat(call(rotated,"tools/call",args).asString()).doesNotContain(simple);

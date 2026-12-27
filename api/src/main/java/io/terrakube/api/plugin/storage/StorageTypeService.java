@@ -60,6 +60,9 @@ public interface StorageTypeService {
 
     byte[] getCurrentTerraformState(String organizationId, String workspaceId);
 
+    /** Read at most length bytes from the start of the current state without buffering the rest. */
+    byte[] readCurrentStatePrefix(String organizationId, String workspaceId, int length);
+
     /**
      * Overwrites the current Terraform state file for the specified workspace.
      * This operation unconditionally overwrites any existing state; this is safe

@@ -53,6 +53,23 @@ class GcpStorageTypeServiceImplTest {
     }
 
     @Test
+    void limitsTheStateChannelAndClosesItAfterShortReads() throws IOException {
+        var channel = mock(com.google.cloud.ReadChannel.class);
+        when(storage.get(BlobId.of(bucketName, "tfstate/org1/ws1/terraform.tfstate/default.tfstate"))).thenReturn(blob);
+        when(blob.reader()).thenReturn(channel);
+        when(channel.read(any(java.nio.ByteBuffer.class))).thenAnswer(call -> {
+            java.nio.ByteBuffer buffer = call.getArgument(0);
+            buffer.put((byte) 7);
+            return 1;
+        });
+
+        assertArrayEquals(new byte[]{7, 7, 7}, gcpStorageTypeService.readCurrentStatePrefix("org1", "ws1", 3));
+        verify(channel).limit(3L);
+        verify(channel, times(3)).read(any(java.nio.ByteBuffer.class));
+        verify(channel).close();
+    }
+
+    @Test
     void testGetStepOutput() {
         byte[] expectedData = "output data".getBytes();
         when(storage.get(any(BlobId.class))).thenReturn(blob);

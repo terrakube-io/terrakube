@@ -194,6 +194,20 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
     }
 
     @Override
+    public byte[] readCurrentStatePrefix(String organizationId, String workspaceId, int length) {
+        if (length <= 0) throw new IllegalArgumentException("State prefix length must be positive");
+        String key = String.format(GCP_CURRENT_STATE, organizationId, workspaceId);
+        return storageRetryMetrics.withRetry("gcp", "read", () -> {
+            Blob blob = storage.get(BlobId.of(bucketName, key));
+            if (blob == null) return new byte[0];
+            try (ReadChannel reader = blob.reader()) {
+                reader.limit(length);
+                return Channels.newInputStream(reader).readNBytes(length);
+            }
+        });
+    }
+
+    @Override
     public void saveCurrentTerraformState(String organizationId, String workspaceId, byte[] stateData) {
         String currentStateKey = String.format(GCP_CURRENT_STATE, organizationId, workspaceId);
         log.info("Saving Current State File GCP Storage: {}", currentStateKey);

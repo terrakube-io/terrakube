@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yahoo.elide.ElideResponse;
 import com.yahoo.elide.core.request.route.RouteResolver;
 import com.yahoo.elide.jsonapi.JsonApi;
 import com.yahoo.elide.spring.security.HttpServletRequestUser;
@@ -23,9 +24,14 @@ import java.util.regex.Pattern;
 @Component
 @ConditionalOnProperty(name = "io.terrakube.mcp.enabled", havingValue = "true")
 @RequiredArgsConstructor
-@lombok.extern.slf4j.Slf4j
 class McpReads {
+    private static final int MAX_STATE_BYTES = 16 * 1024 * 1024;
     private static final String LIMIT = "limit";
+    private static final String JOB = "job";
+    private static final Pattern CURSOR_ID = Pattern.compile("[a-zA-Z0-9_-]{1,128}");
+
+    static final class StateTooLargeException extends RuntimeException {}
+    static final class PaginationException extends RuntimeException {}
 
     private final JsonApi api;
     private final RouteResolver routes;
@@ -57,7 +63,7 @@ class McpReads {
         if (read.collection()) {
             params.put("page[limit]", List.of(Integer.toString(bound(args,LIMIT,20,1,100))));
             params.put("page[offset]", List.of(Integer.toString(bound(args,"offset",0,0,100000))));
-            params.put("sort", List.of(read.type().equals("job") ? "-id" : "id"));
+            params.put("sort", List.of(JOB.equals(read.type()) ? "-id" : "id"));
             List<String> filters = new ArrayList<>();
             for (String name : read.filters()) {
                 if (!args.containsKey(name)) continue;
@@ -86,29 +92,70 @@ class McpReads {
         var params = query(read,args);
         var user = new HttpServletRequestUser(request);
         var response = fetch(path,params,user);
-        int offset = 0;
-        // Elide cannot push pagination down when a permission is evaluated per row.
-        // Only retry that precise error. Apply the requested window AFTER Elide authorizes rows.
         if (read.collection() && response.getStatus() == 400 && ("Cannot paginate " + read.type()).equals(
                 mapper.readTree(response.getBody()).at("/errors/0/detail").asText())) {
-            params.remove("page[limit]");
-            params.remove("page[offset]");
-            response = fetch(path,params,user);
-            offset = bound(args,"offset",0,0,100000);
+            return authorizedPage(read, path, params, user);
         }
-        log.debug("Elide MCP {} status {}",read.name(),response.getStatus());
-        if (response.getStatus() != 200) throw new SecurityException();
-        var data = mapper.readTree(response.getBody()).required("data");
+        var data = responseData(response);
         if (!read.collection()) return project(read,data);
         if (!data.isArray()) throw new IllegalStateException();
-        int end = Math.min(data.size(),offset + bound(args,LIMIT,20,1,100));
-        List<Object> rows = new ArrayList<>();
-        for (int i = offset; i < end; i++) rows.add(project(read,data.get(i)));
+        int limit = bound(args, LIMIT, 20, 1, 100);
+        List<Object> rows = new ArrayList<>(limit);
+        for (int i = 0; i < Math.min(data.size(), limit); i++) rows.add(project(read, data.get(i)));
         return Map.of("items",rows);
     }
 
-    private com.yahoo.elide.ElideResponse<String> fetch(String path, Map<String,List<String>> params,
-                                                        HttpServletRequestUser user) {
+    private JsonNode responseData(ElideResponse<String> response) throws java.io.IOException {
+        if (response.getStatus() != 200) throw new SecurityException();
+        return mapper.readTree(response.getBody()).required("data");
+    }
+
+    // With per-row permissions Elide rejects explicit paging, but still caps implicit batches.
+    // Seek using the original sort and count only rows Elide returned to this caller.
+    private Object authorizedPage(ReadDefinition read, String path, Map<String,List<String>> params,
+                                  HttpServletRequestUser user) throws java.io.IOException {
+        int skip = Integer.parseInt(params.remove("page[offset]").getFirst());
+        int limit = Integer.parseInt(params.remove("page[limit]").getFirst());
+        String filter = "filter[" + read.type() + "]";
+        String original = String.join(";", params.getOrDefault(filter, List.of()));
+        List<Object> rows = new ArrayList<>(limit);
+        String previous = null;
+        while (rows.size() < limit) {
+            var batch = responseData(fetch(path, params, user));
+            if (!batch.isArray()) throw new IllegalStateException();
+            if (batch.isEmpty()) break;
+            int start = Math.min(skip, batch.size());
+            skip -= start;
+            int end = Math.min(batch.size(), start + limit - rows.size());
+            previous = lastId(read.type(), batch, end, previous);
+            for (int i = start; i < end; i++) rows.add(project(read, batch.get(i)));
+
+            String seek = JOB.equals(read.type()) ? "id=lt=" + previous : "id=gt='" + previous + "'";
+            params.put(filter, List.of(original.isEmpty() ? seek : "(" + original + ");" + seek));
+        }
+        return Map.of("items", rows);
+    }
+
+    // Never interpolate an unchecked ID into RSQL or count a repeated batch toward the offset.
+    private static String lastId(String type, JsonNode batch, int end, String previous) {
+        for (int i = 0; i < end; i++) {
+            var row = batch.get(i);
+            String id = row.required("id").asText();
+            if (!type.equals(row.path("type").asText()) || !CURSOR_ID.matcher(id).matches()) {
+                throw new PaginationException();
+            }
+            if (previous != null && !advances(type, previous, id)) throw new PaginationException();
+            previous = id;
+        }
+        return previous;
+    }
+
+    private static boolean advances(String type, String previous, String id) {
+        return JOB.equals(type) ? Integer.parseInt(id) < Integer.parseInt(previous) : id.compareTo(previous) > 0;
+    }
+
+    private ElideResponse<String> fetch(String path, Map<String,List<String>> params,
+                                        HttpServletRequestUser user) {
         var route = routes.resolve(JsonApi.MEDIA_TYPE, urls.apiBaseUrl() + "/api/v1",path,
             new HashMap<>(),new LinkedHashMap<>(params));
         return api.get(route,user,UUID.randomUUID());
@@ -145,8 +192,8 @@ class McpReads {
             Map.of("fields[workspace]", List.of("name")), new HttpServletRequestUser(request));
         if (binding.getStatus() != 200 || !workspace.equals(mapper.readTree(binding.getBody()).at("/data/id").asText()))
             throw new SecurityException();
-        byte[] body = storage.getCurrentTerraformState(org,workspace);
-        if (body == null || body.length > 16 * 1024 * 1024) throw new IllegalStateException();
+        byte[] body = storage.readCurrentStatePrefix(org, workspace, MAX_STATE_BYTES + 1);
+        if (body.length > MAX_STATE_BYTES) throw new StateTooLargeException();
         return approvedOutputs(mapper.readTree(body));
     }
 
