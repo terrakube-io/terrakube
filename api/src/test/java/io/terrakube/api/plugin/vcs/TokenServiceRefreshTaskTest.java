@@ -59,7 +59,6 @@ class TokenServiceRefreshTaskTest {
         vcs = new Vcs();
         vcs.setId(UUID.randomUUID());
         vcs.setVcsType(VcsType.GITLAB);
-        when(vcsRepository.findById(vcs.getId())).thenReturn(Optional.of(vcs));
         when(vcsRepository.lockForRefresh(vcs.getId())).thenReturn(Optional.of(vcs));
         GitLabToken token = new GitLabToken();
         token.setAccess_token("glpat");
@@ -68,13 +67,20 @@ class TokenServiceRefreshTaskTest {
         when(gitLabTokenService.getAccessToken(anyString(), any(), any(), anyString(), any(), any())).thenReturn(token);
     }
 
+    private TokenService.ConnectResult connect() {
+        vcs.setOauthStateHash(UUID.randomUUID().toString());
+        return tokenService.generateAccessToken(vcs, "code");
+    }
+
     @Test
     void refusesCallbackWhenProviderConfigurationChanged() throws Exception {
         Vcs changed = new Vcs();
         changed.setVcsType(vcs.getVcsType());
+        vcs.setOauthStateHash("attempt");
+        changed.setOauthStateHash("attempt");
         changed.setEndpoint("https://new.example.org");
         when(vcsRepository.lockForRefresh(vcs.getId())).thenReturn(Optional.of(changed));
-        assertFalse(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertFalse(tokenService.generateAccessToken(vcs, "code").connected());
         assertNull(changed.getAccessToken());
         verify(scheduleVcsService, never()).createTask(anyString(), anyString());
     }
@@ -82,14 +88,14 @@ class TokenServiceRefreshTaskTest {
     @Test
     void activeGlobalJobReplacesIndividualSchedules() throws Exception {
         when(scheduleVcsService.globalActive()).thenReturn(true);
-        assertTrue(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertTrue(connect().connected());
         verify(scheduleVcsService, never()).createTask(anyString(), anyString());
     }
 
     @Test
     void callbackRacingActivationRemovesLateSchedule() throws Exception {
         when(scheduleVcsService.globalActive()).thenReturn(false, true);
-        assertTrue(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertTrue(connect().connected());
         verify(scheduleVcsService).deleteTask(vcs.getId().toString());
     }
 
@@ -98,7 +104,7 @@ class TokenServiceRefreshTaskTest {
         vcs.setCallback("legacy-callback");
         when(vcsRepository.findAllByCallback("legacy-callback")).thenReturn(List.of(vcs));
 
-        assertTrue(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertTrue(connect().connected());
 
         InOrder order = inOrder(scheduleVcsService);
         order.verify(scheduleVcsService).createTask(eq(TokenService.QUARTZ_EVERY_60_MINUTES), eq(vcs.getId().toString()));
@@ -110,7 +116,7 @@ class TokenServiceRefreshTaskTest {
         for (String callback : new String[] { null, " ", vcs.getId().toString() }) {
             vcs.setCallback(callback);
 
-            assertTrue(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+            assertTrue(connect().connected());
         }
 
         verify(scheduleVcsService, never()).deleteTask(anyString());
@@ -124,14 +130,14 @@ class TokenServiceRefreshTaskTest {
         vcs.setCallback("shared-callback");
         when(vcsRepository.findAllByCallback("shared-callback")).thenReturn(List.of(vcs, other));
 
-        tokenService.generateAccessToken(vcs.getId(), "code");
+        connect();
 
         UUID otherId = UUID.randomUUID();
         vcs.setCallback(otherId.toString());
         when(vcsRepository.findAllByCallback(otherId.toString())).thenReturn(List.of(vcs));
         when(vcsRepository.existsById(otherId)).thenReturn(true);
 
-        tokenService.generateAccessToken(vcs.getId(), "code");
+        connect();
 
         verify(scheduleVcsService, never()).deleteTask(anyString());
     }
@@ -141,7 +147,7 @@ class TokenServiceRefreshTaskTest {
         vcs.setCallback("legacy-callback");
         doThrow(new SchedulerException("down")).when(scheduleVcsService).createTask(anyString(), anyString());
 
-        assertThrows(IllegalStateException.class, () -> tokenService.generateAccessToken(vcs.getId(), "code"));
+        assertThrows(IllegalStateException.class, this::connect);
 
         verify(scheduleVcsService, never()).deleteTask(anyString());
     }
@@ -150,7 +156,7 @@ class TokenServiceRefreshTaskTest {
     void anOAuthTypeWithoutACodeExchangeIsNeverMarkedConnected() {
         vcs.setVcsType(VcsType.PUBLIC);
 
-        assertFalse(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertFalse(connect().connected());
 
         assertEquals(VcsStatus.ERROR, vcs.getStatus());
         assertNull(vcs.getAccessToken());
@@ -161,7 +167,7 @@ class TokenServiceRefreshTaskTest {
         when(gitLabTokenService.getAccessToken(anyString(), any(), any(), anyString(), any(), any()))
                 .thenThrow(new IllegalStateException("400 Bad Request from POST https://gitlab/oauth/token?client_secret=s"));
 
-        assertFalse(tokenService.generateAccessToken(vcs.getId(), "code").connected());
+        assertFalse(connect().connected());
 
         assertEquals(VcsStatus.ERROR, vcs.getStatus());
         verify(scheduleVcsService, never()).createTask(anyString(), anyString());

@@ -115,9 +115,7 @@ public class OAuthRecovery implements OAuthTokenReader {
     private Vcs publish(Vcs snapshot, String claim, Result result) {
         Vcs v = repository.lockForRefresh(snapshot.getId()).orElse(null);
         if (v == null || !claim.equals(v.getRefreshClaim()) || !supported(v)
-                || snapshot.getVcsType() != v.getVcsType() || snapshot.getStatus() != v.getStatus()
-                || !Objects.equals(snapshot.getClientId(), v.getClientId())
-                || !Objects.equals(snapshot.getEndpoint(), v.getEndpoint())
+                || snapshot.getStatus() != v.getStatus() || !VcsOAuthStateService.sameSettings(snapshot, v)
                 || !Objects.equals(snapshot.getRefreshToken(), v.getRefreshToken())) {
             return null;
         }

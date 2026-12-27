@@ -2,7 +2,6 @@ package io.terrakube.api.plugin.vcs;
 
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Propagation;
-import java.util.Objects;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.security.NoSuchAlgorithmException;
@@ -75,15 +74,14 @@ public class TokenService {
      * to schedule the token refresh rolls everything back (IllegalStateException).
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public ConnectResult generateAccessToken(UUID id, String tempCode) {
-        // Open-in-view is disabled. Keep the original snapshot detached across provider I/O.
-        Vcs snapshot = vcsRepository.findById(id).orElseThrow();
+    public ConnectResult generateAccessToken(Vcs snapshot, String tempCode) {
+        // Use the snapshot from state validation. Reloading by id could pick up a newer Connect.
         ExchangedToken token;
         try {
             token = exchange(snapshot, tempCode);
         } catch (TokenException | RuntimeException e) {
             // A WebClient exception message may contain a client secret.
-            log.error("Could not exchange the OAuth code for VCS {}: {}", id, e.getClass().getSimpleName());
+            log.error("Could not exchange the OAuth code for VCS {}: {}", snapshot.getId(), e.getClass().getSimpleName());
             return transaction.execute(tx -> publish(snapshot, null));
         }
         return transaction.execute(tx -> publish(snapshot, token));
@@ -93,13 +91,11 @@ public class TokenService {
         // Read the latest claim and backoff in this short transaction so @DynamicUpdate
         // clears fields written while the callback was waiting for the provider.
         Vcs vcs = vcsRepository.lockForRefresh(snapshot.getId()).orElseThrow();
-        if (vcs.getVcsType() != snapshot.getVcsType() || vcs.getConnectionType() != snapshot.getConnectionType()
-                || !Objects.equals(vcs.getEndpoint(), snapshot.getEndpoint())
-                || !Objects.equals(vcs.getCallback(), snapshot.getCallback())
-                || !Objects.equals(vcs.getClientId(), snapshot.getClientId())
-                || !Objects.equals(vcs.getClientSecret(), snapshot.getClientSecret())) {
+        if (snapshot.getOauthStateHash() == null || !snapshot.getOauthStateHash().equals(vcs.getOauthStateHash())
+                || vcs.getOauthStateExpiration() != null || !VcsOAuthStateService.sameSettings(snapshot, vcs)) {
             return new ConnectResult(false, "");
         }
+        vcs.setOauthStateHash(null);
         if (token == null) {
             if (vcs.getStatus() != VcsStatus.COMPLETED) {
                 vcs.setStatus(VcsStatus.ERROR);

@@ -41,12 +41,14 @@ public interface VcsRepository extends JpaRepository<Vcs, UUID> {
     @Query("update vcs v set v.oauthStateHash = :hash, v.oauthStateExpiration = :expiration where v.id = :id")
     int storeOAuthState(@Param("id") UUID id, @Param("hash") String hash, @Param("expiration") Date expiration);
 
-    /**
-     * Clears the pending OAuth state if it matches and has not expired; 1 means this caller used it. The persistence
-     * context is cleared so that a later save of a loaded Vcs cannot write the old state back.
-     */
+    // A null expiry prevents replay. Keep the hash only while exchanging an authorization code.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update vcs v set v.oauthStateHash = null, v.oauthStateExpiration = null "
+    @Query("update vcs v set v.oauthStateHash = :attempt, v.oauthStateExpiration = null "
             + "where v.id = :id and v.oauthStateHash = :hash and v.oauthStateExpiration > :now")
-    int consumeOAuthState(@Param("id") UUID id, @Param("hash") String hash, @Param("now") Date now);
+    int consumeOAuthState(@Param("id") UUID id, @Param("hash") String hash, @Param("now") Date now,
+            @Param("attempt") String attempt);
+
+    @Modifying
+    @Query("update vcs v set v.oauthStateHash = null, v.oauthStateExpiration = null where v.id = :id")
+    void invalidateOAuthState(@Param("id") UUID id);
 }
