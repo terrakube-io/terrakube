@@ -8,9 +8,14 @@ jest.mock("../../../hooks", () => ({
 }));
 
 jest.mock("../TerminalOutput", () => ({
-  TerminalOutput: ({ outputLog, emptyLabel }: { outputLog: string; emptyLabel?: string }) => (
-    <pre data-testid="terminal">{outputLog || emptyLabel}</pre>
-  ),
+  TerminalOutput: ({ outputLog, emptyLabel, error }: { outputLog: string; emptyLabel?: string; error?: boolean }) =>
+    error ? (
+      <div data-testid="terminal">
+        Could not load this step&rsquo;s log.<button type="button">Retry</button>
+      </div>
+    ) : (
+      <pre data-testid="terminal">{outputLog || emptyLabel}</pre>
+    ),
 }));
 
 jest.mock("../LiveTerminalOutput", () => ({
@@ -183,5 +188,35 @@ describe("a discarded step", () => {
     expect(screen.getByTestId("terminal")).toHaveTextContent("onReject output");
     expect(screen.queryByText("Apply completed with no changes.")).not.toBeInTheDocument();
     expect(screen.queryByText("Structured output temporarily unavailable")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["is not found", { state: "error", notFound: true }],
+    ["is empty", { state: "empty", notFound: false }],
+  ])("says the step was discarded when the log %s", (_, result) => {
+    mockUseStepLog.mockReturnValue({ ...result, text: "", truncated: false, incomplete: false, retry: jest.fn() });
+
+    renderRejected();
+
+    expect(screen.getByTestId("terminal")).toHaveTextContent("This step was discarded.");
+    expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the error notice and Retry when the log fails to load", () => {
+    mockUseStepLog.mockReturnValue({
+      state: "error",
+      notFound: false,
+      text: "",
+      truncated: false,
+      incomplete: false,
+      retry: jest.fn(),
+    });
+
+    renderRejected();
+
+    expect(screen.getByTestId("terminal")).toHaveTextContent(/Could not load/);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("This step was discarded.")).not.toBeInTheDocument();
   });
 });

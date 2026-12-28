@@ -105,6 +105,7 @@ it("treats a 404 on a terminal step as an error", async () => {
   const { result } = renderHook(() => useStepLog(params({ isTerminal: true })));
 
   await waitFor(() => expect(result.current.state).toBe("error"));
+  expect(result.current.notFound).toBe(true);
 });
 
 it("retries a transient fetch error with backoff then succeeds", async () => {
@@ -151,6 +152,7 @@ it("ends in error after the retry ladder is exhausted", async () => {
   });
 
   expect(result.current.state).toBe("error");
+  expect(result.current.notFound).toBe(false);
   expect(mockFetch).toHaveBeenCalledTimes(3);
 });
 
@@ -165,6 +167,7 @@ it("retry() from the error state re-runs the fetch", async () => {
 
   await waitFor(() => expect(result.current.state).toBe("success"));
   expect(result.current.text).toBe("second try");
+  expect(result.current.notFound).toBe(false);
 });
 
 it("exposes an incomplete log and does not cache it", async () => {
