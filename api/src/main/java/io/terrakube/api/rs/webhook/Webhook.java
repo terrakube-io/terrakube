@@ -9,6 +9,7 @@ import org.hibernate.annotations.SQLRestriction;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.hooks.webhook.WebhookCreateGuard;
 import io.terrakube.api.rs.hooks.webhook.WebhookManageHook;
+import io.terrakube.api.rs.hooks.webhook.WebhookOwnershipGuard;
 import io.terrakube.api.rs.hooks.webhook.WebhookV1RevertGuardHook;
 import io.terrakube.api.rs.workspace.Workspace;
 
@@ -57,6 +58,7 @@ public class Webhook extends GenericAuditFields {
     @Column(name = "remote_hook_id")
     private String remoteHookId;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = WebhookOwnershipGuard.class)
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     private Workspace workspace;
     

@@ -7,6 +7,7 @@ import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.collection.Reference;
+import io.terrakube.api.rs.hooks.webhook.WebhookOwnershipGuard;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceDriftScheduleHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManageHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceAgentAssignmentHook;
@@ -361,6 +362,7 @@ public class Workspace extends GenericAuditFields {
     private List<Webhook> webhookRows = new ArrayList<>();
 
     // Prefer migrated webhooks for repository dispatch and break ties by ID.
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = WebhookOwnershipGuard.class)
     @ComputedRelationship
     @ToOne
     public Webhook getWebhook() {
