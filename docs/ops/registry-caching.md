@@ -57,8 +57,11 @@ The count is a display figure and can come out a little low:
 | Setting | Environment variable | Default |
 | --- | --- | --- |
 | `io.terrakube.registry.moduleVersionsCacheTtlSeconds` | `ModuleVersionsCacheTtlSeconds` | `600` |
+| `io.terrakube.registry.git.timeoutSeconds` | `RegistryGitTimeoutSeconds` | `120` |
 | `io.terrakube.registry.providerCacheTtlSeconds` | `ProviderCacheTtlSeconds` | `60` |
 | `io.terrakube.registry.download-count.flush-interval-seconds` | `DownloadCountFlushIntervalSeconds` | `30` |
+
+A module clone or tag lookup fails when the Git host sends nothing for `RegistryGitTimeoutSeconds`; `0` waits forever.
 
 The cache lifetimes must be at least 1. Lower values make new versions show up sooner and increase the load on the API.
 
