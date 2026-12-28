@@ -66,6 +66,41 @@ describe("resolveEffectiveVariables", () => {
     expect(rows[0].value).toBe("high");
   });
 
+  it.each(["TERRAFORM", "ENV"] as const)("uses the lower collection UUID for tied %s variables", (category) => {
+    const lower = {
+      ...collection("zulu", "PROJECT", 10, [variable("region", "east", { category })]),
+      id: "7fffffff-ffff-4fff-bfff-ffffffffffff",
+    };
+    const higher = {
+      ...collection("alpha", "PROJECT", 10, [variable("region", "west", { category })]),
+      id: "80000000-0000-4000-8000-000000000000",
+    };
+
+    for (const entries of [
+      [higher, lower],
+      [lower, higher],
+    ]) {
+      expect(resolveEffectiveVariables([], [], entries)).toMatchObject([
+        { key: "region", value: "east", category, source: { type: "collection", id: lower.id } },
+      ]);
+    }
+  });
+
+  it("compares IDs in lowercase without revealing a hidden winner or falling back to another value", () => {
+    const hidden = {
+      ...collection("common", "PROJECT", 10, [variable("TOKEN", "", { sensitive: true, value: null })]),
+      id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    };
+    const plain = {
+      ...collection("common", "PROJECT", 10, [variable("TOKEN", "fallback")]),
+      id: "BBBBBBBB-BBBB-4BBB-BBBB-BBBBBBBBBBBB",
+    };
+
+    expect(resolveEffectiveVariables([], [], [plain, hidden])).toMatchObject([
+      { key: "TOKEN", sensitive: true, value: null, source: { id: hidden.id } },
+    ]);
+  });
+
   it("keeps Terraform variables and environment variables apart", () => {
     const rows = resolveEffectiveVariables(
       [variable("region", "a", { category: "TERRAFORM" })],

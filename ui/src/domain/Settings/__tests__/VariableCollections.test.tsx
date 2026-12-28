@@ -85,6 +85,17 @@ describe("CreateEditCollection", () => {
     expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/workspace");
   });
 
+  it("explains which scope wins before comparing collection priorities", async () => {
+    mockGet([]);
+    renderAt("/organizations/org-1/settings/collection/new");
+
+    const priority = await screen.findByLabelText("Priority");
+    expect(priority).toHaveAccessibleDescription(/workspace, then project, then organization/i);
+    expect(priority).toHaveAccessibleDescription(/higher priority wins within the same scope/i);
+    expect(priority).toHaveAccessibleDescription(/if priorities tie, the lowest collection ID wins/i);
+    expect(screen.getByLabelText("Workspaces")).toHaveAccessibleDescription(/through their project or organization/i);
+  });
+
   it("opens the new collection after creating it", async () => {
     mockGet([]);
     (axiosInstance.post as jest.Mock).mockResolvedValue({ data: { data: { id: "col-9" } } });
