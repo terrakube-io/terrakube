@@ -241,6 +241,66 @@ describe("VCS providers", () => {
     expect(screen.getByText("https://terrakube-api.test/callback/v1/vcs/cb-1")).toHaveClass("resource-mono");
   });
 
+  it.each([
+    ["BITBUCKET", "OAUTH", "Secret"],
+    ["GITLAB", "OAUTH", "Secret"],
+    ["BITBUCKET", null, "Secret"],
+    ["GITLAB", undefined, "Secret"],
+    ["GITHUB", null, "Client secret"],
+  ] as const)("lets a manager update an OAuth secret for %s (%s)", async (vcsType, connectionType, label) => {
+    get.mockResolvedValueOnce({ data: { data: provider({ vcsType, connectionType, status: "COMPLETED" }) } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    await screen.findByDisplayValue("corp-github");
+    const secret = screen.getByLabelText(label, { selector: "input" });
+    expect(secret).toHaveValue("");
+    fireEvent.change(secret, { target: { value: "new-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    const attrs = (axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes;
+    expect(attrs.clientSecret).toBe("new-secret");
+    expect(attrs).not.toHaveProperty("connectionType");
+  });
+
+  it("keeps the saved OAuth secret when renaming a legacy provider", async () => {
+    get.mockResolvedValueOnce({
+      data: { data: provider({ vcsType: "BITBUCKET", connectionType: null, status: "COMPLETED" }) },
+    });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    fireEvent.change(await screen.findByDisplayValue("corp-github"), { target: { value: "renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    const attrs = (axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes;
+    expect(attrs.name).toBe("renamed");
+    expect(attrs).not.toHaveProperty("clientSecret");
+    expect(attrs).not.toHaveProperty("connectionType");
+  });
+
+  it("keeps a standalone GitLab connection on an access token", async () => {
+    get.mockResolvedValueOnce({
+      data: { data: provider({ vcsType: "GITLAB", connectionType: "STANDALONE", status: "COMPLETED" }) },
+    });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    await screen.findByDisplayValue("corp-github");
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "test-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    const attrs = (axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes;
+    expect(attrs.accessToken).toBe("test-token");
+    expect(attrs).not.toHaveProperty("clientSecret");
+  });
+
   it("shows the configured callback URL in the list and edit form", async () => {
     mockVcsConfigGet.mockResolvedValue({ data: { oauthBaseUrl: "https://oauth.test:8443/prod" } });
     get.mockResolvedValueOnce({ data: { data: [provider({})] } });
