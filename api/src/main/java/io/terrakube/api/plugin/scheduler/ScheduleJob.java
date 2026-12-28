@@ -324,13 +324,18 @@ public class ScheduleJob implements org.quartz.Job {
         boolean deschedule = false;
         if (canProceed) {
 
-            switch (job.getStatus()) {
+            JobStatus before = job.getStatus();
+            switch (before) {
                 case pending:
                     if (!job.isPlanChanges()) {
                          throw new AssertionError(String.format("Expected pending job %d to have plan changes", jobId));
                     }
                     log.info("Executing pending job {}", jobId);
-                    deschedule = executePendingJob(job);
+                    // Creating the first steps can return another instance. A fast executor can
+                    // advance it again during dispatch, so carry the final status back to this tick.
+                    Job configured = tclService.initJobConfiguration(job);
+                    deschedule = executePendingJob(configured);
+                    job.setStatus(configured.getStatus());
                     break;
                 case approved:
                     deschedule = executeApprovedJobs(job);
@@ -366,6 +371,11 @@ public class ScheduleJob implements org.quartz.Job {
             }
             if (refreshWorkspace) {
                 updateWorkspaceStatus(job);
+                // Subscribers reload the workspace immediately. Only the outer tick refreshes it,
+                // including when a fast executor advanced the job while dispatch was in progress.
+                if (before != JobStatus.waitingApproval && job.getStatus() == JobStatus.waitingApproval) {
+                    jobStatusChangeService.publishStatus(job);
+                }
             }
         }
         return deschedule;
@@ -444,7 +454,6 @@ public class ScheduleJob implements org.quartz.Job {
     // the existing 30s retrigger (JOB_CONTEXT_INTERVAL) retries once an executor is free, instead
     // of failing the job just because the whole pool was busy at this particular attempt.
     private boolean executePendingJob(Job job) {
-        job = tclService.initJobConfiguration(job);
         if (job.getStatus().equals(JobStatus.failed)) {
             workspaceJobStatusService.refresh(job);
             return true;

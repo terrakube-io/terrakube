@@ -17,6 +17,7 @@ import org.springframework.graphql.data.method.annotation.Argument;
 import org.springframework.graphql.data.method.annotation.SubscriptionMapping;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 
 import java.security.Principal;
@@ -34,12 +35,16 @@ public class JobStatusSubscriptionResolver {
     MembershipService membershipService;
     AuthenticatedUser authenticatedUser;
 
+    // Membership reads the lazy organization teams. The JPA transaction ends when the resolver
+    // returns the Flux, before subscription registers the Redis listener.
     @SubscriptionMapping
+    @Transactional(readOnly = true)
     public Flux<JobStatusEvent> jobStatusChanged(@Argument String workspaceId, Authentication authentication) {
         return jobStatusChanged(workspaceId, new User((Principal) authentication));
     }
 
     @SubscriptionMapping
+    @Transactional(readOnly = true)
     public Flux<JobStatusEvent> organizationJobStatusChanged(@Argument String organizationId, Authentication authentication) {
         return organizationJobStatusChanged(organizationId, new User((Principal) authentication));
     }
