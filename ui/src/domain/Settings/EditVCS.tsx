@@ -56,8 +56,11 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
       .get(`organization/${orgid}/vcs/${vcsId}`)
       .then((response) => {
         const attrs = response.data.data.attributes;
-        setVcsTypeExtended(getVcsTypeExtended(attrs.vcsType, attrs.connectionType, attrs.endpoint));
-        setConnectionType(attrs.connectionType);
+        const type = usesOAuthFlow(attrs.vcsType, attrs.connectionType)
+          ? VcsConnectionType.OAUTH
+          : attrs.connectionType;
+        setVcsTypeExtended(getVcsTypeExtended(attrs.vcsType, type, attrs.endpoint));
+        setConnectionType(type);
         setVcsType(attrs.vcsType);
         setCallbackId(attrs.callback ?? vcsId);
         form.setFieldsValue({
