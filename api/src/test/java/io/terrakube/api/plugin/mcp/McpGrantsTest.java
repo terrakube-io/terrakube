@@ -93,12 +93,12 @@ class McpGrantsTest {
         var jwt = grants.issue(new Grant(identity, "subject", null), CLIENT, session, expires);
         assertThat(second.verify(jwt).getSubject()).isEqualTo("subject");
         assertThatThrownBy(() -> other.verify(jwt)).isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> other.checkSession(session)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> other.checkSession(session)).isInstanceOf(IllegalStateException.class);
         String expired = grants.save("consent", CLIENT, McpGrants.now() - 1);
         assertThatThrownBy(() -> second.get("consent", expired, String.class)).isInstanceOf(IllegalArgumentException.class);
         for (String invalid : List.of(rows.getFirst() + "AA", "v2:broken", "preview")) {
             db.update("update mcp_grant set payload=?", invalid);
-            assertThatThrownBy(() -> second.checkSession(session)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> second.checkSession(session)).isInstanceOf(IllegalStateException.class);
         }
     }
 }

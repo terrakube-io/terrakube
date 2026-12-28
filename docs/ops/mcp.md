@@ -32,6 +32,14 @@ codex mcp login terrakube
 
 Check `/mcp` in Codex. Use `codex mcp logout terrakube` to remove local credentials. To invalidate a session on the server, POST its access or refresh token as the form parameter `token` to `/mcp-oauth/revoke` over TLS. Disable MCP and roll out all API replicas to remove these endpoints. Replacing the dedicated key invalidates existing grants and registrations. Schedule a coordinated restart and have clients register again.
 
+## When the grant store is unavailable
+
+A temporary grant-store failure returns HTTP 503 on affected OAuth requests. If the API cannot verify a session, `/mcp` returns 503 without a bearer challenge and no tool runs. Missing, invalid or revoked credentials still return 401 on `/mcp`.
+
+If revocation returns 503, assume the token is still valid and retry revocation after recovery, as described in [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2.1). A successful revocation and an unknown or already revoked token return 200. A missing token parameter returns 400.
+
+An interrupted login or refresh may already have consumed a single-use credential. Start a new login if the flow cannot continue. Replaying a used refresh token revokes the session.
+
 ## Grant protection and preview upgrades
 
 Each API replica uses HKDF-SHA256 with separate versioned purpose labels to derive an AES-256-GCM grant key and an HS256 signing key from the same dedicated `McpSecret`. Grant encryption uses a fresh 96-bit IV per write and a 128-bit authentication tag. The API shares the AES-GCM implementation with Terrakube's internal encryption service. MCP never uses the internal token or the legacy Base36 decoder. Rotating the root secret rotates both keys together.

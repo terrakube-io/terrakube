@@ -11,6 +11,10 @@ import io.terrakube.api.plugin.token.login.DexExchangeClient.Grant;
 import io.terrakube.api.plugin.token.login.PkceUtil;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import io.terrakube.api.plugin.security.encryption.AesGcm;
@@ -66,6 +70,13 @@ final class McpGrants {
         return KDF.getInstance("HKDF-SHA256").deriveData(parameters);
     }
 
+    // Spring classifies connection failures as resource failures, even when non-transient.
+    static boolean unavailable(DataAccessException failure) {
+        return failure instanceof DataAccessResourceFailureException
+                || failure instanceof TransientDataAccessException
+                || failure instanceof RecoverableDataAccessException;
+    }
+
     static long now() { return Instant.now().getEpochSecond(); }
 
     String save(String kind, Object payload, long expires) {
@@ -91,9 +102,10 @@ final class McpGrants {
         try {
             String payload = Objects.requireNonNull(rows.getFirst());
             if (!payload.startsWith(FORMAT)) throw new IllegalArgumentException();
-            return mapper.readValue(cipher.decrypt(payload.substring(FORMAT.length())),type);
+            return Objects.requireNonNull(mapper.readValue(cipher.decrypt(payload.substring(FORMAT.length())),type));
         } catch (Exception _) {
-            throw new IllegalArgumentException();
+            // A stored grant we cannot decode is a server failure, not an unknown token.
+            throw new IllegalStateException("Unreadable MCP grant");
         }
     }
 

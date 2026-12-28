@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.mcp;
 
+import com.nimbusds.jose.JOSEException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -18,6 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.net.URI;
+import java.text.ParseException;
 import java.util.List;
 
 import static io.terrakube.api.plugin.mcp.McpOAuthController.RESOURCE_METADATA;
@@ -46,7 +49,7 @@ class McpSecurity {
         }
     }
 
-    private OncePerRequestFilter requestFilter(McpGrants grants, URI resource) {
+    OncePerRequestFilter requestFilter(McpGrants grants, URI resource) {
         return new OncePerRequestFilter() {
             @Override
             protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
@@ -68,26 +71,30 @@ class McpSecurity {
                 }
                 res.setHeader("Cache-Control","no-store");
                 res.setHeader("Referrer-Policy","no-referrer");
-                if (mcp) {
-                    try {
-                        authenticate(req, grants);
-                    } catch (Exception _) {
-                        res.setHeader("WWW-Authenticate","Bearer resource_metadata=\"" + resource.resolve(RESOURCE_METADATA + resource.getPath())
-                            + "\", scope=\"mcp:read\"");
-                        res.setStatus(401);
-                        return;
-                    }
-                }
+                if (mcp && !authenticate(req, res, grants, resource)) return;
                 chain.doFilter(req,res);
             }
         };
     }
 
-    private static void authenticate(HttpServletRequest req, McpGrants grants)
-            throws java.text.ParseException, com.nimbusds.jose.JOSEException {
-        String header = req.getHeader("Authorization");
-        if (header == null || !header.startsWith("Bearer ")) throw new SecurityException();
-        var jwt = grants.verify(header.substring(7));
-        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,List.of()));
+    private static boolean authenticate(HttpServletRequest req, HttpServletResponse res,
+                                        McpGrants grants, URI resource) {
+        try {
+            String header = req.getHeader("Authorization");
+            if (header == null || !header.startsWith("Bearer ")) throw new SecurityException();
+            var jwt = grants.verify(header.substring(7));
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, List.of()));
+            return true;
+        } catch (DataAccessException failure) {
+            res.setStatus(McpGrants.unavailable(failure)
+                    ? HttpServletResponse.SC_SERVICE_UNAVAILABLE : HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        } catch (ParseException | SecurityException | IllegalArgumentException _) {
+            res.setHeader("WWW-Authenticate", "Bearer resource_metadata=\"" + resource.resolve(RESOURCE_METADATA + resource.getPath())
+                    + "\", scope=\"mcp:read\"");
+            res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        } catch (JOSEException | RuntimeException _) {
+            res.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        }
+        return false;
     }
 }

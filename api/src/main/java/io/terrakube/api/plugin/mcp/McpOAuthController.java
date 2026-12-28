@@ -4,10 +4,12 @@ import io.terrakube.api.plugin.token.login.*;
 import io.terrakube.api.plugin.token.login.DexExchangeClient.Grant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.util.UriComponentsBuilder;
 import java.net.URI;
+import java.text.ParseException;
 import java.util.*;
 import static io.terrakube.api.plugin.mcp.McpGrants.now;
 
@@ -180,14 +182,27 @@ class McpOAuthController {
     }
 
     @PostMapping(value=PREFIX+"/revoke", consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)
-    void revoke(@RequestParam String token) {
+    void revoke(@RequestParam String token) throws com.nimbusds.jose.JOSEException {
+        String sid;
         try {
-            String sid = token.contains(".") ? grants.verify(token).getClaimAsString("sid")
+            sid = token.contains(".") ? grants.verify(token).getClaimAsString("sid")
                 : grants.get(REFRESH,token,Refresh.class).session();
-            grants.revoke(sid);
-        } catch (Exception _) {
-            // RFC 7009 returns the same response for an unknown token.
+        } catch (ParseException | SecurityException | IllegalArgumentException _) {
+            // RFC 7009 section 2.2: invalid and already revoked tokens also return 200.
+            return;
         }
+        grants.revoke(sid);
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    ResponseEntity<Void> storeFailure(DataAccessException failure) {
+        return ResponseEntity.status(McpGrants.unavailable(failure)
+                ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.INTERNAL_SERVER_ERROR).build();
+    }
+
+    @ExceptionHandler({IllegalStateException.class, com.nimbusds.jose.JOSEException.class})
+    ResponseEntity<Void> internalFailure() {
+        return ResponseEntity.internalServerError().build();
     }
 
     @ExceptionHandler(Exception.class)

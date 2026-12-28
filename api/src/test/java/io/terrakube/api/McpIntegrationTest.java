@@ -146,6 +146,17 @@ class McpIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
+    void revocationIsIdempotentAndInvalidatesTheSession() {
+        Login login = login();
+        for (String token : List.of(login.refreshToken(), login.refreshToken(), login.accessToken())) {
+            given().header("Host", HOST).formParam("token", token)
+                    .post(prefix() + "/mcp-oauth/revoke").then().statusCode(200);
+        }
+        call(login.accessToken(), "tools/list", Map.of()).then().statusCode(401)
+                .header("WWW-Authenticate", org.hamcrest.Matchers.startsWith("Bearer "));
+    }
+
+    @Test
     void brokerAndServlet() {
         Login login = login();
         String token = login.accessToken();
