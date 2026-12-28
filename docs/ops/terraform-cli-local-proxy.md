@@ -70,4 +70,4 @@ The host name in the `host` block is the one used in the `backend "remote"` `hos
 | `Error downloading state` | Relative state URLs are off. Enable `TfeRelativeStateDownloadUrls`. |
 | `Failed to upload configuration files: 403` or `Error saving state ... 403` | `TfeCliBaseUrlHeader` is off, the proxy is not sending the configured header, or its value is not a loopback URL. |
 | Module download returns `403` | `RegistryRelativeDownloadUrls` is off. |
-| Workspace stays locked after a failed state save | Unlock it in the UI or with `PATCH /api/v1/organization/{org}/workspace/{id}` and `{"locked": false}`. `terraform force-unlock` is not supported. |
+| Workspace stays locked after a failed state save | Unlock it in the UI, or `POST /remote/tfe/v2/workspaces/{id}/actions/unlock` (no body). `terraform force-unlock` is not supported. |
