@@ -16,7 +16,7 @@ const renderStates = (props: Partial<React.ComponentProps<typeof WorkspaceStates
       <WorkspaceStates
         orgId="org-1"
         workspace={workspace()}
-        runLink={(id) => `/organizations/org-1/workspaces/ws-1/runs/${id}`}
+        runLink={(id) => ({ to: `/organizations/org-1/workspaces/ws-1/runs/${id}` })}
         onRunClick={jest.fn()}
         {...props}
       />
@@ -56,7 +56,7 @@ describe("WorkspaceStates", () => {
           orgId="org-1"
           workspace={workspace()}
           run={{ id: "4", status: "completed", via: "WorkspaceDrift", at: new Date().toISOString() }}
-          runLink={(id) => `/organizations/org-1/workspaces/ws-1/runs/${id}`}
+          runLink={(id) => ({ to: `/organizations/org-1/workspaces/ws-1/runs/${id}` })}
           onRunClick={jest.fn()}
         />
       </MemoryRouter>
@@ -70,7 +70,7 @@ describe("WorkspaceStates", () => {
           orgId="org-1"
           workspace={workspace()}
           run={{ id: "5", status: "failed", via: "WorkspaceDriftRemediate", at: new Date().toISOString() }}
-          runLink={(id) => `/organizations/org-1/workspaces/ws-1/runs/${id}`}
+          runLink={(id) => ({ to: `/organizations/org-1/workspaces/ws-1/runs/${id}` })}
           onRunClick={jest.fn()}
         />
       </MemoryRouter>

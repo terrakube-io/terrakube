@@ -2,6 +2,7 @@ import { Button, Card, Tag, Tooltip, Typography, message } from "antd";
 import { SwapOutlined } from "@ant-design/icons";
 import { StatusBadge } from "@/components/display/OverviewCards/OverviewCards";
 import { useEffect, useState } from "react";
+import type { RunLink } from "@/modules/navigation/workspaceAddress";
 import { Link, useNavigate } from "react-router-dom";
 import { Workspace } from "@/domain/types";
 import { shortAgo } from "@/modules/projects/projectHealth";
@@ -24,10 +25,12 @@ const HISTORY = 6;
 export default function WorkspaceDrift({
   orgId,
   workspace,
+  runLink,
   canCheckDrift = false,
 }: {
   orgId: string;
   workspace: Workspace;
+  runLink: RunLink;
   canCheckDrift?: boolean;
 }) {
   const {
@@ -161,9 +164,7 @@ export default function WorkspaceDrift({
           </span>
         </div>
         <div className="workspace-drift-actions">
-          {driftJobId != null && (
-            <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${driftJobId}`}>View plan</Link>
-          )}
+          {driftJobId != null && <Link {...runLink(String(driftJobId))}>View plan</Link>}
           <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/settings/drift`}>Drift settings</Link>
           {canCheckDrift && !isLocalMode && !locked && (
             <Button type="link" size="small" loading={checking} onClick={handleCheckNow}>
@@ -234,7 +235,7 @@ export default function WorkspaceDrift({
                     )}
                   </td>
                   <td>
-                    <Link to={`/organizations/${orgId}/workspaces/${workspace.id}/runs/${check.id}`}>Plan</Link>
+                    <Link {...runLink(check.id)}>Plan</Link>
                   </td>
                 </tr>
               ))}
