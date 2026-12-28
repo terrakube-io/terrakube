@@ -71,6 +71,7 @@ describe("OrganizationDetailsPage project filter", () => {
       )
     );
     expect(sessionStorage.getItem("projectFilter")).toBe("");
+    expect(tableProps.hideProject).toBe(false);
   });
 
   it("keeps a project filter that belongs to the organization", async () => {
@@ -84,6 +85,8 @@ describe("OrganizationDetailsPage project filter", () => {
 
     await waitFor(() => expect(projectService.listProjects).toHaveBeenCalled());
     await waitFor(() => expect(workspaceService.listWorkspacePage).toHaveBeenCalled());
+    expect(tableProps.hideProject).toBe(true);
+    expect(tableProps.groups).toBeUndefined();
     expect(
       (workspaceService.listWorkspacePage as jest.Mock).mock.calls.every(
         ([request]) => request.projectId === "project-2"

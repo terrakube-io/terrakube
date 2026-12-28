@@ -353,6 +353,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
             workspaces={workspaces}
             groups={showGrouped ? groups : undefined}
             tags={tags}
+            hideProject={filterState.projectId !== null}
             onSelectProject={filterState.setProjectId}
             sortOption={sortOption}
             onSortChange={handleSortChange}
