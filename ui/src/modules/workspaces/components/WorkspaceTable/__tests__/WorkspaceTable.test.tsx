@@ -142,6 +142,21 @@ describe("WorkspaceTable", () => {
       "git.example.test:8443",
       "https://git.example.test:8443/",
     ],
+    [
+      "https://dev.azure.com/acme/platform/infra?ref=private#note",
+      "acme/platform/infra",
+      "https://dev.azure.com/acme/platform/_git/infra",
+    ],
+    [
+      "https://dev.azure.com/acme/platform/_git/infra",
+      "acme/platform/infra",
+      "https://dev.azure.com/acme/platform/_git/infra",
+    ],
+    [
+      "https://notdev.azure.com/acme/platform/infra",
+      "acme/platform/infra",
+      "https://notdev.azure.com/acme/platform/infra",
+    ],
     ["https://demo@git.example.test/team/repo?ref=private", "team/repo", "https://git.example.test/team/repo"],
   ])("links only to the web origin and repository path for %s", (normalizedSource, label, href) => {
     renderTable({ workspaces: [{ ...workspaces[0], normalizedSource }] });

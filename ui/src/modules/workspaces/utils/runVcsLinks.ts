@@ -75,15 +75,18 @@ function parseWebUrl(source: string | undefined): URL | undefined {
   return url.protocol === "https:" || url.protocol === "http:" ? url : undefined;
 }
 
+/** Restore the web path after formatSshUrl removes the Azure clone marker for display. */
+export function azureRepositoryPath(segments: string[]): string[] {
+  if (segments.length < 2 || segments.includes("_git")) return segments;
+  return [...segments.slice(0, -1), "_git", segments[segments.length - 1]!];
+}
+
 function parseRepoWeb(url: URL | undefined, provider: Provider | undefined): RepoWeb | undefined {
   if (!url || !provider) return undefined;
-  const segments = url.pathname.split("/").filter(Boolean);
+  let segments = url.pathname.split("/").filter(Boolean);
   // Every provider names a repository with at least two segments (owner/repo, group/repo, project/repo, ...).
   if (segments.length < 2) return undefined;
-  if (provider === VcsType.AZURE_DEVOPS && !segments.includes("_git")) {
-    // formatSshUrl drops "_git" for display; the web UI needs it back before the repository name.
-    segments.splice(segments.length - 1, 0, "_git");
-  }
+  if (provider === VcsType.AZURE_DEVOPS) segments = azureRepositoryPath(segments);
   if (provider === VcsType.BITBUCKET && url.hostname !== "bitbucket.org") {
     // Bitbucket Server/Data Center clones from /scm/<project>/<repo> (https) or /<project>/<repo> (ssh), but
     // browses at /projects/<project>/repos/<repo>, or /users/<user>/repos/<repo> for a personal repository,

@@ -21,6 +21,7 @@ import IacTypeLogo from "@/modules/workspaces/components/IacTypeLogo";
 import VcsLogo from "@/components/display/VcsLogo";
 import getVcsNameFromUrl from "@/modules/workspaces/utils/getVcsNameFromUrl";
 import getVcsTypeFromUrl from "@/modules/workspaces/utils/getVcsTypeFromUrl";
+import { azureRepositoryPath } from "@/modules/workspaces/utils/runVcsLinks";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
 import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { relativeTime } from "@/modules/utils/dates";
@@ -134,7 +135,11 @@ function repositoryLink(source?: string) {
   try {
     const url = new URL(source);
     if (url.protocol !== "http:" && url.protocol !== "https:") return;
-    const href = url.origin + url.pathname;
+    const path =
+      url.hostname === "dev.azure.com"
+        ? "/" + azureRepositoryPath(url.pathname.split("/").filter(Boolean)).join("/")
+        : url.pathname;
+    const href = url.origin + path;
     return { href, label: getVcsNameFromUrl(href) || url.host };
   } catch {
     return;
