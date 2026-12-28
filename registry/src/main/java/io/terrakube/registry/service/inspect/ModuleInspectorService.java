@@ -43,6 +43,7 @@ public class ModuleInspectorService {
 
     @Cacheable(value = CacheConfig.MODULE_DETAILS_CACHE, sync = true)
     public ModuleDetailsDTO details(String organization, String module, String provider, String version, String submodule) {
+        moduleService.evictPathOfMissingArchive(organization, module, provider, version);
         // Resolving the path is what clones and packs the version on first request; cached in ModuleService.
         moduleService.getModuleVersionPath(organization, module, provider, version);
         return inspect(storageService.downloadModule(organization, module, provider, version), submodule);

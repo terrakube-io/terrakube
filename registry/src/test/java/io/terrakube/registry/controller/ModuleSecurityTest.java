@@ -28,6 +28,7 @@ import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.core.Authentication;
@@ -45,6 +46,7 @@ import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -231,6 +233,20 @@ class ModuleSecurityTest {
         readMeMockMvc.perform(get("/terraform/readme/v1/my-org/vpc/aws/1.0.0/download")
                         .principal(auth))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void testReadMe_DropsThePathOfAMissingArchiveFirst() throws Exception {
+        Authentication auth = createJwtToken("my-org-team");
+        when(moduleAuthorizationService.isAuthorized(auth, "my-org")).thenReturn(true);
+        when(storageService.downloadModule("my-org", "vpc", "aws", "1.0.0")).thenReturn("zip-content".getBytes());
+
+        readMeMockMvc.perform(get("/terraform/readme/v1/my-org/vpc/aws/1.0.0/download").principal(auth))
+                .andExpect(status().isOk());
+
+        InOrder order = inOrder(moduleService);
+        order.verify(moduleService).evictPathOfMissingArchive("my-org", "vpc", "aws", "1.0.0");
+        order.verify(moduleService).getModuleVersionPath("my-org", "vpc", "aws", "1.0.0");
     }
 
     @Test

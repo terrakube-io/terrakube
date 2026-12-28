@@ -122,6 +122,7 @@ public class ModuleWebServiceImpl {
             return ResponseEntity.notFound().build();
         }
 
+        moduleService.evictPathOfMissingArchive(organization, module, provider, version);
         String downloadPath = moduleService.getModuleVersionPath(organization, module, provider, version);
         Optional<URI> directUrl = directStorageUrl(organization, module, provider, version);
         if (directUrl.isPresent()) {

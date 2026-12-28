@@ -30,6 +30,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -115,8 +116,9 @@ class ModuleServiceImplCacheTest {
 
         @Bean
         ModuleServiceImpl moduleService(TerrakubeClient terrakubeClient, StorageService storageService,
-                CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
-            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient);
+                CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
+                org.springframework.cache.CacheManager cacheManager) {
+            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient, cacheManager);
         }
     }
 
@@ -128,7 +130,9 @@ class ModuleServiceImplCacheTest {
         StorageService storageService = context.getBean(StorageService.class);
         ModuleService moduleService = context.getBean(ModuleService.class);
 
+        CountDownLatch resolving = new CountDownLatch(1);
         when(commonSearchService.getOrganizationId("org")).thenAnswer(invocation -> {
+            resolving.countDown();
             // Widens the race window so concurrent callers pile up while resolution is in flight.
             Thread.sleep(300);
             return "org-id";
@@ -161,8 +165,12 @@ class ModuleServiceImplCacheTest {
         when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
                 .thenReturn(versionResponse);
 
-        when(storageService.searchModule(anyString(), anyString(), anyString(), any()))
-                .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
+        AtomicBoolean stored = new AtomicBoolean();
+        when(storageService.moduleExists("org", "module", "aws", "1.0.0")).thenAnswer(invocation -> stored.get());
+        when(storageService.searchModule(anyString(), anyString(), anyString(), any())).thenAnswer(invocation -> {
+            stored.set(true);
+            return "https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip";
+        });
 
         int threadCount = CONCURRENT_REQUESTS;
         ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
@@ -171,10 +179,16 @@ class ModuleServiceImplCacheTest {
         CountDownLatch doneLatch = new CountDownLatch(threadCount);
 
         for (int i = 0; i < threadCount; i++) {
+            boolean first = i == 0;
             executorService.submit(() -> {
                 readyLatch.countDown();
                 try {
                     startLatch.await();
+                    if (!first) {
+                        resolving.await();
+                    }
+                    // As every caller does.
+                    moduleService.evictPathOfMissingArchive("org", "module", "aws", "1.0.0");
                     moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();

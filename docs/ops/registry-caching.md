@@ -42,6 +42,20 @@ The `ETag` is computed over the response body, and the body comes from the serve
 * A provider version list or download detail can be up to `ProviderCacheTtlSeconds` (60 s by default) behind. That works both ways: a new version can take that long to appear, and a removed version can still be listed and its download details served for that long.
 * Renaming or recreating an organization can serve the old id for up to 60 s.
 
+## When a tag moves
+
+When the [module refresh](module-version-refresh.md) finds that the tag of a version points at another commit, or that the tag of an active version is gone, the API deletes the stored `module.zip` of that version. The next download packs it again; for a deleted tag it fails.
+
+* The deletion is a Quartz job. It normally runs within 30 seconds after the refresh, and again every 10 minutes for 6 hours while storage fails.
+* A deprecated version whose tag is gone keeps its archive, because it could not be packed again.
+* Before a replica uses a cached download path, it looks in storage whether the archive is still there.
+* A download that is under way while the archive is deleted can fail. Run `terraform init` again.
+* A version that is added to a module with other versions also has its archive deleted, in case one is left from an earlier tag. This is skipped when the module had no versions, so that a first import does not start a job for every tag.
+* When the last tag of a repository is deleted, nothing is deleted: a repository without tags counts as a failed refresh.
+* Module details that are already cached can show the old code for up to 10 minutes.
+* An archive that was outdated before the upgrade stays if the refresh had already recorded the new commit. Delete it by hand.
+* A clone of the old commit that is stored only after the deletion brings the old code back. Delete the archive by hand, or move the tag again.
+
 ## Module download counts
 
 Each registry replica counts module downloads in memory and writes them to the API every `DownloadCountFlushIntervalSeconds` (30 s by default): one read and one update per downloaded module, however many downloads it had. Before, every download cost one read and one update. The count on the module page can therefore lag by up to one interval.

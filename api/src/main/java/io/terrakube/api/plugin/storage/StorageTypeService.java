@@ -113,6 +113,9 @@ public interface StorageTypeService {
 
     void deleteModuleStorage(String organizationName, String moduleName, String providerName);
 
+    /** Deletes the module.zip the registry stored for this version. A missing one is a success. */
+    void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version);
+
     /** Prefix of every object a hosted provider stores; see {@link #requireRegistryPrefix}. */
     String HOSTED_PROVIDER_PREFIX = "providers/";
 

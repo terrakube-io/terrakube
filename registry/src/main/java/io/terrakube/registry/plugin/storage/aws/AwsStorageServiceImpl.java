@@ -133,6 +133,11 @@ public class AwsStorageServiceImpl implements StorageService {
     }
 
     @Override
+    public boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion) {
+        return objectExists(String.format(BUCKET_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName, moduleVersion));
+    }
+
+    @Override
     public Optional<InputStream> readObject(String key) {
         try {
             return Optional.of(s3client.getObject(GetObjectRequest.builder().bucket(bucketName).key(key).build()));

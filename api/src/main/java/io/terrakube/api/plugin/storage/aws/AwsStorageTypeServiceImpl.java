@@ -368,6 +368,13 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
         deleteFolderFromBucket(registryPath);
     }
 
+    @Override
+    public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version) {
+        String key = String.format("registry/%s/%s/%s/%s/module.zip", organizationName, moduleName, providerName, version);
+        storageRetryMetrics.withRetry("aws", "delete",
+                () -> s3client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build()));
+    }
+
     // A provider package can be hundreds of MiB, far beyond what the client's short read-oriented call timeouts
     // allow for one PUT. Registry objects get their own deadline, scaled to the file size.
     static final long REGISTRY_WRITE_MIN_SECONDS = 60;

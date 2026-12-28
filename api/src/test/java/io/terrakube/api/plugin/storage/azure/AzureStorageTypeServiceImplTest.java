@@ -241,6 +241,18 @@ class AzureStorageTypeServiceImplTest {
     }
 
     @Test
+    void deleteModuleVersionStorageDeletesOnlyThatArchive() {
+        when(blobServiceClient.getBlobContainerClient("registry")).thenReturn(containerClient);
+        when(containerClient.exists()).thenReturn(true);
+        when(containerClient.getBlobClient("org/mod/prov/1.0.0/module.zip")).thenReturn(blobClient);
+
+        azureStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0");
+
+        verify(blobClient).deleteIfExists();
+        verify(containerClient, never()).listBlobs(any(), any());
+    }
+
+    @Test
     void testMigrateToOrganization() {
         when(blobServiceClient.getBlobContainerClient(anyString())).thenReturn(containerClient);
         BlobItem blobItem = mock(BlobItem.class);

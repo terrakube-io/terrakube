@@ -70,6 +70,11 @@ public class LocalStorageServiceImpl implements StorageService {
     }
 
     @Override
+    public boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion) {
+        return objectExists(String.format("modules/%s/%s/%s/%s/module.zip", organizationName, moduleName, providerName, moduleVersion));
+    }
+
+    @Override
     public Optional<InputStream> readObject(String key) {
         Path file = resolveKey(key);
         try {

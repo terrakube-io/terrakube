@@ -29,7 +29,7 @@ public class CacheConfig {
     /** The deprecation warning of one provider, sent with every /versions response. */
     public static final String PROVIDER_WARNINGS_CACHE = "getProviderWarnings";
 
-    /** Parsed inputs/outputs/resources of one module version (and submodule). Immutable per version. */
+    /** Parsed inputs/outputs/resources of one module version (and submodule). Up to 10 minutes behind a moved tag. */
     public static final String MODULE_DETAILS_CACHE = "getModuleDetails";
 
     /** Version list of one provider with its platforms. Short-lived so a new release shows up quickly. */

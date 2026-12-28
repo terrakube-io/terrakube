@@ -328,6 +328,12 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
     }
 
     @Override
+    public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version) {
+        String key = String.format("registry/%s/%s/%s/%s/module.zip", organizationName, moduleName, providerName, version);
+        storageRetryMetrics.withRetry("gcp", "delete", () -> storage.delete(BlobId.of(bucketName, key)));
+    }
+
+    @Override
     public void writeRegistryObject(String key, Path file, String contentType) {
         String blobKey = StorageTypeService.requireRegistryKey(key, false);
         storageRetryMetrics.withRetry("gcp", WRITE_OPERATION, () -> {

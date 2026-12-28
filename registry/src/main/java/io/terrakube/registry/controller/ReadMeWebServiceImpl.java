@@ -52,6 +52,7 @@ public class ReadMeWebServiceImpl {
             return ResponseEntity.notFound().build();
         }
         ReadMe readMe = new ReadMe();
+        moduleService.evictPathOfMissingArchive(organization, module, provider, version);
         String moduleURL = moduleService.getModuleVersionPath(organization, module, provider, version);
         readMe.setUrl(moduleURL);
         readMe.setContent(readMeService.getContent(new ByteArrayInputStream(storageService.downloadModule(organization, module, provider, version))));

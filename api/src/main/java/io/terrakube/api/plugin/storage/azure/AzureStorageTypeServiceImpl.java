@@ -341,6 +341,15 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     }
 
     @Override
+    public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version) {
+        String blobName = String.format("%s/%s/%s/%s/module.zip", organizationName, moduleName, providerName, version);
+        BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_REGISTRY);
+        // The registry creates the container with its first archive.
+        storageRetryMetrics.withRetry("azure", "delete",
+                () -> containerClient.exists() && containerClient.getBlobClient(blobName).deleteIfExists());
+    }
+
+    @Override
     public void writeRegistryObject(String key, Path file, String contentType) {
         String blobName = StorageTypeService.requireRegistryKey(key, false);
         storageRetryMetrics.withRetry("azure", WRITE_OPERATION, () -> {

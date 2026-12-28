@@ -50,7 +50,7 @@ class ModuleServiceImplQueryTest {
         storageService = mock(StorageService.class);
         commonSearchService = mock(CommonSearchService.class);
         registryVcsClient = mock(RegistryVcsClient.class);
-        moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient);
+        moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient, null);
     }
 
     @Test

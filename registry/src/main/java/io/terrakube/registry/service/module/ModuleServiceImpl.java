@@ -20,8 +20,11 @@ import io.terrakube.registry.service.search.RegistryPathValidator;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.interceptor.SimpleKey;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -47,14 +50,16 @@ public class ModuleServiceImpl implements ModuleService {
     StorageService storageService;
     CommonSearchService commonSearchService;
     RegistryVcsClient registryVcsClient;
+    CacheManager cacheManager;
 
     @Autowired
     public ModuleServiceImpl(TerrakubeClient terrakubeClient, StorageService storageService,
-            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
+            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient, CacheManager cacheManager) {
         this.terrakubeClient = terrakubeClient;
         this.storageService = storageService;
         this.commonSearchService = commonSearchService;
         this.registryVcsClient = registryVcsClient;
+        this.cacheManager = cacheManager;
     }
 
     // Path values travel as GraphQL variables so they can never change the query itself.
@@ -268,6 +273,16 @@ public class ModuleServiceImpl implements ModuleService {
 
         log.info("Registry Path: {} (resolved git tag: {})", moduleVersionPath, gitTag);
         return moduleVersionPath;
+    }
+
+    @Override
+    public void evictPathOfMissingArchive(String organizationName, String moduleName, String providerName, String version) {
+        Cache paths = cacheManager.getCache(CacheConfig.MODULE_VERSION_PATH_CACHE);
+        SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, version);
+        // Without a cached path there is nothing to drop, and an evict would undo a resolution that is still running.
+        if (paths.get(key) != null && !storageService.moduleExists(organizationName, moduleName, providerName, version)) {
+            paths.evict(key);
+        }
     }
 
     // Downloads not yet written to the API, per module. A download only adds to this map; flushDownloadCounts writes

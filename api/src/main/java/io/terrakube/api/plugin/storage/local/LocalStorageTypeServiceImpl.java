@@ -337,6 +337,13 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
         }
     }
 
+    @Override
+    public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version) {
+        Path archive = registryPath(String.format("modules/%s/%s/%s/%s/module.zip", organizationName, moduleName,
+                providerName, version));
+        storageRetryMetrics.withRetry("local", "delete", () -> Files.deleteIfExists(archive));
+    }
+
     /** Where the registry service's local storage reads {@code readObject(key)}: {@code ~/.terraform-spring-boot/local/}. */
     static Path registryBase() {
         return Path.of(FileUtils.getUserDirectoryPath(), ".terraform-spring-boot", "local").toAbsolutePath().normalize();

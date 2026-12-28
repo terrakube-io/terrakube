@@ -1,7 +1,12 @@
 package io.terrakube.api;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
@@ -14,6 +19,11 @@ import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectIdRef;
 import org.eclipse.jgit.lib.Ref;
 import org.junit.jupiter.api.Test;
+import org.quartz.JobDetail;
+import org.quartz.JobKey;
+import org.quartz.SchedulerException;
+import org.quartz.Trigger;
+import org.quartz.impl.matchers.GroupMatcher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -34,6 +44,7 @@ import io.terrakube.api.rs.vcs.VcsType;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.awaitility.Awaitility.await;
 
 class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
@@ -299,6 +310,130 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
                         tuple("1.0.0", VersionStatus.active, null),
                         tuple("0.9.0", VersionStatus.deprecated, "Upgrade to 1.0.0"),
                         tuple("0.8.0", VersionStatus.removed, "Removed, use 1.0.0"));
+    }
+
+    private static Path archive(Module module, String version) {
+        // Where the registry's LocalStorageServiceImpl stores it.
+        return Path.of(System.getProperty("user.home"), ".terraform-spring-boot/local/modules",
+                module.getOrganization().getName(), module.getName(), module.getProvider(), version, "module.zip");
+    }
+
+    private static Path storeArchive(Module module, String version) throws IOException {
+        Files.createDirectories(archive(module, version).getParent());
+        return Files.writeString(archive(module, version), "zip");
+    }
+
+    private List<JobKey> storageJobs(Module module) throws SchedulerException {
+        List<JobKey> keys = new ArrayList<>();
+        for (JobKey key : scheduler.getJobKeys(GroupMatcher.anyJobGroup())) {
+            JobDetail job = scheduler.getJobDetail(key);
+            if (job != null && module.getName().equals(job.getJobDataMap().get("versionModule"))) {
+                keys.add(key);
+            }
+        }
+        return keys;
+    }
+
+    private void refresh(Module module, Map<String, NormalizedVersion> versions, Map<String, Ref> tags) {
+        Date now = nowSeconds();
+        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+        transactions.recordSuccess(module.getId(), plusMinutes(now, 5), versions, tags);
+    }
+
+    @Test
+    void archivesOfDeletedAndMovedTagsAreDeletedAfterTheCommit() throws Exception {
+        Module module = seed(null);
+        seedVersion(module, "1.0.0", "v1.0.0");
+        seedVersion(module, "1.1.0", "v1.1.0");
+        seedVersion(module, "1.1.0-beta", "v1.1.0-beta");
+        seedVersion(module, "1.2.0", "1.2.0");
+        seedVersion(module, "1.3.0", "v1.3.0");
+        seedVersion(module, "0.9.0", "v0.9.0", VersionStatus.deprecated, "Tag is gone");
+        seedVersion(module, "0.8.0", "v0.8.0", VersionStatus.deprecated, "Tag has moved");
+        for (String version : List.of("1.0.0", "1.1.0", "1.1.0-beta", "1.2.0", "1.3.0", "1.4.0", "0.9.0", "0.8.0")) {
+            storeArchive(module, version);
+        }
+        // 1.4.0 returns: it has an archive but no row.
+        String[] tags = {"v1.0.0", "v1.1.0", "v1.1.0-beta", "v1.2.0", "v1.4.0", "v0.8.0"};
+        Map<String, Ref> refs = new HashMap<>(refs(tags));
+        refs.put("v1.1.0", ref("v1.1.0", "fedcba9876543210fedcba9876543210fedcba98"));
+        refs.put("v0.8.0", ref("v0.8.0", "fedcba9876543210fedcba9876543210fedcba98"));
+
+        pauseScheduler();
+        try {
+            refresh(module, canonical(tags), refs);
+            assertThat(storageJobs(module)).hasSize(4);
+            assertThat(archive(module, "1.1.0")).exists();
+            Module firstImport = seed(null);
+            refresh(firstImport, canonical(tags), refs);
+            assertThat(storageJobs(firstImport)).isEmpty();
+        } finally {
+            resumeScheduler();
+        }
+
+        await().atMost(Duration.ofSeconds(60)).until(() -> storageJobs(module).isEmpty());
+        assertThat(archive(module, "1.1.0")).doesNotExist();
+        assertThat(archive(module, "1.3.0")).doesNotExist();
+        assertThat(archive(module, "1.4.0")).doesNotExist();
+        assertThat(archive(module, "0.8.0")).doesNotExist();
+        assertThat(archive(module, "1.0.0")).exists();
+        assertThat(archive(module, "1.1.0-beta")).exists();
+        // Its tag has another name but the same commit.
+        assertThat(archive(module, "1.2.0")).exists();
+        // Nothing could package this one again.
+        assertThat(archive(module, "0.9.0")).exists();
+    }
+
+    @Test
+    void aRolledBackRefreshDeletesNoArchive() throws Exception {
+        Module module = seed(null);
+        seedVersion(module, "1.0.0", "v1.0.0");
+        storeArchive(module, "1.0.0");
+
+        pauseScheduler();
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                refresh(module, canonical("v2.0.0"), refs("v2.0.0"));
+                try {
+                    assertThat(storageJobs(module)).isNotEmpty();
+                } catch (SchedulerException e) {
+                    throw new IllegalStateException(e);
+                }
+                status.setRollbackOnly();
+            });
+
+            assertThat(storageJobs(module)).isEmpty();
+            assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).extracting(ModuleVersion::getVersion)
+                    .containsExactly("1.0.0");
+            assertThat(archive(module, "1.0.0")).exists();
+        } finally {
+            resumeScheduler();
+        }
+    }
+
+    @Test
+    void aFailedArchiveDeletionIsRetriedLaterAndLeavesNoJobBehind() throws Exception {
+        Module module = seed(null);
+        seedVersion(module, "1.0.0", "v1.0.0");
+        // A directory that is not empty in place of the file cannot be deleted.
+        Path blocker = Files.createDirectories(archive(module, "1.0.0").resolve("blocker"));
+
+        refresh(module, canonical("v1.0.0"),
+                Map.of("v1.0.0", ref("v1.0.0", "fedcba9876543210fedcba9876543210fedcba98")));
+
+        JobKey job = storageJobs(module).get(0);
+        await().atMost(Duration.ofSeconds(60)).until(() -> scheduler.getTriggersOfJob(job).get(0).getPreviousFireTime() != null
+                && scheduler.getCurrentlyExecutingJobs().stream().noneMatch(run -> run.getJobDetail().getKey().equals(job)));
+        Trigger trigger = scheduler.getTriggersOfJob(job).get(0);
+        assertThat(trigger.getNextFireTime().getTime() - trigger.getPreviousFireTime().getTime())
+                .isEqualTo(Duration.ofMinutes(10).toMillis());
+
+        Files.delete(blocker);
+        scheduler.rescheduleJob(trigger.getKey(), trigger.getTriggerBuilder().startNow().build());
+
+        await().atMost(Duration.ofSeconds(60)).until(() -> !scheduler.checkExists(job));
+        assertThat(archive(module, "1.0.0")).doesNotExist();
+        assertThat(scheduler.checkExists(trigger.getKey())).isFalse();
     }
 
     @Test

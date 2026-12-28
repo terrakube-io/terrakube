@@ -134,4 +134,20 @@ class AzureStorageServiceImplTest {
         verify(blobClient).uploadFromFile(file.toString(), true);
         assertTrue(storage.presignObject(key).isEmpty());
     }
+
+    @Test
+    void moduleExistsLooksForTheArchive() {
+        BlobServiceClient blobServiceClient = mock(BlobServiceClient.class);
+        BlobContainerClient container = mock(BlobContainerClient.class);
+        BlobClient blobClient = mock(BlobClient.class);
+        AzureStorageServiceImpl storage = AzureStorageServiceImpl.builder()
+                .blobServiceClient(blobServiceClient).gitService(mock(GitService.class)).registryHostname("host").build();
+        when(blobServiceClient.getBlobContainerClient("registry")).thenReturn(container);
+        when(container.exists()).thenReturn(true);
+        when(container.getBlobClient("org/module/aws/1.0.0/module.zip")).thenReturn(blobClient);
+
+        assertFalse(storage.moduleExists("org", "module", "aws", "1.0.0"));
+        when(blobClient.exists()).thenReturn(true);
+        assertTrue(storage.moduleExists("org", "module", "aws", "1.0.0"));
+    }
 }

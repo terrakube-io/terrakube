@@ -3,8 +3,10 @@ package io.terrakube.api.plugin.scheduler.module;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.Job;
+import org.quartz.JobDataMap;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
+import org.quartz.SchedulerException;
 import org.springframework.stereotype.Component;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 
@@ -19,10 +21,28 @@ public class DeleteStorageCacheJob implements Job {
 
     @Override
     public void execute(JobExecutionContext jobExecutionContext) throws JobExecutionException {
+        if (jobExecutionContext.getJobDetail().getJobDataMap().containsKey("version")) {
+            deleteVersion(jobExecutionContext);
+            return;
+        }
         log.info("Deleting module storage backend data....");
         storageTypeService.deleteModuleStorage(
                 jobExecutionContext.getJobDetail().getJobDataMap().getString("moduleOrganization"),
                 jobExecutionContext.getJobDetail().getJobDataMap().getString("moduleName"),
                 jobExecutionContext.getJobDetail().getJobDataMap().getString("moduleProvider"));
+    }
+
+    private void deleteVersion(JobExecutionContext context) throws JobExecutionException {
+        JobDataMap data = context.getJobDetail().getJobDataMap();
+        try {
+            storageTypeService.deleteModuleVersionStorage(data.getString("versionOrganization"),
+                    data.getString("versionModule"), data.getString("versionProvider"), data.getString("version"));
+            // The other runs of the trigger are retries. Without a trigger Quartz removes the job too.
+            context.getScheduler().unscheduleJob(context.getTrigger().getKey());
+        } catch (RuntimeException | SchedulerException e) {
+            log.error("Could not delete the archive of version {} of module {}, next try: {}", data.getString("version"),
+                    data.getString("versionModule"), context.getNextFireTime(), e);
+            throw new JobExecutionException(e);
+        }
     }
 }

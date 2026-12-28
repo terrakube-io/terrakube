@@ -221,6 +221,14 @@ class GcpStorageTypeServiceImplTest {
     }
 
     @Test
+    void deleteModuleVersionStorageDeletesOnlyThatArchive() {
+        gcpStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0");
+
+        verify(storage).delete(BlobId.of(bucketName, "registry/org/mod/prov/1.0.0/module.zip"));
+        verifyNoMoreInteractions(storage);
+    }
+
+    @Test
     void testMigrateToOrganization() {
         Page<Blob> page = mock(Page.class);
         when(page.iterateAll()).thenReturn(Collections.singletonList(blob));

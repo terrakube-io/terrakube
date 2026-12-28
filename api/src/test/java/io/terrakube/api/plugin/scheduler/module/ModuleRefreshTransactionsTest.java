@@ -35,7 +35,8 @@ class ModuleRefreshTransactionsTest {
                 moduleRepository,
                 mock(ModuleVersionRepository.class),
                 mock(ModuleLatestVersion.class),
-                new ModuleRefreshProperties());
+                new ModuleRefreshProperties(),
+                mock(org.quartz.Scheduler.class));
 
         Organization orgA = new Organization();
         orgA.setId(UUID.randomUUID());

@@ -306,6 +306,15 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
+    void deleteModuleVersionStorageDeletesOnlyThatArchive() {
+        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0");
+
+        verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
+                .key("registry/org/mod/prov/1.0.0/module.zip").build());
+        verifyNoMoreInteractions(s3Client);
+    }
+
+    @Test
     void testMigrateToOrganization() {
         S3Object s3Object = S3Object.builder().key("tfstate/org1/ws1/file1").build();
         ListObjectsV2Response listResponse = ListObjectsV2Response.builder()

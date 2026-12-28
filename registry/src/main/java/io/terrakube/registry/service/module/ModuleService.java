@@ -12,6 +12,9 @@ public interface ModuleService {
     /** Drops this replica's cached version list, e.g. after it offered a version that turned out to be removed. */
     void evictAvailableVersions(String organizationName, String moduleName, String providerName);
 
+    /** Drops the cached path when the archive is gone from storage, so that getModuleVersionPath packs it again. */
+    void evictPathOfMissingArchive(String organizationName, String moduleName, String providerName, String version);
+
     String getModuleVersionPath(String organizationName, String moduleName, String providerName, String version);
 
     void updateModuleDownloadCount(String organizationName, String moduleName, String providerName);
