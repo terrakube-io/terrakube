@@ -21,13 +21,18 @@ import org.springframework.test.context.TestPropertySource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.when;
 
 @TestPropertySource(properties = "io.terrakube.webhook.v1.disabled=false")
@@ -84,6 +89,186 @@ class WebhookTests extends ServerApplicationTests {
             });
             workspaceIdCreated = null;
         }
+    }
+
+    private record Trigger(String workspace, UUID webhook, UUID event) {}
+
+    private Trigger createTrigger() {
+        Trigger trigger = new Trigger(createWorkspace(), UUID.randomUUID(), UUID.randomUUID());
+        webhookIdsCreated.add(trigger.webhook());
+        eventIdsCreated.add(trigger.event());
+        stubGithubWebhookCreation();
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", ATOMIC_CONTENT_TYPE, "Accept", ATOMIC_CONTENT_TYPE)
+                .body(buildRequestBody(trigger.workspace(), trigger.webhook().toString(),
+                        trigger.event().toString(), "bang/*", ""))
+                .post("/api/v1/operations").then().statusCode(200);
+        wireMockServer.resetRequests();
+        return trigger;
+    }
+
+    private void assertUnchanged(Trigger trigger) {
+        Webhook webhook = webhookRepository.findById(trigger.webhook()).orElseThrow();
+        Assertions.assertEquals(UUID.fromString(trigger.workspace()), webhook.getWorkspace().getId());
+        WebhookEvent event = webhookEventRepository.findById(trigger.event()).orElseThrow();
+        Assertions.assertEquals(trigger.webhook(), event.getWebhook().getId());
+        Assertions.assertEquals("bang/*", event.getPath());
+        Assertions.assertTrue(wireMockServer.getAllServeEvents().isEmpty());
+    }
+
+    private void rejectMove(String relationship, String data) {
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", "application/vnd.api+json")
+                .body("{\"data\":" + data + "}")
+                .patch("/api/v1/" + relationship)
+                .then().log().ifValidationFails().statusCode(400)
+                .body(containsString("cannot be moved"));
+    }
+
+    @Test
+    void workspaceCannotTakeAnotherWorkspacesWebhook() {
+        Trigger source = createTrigger();
+        String destination = createWorkspace();
+        rejectMove("organization/" + ORGANIZATION_ID + "/workspace/" + destination + "/relationships/webhook",
+                "{\"type\":\"webhook\",\"id\":\"" + source.webhook() + "\"}");
+        assertUnchanged(source);
+    }
+
+    @Test
+    void webhookCannotMoveToOccupiedWorkspace() {
+        Trigger source = createTrigger();
+        Trigger destination = createTrigger();
+        rejectMove("webhook/" + source.webhook() + "/relationships/workspace",
+                "{\"type\":\"workspace\",\"id\":\"" + destination.workspace() + "\"}");
+        assertUnchanged(source);
+        assertUnchanged(destination);
+    }
+
+    @Test
+    void eventCannotMoveThroughEitherRelationship() {
+        Trigger source = createTrigger();
+        Trigger destination = createTrigger();
+        rejectMove("webhook_event/" + source.event() + "/relationships/webhook",
+                "{\"type\":\"webhook\",\"id\":\"" + destination.webhook() + "\"}");
+        rejectMove("webhook/" + destination.webhook() + "/relationships/events",
+                "[{\"type\":\"webhook_event\",\"id\":\"" + destination.event() + "\"},"
+                        + "{\"type\":\"webhook_event\",\"id\":\"" + source.event() + "\"}]");
+        assertUnchanged(source);
+        assertUnchanged(destination);
+    }
+
+    @Test
+    void atomicEventMoveRollsBackEarlierEdits() {
+        Trigger source = createTrigger();
+        Trigger destination = createTrigger();
+        String body = """
+                {"atomic:operations":[
+                  {"op":"update","href":"/webhook_event/%1$s","data":{"type":"webhook_event","id":"%1$s",
+                   "attributes":{"path":"changed/*"}}},
+                  {"op":"update","href":"/webhook_event/%1$s","data":{"type":"webhook_event","id":"%1$s",
+                   "relationships":{"webhook":{"data":{"type":"webhook","id":"%2$s"}}}}}
+                ]}
+                """.formatted(source.event(), destination.webhook());
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", ATOMIC_CONTENT_TYPE, "Accept", ATOMIC_CONTENT_TYPE)
+                .body(body).post("/api/v1/operations").then().log().ifValidationFails()
+                .statusCode(400).body(containsString("cannot be moved"));
+        assertUnchanged(source);
+        assertUnchanged(destination);
+    }
+
+    @Test
+    void eventSettingsCanChangeWithSameWebhook() {
+        Trigger source = createTrigger();
+        String body = """
+                {"data":{"type":"webhook_event","id":"%s","attributes":{"path":"changed/*"},
+                  "relationships":{"webhook":{"data":{"type":"webhook","id":"%s"}}}}}
+                """.formatted(source.event(), source.webhook());
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", "application/vnd.api+json")
+                .body(body).patch("/api/v1/webhook_event/" + source.event())
+                .then().log().ifValidationFails().statusCode(204);
+        WebhookEvent event = webhookEventRepository.findById(source.event()).orElseThrow();
+        Assertions.assertEquals("changed/*", event.getPath());
+        Assertions.assertEquals(source.webhook(), event.getWebhook().getId());
+    }
+
+    @Test
+    void atomicReplacementCanCreateANewWebhook() {
+        Trigger source = createTrigger();
+        UUID replacement = UUID.randomUUID();
+        webhookIdsCreated.add(replacement);
+        String body = """
+                {"atomic:operations":[
+                  {"op":"remove","href":"/webhook/%s"},
+                  {"op":"add","href":"/organization/%s/workspace/%s/webhook",
+                   "data":{"type":"webhook","id":"%s","attributes":{"migratedV2":true}}}
+                ]}
+                """.formatted(source.webhook(), ORGANIZATION_ID, source.workspace(), replacement);
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", ATOMIC_CONTENT_TYPE, "Accept", ATOMIC_CONTENT_TYPE)
+                .body(body).post("/api/v1/operations").then().log().ifValidationFails().statusCode(200);
+        Assertions.assertFalse(webhookRepository.existsById(source.webhook()));
+        Assertions.assertFalse(webhookEventRepository.existsById(source.event()));
+        Assertions.assertEquals(UUID.fromString(source.workspace()),
+                webhookRepository.findById(replacement).orElseThrow().getWorkspace().getId());
+    }
+
+    @Test
+    void graphqlCannotMoveWebhookToEmptyWorkspace() {
+        Trigger source = createTrigger();
+        String mutation = """
+                mutation { webhook(op: UPDATE, data: [{id: "%s", workspace: {id: "%s"}}]) {
+                  edges { node { id } }
+                } }
+                """.formatted(source.webhook(), createWorkspace());
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", "application/json")
+                .body(Map.of("query", mutation))
+                .post("/graphql/api/v1").then().log().ifValidationFails()
+                .body("errors[0].message", containsString("cannot be moved"));
+        assertUnchanged(source);
+    }
+
+    @Test
+    void atomicCreateRejectsSecondWebhookForWorkspace() {
+        workspaceIdCreated = createWorkspace();
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        UUID original = UUID.randomUUID();
+        UUID duplicate = UUID.randomUUID();
+        webhookIdsCreated.addAll(List.of(original, duplicate));
+        Assertions.assertEquals(200, createWebhook(token, original));
+        Assertions.assertEquals(409, createWebhook(token, duplicate));
+        Assertions.assertTrue(webhookRepository.existsById(original));
+        Assertions.assertFalse(webhookRepository.existsById(duplicate));
+    }
+
+    @Test
+    void concurrentWebhookCreatesHaveOneWinner() throws Exception {
+        workspaceIdCreated = createWorkspace();
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        webhookIdsCreated.addAll(List.of(UUID.randomUUID(), UUID.randomUUID()));
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var results = webhookIdsCreated.stream().map(id -> executor.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return createWebhook(token, id);
+            })).toList();
+            int first = results.getFirst().get(30, TimeUnit.SECONDS);
+            int second = results.getLast().get(30, TimeUnit.SECONDS);
+            Assertions.assertEquals(List.of(200, 409), List.of(first, second).stream().sorted().toList());
+            Assertions.assertEquals(1, webhookRepository.findAllById(webhookIdsCreated).size());
+        }
+    }
+
+    private int createWebhook(String token, UUID id) {
+        String body = """
+                {"atomic:operations":[{"op":"add","href":"/organization/%s/workspace/%s/webhook",
+                  "data":{"type":"webhook","id":"%s","attributes":{"migratedV2":true}}}]}
+                """.formatted(ORGANIZATION_ID, workspaceIdCreated, id);
+        return given().headers("Authorization", "Bearer " + token, "Content-Type", ATOMIC_CONTENT_TYPE,
+                        "Accept", ATOMIC_CONTENT_TYPE)
+                .body(body).post("/api/v1/operations").statusCode();
     }
 
     @Test

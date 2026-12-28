@@ -7,6 +7,7 @@ import io.terrakube.api.rs.ExecutionMode;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.collection.Reference;
+import io.terrakube.api.rs.hooks.webhook.WebhookOwnershipGuard;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceDriftScheduleHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceManageHook;
 import io.terrakube.api.rs.hooks.workspace.WorkspaceAgentAssignmentHook;
@@ -31,7 +32,6 @@ import io.terrakube.api.rs.workspace.parameters.Variable;
 import io.terrakube.api.rs.workspace.schedule.Schedule;
 import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
 import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
-import jakarta.persistence.CascadeType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -44,6 +44,7 @@ import org.hibernate.annotations.SQLRestriction;
 
 import java.math.BigDecimal;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -352,8 +353,33 @@ public class Workspace extends GenericAuditFields {
     @OneToOne
     private Agent agent;
     
-    @OneToOne(mappedBy = "workspace", fetch = FetchType.LAZY, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
-    private Webhook webhook;
+    // The database permits multiple legacy rows. Load them only when the webhook is requested.
+    @Exclude
+    @Getter(lombok.AccessLevel.NONE)
+    @Setter(lombok.AccessLevel.NONE)
+    @OneToMany(mappedBy = "workspace", fetch = FetchType.LAZY)
+    @OrderBy("migratedV2 DESC, id ASC")
+    private List<Webhook> webhookRows = new ArrayList<>();
+
+    // Prefer migrated webhooks for repository dispatch and break ties by ID.
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = WebhookOwnershipGuard.class)
+    @ComputedRelationship
+    @ToOne
+    public Webhook getWebhook() {
+        return webhookRows.isEmpty() ? null : webhookRows.getFirst();
+    }
+
+    public void setWebhook(Webhook webhook) {
+        // Replacing the inverse reference must also work on a detached workspace.
+        webhookRows = new ArrayList<>();
+        if (webhook != null) {
+            // Atomic nested creation supplies the parent through the URL.
+            if (webhook.getWorkspace() == null) {
+                webhook.setWorkspace(this);
+            }
+            webhookRows.add(webhook);
+        }
+    }
 
     @OneToMany(mappedBy = "workspace", fetch = FetchType.LAZY)
     private List<NotificationConfiguration> notificationConfiguration;

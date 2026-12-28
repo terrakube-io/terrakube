@@ -1,7 +1,9 @@
 package io.terrakube.api.schema;
 
 import com.yahoo.elide.annotation.ComputedAttribute;
+import com.yahoo.elide.annotation.ComputedRelationship;
 import com.yahoo.elide.annotation.ReadPermission;
+import com.yahoo.elide.annotation.ToOne;
 import com.yahoo.elide.core.dictionary.EntityDictionary;
 import com.yahoo.elide.core.type.Type;
 import jakarta.persistence.Column;
@@ -117,11 +119,11 @@ public class ResourceModelExporter {
     private ResourceModel.RelationshipModel exportRelationship(Type<?> type, Class<?> cls, String name, String rel) {
         AnnotatedElement member = member(cls, rel);
         boolean toOne = member != null && (member.isAnnotationPresent(ManyToOne.class)
-                || member.isAnnotationPresent(OneToOne.class));
+                || member.isAnnotationPresent(OneToOne.class) || member.isAnnotationPresent(ToOne.class));
         boolean annotated = toOne || member != null && (member.isAnnotationPresent(OneToMany.class)
                 || member.isAnnotationPresent(ManyToMany.class));
         if (!annotated) {
-            problems.add(name + "." + rel + ": no JPA relationship annotation found; emitted as to-many");
+            problems.add(name + "." + rel + ": no relationship annotation found; emitted as to-many");
         }
         boolean required = false;
         // Hibernate reports the inverse side of a mappedBy one-to-one as the owner's id column, which it doesn't own.
@@ -201,12 +203,13 @@ public class ResourceModelExporter {
         return names.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
     }
 
-    /** The backing field, else Elide's @ComputedAttribute getter, nearest class first. */
+    /** Elide's computed getter or the backing field, nearest class first. */
     private static AnnotatedElement member(Class<?> cls, String name) {
         String getter = "get" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
         for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
-                if (m.getName().equals(getter) && m.isAnnotationPresent(ComputedAttribute.class)) {
+                if (m.getName().equals(getter) && (m.isAnnotationPresent(ComputedAttribute.class)
+                        || m.isAnnotationPresent(ComputedRelationship.class))) {
                     return m;
                 }
             }

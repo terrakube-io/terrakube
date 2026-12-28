@@ -7,6 +7,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.hooks.webhook.WebhookEventManageHook;
+import io.terrakube.api.rs.hooks.webhook.WebhookOwnershipGuard;
 
 import com.yahoo.elide.annotation.CreatePermission;
 import com.yahoo.elide.annotation.DeletePermission;
@@ -76,6 +77,7 @@ public class WebhookEvent extends GenericAuditFields {
         this.prApplyRequirement = prApplyRequirement == null ? PrApplyRequirement.WRITE : prApplyRequirement;
     }
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRESECURITY, hook = WebhookOwnershipGuard.class)
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     private Webhook webhook;
 }

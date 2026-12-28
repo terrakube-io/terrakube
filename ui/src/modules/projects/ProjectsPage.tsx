@@ -215,9 +215,11 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
     return () => window.clearTimeout(handle);
   }, [search, debouncedSearch]);
 
+  // An explicit view already fixes the page size. Late chip counts must not repeat the same list request.
+  const listReady = groupsReady && (view !== null || countsSettled);
   useEffect(() => {
-    if (groupsReady && (view !== null || countsSettled)) execute();
-  }, [groupsReady, countsSettled, id, debouncedSearch, chip, groups, sort, currentPage, effectivePageSize]);
+    if (listReady) execute();
+  }, [listReady, id, debouncedSearch, chip, groups, sort, currentPage, effectivePageSize]);
 
   useEffect(() => {
     const next = withViewState(
