@@ -27,6 +27,17 @@ public class TerraformJsonEventParser {
     private final ObjectMapper objectMapper;
     private final boolean isApply;
     private volatile boolean sawTerraformEvent;
+    // Refresh-folding state. A workspace's state refresh prints one refresh_start and one
+    // refresh_complete event per resource before the plan diff is ever computed; on a workspace
+    // with thousands of resources this floods the console with routine, uninteresting lines
+    // (confirmed: ~12,300 resources produced ~16 MB / 189,000 lines of mostly refresh noise for a
+    // 25-resource diff). Individual lines are still shown for the first few resources so a run
+    // doesn't look silent, then folded into periodic progress markers, then closed with a total
+    // once a non-refresh event follows (or the caller explicitly calls closeRefreshStreak() at
+    // end of stream, in case refreshing was still in progress when the process exited).
+    private static final int REFRESH_INDIVIDUAL_LINE_LIMIT = 3;
+    private static final int REFRESH_PROGRESS_INTERVAL = 500;
+    private int refreshEventCount;
 
     public static TerraformJsonEventParser forPlan(ObjectMapper objectMapper) {
         return new TerraformJsonEventParser(objectMapper, false);
@@ -69,7 +80,7 @@ public class TerraformJsonEventParser {
             });
         } catch (Exception e) {
             log.debug("Unable to parse apply JSON line; forwarding it as plain text: {}", jsonLine);
-            return jsonLine;
+            return combineWithPendingRefreshSummary(closeRefreshStreak(), jsonLine);
         }
 
         Object message = event.get("@message");
@@ -77,6 +88,9 @@ public class TerraformJsonEventParser {
         if (event.containsKey("type")) {
             sawTerraformEvent = true;
         }
+
+        boolean isRefreshEvent = "refresh_start".equals(type) || "refresh_complete".equals(type);
+        String pendingRefreshSummary = isRefreshEvent ? null : closeRefreshStreak();
 
         switch (type) {
             case "apply_start" -> updateStatus(changes, resourceAddress(event), "applying");
@@ -91,7 +105,8 @@ public class TerraformJsonEventParser {
             }
             case "diagnostic" -> {
                 attachDiagnostic(changes, jobDiagnostics, event);
-                return renderDiagnostic(event, message instanceof String text ? text : null);
+                return combineWithPendingRefreshSummary(pendingRefreshSummary,
+                        renderDiagnostic(event, message instanceof String text ? text : null));
             }
             case "provision_start" -> updateCurrentProvisioner(changes, resourceAddress(event), provisionerName(event));
             case "provision_progress" -> appendProvisionerOutput(changes, resourceAddress(event), event);
@@ -123,10 +138,54 @@ public class TerraformJsonEventParser {
         }
 
         if (isApply && ("planned_change".equals(type) || "version".equals(type))) {
-            return null;
+            return combineWithPendingRefreshSummary(pendingRefreshSummary, null);
         }
 
-        return message instanceof String text ? text : null;
+        if (isRefreshEvent) {
+            return foldRefreshLine(type, message instanceof String text ? text : null);
+        }
+
+        return combineWithPendingRefreshSummary(pendingRefreshSummary, message instanceof String text ? text : null);
+    }
+
+    // Returns the console text for one refresh_start/refresh_complete event: the message itself
+    // for the first few resources, a periodic progress marker after that (only on completion, so a
+    // resource doesn't print the marker twice), or null to suppress the line entirely. Only
+    // refresh_complete advances the streak counter that closeRefreshStreak() reads, since a
+    // resource that only ever starts (an interrupted run) was never actually refreshed.
+    private String foldRefreshLine(String type, String originalMessage) {
+        boolean isComplete = "refresh_complete".equals(type);
+        int resourceIndex = refreshEventCount + 1;
+        if (isComplete) {
+            refreshEventCount++;
+        }
+
+        if (resourceIndex <= REFRESH_INDIVIDUAL_LINE_LIMIT) {
+            return originalMessage;
+        }
+        if (isComplete && resourceIndex % REFRESH_PROGRESS_INTERVAL == 0) {
+            return "... refreshed " + resourceIndex + " resources so far";
+        }
+        return null;
+    }
+
+    // Closes an open refresh streak (if any) and returns a one-line total, or null if no refresh
+    // events are pending. Call this explicitly after the last line of a stream in case it ended
+    // mid-refresh, since parseLine only closes a streak when a later non-refresh event arrives.
+    public String closeRefreshStreak() {
+        if (refreshEventCount == 0) {
+            return null;
+        }
+        String summary = "Refreshed " + refreshEventCount + " resource" + (refreshEventCount == 1 ? "" : "s") + ".";
+        refreshEventCount = 0;
+        return summary;
+    }
+
+    private String combineWithPendingRefreshSummary(String pendingSummary, String currentLine) {
+        if (pendingSummary == null) {
+            return currentLine;
+        }
+        return currentLine == null ? pendingSummary : pendingSummary + "\n" + currentLine;
     }
 
     private String resourceAddress(Map<String, Object> event) {

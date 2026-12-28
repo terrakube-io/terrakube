@@ -457,6 +457,79 @@ class PlanStructuredOutputServiceTest {
         assertNull(set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
     }
 
+    // Reproduces the real-world case: TerraformJsonEventParser.startRefresh seeds every refreshed
+    // resource into `changes` with action "no-op" for a live-streamed plan (unlike
+    // buildChangesFromPlanJson's own output, which never contains a bare no-op - see
+    // skipsNoOpResourceChanges above). A workspace with thousands of resources and a handful of
+    // real changes must not ship a no-op entry per resource to the browser.
+    @Test
+    void buildPlanPatchDropsNoOpEntriesWithoutDiagnostics() {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        changes.add(mapOf("address", "null_resource.unchanged_1", "action", "no-op", "status", "pending"));
+        changes.add(mapOf("address", "null_resource.unchanged_2", "action", "no-op", "status", "pending"));
+        changes.add(mapOf("address", "null_resource.new", "action", "create", "status", "planned"));
+
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> published = (List<Map<String, Object>>) set.get("planStructuredOutput/step-1");
+        assertEquals(1, published.size());
+        assertEquals("null_resource.new", published.get(0).get("address"));
+    }
+
+    // A no-op resource is still worth keeping if it carries a diagnostic (for example a provider
+    // warning on an otherwise-unchanged resource) - the UI has its own matching exception for this
+    // in StructuredPlanOutput.tsx, so dropping it here would make the diagnostic unreachable.
+    @Test
+    void buildPlanPatchKeepsANoOpEntryThatCarriesADiagnostic() {
+        Map<String, Object> noOpWithDiagnostic = mapOf("address", "aws_instance.deprecated", "action", "no-op", "status", "pending");
+        noOpWithDiagnostic.put("diagnostics", List.of(Map.of("severity", "warning", "summary", "Deprecated argument")));
+        List<Map<String, Object>> changes = List.of(noOpWithDiagnostic);
+
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> published = (List<Map<String, Object>>) set.get("planStructuredOutput/step-1");
+        assertEquals(1, published.size());
+        assertEquals("aws_instance.deprecated", published.get(0).get("address"));
+    }
+
+    // A plan that only refreshed unchanged resources (no real diff) must still be classified as a
+    // genuine no-change plan once the no-op entries are dropped, not blocked from that marker just
+    // because the unfiltered list happened to be non-empty.
+    @Test
+    void buildPlanPatchSetsNoChangeMarkerWhenOnlyNoOpEntriesRemain() {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        changes.add(mapOf("address", "null_resource.a", "action", "no-op", "status", "pending"));
+        changes.add(mapOf("address", "null_resource.b", "action", "no-op", "status", "pending"));
+
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true);
+
+        assertEquals(Map.of("planStepId", "step-1"), set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
+    }
+
+    // Folding is not scoped to the final snapshot only - a progress write mid-run must not stream
+    // thousands of still-refreshing no-op entries to live viewers either.
+    @Test
+    void buildPlanPatchDropsNoOpEntriesOnProgressWritesToo() {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        changes.add(mapOf("address", "null_resource.refreshing", "action", "no-op", "status", "refreshing"));
+
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), false);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> published = (List<Map<String, Object>>) set.get("planStructuredOutput/step-1");
+        assertTrue(published.isEmpty());
+    }
+
+    private static Map<String, Object> mapOf(Object... keyValues) {
+        Map<String, Object> map = new HashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            map.put((String) keyValues[i], keyValues[i + 1]);
+        }
+        return map;
+    }
+
     @Test
     void mergeShowJsonDiffAddsDiffFieldsToLiveStreamedEntryByAddress() throws Exception {
         List<Map<String, Object>> liveChanges = new java.util.ArrayList<>();

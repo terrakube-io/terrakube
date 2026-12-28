@@ -512,16 +512,42 @@ public class PlanStructuredOutputService {
      */
     Map<String, Object> buildPlanPatch(String stepId, List<Map<String, Object>> changes,
                                        List<Map<String, Object>> jobDiagnostics, boolean finalSnapshot) {
+        List<Map<String, Object>> publishedChanges = dropNoOpEntriesWithoutDiagnostics(changes);
+
         // LinkedHashMap, not Map.of: values may be null.
         Map<String, Object> set = new LinkedHashMap<>();
-        set.put(CONTEXT_PLAN_KEY + "/" + stepId, changes);
+        set.put(CONTEXT_PLAN_KEY + "/" + stepId, publishedChanges);
         set.put(CONTEXT_UI_KEY + "/" + stepId, STRUCTURED_PLAN_MARKER);
         set.put(CONTEXT_JOB_DIAGNOSTICS_KEY + "/" + stepId, jobDiagnostics);
         if (finalSnapshot) {
-            boolean noChanges = !hasPlanErrors(changes, jobDiagnostics) && (changes == null || changes.isEmpty());
+            boolean noChanges = !hasPlanErrors(publishedChanges, jobDiagnostics) && (publishedChanges == null || publishedChanges.isEmpty());
             set.put(CONTEXT_NO_CHANGE_PLAN_KEY, noChanges ? Map.of("planStepId", stepId) : null);
         }
         return set;
+    }
+
+    // A live-streamed plan seeds every refreshed resource into `changes` with action "no-op"
+    // (TerraformJsonEventParser.startRefresh), unlike buildChangesFromPlanJson's own output, which
+    // never contains a bare no-op (see skipsNoOpResourceChanges). On a workspace with thousands of
+    // resources this ships thousands of inert entries to the browser for every plan - confirmed:
+    // 12,014 resources with 14 real changes produced a 941 KB payload purely from no-op entries.
+    // The UI already excludes a no-op-with-no-diagnostics row from rendering (StructuredPlanOutput.tsx);
+    // this stops shipping it over the wire at all. A no-op kept for a diagnostic (a warning on an
+    // otherwise-unchanged resource) is preserved, matching the UI's own exception for that case.
+    private static List<Map<String, Object>> dropNoOpEntriesWithoutDiagnostics(List<Map<String, Object>> changes) {
+        if (changes == null || changes.isEmpty()) {
+            return changes;
+        }
+
+        List<Map<String, Object>> filtered = new ArrayList<>(changes.size());
+        for (Map<String, Object> change : changes) {
+            boolean isNoOp = "no-op".equals(change.get("action"));
+            boolean hasDiagnostics = change.get("diagnostics") instanceof List<?> diagnostics && !diagnostics.isEmpty();
+            if (!isNoOp || hasDiagnostics) {
+                filtered.add(change);
+            }
+        }
+        return filtered;
     }
 
     private static boolean hasPlanErrors(List<Map<String, Object>> changes, List<Map<String, Object>> jobDiagnostics) {
