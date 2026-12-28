@@ -322,6 +322,7 @@ public class ScheduleJobTest {
         subject().runExecution(job);
 
         Assertions.assertEquals(JobStatus.waitingApproval, job.getStatus());
+        verify(workspaceRepository).updateLastJobStatus(any(), eq(JobStatus.waitingApproval), any());
         verify(jobStatusChangeService, never()).publishStatus(any());
         verify(jobStatusChangeService, never()).afterStatusChanged(any());
     }
@@ -1147,7 +1148,9 @@ public class ScheduleJobTest {
         InOrder order = inOrder(jobRepository, workspaceRepository, jobStatusChangeService);
         order.verify(jobRepository).save(configured);
         order.verify(workspaceRepository).updateLastJobStatus(any(), eq(JobStatus.waitingApproval), any());
-        order.verify(jobStatusChangeService).publishStatus(job);
+        order.verify(jobStatusChangeService).publishStatus(configured);
+        verify(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        verify(jobStatusChangeService).publishStatus(any());
         verify(jobNotificationTrigger).notifyStatusChanged(configured);
         verify(prCommentService, times(1)).postPlanAwaitingApproval(configured);
     }
@@ -1190,12 +1193,54 @@ public class ScheduleJobTest {
         order.verify(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
         order.verify(jobRepository).save(live);
         order.verify(workspaceRepository).updateLastJobStatus(eq(pending.getWorkspace().getId()), eq(JobStatus.waitingApproval), any());
-        order.verify(jobStatusChangeService).publishStatus(pending);
+        order.verify(jobStatusChangeService).publishStatus(live);
         verify(workspaceRepository).updateLastJobStatus(any(), any(), any());
         verify(jobStatusChangeService).publishStatus(any());
         verify(jobNotificationTrigger).notifyStatusChanged(live);
         verify(prCommentService).postPlanAwaitingApproval(live);
         verify(executorService).execute(any(), any(), any());
+        verifyLockReleasedOnce(pending);
+    }
+
+    @Test
+    public void fastExecutorPolicyWaitIsNotPublishedAgainByTheScheduler() throws Exception {
+        Job pending = job(JobStatus.pending);
+        Job configured = job(JobStatus.pending);
+        Job live = job(JobStatus.waitingApproval);
+        pending.getWorkspace().setId(UUID.randomUUID());
+        configured.setWorkspace(pending.getWorkspace());
+        live.setWorkspace(pending.getWorkspace());
+        configured.setOrganization(pending.getOrganization());
+        live.setOrganization(pending.getOrganization());
+
+        // The executor reported a soft-mandatory violation through Elide before dispatch returned.
+        Step completed = live.getStep().get(0);
+        completed.setStatus(JobStatus.completed);
+        Flow plan = new Flow();
+        plan.setType(FlowType.terraformPlan.name());
+
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(configured).when(tclService).initJobConfiguration(pending);
+        doReturn(plan).when(tclService).getNextFlow(configured);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(configured);
+        doNothing().when(executorService).execute(configured, stepId.toString(), plan);
+        lenient().doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(0).when(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
+        doReturn(Optional.of(live)).when(jobRepository).findById(pending.getId());
+        doReturn(Optional.of(completed)).when(stepRepository).findById(stepId);
+
+        Assertions.assertTrue(subject().runExecution(pending));
+
+        Assertions.assertEquals(JobStatus.waitingApproval, pending.getStatus());
+        verify(executorService).execute(configured, stepId.toString(), plan);
+        verify(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
+        verify(jobRepository, never()).save(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
+        verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
+        verify(prCommentService, never()).postPlanAwaitingApproval(any());
         verifyLockReleasedOnce(pending);
     }
 

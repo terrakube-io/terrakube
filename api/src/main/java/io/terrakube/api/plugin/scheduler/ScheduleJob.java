@@ -369,13 +369,11 @@ public class ScheduleJob implements org.quartz.Job {
                     log.info("Job {} Status {}", job.getId(), job.getStatus());
                     break;
             }
-            if (refreshWorkspace) {
+            // The writer of an approval wait already refreshed the workspace, either here
+            // in executePendingJob or in JobManageHook for a fast executor's policy result.
+            boolean enteredApproval = before != JobStatus.waitingApproval && job.getStatus() == JobStatus.waitingApproval;
+            if (refreshWorkspace && !enteredApproval) {
                 updateWorkspaceStatus(job);
-                // Subscribers reload the workspace immediately. Only the outer tick refreshes it,
-                // including when a fast executor advanced the job while dispatch was in progress.
-                if (before != JobStatus.waitingApproval && job.getStatus() == JobStatus.waitingApproval) {
-                    jobStatusChangeService.publishStatus(job);
-                }
             }
         }
         return deschedule;
@@ -494,6 +492,10 @@ public class ScheduleJob implements org.quartz.Job {
                         jobRepository.save(job);
                         jobNotificationTrigger.notifyStatusChanged(job);
                         prCommentService.postPlanAwaitingApproval(job);
+                        // Publish only the wait saved here, including during nested dispatch recovery.
+                        // Subscribers reload the workspace as soon as the event arrives.
+                        updateWorkspaceStatus(job);
+                        jobStatusChangeService.publishStatus(job);
                         log.info("Waiting Approval for Job {} Step Id {}", job.getId(), stepId);
                     } else {
                         log.info("Auto Approving is enabled for Job {} Step Id {}", job.getId(), stepId);
