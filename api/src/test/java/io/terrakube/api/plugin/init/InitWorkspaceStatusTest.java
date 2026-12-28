@@ -46,7 +46,7 @@ class InitWorkspaceStatusTest {
     void setUp() {
         init = new InitWorkspaceStatus(organizationRepository, workspaceRepository, jobRepository, workspaceJobStatusService);
         when(organizationRepository.findAll()).thenReturn(List.of(organization));
-        when(workspaceRepository.findWorkspacesByOrganization(organization)).thenReturn(Optional.of(List.of(workspace)));
+        when(workspaceRepository.findWorkspacesWithJobs(organization)).thenReturn(List.of(workspace));
     }
 
     private Job lastJob() {
@@ -88,23 +88,23 @@ class InitWorkspaceStatusTest {
     }
 
     @Test
-    void aWorkspaceWithoutJobsThatShowsAStatusIsMarkedNeverExecuted() {
-        workspace.setLastJobStatus(JobStatus.completed);
-        when(jobRepository.findFirstByWorkspaceOrderByIdDesc(workspace)).thenReturn(Optional.empty());
+    void emptyWorkspacesAreReconciledWithoutPerWorkspaceLookups() {
+        when(workspaceRepository.findWorkspacesWithJobs(organization)).thenReturn(List.of());
 
         init.initWorkspaceStatus();
-        assertEquals(JobStatus.NeverExecuted, workspace.getLastJobStatus());
-        verify(workspaceRepository).updateLastJobStatus(workspace.getId(), JobStatus.NeverExecuted,
-                workspace.getLastJobDate());
+
+        verify(workspaceRepository).resetStatusForWorkspacesWithoutJobs(organization);
+        verify(jobRepository, never()).findFirstByWorkspaceOrderByIdDesc(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 
     @Test
-    void aWorkspaceWithoutJobsThatIsAlreadyMarkedIsNotWritten() {
-        workspace.setLastJobStatus(JobStatus.NeverExecuted);
+    void aLastJobRemovedDuringStartupIsHandledByTheGuardedUpdate() {
         when(jobRepository.findFirstByWorkspaceOrderByIdDesc(workspace)).thenReturn(Optional.empty());
 
         init.initWorkspaceStatus();
 
+        verify(workspaceRepository).resetStatusForWorkspacesWithoutJobs(organization);
         verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
     }
 
