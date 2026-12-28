@@ -1,0 +1,9 @@
+.resource-row-viewport-spacer {
+  position: relative;
+}
+
+.resource-row-viewport-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+}

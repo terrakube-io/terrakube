@@ -34,6 +34,7 @@ import {
 } from "react-icons/si";
 import { stripAnsi } from "./stripAnsi";
 import { ApplyChange, Diagnostic, PlanChange, TerraformOutputValue, getPlanChangeActionLabel } from "./structuredPlan";
+import { ResourceRowViewport } from "./ResourceRowViewport";
 import "./runTokens.css";
 import "./StructuredPlanOutput.css";
 
@@ -2066,255 +2067,259 @@ export const StructuredPlanOutput = ({
 
         <div className="structured-plan-rows">
           {filteredRows.length ? (
-            filteredRows.map((row) => {
-              const isExpanded = expandedRowKeys.includes(row.key);
-              // An import has no diff to hide by default - every attribute is just the
-              // resource's current real value, so showing them up front (and letting the
-              // toggle collapse them away) is more useful than an empty "no changes" state.
-              const attributesExpandedByDefault = row.action === "import";
-              const isAttributeToggleActive = expandedAttributeKeys.includes(row.key);
-              const isAttributesExpanded = attributesExpandedByDefault
-                ? !isAttributeToggleActive
-                : isAttributeToggleActive;
-              const visibleDiffRows = isAttributesExpanded
-                ? buildResourceDiff(row.change, row.action, true).rows
-                : row.diff.rows;
-              const rowActionMeta = actionMeta[row.action];
-              // Outside apply mode, a plan row's status is almost always "planned" - showing that
-              // as a badge next to every single row would just repeat what the action icon
-              // already says. "errored" is the one plan-phase status worth surfacing here: it's
-              // the only indicator (besides the diagnostics list below) that a resource failed
-              // before Terraform ever computed a diff for it, so it never got one of the normal
-              // create/update/delete icons.
-              const rowApplyStatusMeta =
-                row.applyStatus &&
-                (applyMode ||
-                  row.applyStatus === "errored" ||
-                  row.applyStatus === "interrupted" ||
-                  row.applyStatus === "not-started")
-                  ? getApplyStatusMeta(row.action, row.applyStatus)
-                  : null;
-              const normalizedProviderName = row.providerName.toLowerCase() as keyof typeof providerIconMap;
-              const ProviderIcon = providerIconMap[normalizedProviderName];
+            <ResourceRowViewport
+              rows={filteredRows}
+              getKey={(row) => row.key}
+              renderRow={(row) => {
+                const isExpanded = expandedRowKeys.includes(row.key);
+                // An import has no diff to hide by default - every attribute is just the
+                // resource's current real value, so showing them up front (and letting the
+                // toggle collapse them away) is more useful than an empty "no changes" state.
+                const attributesExpandedByDefault = row.action === "import";
+                const isAttributeToggleActive = expandedAttributeKeys.includes(row.key);
+                const isAttributesExpanded = attributesExpandedByDefault
+                  ? !isAttributeToggleActive
+                  : isAttributeToggleActive;
+                const visibleDiffRows = isAttributesExpanded
+                  ? buildResourceDiff(row.change, row.action, true).rows
+                  : row.diff.rows;
+                const rowActionMeta = actionMeta[row.action];
+                // Outside apply mode, a plan row's status is almost always "planned" - showing that
+                // as a badge next to every single row would just repeat what the action icon
+                // already says. "errored" is the one plan-phase status worth surfacing here: it's
+                // the only indicator (besides the diagnostics list below) that a resource failed
+                // before Terraform ever computed a diff for it, so it never got one of the normal
+                // create/update/delete icons.
+                const rowApplyStatusMeta =
+                  row.applyStatus &&
+                  (applyMode ||
+                    row.applyStatus === "errored" ||
+                    row.applyStatus === "interrupted" ||
+                    row.applyStatus === "not-started")
+                    ? getApplyStatusMeta(row.action, row.applyStatus)
+                    : null;
+                const normalizedProviderName = row.providerName.toLowerCase() as keyof typeof providerIconMap;
+                const ProviderIcon = providerIconMap[normalizedProviderName];
 
-              return (
-                <div
-                  key={row.key}
-                  className="structured-plan-row"
-                  id={`resource-${row.resourceLabel}`}
-                  data-resource-address={row.resourceLabel}
-                >
-                  <div className="structured-plan-rowHeader">
-                    <button
-                      aria-controls={row.panelId}
-                      aria-expanded={isExpanded}
-                      className="structured-plan-rowToggle"
-                      onClick={() => toggleRow(row.key)}
-                      type="button"
-                    >
-                      <span
-                        className={`structured-plan-chevron${isExpanded ? " structured-plan-chevron--expanded" : ""}`}
+                return (
+                  <div
+                    key={row.key}
+                    className="structured-plan-row"
+                    id={`resource-${row.resourceLabel}`}
+                    data-resource-address={row.resourceLabel}
+                  >
+                    <div className="structured-plan-rowHeader">
+                      <button
+                        aria-controls={row.panelId}
+                        aria-expanded={isExpanded}
+                        className="structured-plan-rowToggle"
+                        onClick={() => toggleRow(row.key)}
+                        type="button"
                       >
-                        <RightOutlined />
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className={`structured-plan-actionIcon structured-plan-actionIcon--${rowActionMeta.className}`}
-                        title={rowActionMeta.displayLabel}
-                      >
-                        {rowActionMeta.symbol}
-                      </span>
-                      <span className="structured-plan-providerBadge" title={row.providerName}>
-                        {ProviderIcon ? (
-                          <ProviderIcon className="structured-plan-providerBadgeIcon" />
-                        ) : (
-                          <DeploymentUnitOutlined className="structured-plan-providerBadgeIcon structured-plan-providerBadgeIcon--generic" />
-                        )}
-                      </span>
-                      <span className="structured-plan-address" title={row.resourceLabel}>
-                        {row.resourceLabel}
-                      </span>
-                      {row.driftAction ? (
                         <span
-                          className="structured-plan-drift"
-                          title={`Detected outside Terraform/OpenTofu: drifted to ${row.driftAction}`}
+                          className={`structured-plan-chevron${isExpanded ? " structured-plan-chevron--expanded" : ""}`}
                         >
-                          drift: {row.driftAction}
+                          <RightOutlined />
                         </span>
-                      ) : null}
-                      {row.action === "replace" && !rowApplyStatusMeta ? (
-                        // The -/+ action icon on the left already says "replace", but it's the
-                        // one action that's genuinely harder to parse at a glance than a plain
-                        // +/-/~ - spell it out here the same way the apply-time "Replaced" badge
-                        // does (dual dot, no new hue), rather than leaving it to the icon alone.
-                        // Only shown while there's no apply-status badge yet (i.e. during plan) -
-                        // once applyMode's own "Replaced" badge appears, this would be redundant.
-                        <span className="structured-plan-applyStatus structured-plan-applyStatus--replaced">
-                          <span className="structured-plan-applyStatusDots" aria-hidden="true">
-                            <span className="structured-plan-applyStatusDot structured-plan-applyStatusDot--destroy" />
-                            <span className="structured-plan-applyStatusDot structured-plan-applyStatusDot--create" />
+                        <span
+                          aria-hidden="true"
+                          className={`structured-plan-actionIcon structured-plan-actionIcon--${rowActionMeta.className}`}
+                          title={rowActionMeta.displayLabel}
+                        >
+                          {rowActionMeta.symbol}
+                        </span>
+                        <span className="structured-plan-providerBadge" title={row.providerName}>
+                          {ProviderIcon ? (
+                            <ProviderIcon className="structured-plan-providerBadgeIcon" />
+                          ) : (
+                            <DeploymentUnitOutlined className="structured-plan-providerBadgeIcon structured-plan-providerBadgeIcon--generic" />
+                          )}
+                        </span>
+                        <span className="structured-plan-address" title={row.resourceLabel}>
+                          {row.resourceLabel}
+                        </span>
+                        {row.driftAction ? (
+                          <span
+                            className="structured-plan-drift"
+                            title={`Detected outside Terraform/OpenTofu: drifted to ${row.driftAction}`}
+                          >
+                            drift: {row.driftAction}
                           </span>
-                          will replace
-                        </span>
-                      ) : null}
-                      {rowApplyStatusMeta ? (
-                        <span
-                          className={`structured-plan-applyStatus structured-plan-applyStatus--${rowApplyStatusMeta.className}`}
-                          title={
-                            row.applyStatus === "errored"
-                              ? row.applyDiagnostics?.find((diagnostic) => diagnostic.severity === "error")?.summary
-                              : undefined
-                          }
-                        >
-                          {row.applyStatus && IN_PROGRESS_STATUSES.has(row.applyStatus) ? (
-                            <LoadingOutlined className="structured-plan-applyStatusSpinner" />
-                          ) : null}
-                          {rowApplyStatusMeta.className === "replaced" ? (
+                        ) : null}
+                        {row.action === "replace" && !rowApplyStatusMeta ? (
+                          // The -/+ action icon on the left already says "replace", but it's the
+                          // one action that's genuinely harder to parse at a glance than a plain
+                          // +/-/~ - spell it out here the same way the apply-time "Replaced" badge
+                          // does (dual dot, no new hue), rather than leaving it to the icon alone.
+                          // Only shown while there's no apply-status badge yet (i.e. during plan) -
+                          // once applyMode's own "Replaced" badge appears, this would be redundant.
+                          <span className="structured-plan-applyStatus structured-plan-applyStatus--replaced">
                             <span className="structured-plan-applyStatusDots" aria-hidden="true">
                               <span className="structured-plan-applyStatusDot structured-plan-applyStatusDot--destroy" />
                               <span className="structured-plan-applyStatusDot structured-plan-applyStatusDot--create" />
                             </span>
-                          ) : null}
-                          {rowApplyStatusMeta.label}
-                        </span>
-                      ) : null}
-                    </button>
-
-                    <button
-                      aria-label="Copy resource address"
-                      className="structured-plan-copyButton"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleCopyValue(row.resourceLabel);
-                      }}
-                      title="Copy resource address"
-                      type="button"
-                    >
-                      <CopyOutlined />
-                    </button>
-                  </div>
-
-                  {isExpanded ? (
-                    <div className="structured-plan-rowBody" id={row.panelId}>
-                      <div className="structured-plan-rowBodyInner">
-                        <div className="structured-plan-rowMeta">
-                          <div className="structured-plan-rowMetaTags">
-                            <span
-                              className={`structured-plan-actionPill structured-plan-actionPill--${rowActionMeta.className}`}
-                            >
-                              {rowActionMeta.displayLabel}
-                            </span>
-                            {row.change.resourceType ? (
-                              <span className="structured-plan-metaPill">{row.change.resourceType}</span>
+                            will replace
+                          </span>
+                        ) : null}
+                        {rowApplyStatusMeta ? (
+                          <span
+                            className={`structured-plan-applyStatus structured-plan-applyStatus--${rowApplyStatusMeta.className}`}
+                            title={
+                              row.applyStatus === "errored"
+                                ? row.applyDiagnostics?.find((diagnostic) => diagnostic.severity === "error")?.summary
+                                : undefined
+                            }
+                          >
+                            {row.applyStatus && IN_PROGRESS_STATUSES.has(row.applyStatus) ? (
+                              <LoadingOutlined className="structured-plan-applyStatusSpinner" />
                             ) : null}
-                            {row.change.moduleAddress ? (
-                              <span className="structured-plan-metaPill">{row.change.moduleAddress}</span>
-                            ) : null}
-                            {row.isDataSource ? <span className="structured-plan-metaPill">data source</span> : null}
-                            {row.isEphemeral ? <span className="structured-plan-metaPill">ephemeral</span> : null}
-                            {row.change.importing?.id ? (
-                              <span className="structured-plan-metaPill structured-plan-metaPill--import">
-                                imported: {row.change.importing.id}
+                            {rowApplyStatusMeta.className === "replaced" ? (
+                              <span className="structured-plan-applyStatusDots" aria-hidden="true">
+                                <span className="structured-plan-applyStatusDot structured-plan-applyStatusDot--destroy" />
+                                <span className="structured-plan-applyStatusDot structured-plan-applyStatusDot--create" />
                               </span>
                             ) : null}
-                          </div>
-
-                          <div className="structured-plan-rowCounts">
-                            <span>
-                              {row.visibleChanges} visible change{getPluralSuffix(row.visibleChanges)}
-                            </span>
-                          </div>
-                        </div>
-
-                        {visibleDiffRows.length ? (
-                          <div className="structured-plan-diffList">{renderDiffRows(visibleDiffRows)}</div>
-                        ) : (
-                          <div className="structured-plan-noAttributeChanges">No visible attribute changes.</div>
-                        )}
-
-                        {row.hiddenCount ? (
-                          <button
-                            aria-expanded={isAttributesExpanded}
-                            className="structured-plan-hiddenCountToggle"
-                            onClick={() => toggleAttributesExpanded(row.key)}
-                            type="button"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`structured-plan-chevron structured-plan-hiddenCountChevron${
-                                isAttributesExpanded ? " structured-plan-chevron--expanded" : ""
-                              }`}
-                            >
-                              <RightOutlined />
-                            </span>
-                            <span>
-                              {isAttributesExpanded
-                                ? "Hide unchanged attributes"
-                                : `Show ${row.hiddenCount} unchanged attribute${getPluralSuffix(row.hiddenCount)}`}
-                            </span>
-                          </button>
+                            {rowApplyStatusMeta.label}
+                          </span>
                         ) : null}
+                      </button>
 
-                        {row.applyDiagnostics != null && row.applyDiagnostics.length > 0 ? (
-                          <div className="structured-plan-diagnostics">
-                            {row.applyDiagnostics.map((diagnostic, diagnosticIndex) => (
-                              <div
-                                key={diagnosticIndex}
-                                className={`structured-plan-diagnostic structured-plan-diagnostic--${diagnostic.severity}`}
+                      <button
+                        aria-label="Copy resource address"
+                        className="structured-plan-copyButton"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handleCopyValue(row.resourceLabel);
+                        }}
+                        title="Copy resource address"
+                        type="button"
+                      >
+                        <CopyOutlined />
+                      </button>
+                    </div>
+
+                    {isExpanded ? (
+                      <div className="structured-plan-rowBody" id={row.panelId}>
+                        <div className="structured-plan-rowBodyInner">
+                          <div className="structured-plan-rowMeta">
+                            <div className="structured-plan-rowMetaTags">
+                              <span
+                                className={`structured-plan-actionPill structured-plan-actionPill--${rowActionMeta.className}`}
                               >
-                                <span className="structured-plan-diagnostic-summary">
-                                  {diagnostic.summary}
-                                  {diagnostic.location ? (
-                                    <span className="structured-plan-diagnostic-location">
-                                      {" "}
-                                      ({diagnostic.location})
-                                    </span>
-                                  ) : null}
+                                {rowActionMeta.displayLabel}
+                              </span>
+                              {row.change.resourceType ? (
+                                <span className="structured-plan-metaPill">{row.change.resourceType}</span>
+                              ) : null}
+                              {row.change.moduleAddress ? (
+                                <span className="structured-plan-metaPill">{row.change.moduleAddress}</span>
+                              ) : null}
+                              {row.isDataSource ? <span className="structured-plan-metaPill">data source</span> : null}
+                              {row.isEphemeral ? <span className="structured-plan-metaPill">ephemeral</span> : null}
+                              {row.change.importing?.id ? (
+                                <span className="structured-plan-metaPill structured-plan-metaPill--import">
+                                  imported: {row.change.importing.id}
                                 </span>
-                                {diagnostic.detail ? (
-                                  <span className="structured-plan-diagnostic-detail">{diagnostic.detail}</span>
-                                ) : null}
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
+                              ) : null}
+                            </div>
 
-                        {row.applyProvisionerOutput != null && row.applyProvisionerOutput.length > 0 ? (
-                          <div className="structured-plan-provisionerOutput">
+                            <div className="structured-plan-rowCounts">
+                              <span>
+                                {row.visibleChanges} visible change{getPluralSuffix(row.visibleChanges)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {visibleDiffRows.length ? (
+                            <div className="structured-plan-diffList">{renderDiffRows(visibleDiffRows)}</div>
+                          ) : (
+                            <div className="structured-plan-noAttributeChanges">No visible attribute changes.</div>
+                          )}
+
+                          {row.hiddenCount ? (
                             <button
-                              aria-expanded={expandedAttributeKeys.includes(`${row.key}-provisioner`)}
+                              aria-expanded={isAttributesExpanded}
                               className="structured-plan-hiddenCountToggle"
-                              onClick={() => toggleAttributesExpanded(`${row.key}-provisioner`)}
+                              onClick={() => toggleAttributesExpanded(row.key)}
                               type="button"
                             >
                               <span
                                 aria-hidden="true"
                                 className={`structured-plan-chevron structured-plan-hiddenCountChevron${
-                                  expandedAttributeKeys.includes(`${row.key}-provisioner`)
-                                    ? " structured-plan-chevron--expanded"
-                                    : ""
+                                  isAttributesExpanded ? " structured-plan-chevron--expanded" : ""
                                 }`}
                               >
                                 <RightOutlined />
                               </span>
                               <span>
-                                Provisioner output
-                                {row.applyCurrentProvisioner ? ` (${row.applyCurrentProvisioner})` : ""}
+                                {isAttributesExpanded
+                                  ? "Hide unchanged attributes"
+                                  : `Show ${row.hiddenCount} unchanged attribute${getPluralSuffix(row.hiddenCount)}`}
                               </span>
                             </button>
-                            {expandedAttributeKeys.includes(`${row.key}-provisioner`) ? (
-                              <pre className="structured-plan-provisionerOutputContent">
-                                {row.applyProvisionerOutput.join("\n")}
-                              </pre>
-                            ) : null}
-                          </div>
-                        ) : null}
+                          ) : null}
+
+                          {row.applyDiagnostics != null && row.applyDiagnostics.length > 0 ? (
+                            <div className="structured-plan-diagnostics">
+                              {row.applyDiagnostics.map((diagnostic, diagnosticIndex) => (
+                                <div
+                                  key={diagnosticIndex}
+                                  className={`structured-plan-diagnostic structured-plan-diagnostic--${diagnostic.severity}`}
+                                >
+                                  <span className="structured-plan-diagnostic-summary">
+                                    {diagnostic.summary}
+                                    {diagnostic.location ? (
+                                      <span className="structured-plan-diagnostic-location">
+                                        {" "}
+                                        ({diagnostic.location})
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {diagnostic.detail ? (
+                                    <span className="structured-plan-diagnostic-detail">{diagnostic.detail}</span>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+
+                          {row.applyProvisionerOutput != null && row.applyProvisionerOutput.length > 0 ? (
+                            <div className="structured-plan-provisionerOutput">
+                              <button
+                                aria-expanded={expandedAttributeKeys.includes(`${row.key}-provisioner`)}
+                                className="structured-plan-hiddenCountToggle"
+                                onClick={() => toggleAttributesExpanded(`${row.key}-provisioner`)}
+                                type="button"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`structured-plan-chevron structured-plan-hiddenCountChevron${
+                                    expandedAttributeKeys.includes(`${row.key}-provisioner`)
+                                      ? " structured-plan-chevron--expanded"
+                                      : ""
+                                  }`}
+                                >
+                                  <RightOutlined />
+                                </span>
+                                <span>
+                                  Provisioner output
+                                  {row.applyCurrentProvisioner ? ` (${row.applyCurrentProvisioner})` : ""}
+                                </span>
+                              </button>
+                              {expandedAttributeKeys.includes(`${row.key}-provisioner`) ? (
+                                <pre className="structured-plan-provisionerOutputContent">
+                                  {row.applyProvisionerOutput.join("\n")}
+                                </pre>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })
+                    ) : null}
+                  </div>
+                );
+              }}
+            />
           ) : (
             <div className="structured-plan-emptyState">
               <Empty description={emptyDescription} image={Empty.PRESENTED_IMAGE_SIMPLE} />
