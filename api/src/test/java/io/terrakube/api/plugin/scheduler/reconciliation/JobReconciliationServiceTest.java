@@ -13,6 +13,7 @@ import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.terrakube.api.helpers.FailUnkownMethod;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
+import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventWriter;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationResult.ReconciliationDisposition;
@@ -25,7 +26,13 @@ import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.quartz.Scheduler;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.UUID;
@@ -49,6 +56,7 @@ class JobReconciliationServiceTest {
     StepRepository stepRepository;
     WorkspaceRepository workspaceRepository;
     JobNotificationTrigger jobNotificationTrigger;
+    JobStatusChangeService jobStatusChangeService = mock(JobStatusChangeService.class);
     ScheduleJobService scheduleJobService;
     Scheduler scheduler;
     RunTriggerEventWriter runTriggerEventWriter;
@@ -73,7 +81,7 @@ class JobReconciliationServiceTest {
         runTriggerEventWriter = mock(RunTriggerEventWriter.class);
         workspaceCostTrackingService = mock(WorkspaceCostTrackingService.class);
         subject = new JobReconciliationService(jobRepository, mock(JobOutcomeMetrics.class), stepRepository, new WorkspaceJobStatusService(jobRepository, workspaceRepository),
-                new JobTerminalStateDeriver(), jobNotificationTrigger, scheduleJobService,
+                new JobTerminalStateDeriver(), jobNotificationTrigger, jobStatusChangeService, scheduleJobService,
                 scheduler, new JobReconciliationMetrics(new SimpleMeterRegistry()),
                 runTriggerEventWriter, workspaceCostTrackingService);
     }
@@ -130,6 +138,30 @@ class JobReconciliationServiceTest {
         verify(runTriggerEventWriter, times(1)).enqueueIfQualifying(j);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void publishesLiveStatusOnlyAfterCommit(boolean commit) {
+        Job job = job(755, JobStatus.pending);
+        doReturn(job).when(jobRepository).lockForUpdate(755);
+        doReturn(List.of(step(JobStatus.completed, 100))).when(stepRepository).findByJobId(755);
+
+        var database = new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2).build();
+        try {
+            var transaction = new TransactionTemplate(new DataSourceTransactionManager(database));
+            transaction.executeWithoutResult(status -> {
+                assertThat(subject.reconcile(755, false).targetStatus()).isEqualTo(JobStatus.completed);
+                verify(jobStatusChangeService, never()).publishStatus(any());
+                if (!commit) {
+                    status.setRollbackOnly();
+                }
+            });
+            verify(jobStatusChangeService, times(commit ? 1 : 0)).publishStatus(job);
+            verify(jobNotificationTrigger).notifyStatusChanged(job);
+        } finally {
+            database.shutdown();
+        }
+    }
+
     @Test
     void transitionToFailedDispatchesNoRunTriggers() {
         Job j = job(756, JobStatus.running);
@@ -140,6 +172,7 @@ class JobReconciliationServiceTest {
         ReconciliationResult result = subject.reconcile(756, false);
 
         assertThat(result.targetStatus()).isEqualTo(JobStatus.failed);
+        verify(jobStatusChangeService).publishStatus(j);
         verify(runTriggerEventWriter, never()).enqueueIfQualifying(any());
     }
 
@@ -175,6 +208,7 @@ class JobReconciliationServiceTest {
 
         assertThat(result.disposition()).isEqualTo(ReconciliationDisposition.ALREADY_TERMINAL);
         verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
         verify(scheduler, never()).deleteJob(any());
     }
 
@@ -191,6 +225,7 @@ class JobReconciliationServiceTest {
         assertThat(j.getStatus()).isEqualTo(JobStatus.approved);
         verify(jobRepository, never()).save(any());
         verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
     }
 
     @Test
@@ -203,6 +238,7 @@ class JobReconciliationServiceTest {
 
         assertThat(result.disposition()).isEqualTo(ReconciliationDisposition.SKIPPED_HAS_WORK);
         verify(jobRepository, never()).save(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
     }
 
     @Test
@@ -216,6 +252,7 @@ class JobReconciliationServiceTest {
 
         assertThat(result.disposition()).isEqualTo(ReconciliationDisposition.SKIPPED_HAS_WORK);
         verify(jobRepository, never()).save(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
     }
 
     @Test
@@ -229,6 +266,7 @@ class JobReconciliationServiceTest {
         assertThat(result.disposition()).isEqualTo(ReconciliationDisposition.HELD_ANOMALY);
         assertThat(j.getStatus()).isEqualTo(JobStatus.approved);
         verify(jobRepository, never()).save(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
     }
 
     @Test
@@ -253,6 +291,7 @@ class JobReconciliationServiceTest {
                 new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(),
                 jobNotificationTrigger,
+                jobStatusChangeService,
                 scheduleJobService,
                 scheduler,
                 new JobReconciliationMetrics(new SimpleMeterRegistry()),
@@ -284,6 +323,7 @@ class JobReconciliationServiceTest {
                 new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(),
                 jobNotificationTrigger,
+                jobStatusChangeService,
                 scheduleJobService,
                 scheduler,
                 new JobReconciliationMetrics(new SimpleMeterRegistry()),
@@ -341,6 +381,7 @@ class JobReconciliationServiceTest {
                 new WorkspaceJobStatusService(jobRepository, workspaceRepository),
                 new JobTerminalStateDeriver(),
                 jobNotificationTrigger,
+                jobStatusChangeService,
                 scheduleJobService,
                 scheduler,
                 new JobReconciliationMetrics(new SimpleMeterRegistry()),

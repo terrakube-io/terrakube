@@ -322,6 +322,8 @@ public class ScheduleJobTest {
         subject().runExecution(job);
 
         Assertions.assertEquals(JobStatus.waitingApproval, job.getStatus());
+        verify(workspaceRepository).updateLastJobStatus(any(), eq(JobStatus.waitingApproval), any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
         verify(jobStatusChangeService, never()).afterStatusChanged(any());
     }
 
@@ -394,8 +396,9 @@ public class ScheduleJobTest {
         verify(jobNotificationTrigger, times(1)).notifyStatusChanged(job);
     }
 
-    @Test
-    public void jobCancelledWhileItIsBeingDispatchedStaysCancelled() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    public void jobCancelledWhileItIsBeingDispatchedStaysCancelled(boolean newInstance) throws Exception {
         Job job = job(JobStatus.pending);
         // The job row as the database holds it: the user's cancel lands while the executor is
         // still answering the dispatch, after the scheduler loaded its own copy of the job.
@@ -408,7 +411,7 @@ public class ScheduleJobTest {
         doReturn(Optional.of(Collections.emptyList()))
                 .when(jobRepository)
                 .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
-        doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(newInstance ? job(JobStatus.pending) : job).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doAnswer(invocation -> {
@@ -441,7 +444,9 @@ public class ScheduleJobTest {
         Assertions.assertEquals(JobStatus.cancelled, job.getStatus());
         // Its steps are closed the way the scheduler closes the steps of any other cancelled job.
         Assertions.assertEquals(JobStatus.cancelled, job.getStep().get(0).getStatus());
-        verify(jobNotificationTrigger, never()).notifyStatusChanged(job);
+        verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
+        verify(workspaceRepository).updateLastJobStatus(any(), eq(JobStatus.cancelled), any());
     }
 
     @Test
@@ -1113,9 +1118,11 @@ public class ScheduleJobTest {
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
     }
 
-    @Test
-    public void pendingJobWithApprovalFlow() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    public void pendingJobWithApprovalFlow(boolean newInstance) throws Exception {
         Job job = job(JobStatus.pending);
+        Job configured = newInstance ? job(JobStatus.pending) : job;
 
         Flow flow = new Flow();
         flow.setType(FlowType.approval.name());
@@ -1128,17 +1135,113 @@ public class ScheduleJobTest {
                         any(Workspace.class),
                         anyList(),
                         anyInt());
-        doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(configured).when(tclService).initJobConfiguration(any(Job.class));
         doReturn(flow).when(tclService).getNextFlow(any());
         doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
-        doReturn(job).when(jobRepository).save(any());
+        doReturn(configured).when(jobRepository).save(any());
 
         Assert.assertTrue(subject().runExecution(job));
 
         Assertions.assertEquals(JobStatus.waitingApproval, job.getStatus());
-        Assertions.assertEquals("ze-team", job.getApprovalTeam());
-        verify(prCommentService, times(1)).postPlanAwaitingApproval(job);
+        Assertions.assertEquals("ze-team", configured.getApprovalTeam());
+        InOrder order = inOrder(jobRepository, workspaceRepository, jobStatusChangeService);
+        order.verify(jobRepository).save(configured);
+        order.verify(workspaceRepository).updateLastJobStatus(any(), eq(JobStatus.waitingApproval), any());
+        order.verify(jobStatusChangeService).publishStatus(configured);
+        verify(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        verify(jobStatusChangeService).publishStatus(any());
+        verify(jobNotificationTrigger).notifyStatusChanged(configured);
+        verify(prCommentService, times(1)).postPlanAwaitingApproval(configured);
+    }
+
+    @Test
+    public void fastFirstStepRefreshesTheWorkspaceOnceBeforePublishingApproval() throws Exception {
+        Job pending = job(JobStatus.pending);
+        Job configured = job(JobStatus.pending);
+        Job live = job(JobStatus.pending);
+        pending.getWorkspace().setId(UUID.randomUUID());
+        configured.setWorkspace(pending.getWorkspace());
+        live.setWorkspace(pending.getWorkspace());
+        configured.setOrganization(pending.getOrganization());
+        live.setOrganization(pending.getOrganization());
+
+        Step completed = live.getStep().get(0);
+        completed.setStatus(JobStatus.completed);
+        Flow plan = new Flow();
+        plan.setType(FlowType.terraformPlan.name());
+        Flow approval = new Flow();
+        approval.setType(FlowType.approval.name());
+
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(configured, live).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(plan, approval).when(tclService).getNextFlow(any());
+        doReturn(stepId.toString(), UUID.randomUUID().toString()).when(tclService).getCurrentStepId(any());
+        doNothing().when(executorService).execute(any(), any(), any());
+        doReturn(0).when(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
+        doReturn(Optional.of(live)).when(jobRepository).findById(pending.getId());
+        doReturn(Optional.of(completed)).when(stepRepository).findById(stepId);
+        doReturn(live).when(jobRepository).save(any());
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+
+        Assertions.assertTrue(subject().runExecution(pending));
+
+        Assertions.assertEquals(JobStatus.waitingApproval, pending.getStatus());
+        InOrder order = inOrder(jobRepository, workspaceRepository, jobStatusChangeService);
+        order.verify(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
+        order.verify(jobRepository).save(live);
+        order.verify(workspaceRepository).updateLastJobStatus(eq(pending.getWorkspace().getId()), eq(JobStatus.waitingApproval), any());
+        order.verify(jobStatusChangeService).publishStatus(live);
+        verify(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        verify(jobStatusChangeService).publishStatus(any());
+        verify(jobNotificationTrigger).notifyStatusChanged(live);
+        verify(prCommentService).postPlanAwaitingApproval(live);
+        verify(executorService).execute(any(), any(), any());
+        verifyLockReleasedOnce(pending);
+    }
+
+    @Test
+    public void fastExecutorPolicyWaitIsNotPublishedAgainByTheScheduler() throws Exception {
+        Job pending = job(JobStatus.pending);
+        Job configured = job(JobStatus.pending);
+        Job live = job(JobStatus.waitingApproval);
+        pending.getWorkspace().setId(UUID.randomUUID());
+        configured.setWorkspace(pending.getWorkspace());
+        live.setWorkspace(pending.getWorkspace());
+        configured.setOrganization(pending.getOrganization());
+        live.setOrganization(pending.getOrganization());
+
+        // The executor reported a soft-mandatory violation through Elide before dispatch returned.
+        Step completed = live.getStep().get(0);
+        completed.setStatus(JobStatus.completed);
+        Flow plan = new Flow();
+        plan.setType(FlowType.terraformPlan.name());
+
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(configured).when(tclService).initJobConfiguration(pending);
+        doReturn(plan).when(tclService).getNextFlow(configured);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(configured);
+        doNothing().when(executorService).execute(configured, stepId.toString(), plan);
+        lenient().doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(0).when(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
+        doReturn(Optional.of(live)).when(jobRepository).findById(pending.getId());
+        doReturn(Optional.of(completed)).when(stepRepository).findById(stepId);
+
+        Assertions.assertTrue(subject().runExecution(pending));
+
+        Assertions.assertEquals(JobStatus.waitingApproval, pending.getStatus());
+        verify(executorService).execute(configured, stepId.toString(), plan);
+        verify(jobRepository).markDispatched(eq(pending.getId()), eq(stepId), any());
+        verify(jobRepository, never()).save(any());
+        verify(jobStatusChangeService, never()).publishStatus(any());
+        verify(workspaceRepository, never()).updateLastJobStatus(any(), any(), any());
+        verify(jobNotificationTrigger, never()).notifyStatusChanged(any());
+        verify(prCommentService, never()).postPlanAwaitingApproval(any());
+        verifyLockReleasedOnce(pending);
     }
 
     @Test
@@ -1199,6 +1302,7 @@ public class ScheduleJobTest {
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.waitingApproval, job.getStatus());
         Assertions.assertEquals("ze-team", job.getApprovalTeam());
+        verify(jobStatusChangeService).publishStatus(job);
     }
 
     @Test
@@ -1399,6 +1503,7 @@ public class ScheduleJobTest {
         Assert.assertTrue(subject().runExecution(job));
 
         verify(jobReconciliationService, times(1)).reconcile(job.getId(), false);
+        verify(jobStatusChangeService, never()).publishStatus(any());
         // the shared routine owns the status transition + event; the scheduler still runs the
         // VCS-status / PR-comment / history-prune tail that completeJob used to
         Assertions.assertEquals(JobStatus.completed, job.getStatus());

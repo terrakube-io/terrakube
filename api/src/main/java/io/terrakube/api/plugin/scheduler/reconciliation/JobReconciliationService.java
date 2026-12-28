@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.scheduler.reconciliation;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.cost.WorkspaceCostTrackingService;
 import io.terrakube.api.plugin.notification.JobNotificationTrigger;
+import io.terrakube.api.plugin.scheduler.JobStatusChangeService;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventWriter;
 import io.terrakube.api.plugin.scheduler.reconciliation.ReconciliationResult.ReconciliationDisposition;
@@ -56,6 +57,7 @@ public class JobReconciliationService {
     private final WorkspaceJobStatusService workspaceJobStatusService;
     private final JobTerminalStateDeriver deriver;
     private final JobNotificationTrigger jobNotificationTrigger;
+    private final JobStatusChangeService jobStatusChangeService;
     private final ScheduleJobService scheduleJobService;
     private final Scheduler scheduler;
     private final JobReconciliationMetrics metrics;
@@ -106,6 +108,8 @@ public class JobReconciliationService {
         outcomes.afterWrite(job, from);
         jobNotificationTrigger.notifyStatusChanged(job);
         updateWorkspaceStatus(job);
+        // Subscribers can reload the job immediately, so publish only a committed transition.
+        afterCommit(() -> jobStatusChangeService.publishStatus(job));
         metrics.reconciled(target);
         log.info("Reconciled job {} from {} to {} (derived {})", jobId, from, target, outcome);
 
