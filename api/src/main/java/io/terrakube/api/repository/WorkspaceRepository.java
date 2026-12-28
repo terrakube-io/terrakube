@@ -284,7 +284,24 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
 
     Optional<List<Workspace>> findWorkspacesByOrganizationNameAndNameStartingWith(String organizationName, String workspaceNameStartingWidth);
 
-    Optional<List<Workspace>> findWorkspacesByOrganization(Organization organization);
+    @Query("""
+            select w from workspace w where w.organization = :organization and w.deleted = false
+              and exists (select 1 from job j where j.workspace = w and j.deleted = false)
+            """)
+    List<Workspace> findWorkspacesWithJobs(@Param("organization") Organization organization);
+
+    // Check for retained jobs in the write itself. Keep lastJobDate and audit only actual status changes.
+    @Modifying
+    @Query("""
+            update workspace w
+               set w.lastJobStatus = io.terrakube.api.rs.job.JobStatus.NeverExecuted,
+                   w.updatedDate = :#{new java.util.Date()},
+                   w.updatedBy = coalesce(:#{@auditorProvider.getCurrentAuditor().orElse(null)}, w.updatedBy)
+             where w.organization = :organization and w.deleted = false
+               and (w.lastJobStatus is null or w.lastJobStatus <> io.terrakube.api.rs.job.JobStatus.NeverExecuted)
+               and not exists (select 1 from job j where j.workspace = w and j.deleted = false)
+            """)
+    int resetStatusForWorkspacesWithoutJobs(@Param("organization") Organization organization);
 
     List<Workspace> findAllByProject_Id(UUID projectId);
 
