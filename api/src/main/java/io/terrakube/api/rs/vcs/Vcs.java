@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.yahoo.elide.annotation.*;
 import io.terrakube.api.rs.hooks.vcs.VcsCallbackHook;
+import io.terrakube.api.rs.hooks.vcs.VcsOAuthSettingsHook;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
@@ -51,27 +52,33 @@ public class Vcs extends GenericAuditFields {
     private String name;
 
     @Enumerated(EnumType.STRING)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "vcs_type")
     private VcsType vcsType;
 
     @Column(name = "description")
     private String description;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "client_id")
     private String clientId;
 
     // Checked only when it is set, so rows that shared a callback id before the check stay editable.
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsCallbackHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "callback")
     private String callback;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "endpoint")
     private String endpoint;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "api_url")
     private String apiUrl;
 
     @ReadPermission(expression = "read vcs secret")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "client_secret")
     private String clientSecret;
 
@@ -79,6 +86,7 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "private_key")
     private String privateKey;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "connection_type")
     @Enumerated(EnumType.STRING)
     private VcsConnectionType connectionType = VcsConnectionType.OAUTH;
@@ -100,6 +108,19 @@ public class Vcs extends GenericAuditFields {
     @Temporal(TemporalType.TIMESTAMP)
     @Column(name = "token_expiration")
     private Date tokenExpiration;
+
+    @Exclude
+    @Column(name = "refresh_claim")
+    private String refreshClaim;
+
+    @Exclude
+    @Temporal(TemporalType.TIMESTAMP)
+    @Column(name = "refresh_after")
+    private Date refreshAfter;
+
+    @Exclude
+    @Column(name = "refresh_failures")
+    private Integer refreshFailures;
 
     @Column(name = "redirect_url")
     private String redirectUrl;

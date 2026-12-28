@@ -32,7 +32,7 @@ import io.terrakube.api.rs.workspace.Workspace;
 
 public class AzDevOpsWebhookServiceTest {
 
-    private final AzDevOpsWebhookService subject = new AzDevOpsWebhookService(new ObjectMapper(), null);
+    private final AzDevOpsWebhookService subject = new AzDevOpsWebhookService(Vcs::getAccessToken, new ObjectMapper(), null);
 
     @Test
     public void buildCommitStatusDescriptionAppendsRunSummaryOnSuccess() {
@@ -181,7 +181,7 @@ public class AzDevOpsWebhookServiceTest {
     public void processWebhookDoesNotCallFetchPrTargetBranchWhenFlagIsFalse() {
         WebhookProperties properties = new WebhookProperties();
         properties.setPrBaseBranchFilter(false);
-        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(new ObjectMapper(), null, properties));
+        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(Vcs::getAccessToken, new ObjectMapper(), null, properties));
         Mockito.doReturn(new ArrayList<>()).when(service).getPullRequestChanges(any(), any(), any(), anyInt());
         Mockito.doReturn("main").when(service).fetchPrTargetBranch(any(), any(), any(), anyInt());
 
@@ -216,7 +216,7 @@ public class AzDevOpsWebhookServiceTest {
     public void processWebhookCallsFetchPrTargetBranchWhenFlagIsTrueAndTargetMissing() {
         WebhookProperties properties = new WebhookProperties();
         properties.setPrBaseBranchFilter(true);
-        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(new ObjectMapper(), null, properties));
+        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(Vcs::getAccessToken, new ObjectMapper(), null, properties));
         Mockito.doReturn(new ArrayList<>()).when(service).getPullRequestChanges(any(), any(), any(), anyInt());
         Mockito.doReturn("main").when(service).fetchPrTargetBranch(any(), any(), any(), anyInt());
 
@@ -249,7 +249,7 @@ public class AzDevOpsWebhookServiceTest {
 
     @Test
     public void fetchPrTargetBranchParsesTargetRefNameAndStripsPrefix() {
-        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(new ObjectMapper(), null));
+        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(Vcs::getAccessToken, new ObjectMapper(), null));
         Vcs vcs = new Vcs();
         vcs.setAccessToken("token123");
 
@@ -269,7 +269,7 @@ public class AzDevOpsWebhookServiceTest {
 
     @Test
     public void fetchPrTargetBranchHandlesMissingOrInvalidTargetRefName() {
-        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(new ObjectMapper(), null));
+        AzDevOpsWebhookService service = Mockito.spy(new AzDevOpsWebhookService(Vcs::getAccessToken, new ObjectMapper(), null));
         Vcs vcs = new Vcs();
         vcs.setAccessToken("token123");
 
@@ -383,7 +383,7 @@ public class AzDevOpsWebhookServiceTest {
                     com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().dynamicPort());
             server.start();
             try {
-                AzDevOpsWebhookService localSubject = new AzDevOpsWebhookService(
+                AzDevOpsWebhookService localSubject = new AzDevOpsWebhookService(Vcs::getAccessToken,
                         new ObjectMapper(), null, new WebhookProperties());
                 localSubject.setWebhookRestClient(io.terrakube.api.plugin.http.RestClientFactory.builder(
                         new org.springframework.http.client.HttpComponentsClientHttpRequestFactory()).build());

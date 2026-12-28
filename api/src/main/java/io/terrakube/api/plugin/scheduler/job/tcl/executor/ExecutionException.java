@@ -1,10 +1,18 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
+
 public class ExecutionException extends Exception {
     private final DispatchDiagnostic diagnostic;
 
     public DispatchDiagnostic getDiagnostic() {
         return diagnostic;
+    }
+
+    public static ExecutionException fromOAuth(OAuthUnavailableException failure) {
+        return failure.requiresReconnect()
+                ? new ExecutionException(failure.getMessage(), failure)
+                : new DispatchRetryableException(failure.getMessage(), failure, null);
     }
 
     public ExecutionException(Throwable cause) {

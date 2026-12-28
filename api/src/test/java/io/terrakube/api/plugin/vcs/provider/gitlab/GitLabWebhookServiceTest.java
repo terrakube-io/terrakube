@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,7 +45,7 @@ import io.terrakube.api.rs.job.JobStatus;
 public class GitLabWebhookServiceTest {
 
     private GitLabWebhookService newService() {
-        return new GitLabWebhookService(new ObjectMapper(), "https://localhost", "http://localhost",
+        return new GitLabWebhookService(Vcs::getAccessToken, new ObjectMapper(), "https://localhost", "http://localhost",
                 WebClient.builder(), 30, 25);
     }
 
@@ -735,7 +736,7 @@ public class GitLabWebhookServiceTest {
             try {
                 GitLabWebhookService localSubject = newService();
                 localSubject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
-                Vcs vcs = new Vcs();
+                Vcs vcs = spy(new Vcs());
                 vcs.setApiUrl(server.baseUrl() + "/api/v4");
                 vcs.setAccessToken("gl-token");
                 io.terrakube.api.rs.workspace.Workspace workspace = new io.terrakube.api.rs.workspace.Workspace();
@@ -753,6 +754,7 @@ public class GitLabWebhookServiceTest {
                         com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/7"))
                         .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(204)));
                 assertTrue(localSubject.deleteWebhook(workspace, "7"));
+                verify(vcs).getAccessToken();
 
                 server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.delete(
                         com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/api/v4/projects/42/hooks/404"))
@@ -843,7 +845,7 @@ public class GitLabWebhookServiceTest {
         void aStalledCreateIsReportedAsAnIoError() throws Exception {
             // HttpURLConnection reads a POST's status lazily; the timeout must still surface as the
             // ResourceAccessException ("I/O error on POST request ...") RestTemplate raised.
-            GitLabWebhookService shortTimeout = spy(new GitLabWebhookService(new ObjectMapper(), "https://localhost",
+            GitLabWebhookService shortTimeout = spy(new GitLabWebhookService(Vcs::getAccessToken, new ObjectMapper(), "https://localhost",
                     "http://localhost", WebClient.builder(), 1, 25));
             doReturn("42").when(shortTimeout).getGitlabProjectId(anyString(), anyString(), anyString());
             try (RawHttpTestServer stalled = RawHttpTestServer.start(RawHttpTestServer.Response.NONE)) {

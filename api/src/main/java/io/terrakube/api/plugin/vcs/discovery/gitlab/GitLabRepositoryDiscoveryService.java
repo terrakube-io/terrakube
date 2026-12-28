@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.discovery.gitlab;
 
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryProvider {
+    private final OAuthTokenReader tokens;
 
     private static final int PAGE_SIZE = 50;
     private static final String PERSONAL_NAMESPACE_GROUP = "@me";
@@ -38,7 +40,8 @@ public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
             RestClientFactory.DEFAULT_CONNECT_TIMEOUT, RestClientFactory.DEFAULT_READ_TIMEOUT);
     private final RestClient restClient = RestClientFactory.builder(requestFactory).build();
 
-    public GitLabRepositoryDiscoveryService(ObjectMapper objectMapper) {
+    public GitLabRepositoryDiscoveryService(OAuthTokenReader tokens, ObjectMapper objectMapper) {
+        this.tokens = tokens;
         this.objectMapper = objectMapper;
     }
 
@@ -56,7 +59,7 @@ public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
                 .queryParam("membership", true)
                 .queryParam("per_page", 100)
                 .toUriString();
-        JsonNode response = callApi(url, vcs.getAccessToken()).orElse(null);
+        JsonNode response = callApi(url, tokens.accessToken(vcs)).orElse(null);
         if (response != null) {
             for (JsonNode group : response) {
                 groups.add(VcsGroupSummary.builder()
@@ -84,7 +87,7 @@ public class GitLabRepositoryDiscoveryService implements VcsRepositoryDiscoveryP
         }
 
         HttpHeaders headers = new HttpHeaders();
-        headers.set("Authorization", "Bearer " + vcs.getAccessToken());
+        headers.set("Authorization", "Bearer " + tokens.accessToken(vcs));
         try {
             ResponseEntity<String> response = restClient.get()
                     .uri(builder.toUriString())

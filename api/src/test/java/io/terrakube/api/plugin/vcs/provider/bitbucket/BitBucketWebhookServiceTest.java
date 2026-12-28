@@ -63,7 +63,7 @@ class BitBucketWebhookServiceTest {
     void setUp() {
         server = new WireMockServer(options().dynamicPort());
         server.start();
-        subject = new BitBucketWebhookService(null, new ObjectMapper());
+        subject = new BitBucketWebhookService(Vcs::getAccessToken, null, new ObjectMapper());
         subject.setWebhookRestClient(RestClientFactory.builder(new HttpComponentsClientHttpRequestFactory()).build());
         ReflectionTestUtils.setField(subject, "webhookBaseUrl", "https://terrakube.example.com");
 

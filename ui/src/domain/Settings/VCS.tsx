@@ -33,7 +33,7 @@ const providerLabel = (item: VcsModel) =>
 const plural = (count: number, noun: string) => (count > 0 ? `${count} ${noun}${count === 1 ? "" : "s"}` : "");
 
 const STATUS_TAGS: Record<VcsStatus, { color: string; label: string }> = {
-  [VcsStatus.COMPLETED]: { color: "success", label: "Connected" },
+  [VcsStatus.COMPLETED]: { color: "default", label: "Configured" },
   [VcsStatus.PENDING]: { color: "warning", label: "Not connected" },
   [VcsStatus.ERROR]: { color: "error", label: "Connection failed" },
 };
@@ -126,19 +126,21 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
     const attrs = item.attributes;
     const provider = providerLabel(item);
     if (!usesOAuthFlow(attrs.vcsType, attrs.connectionType)) return null;
-    if (attrs.status === VcsStatus.COMPLETED) {
+    const reconnect = attrs.status === VcsStatus.COMPLETED;
+    const organization = organizationName ?? "this organization";
+    if (reconnect && !managePermission) {
       return (
         <Typography.Text className="resource-card-meta">
-          Connected through OAuth by <strong>{attrs.createdBy}</strong>. Every Terrakube user in{" "}
-          {organizationName ?? "this organization"} uses this token for {provider} API calls.
+          Everyone in {organization} shares this OAuth connection to {provider}.
         </Typography.Text>
       );
     }
     return (
       <div className="vcs-connect">
         <Typography.Text className="resource-card-meta">
-          Connecting signs you in to {provider}. Your token is then used for every {provider} API call in{" "}
-          {organizationName ?? "this organization"}.
+          {reconnect
+            ? `Reconnecting replaces the token everyone in ${organization} uses for ${provider} API calls.`
+            : `Connecting signs you in to ${provider}. Your token is then used for every ${provider} API call in ${organization}.`}
         </Typography.Text>
         <Button
           size="small"
@@ -165,7 +167,7 @@ export const VCSSettings = ({ vcsMode, vcsId, managePermission = true }: Props) 
               });
           }}
         >
-          Connect to {provider}
+          {reconnect ? "Reconnect" : "Connect"} to {provider}
         </Button>
       </div>
     );
