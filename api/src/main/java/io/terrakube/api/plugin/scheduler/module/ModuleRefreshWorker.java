@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.ssh.TerrakubeSshdSessionFactory;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
@@ -101,7 +102,7 @@ public class ModuleRefreshWorker {
             if (current instanceof SocketTimeoutException) {
                 return "timeout";
             }
-            if (current instanceof VcsTokenAcquisitionException) {
+            if (current instanceof VcsTokenAcquisitionException || current instanceof OAuthUnavailableException) {
                 return "auth";
             }
             messages.append(' ').append(current.getMessage());
@@ -210,9 +211,9 @@ public class ModuleRefreshWorker {
             case GITHUB -> vcs.getConnectionType() == VcsConnectionType.OAUTH
                     ? new UsernamePasswordCredentialsProvider(vcs.getAccessToken(), "")
                     : new UsernamePasswordCredentialsProvider("x-access-token", tokenService.getAccessToken(source, vcs));
-            case BITBUCKET -> new UsernamePasswordCredentialsProvider("x-token-auth", vcs.getAccessToken());
-            case GITLAB -> new UsernamePasswordCredentialsProvider("oauth2", vcs.getAccessToken());
-            case AZURE_DEVOPS -> new UsernamePasswordCredentialsProvider("dummy", vcs.getAccessToken());
+            case BITBUCKET -> new UsernamePasswordCredentialsProvider("x-token-auth", tokenService.currentToken(vcs));
+            case GITLAB -> new UsernamePasswordCredentialsProvider("oauth2", tokenService.currentToken(vcs));
+            case AZURE_DEVOPS -> new UsernamePasswordCredentialsProvider("dummy", tokenService.currentToken(vcs));
             case AZURE_SP_MI -> new UsernamePasswordCredentialsProvider("dummy", azDevOpsTokenService.getAzureDefaultToken());
             default -> null;
         };

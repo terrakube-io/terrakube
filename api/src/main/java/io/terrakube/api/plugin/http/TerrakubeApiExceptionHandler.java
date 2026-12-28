@@ -7,6 +7,7 @@ import io.terrakube.api.plugin.notification.controller.NotificationTestControlle
 import io.terrakube.api.plugin.notification.sender.NotificationDeliveryException;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
 import io.terrakube.api.plugin.vcs.controller.VcsRepositoryController;
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.vcs.discovery.VcsDiscoveryNotSupportedException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
@@ -43,6 +44,14 @@ public class TerrakubeApiExceptionHandler extends ResponseEntityExceptionHandler
 
     private static final String RATE_LIMIT_MESSAGE =
             "Terraform Cloud API rate limit exceeded. Please wait a moment and try again.";
+
+    @ExceptionHandler(OAuthUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleOAuthUnavailable(OAuthUnavailableException e) {
+        HttpStatus status = e.requiresReconnect() ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.SERVICE_UNAVAILABLE;
+        var response = ResponseEntity.status(status);
+        if (status == HttpStatus.SERVICE_UNAVAILABLE) response.header(HttpHeaders.RETRY_AFTER, "15");
+        return response.body(ProblemDetail.forStatusAndDetail(status, e.getMessage()));
+    }
 
     @ExceptionHandler(VcsDiscoveryNotSupportedException.class)
     public ResponseEntity<ProblemDetail> handleVcsDiscoveryNotSupported(VcsDiscoveryNotSupportedException e) {

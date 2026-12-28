@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.provider.bitbucket;
 
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import io.terrakube.api.plugin.http.ReactorNettyWebClientFactory;
 import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.rs.job.Job;
@@ -43,6 +44,7 @@ import java.util.stream.Collectors;
 @Service
 @Slf4j
 public class BitBucketWebhookService extends WebhookServiceBase {
+    private final OAuthTokenReader tokens;
 
     private static final String PATH_COMMENT = "comment";
     private static final int MAX_DIFF_REDIRECTS = 3;
@@ -61,16 +63,17 @@ public class BitBucketWebhookService extends WebhookServiceBase {
     private WorkspaceRepository workspaceRepository;
 
     @Autowired
-    public BitBucketWebhookService(WorkspaceRepository workspaceRepository, ObjectMapper objectMapper,
+    public BitBucketWebhookService(OAuthTokenReader tokens, WorkspaceRepository workspaceRepository, ObjectMapper objectMapper,
             WebClient.Builder webClientBuilder) {
+        this.tokens = tokens;
         this.objectMapper = objectMapper;
         this.workspaceRepository = workspaceRepository;
         this.webClientBuilder = webClientBuilder;
         this.webClientConnector = ReactorNettyWebClientFactory.connector(DIFF_FETCH_TIMEOUT);
     }
 
-    public BitBucketWebhookService(WorkspaceRepository workspaceRepository, ObjectMapper objectMapper) {
-        this(workspaceRepository, objectMapper, WebClient.builder());
+    public BitBucketWebhookService(OAuthTokenReader tokens, WorkspaceRepository workspaceRepository, ObjectMapper objectMapper) {
+        this(tokens, workspaceRepository, objectMapper, WebClient.builder());
     }
 
     public WebhookResult processWebhook(String jsonPayload, Map<String, String> headers, String token) {
@@ -353,7 +356,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         String escapedBody = escapeJsonString(markdownBody);
         String body = "{\"content\":{\"raw\":\"" + escapedBody + "\"}}";
 
-        ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), body, apiUrl, HttpMethod.POST);
+        ResponseEntity<String> response = callBitBucketApi(tokens.accessToken(workspace.getVcs()), body, apiUrl, HttpMethod.POST);
         if (response != null && response.getStatusCode().is2xxSuccessful()) {
             try {
                 JsonNode node = objectMapper.readTree(response.getBody());
@@ -378,7 +381,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
         String escapedBody = escapeJsonString(markdownBody);
         String body = "{\"content\":{\"raw\":\"" + escapedBody + "\"}}";
 
-        ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), body, apiUrl, HttpMethod.PUT);
+        ResponseEntity<String> response = callBitBucketApi(tokens.accessToken(workspace.getVcs()), body, apiUrl, HttpMethod.PUT);
         if (response != null && response.getStatusCode().is2xxSuccessful()) {
             log.info("PR comment {} updated successfully on PR #{} in workspace {}", commentId, job.getPrNumber(), workspace.getName());
             return true;
@@ -407,7 +410,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             // of a repository with up to 100 members.
             String apiUrl = workspace.getVcs().getApiUrl() + "/workspaces/" + ownerAndRepo[0]
                     + "/permissions/repositories/" + ownerAndRepo[1] + "?q=" + query + "&pagelen=100";
-            ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), null, apiUrl,
+            ResponseEntity<String> response = callBitBucketApi(tokens.accessToken(workspace.getVcs()), null, apiUrl,
                     HttpMethod.GET);
             if (response == null || !response.getStatusCode().is2xxSuccessful()) {
                 log.error("Could not read the permission of user {} on workspace {}", userUuid, workspace.getName());
@@ -477,7 +480,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
                 return fileChanges;
             }
 
-            String accessToken = "Bearer " + vcs.getAccessToken();
+            String accessToken = "Bearer " + tokens.accessToken(vcs);
             WebClient webClient = webClientBuilder
                     .clone()
                     .uriBuilderFactory(createNoEncodingUriBuilderFactory())
@@ -584,7 +587,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
 
             String apiUrl = workspace.getVcs().getApiUrl() + "/repositories/" + String.join("/", ownerAndRepo) + "/hooks";
 
-            ResponseEntity<String> response = callBitBucketApi(workspace.getVcs().getAccessToken(), body, apiUrl,
+            ResponseEntity<String> response = callBitBucketApi(tokens.accessToken(workspace.getVcs()), body, apiUrl,
                     HttpMethod.POST);
 
             // Extract the id from the response
@@ -622,7 +625,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
 
         ResponseEntity<String> response;
         try {
-            response = callBitBucketApi(workspace.getVcs().getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+            response = callBitBucketApi(tokens.accessToken(workspace.getVcs()), "", apiUrl, HttpMethod.DELETE);
         } catch (HttpClientErrorException.NotFound _) {
             log.info("Webhook {} on repository {} no longer exists on Bitbucket", webhookRemoteId, ownerAndRepo);
             return true;
@@ -673,7 +676,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
                 throw new IllegalStateException("Blocked Bitbucket webhook update to URL outside configured VCS API origin");
             }
             try {
-                callBitBucketApi(vcs.getAccessToken(), body, updateUrl, HttpMethod.PUT);
+                callBitBucketApi(tokens.accessToken(vcs), body, updateUrl, HttpMethod.PUT);
                 log.info("Bitbucket repo webhook {} updated", remoteHookId);
                 return remoteHookId;
             } catch (HttpClientErrorException.NotFound _) {
@@ -683,7 +686,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             }
         }
 
-        ResponseEntity<String> response = callBitBucketApi(vcs.getAccessToken(), body, hooksUrl, HttpMethod.POST);
+        ResponseEntity<String> response = callBitBucketApi(tokens.accessToken(vcs), body, hooksUrl, HttpMethod.POST);
         if (response != null && (response.getStatusCode().value() == 201 || response.getStatusCode().value() == 200)) {
             try {
                 remoteHookId = objectMapper.readTree(response.getBody()).path("uuid").asText();
@@ -719,7 +722,7 @@ public class BitBucketWebhookService extends WebhookServiceBase {
             return;
         }
 
-        ResponseEntity<String> response = callBitBucketApi(vcs.getAccessToken(), "", apiUrl, HttpMethod.DELETE);
+        ResponseEntity<String> response = callBitBucketApi(tokens.accessToken(vcs), "", apiUrl, HttpMethod.DELETE);
         if (response != null && response.getStatusCode().value() == 204) {
             log.info("Repo webhook with remote hook id {} on repository {} deleted successfully", remoteHookId,
                     ownerAndRepo);

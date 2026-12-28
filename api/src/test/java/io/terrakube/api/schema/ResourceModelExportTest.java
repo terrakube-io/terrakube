@@ -70,6 +70,14 @@ class ResourceModelExportTest extends PostgresServerApplicationTests {
     }
 
     @Test
+    void vcsOAuthRecoveryFieldsStayOutOfElide() {
+        var vcs = model.types().stream().filter(type -> type.name().equals("vcs")).findFirst().orElseThrow();
+        assertThat(vcs.attributes()).extracting(ResourceModel.AttributeModel::name)
+                .contains("status", "vcsType")
+                .doesNotContain("refreshClaim", "refreshAfter", "refreshFailures", "refreshToken", "tokenExpiration");
+    }
+
+    @Test
     void exportIsDeterministic() {
         assertThat(ResourceModelJson.write(exporter.export())).isEqualTo(json);
     }

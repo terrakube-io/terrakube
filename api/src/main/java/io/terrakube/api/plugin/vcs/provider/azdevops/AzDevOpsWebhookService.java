@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.provider.azdevops;
 
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -58,6 +59,7 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 @Slf4j
 public class AzDevOpsWebhookService extends WebhookServiceBase {
+    private final OAuthTokenReader tokens;
 
     private static final String API_VERSION = "7.0";
     private static final int MAX_PR_FILE_PAGES = 100;
@@ -97,15 +99,16 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
     private String uiUrl;
 
     @Autowired
-    public AzDevOpsWebhookService(ObjectMapper objectMapper, AzDevOpsTokenService azDevOpsTokenService,
+    public AzDevOpsWebhookService(OAuthTokenReader tokens, ObjectMapper objectMapper, AzDevOpsTokenService azDevOpsTokenService,
             WebhookProperties webhookProperties) {
+        this.tokens = tokens;
         this.objectMapper = objectMapper;
         this.azDevOpsTokenService = azDevOpsTokenService;
         this.webhookProperties = webhookProperties;
     }
 
-    public AzDevOpsWebhookService(ObjectMapper objectMapper, AzDevOpsTokenService azDevOpsTokenService) {
-        this(objectMapper, azDevOpsTokenService, new WebhookProperties());
+    public AzDevOpsWebhookService(OAuthTokenReader tokens, ObjectMapper objectMapper, AzDevOpsTokenService azDevOpsTokenService) {
+        this(tokens, objectMapper, azDevOpsTokenService, new WebhookProperties());
     }
 
     public WebhookResult processWebhook(String jsonPayload, Map<String, String> headers, String token,
@@ -815,7 +818,7 @@ public class AzDevOpsWebhookService extends WebhookServiceBase {
         if (vcs.getVcsType() == VcsType.AZURE_SP_MI) {
             return azDevOpsTokenService.getAzureDefaultToken();
         }
-        return vcs.getAccessToken();
+        return tokens.accessToken(vcs);
     }
 
     private String resolveUser(JsonNode userNode) {

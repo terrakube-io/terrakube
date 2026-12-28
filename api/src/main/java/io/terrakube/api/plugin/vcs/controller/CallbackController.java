@@ -38,7 +38,7 @@ public class CallbackController {
             }
             // The user declined at the provider (error=access_denied) or it sent no code. The state is used up so
             // the link cannot be completed later, and nothing else changes.
-            vcsOAuthStateService.consume(vcsId, state);
+            vcsOAuthStateService.decline(vcsId, state);
             return text(HttpStatus.BAD_REQUEST,
                     "The VCS provider returned no authorization code, so the connection was not changed." + CONNECT_AGAIN);
         }
@@ -52,7 +52,7 @@ public class CallbackController {
         log.info("Updating connection for vcs {}", vcs.getId());
         TokenService.ConnectResult result;
         try {
-            result = tokenService.generateAccessToken(vcs.getId(), code);
+            result = tokenService.generateAccessToken(vcs, code);
         } catch (RuntimeException e) {
             // Rolled back, for example when the token refresh could not be scheduled.
             log.error("Connecting VCS {} failed: {}", vcs.getId(), e.getClass().getSimpleName());

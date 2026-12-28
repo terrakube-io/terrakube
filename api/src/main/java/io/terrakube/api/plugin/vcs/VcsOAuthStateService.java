@@ -20,6 +20,7 @@ import java.util.Date;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -43,6 +44,15 @@ public class VcsOAuthStateService {
         this.ttl = Duration.ofSeconds(ttlSeconds);
     }
 
+    static boolean sameSettings(Vcs a, Vcs b) {
+        return a.getVcsType() == b.getVcsType() && a.getConnectionType() == b.getConnectionType()
+                && Objects.equals(a.getEndpoint(), b.getEndpoint())
+                && Objects.equals(a.getApiUrl(), b.getApiUrl())
+                && Objects.equals(a.getCallback(), b.getCallback())
+                && Objects.equals(a.getClientId(), b.getClientId())
+                && Objects.equals(a.getClientSecret(), b.getClientSecret());
+    }
+
     /**
      * Issues a new state for the connection; it replaces any state issued before. Only the state columns are
      * written, so this cannot overwrite a token that a callback stored meanwhile. Null when there is no connection.
@@ -62,13 +72,23 @@ public class VcsOAuthStateService {
      */
     @Transactional
     public Vcs consume(String callbackOrId, String state) {
+        return consume(callbackOrId, state, true);
+    }
+
+    @Transactional
+    public void decline(String callbackOrId, String state) {
+        consume(callbackOrId, state, false);
+    }
+
+    private Vcs consume(String callbackOrId, String state, boolean exchanging) {
         if (callbackOrId == null || state == null || state.isBlank() || state.length() > 128) {
             return null;
         }
         String stateHash = hash(state);
         Date now = new Date();
         for (Vcs candidate : connectionsNamedBy(callbackOrId)) {
-            if (usesOAuth(candidate) && vcsRepository.consumeOAuthState(candidate.getId(), stateHash, now) == 1) {
+            if (usesOAuth(candidate) && stateHash.equals(candidate.getOauthStateHash())
+                    && vcsRepository.consumeOAuthState(candidate.getId(), stateHash, now, exchanging ? stateHash : null) == 1) {
                 return candidate;
             }
         }

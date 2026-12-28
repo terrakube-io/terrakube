@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 
@@ -27,7 +28,7 @@ public enum DispatchDiagnostic {
     }
 
     static DispatchDiagnostic fromCause(Throwable cause) {
-        if (cause instanceof VcsTokenAcquisitionException) {
+        if (cause instanceof VcsTokenAcquisitionException || cause instanceof OAuthUnavailableException) {
             return VCS_TOKEN;
         }
         if (cause instanceof DynamicCredentialsException) {

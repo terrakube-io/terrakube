@@ -55,31 +55,19 @@ public class BitbucketTokenService implements GetAccessToken<BitBucketToken> {
     }
 
     public BitBucketToken refreshAccessToken(String clientId, String clientSecret, String refreshToken, String endpoint) throws TokenException {
-        BitBucketToken bitBucketToken = null;
-        for (int attempt = 0; attempt < 5; attempt++) {
-            try {
-                log.info("Getting Bitbucket refresh token {} attempt", attempt);
-                WebClient client = getClient(clientId, clientSecret, endpoint);
+        WebClient client = getClient(clientId, clientSecret, endpoint);
 
-                MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
-                formData.add("grant_type", "refresh_token");
-                formData.add("refresh_token", refreshToken);
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("grant_type", "refresh_token");
+        formData.add("refresh_token", refreshToken);
 
-                bitBucketToken = client.post()
-                        .uri("/site/oauth2/access_token")
-                        .body(BodyInserters.fromFormData(formData))
-                        .retrieve()
-                        .bodyToMono(BitBucketToken.class)
-                        .timeout(Duration.ofSeconds(10))
-                        .block();
-                log.info("Successfully get bitbucket refresh token");
-                break;
-            } catch (Exception ex) {
-                log.error("Error refreshing bitbucket token: {}", ex.getMessage());
-                bitBucketToken = null;
-            }
-        }
-
+        BitBucketToken bitBucketToken = client.post()
+                .uri("/site/oauth2/access_token")
+                .body(BodyInserters.fromFormData(formData))
+                .retrieve()
+                .bodyToMono(BitBucketToken.class)
+                .timeout(Duration.ofSeconds(10))
+                .block();
         if (bitBucketToken == null)
             throw new TokenException("500", "Unable to get Bitbucket Token");
 

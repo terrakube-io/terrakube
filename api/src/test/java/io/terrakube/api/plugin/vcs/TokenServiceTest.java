@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.vcs;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import io.terrakube.api.plugin.scheduler.ScheduleVcsService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
 import io.terrakube.api.plugin.vcs.provider.bitbucket.BitbucketTokenService;
@@ -20,6 +22,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -50,7 +53,8 @@ class TokenServiceTest {
                 bitbucketTokenService,
                 gitLabTokenService,
                 azDevOpsTokenService,
-                scheduleVcsService);
+                scheduleVcsService, Vcs::getAccessToken,
+                new TransactionTemplate(mock(PlatformTransactionManager.class)));
     }
 
     @Test

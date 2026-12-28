@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 import io.terrakube.api.rs.Organization;
@@ -84,6 +85,7 @@ class ModuleRefreshWorkerTest {
         return Stream.of(
                 Arguments.of(new TransportException("https://github.com/acme/private.git: not authorized"), "auth"),
                 Arguments.of(new TransportException("git@github.com:acme/x.git: No more Authentication methods available"), "auth"),
+                Arguments.of(new RuntimeException(new OAuthUnavailableException(false)), "auth"),
                 Arguments.of(new VcsTokenAcquisitionException("no installation token", null, false), "auth"),
                 Arguments.of(new TransportException("https://github.com/acme/gone.git: Repository not found"), "not_found"),
                 Arguments.of(new TransportException("https://git.example.com/x.git: cannot open git-upload-pack",
