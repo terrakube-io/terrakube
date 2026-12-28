@@ -42,6 +42,17 @@ class LocalStorageTypeServiceImplTest {
     }
 
     @Test
+    void statePrefixStopsAtLimitOrEndOfFile() {
+        try (MockedStatic<FileUtils> files = mockStatic(FileUtils.class, CALLS_REAL_METHODS)) {
+            files.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());
+            byte[] data = {1, 2, 3, 4};
+            localStorageTypeService.saveCurrentTerraformState("org1", "ws1", data);
+            assertArrayEquals(new byte[]{1, 2}, localStorageTypeService.readCurrentStatePrefix("org1", "ws1", 2));
+            assertArrayEquals(data, localStorageTypeService.readCurrentStatePrefix("org1", "ws1", 5));
+        }
+    }
+
+    @Test
     void getStepOutputStreamReturnsWholeFileWhenNoRange() throws IOException {
         try (MockedStatic<FileUtils> mockedFileUtils = mockStatic(FileUtils.class)) {
             mockedFileUtils.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());

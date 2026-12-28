@@ -177,6 +177,20 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
     }
 
     @Override
+    public byte[] readCurrentStatePrefix(String organizationId, String workspaceId, int length) {
+        if (length <= 0) throw new IllegalArgumentException("State prefix length must be positive");
+        String key = String.format(LOCAL_BACKEND_DIRECTORY, organizationId, workspaceId);
+        Path path = Path.of(FileUtils.getUserDirectoryPath().concat(key));
+        return storageRetryMetrics.withRetry("local", "read", () -> {
+            try (var stream = Files.newInputStream(path)) {
+                return stream.readNBytes(length);
+            } catch (java.nio.file.NoSuchFileException _) {
+                return new byte[0];
+            }
+        });
+    }
+
+    @Override
     public void saveCurrentTerraformState(String organizationId, String workspaceId, byte[] stateData) {
         String currentStateFile = String.format(LOCAL_BACKEND_DIRECTORY, organizationId, workspaceId);
         log.info("Saving current local state file: {}", currentStateFile);

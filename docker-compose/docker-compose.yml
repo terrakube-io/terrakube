@@ -30,6 +30,9 @@ x-api: &api_env
   PatSecret: ${PAT_SECRET}
   InternalSecret: ${INTERNAL_SECRET}
   DexIssuerUri: https://terrakube-dex.${DOMAIN}/dex
+  McpEnabled: ${MCP_ENABLED:-false}
+  McpSecret: ${MCP_SECRET:-}
+  McpMetadataUrls: ${MCP_METADATA_URLS:-}
   TerraformLoginEnabled: ${TERRAFORM_LOGIN_ENABLED:-false}
   TerraformLoginApiUrl: https://terrakube-api.${DOMAIN}
   TerraformLoginMaxDays: ${TERRAFORM_LOGIN_MAX_DAYS:-365}

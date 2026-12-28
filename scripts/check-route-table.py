@@ -15,6 +15,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TABLE = ROOT / "docs/single-domain/route-table.yaml"
+DEVCONTAINER = ROOT / ".devcontainer/docker-compose.yml"
 COMPOSE = ROOT / "docker-compose/docker-compose.single-domain.yml"
 UI_ROUTES = ROOT / "ui/src/domain/Home/App.tsx"
 SERVICE_COMPONENT = {
@@ -88,6 +89,11 @@ def main():
             errors.append(f"prefix {route['prefix']} is owned by both {prev} and {route['component']}")
 
     rules = load_compose_rules()
+    dev_rules = {
+        component: set(re.findall(r"(PathPrefix|Path)\(`([^`]+)`\)", rule))
+        for component, rule in re.findall(
+            r"routers\.terrakube-sd-([a-z]+)\.rule: (.+)", DEVCONTAINER.read_text())
+    }
     for route in routes:
         component, prefix = route["component"], route["prefix"]
         if component == "ui":
@@ -95,6 +101,9 @@ def main():
         kind = "Path" if route.get("match") == "exact" else "PathPrefix"
         if (kind, prefix) not in rules.get(component, {}).get("matchers", set()):
             errors.append(f"{COMPOSE.name}: no {kind}(`{prefix}`) rule routes to {component}")
+
+        if (kind, prefix) not in dev_rules.get(component, set()):
+            errors.append(f"{DEVCONTAINER.name}: no {kind}(`{prefix}`) rule routes to {component}")
 
     prio = {c: r.get("priority") for c, r in rules.items()}
     if not (prio.get("registry") or 0) > (prio.get("api") or 0):

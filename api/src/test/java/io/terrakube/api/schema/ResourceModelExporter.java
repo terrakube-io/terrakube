@@ -85,7 +85,7 @@ public class ResourceModelExporter {
         }
 
         TypeDescriptor idType = descriptor(dictionary.getIdType(type).getUnderlyingClass().orElseThrow(), name + ".id");
-        return new ResourceModel.TypeModel(name, dictionary.isRoot(type), idType, attributes, relationships);
+        return new ResourceModel.TypeModel(name, EntityDictionary.getEntityDescription(type), dictionary.isRoot(type), idType, attributes, relationships);
     }
 
     private ResourceModel.AttributeModel exportAttribute(Type<?> type, Class<?> cls, String name, String attr) {

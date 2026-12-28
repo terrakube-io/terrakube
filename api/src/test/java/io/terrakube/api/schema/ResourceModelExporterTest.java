@@ -295,7 +295,7 @@ class ResourceModelExporterTest {
         ResourceModel model = new ResourceModel(
                 formats(RFC3339_SECONDS_UTC),
                 List.of(new ResourceModel.TypeModel(
-                        "widget",
+                        "widget", null,
                         true,
                         new TypeDescriptor.Str("uuid"),
                         List.of(

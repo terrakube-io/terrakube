@@ -65,7 +65,7 @@ import java.util.UUID;
 // read permission above is evaluated in memory (Elide rejects it with "Cannot paginate workspace"). Raise the
 // implicit ceiling to Elide's maximum so organizations with more than 500 workspaces list completely.
 @Paginate(defaultPageSize = 10000, maxPageSize = 10000)
-@Include
+@Include(description = "A Terraform or OpenTofu configuration and its execution settings and state.")
 @Getter
 @Setter
 @Entity(name = "workspace")
