@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,22 @@ class CollectionResolutionServiceTest {
 
         assertThat(service.resolve(workspace, organization)).extracting(Collection::getName)
                 .containsExactly("high", "mid", "low");
+    }
+
+    @Test
+    void equalPriorityUsesCanonicalCollectionIdRegardlessOfNameOrRepositoryOrder() {
+        Reference lower = ref("zulu", 10);
+        lower.getCollection().setId(UUID.fromString("7fffffff-ffff-4fff-bfff-ffffffffffff"));
+        Reference higher = ref("alpha", 10);
+        higher.getCollection().setId(UUID.fromString("80000000-0000-4000-8000-000000000000"));
+        when(references.findByProjectWithCollectionItems(project, ReferenceScope.PROJECT))
+                .thenReturn(List.of(higher, lower))
+                .thenReturn(List.of(lower, higher));
+
+        assertThat(service.resolve(workspace, organization))
+                .containsExactly(lower.getCollection(), higher.getCollection());
+        assertThat(service.resolve(workspace, organization))
+                .containsExactly(lower.getCollection(), higher.getCollection());
     }
 
     @Test

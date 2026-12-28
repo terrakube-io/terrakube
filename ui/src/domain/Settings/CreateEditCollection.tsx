@@ -572,17 +572,22 @@ export const CreateEditCollection = ({
             name="priority"
             label="Priority"
             rules={[{ required: true, message: "Enter a priority from 1 to 100" }]}
-            extra="When several collections set the same variable, the one with the higher priority wins."
+            extra="For the same category and key, Terrakube checks collections attached to the workspace, then project, then organization. Higher priority wins within the same scope. If priorities tie, the lowest collection ID wins."
           >
             <InputNumber min={1} max={100} precision={0} />
           </Form.Item>
           <Form.Item
             label="Workspaces"
             htmlFor="collection-workspaces"
-            extra="Only these workspaces receive the variables in this collection."
+            extra={
+              <span id="collection-workspaces-help">
+                Workspaces can also receive this collection through their project or organization.
+              </span>
+            }
           >
             <Select
               id="collection-workspaces"
+              aria-describedby="collection-workspaces-help"
               mode="multiple"
               placeholder="Select workspaces"
               value={selectedWorkspaces}
