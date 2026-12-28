@@ -219,7 +219,16 @@ function workspaceFilter(
   );
 }
 
-const STATUS_COUNT_KEYS = ["waitingApproval", "failed", "pending", "queue", "running", "completed", "NeverExecuted"];
+const STATUS_COUNT_KEYS = [
+  "waitingApproval",
+  "failed",
+  "pending",
+  "queue",
+  "running",
+  "completed",
+  "rejected",
+  "NeverExecuted",
+];
 const POLICY_COUNT_KEYS = ["COMPLIANT", "NON_COMPLIANT", "EXEMPTED", "UNKNOWN"];
 const DRIFT_COUNT_KEYS = ["drifted", "clean", "enabled", "auto_paused"];
 

@@ -194,6 +194,46 @@ class RemoteTfeServiceTest {
         assertEquals("finished", service.getPlan(job.getId(), user).getData().getAttributes().get("status"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"rejected,rejected,notExecuted,canceled", "waitingApproval,pending,pending,pending",
+            "noChanges,notExecuted,notExecuted,pending", "completed,notExecuted,notExecuted,pending"})
+    void cliApplyIsCanceledOnlyWhenTheRunWasDiscarded(JobStatus status, JobStatus approvalStatus,
+            JobStatus applyStatus, String expected) {
+        RemoteTfeService service = remoteTfeService();
+        Job job = jobWithApplyStep(status, approvalStatus, applyStatus);
+        JwtAuthenticationToken user = approverOf(job);
+
+        assertEquals(expected, service.getApply(job.getId(), user).getData().getAttributes().get("status"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"rejected,rejected,notExecuted,canceled", "waitingApproval,pending,pending,pending",
+            "noChanges,notExecuted,notExecuted,pending", "completed,notExecuted,notExecuted,pending"})
+    void cliRunIncludesTheSameApplyStatus(JobStatus status, JobStatus approvalStatus,
+            JobStatus applyStatus, String expected) {
+        RemoteTfeService service = remoteTfeService();
+        Job job = jobWithApplyStep(status, approvalStatus, applyStatus);
+        JwtAuthenticationToken user = approverOf(job);
+
+        ApplyRunModel apply = (ApplyRunModel) service.getRun(job.getId(), "apply", user).getIncluded().getFirst();
+
+        assertEquals(expected, apply.getAttributes().get("status"));
+    }
+
+    private Job jobWithApplyStep(JobStatus status, JobStatus approvalStatus, JobStatus applyStatus) {
+        Job job = jobWaitingAtTheApprovalStep(status);
+        Step plan = new Step();
+        plan.setStepNumber(100);
+        plan.setStatus(JobStatus.completed);
+        Step approval = job.getStep().getFirst();
+        approval.setStatus(approvalStatus);
+        Step apply = new Step();
+        apply.setStepNumber(200);
+        apply.setStatus(applyStatus);
+        job.setStep(List.of(plan, approval, apply));
+        return job;
+    }
+
     @Test
     void listWorkspaceWithSearchNameUsesLoadedWorkspaceEntities() {
         RemoteTfeService service = remoteTfeService();

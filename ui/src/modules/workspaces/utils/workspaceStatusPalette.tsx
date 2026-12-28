@@ -7,6 +7,7 @@ import {
   CheckCircleOutlined,
   InfoCircleOutlined,
   ClockCircleOutlined,
+  MinusCircleOutlined,
 } from "@ant-design/icons";
 import { JobStatus } from "@/domain/types";
 import { WorkspaceStatusFilter } from "./workspaceFilter";
@@ -33,5 +34,6 @@ export const WORKSPACE_STATUS_PALETTE: WorkspaceStatusPaletteEntry[] = [
   { value: JobStatus.Queue, label: "Queued", icon: <ClockCircleOutlined />, color: "#8c8c8c" },
   { value: JobStatus.Running, label: "Running", icon: <SyncOutlined />, color: "var(--tk-status-info)" },
   { value: JobStatus.Completed, label: "Completed", icon: <CheckCircleOutlined />, color: "var(--tk-status-success)" },
+  { value: JobStatus.Rejected, label: "Discarded", icon: <MinusCircleOutlined />, color: "#8c8c8c" },
   { value: WorkspaceStatusFilter.NeverExecuted, label: "Never executed", icon: <InfoCircleOutlined /> },
 ];

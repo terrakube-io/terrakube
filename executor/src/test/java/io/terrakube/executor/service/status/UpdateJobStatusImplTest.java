@@ -120,15 +120,17 @@ public class UpdateJobStatusImplTest {
     }
 
     @Test
-    public void setCompletedStatusOnRejectedJobMarksStepFailedAndSkipsJob() {
+    public void setCompletedStatusOnRejectedJobMarksStepRejectedAndSkipsJob() {
         stubJobWithStatus("rejected");
         doReturn("output-url").when(terraformState).saveBufferedOutput(anyString(), anyString(), anyString(), any(StepOutputBuffer.class), anyString());
 
         complete(subject(), true, false, 0, terraformJob(), "output", "", "", "0000000");
+        complete(subject(), false, false, 1, terraformJob(), "output", "hook error", "", "0000000");
 
         ArgumentCaptor<StepRequest> stepCaptor = ArgumentCaptor.forClass(StepRequest.class);
-        verify(terrakubeClient, times(1)).updateStep(stepCaptor.capture(), anyString(), anyString(), anyString());
-        Assertions.assertEquals("failed", stepCaptor.getValue().getData().getAttributes().getStatus());
+        verify(terrakubeClient, times(2)).updateStep(stepCaptor.capture(), anyString(), anyString(), anyString());
+        stepCaptor.getAllValues().forEach(request ->
+                Assertions.assertEquals("rejected", request.getData().getAttributes().getStatus()));
         verify(terrakubeClient, never()).updateJob(any(JobRequest.class), anyString(), anyString());
     }
 

@@ -71,7 +71,7 @@ export const StepConsole = ({
   const running = isRunningStatus(item.status);
   const terminal = isTerminalStatus(item.status);
 
-  const { state, text, truncated, incomplete, retry } = useStepLog({
+  const { state, text, truncated, incomplete, notFound, retry } = useStepLog({
     stepId: item.id,
     output: item.output,
     jobId,
@@ -86,6 +86,8 @@ export const StepConsole = ({
   // output to wait for.
   const notExecuted = item.status === "notExecuted";
 
+  const discardedWithoutLog = item.status === "rejected" && (state === "empty" || (state === "error" && notFound));
+
   const renderConsole = () => {
     if (guardMessage != null) {
       return <TerminalOutput outputLog={guardMessage} stepName={item.name} isRunning={false} />;
@@ -99,6 +101,11 @@ export const StepConsole = ({
     if (notExecuted && (state === "error" || state === "empty")) {
       return (
         <TerminalOutput outputLog="" stepName={item.name} isRunning={false} emptyLabel="This step was not executed." />
+      );
+    }
+    if (discardedWithoutLog) {
+      return (
+        <TerminalOutput outputLog="" stepName={item.name} isRunning={false} emptyLabel="This step was discarded." />
       );
     }
     if (state === "loading") {
@@ -143,7 +150,11 @@ export const StepConsole = ({
   const isPlanStep = /\bplan\b/.test(stepNameLower);
   const isDestroyStep = /\bdestroy\b/.test(stepNameLower);
   const isPlanOrApplyStep = isApplyStep || isPlanStep || isDestroyStep;
-  const stepFailed = item.status === "failed" || item.status === "cancelled" || /(^|\n)\s*Error: /.test(logText);
+  const stepFailed =
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "rejected" ||
+    /(^|\n)\s*Error: /.test(logText);
 
   // This phase's own snapshot has been loaded from a persisted context (even an explicit empty
   // array is authoritative evidence, not a persistence failure).

@@ -2782,6 +2782,11 @@ public class RemoteTfeService {
                         case failed:
                             applyStatus = "errored";
                             break;
+                        case notExecuted:
+                            if (job.getStatus() == JobStatus.rejected) {
+                                applyStatus = "canceled";
+                            }
+                            break;
                     }
                 }
             }

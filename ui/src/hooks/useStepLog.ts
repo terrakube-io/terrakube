@@ -19,6 +19,7 @@ type UseStepLogResult = {
   truncated: boolean;
   /** The log is only what the executor archived before it stopped, not the step's full output. */
   incomplete: boolean;
+  notFound: boolean;
   retry: () => void;
 };
 
@@ -43,11 +44,13 @@ export function useStepLog({
   const [text, setText] = useState("");
   const [truncated, setTruncated] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
+  const [notFound, setNotFound] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
+    setNotFound(false);
     if (!enabled) {
       setState("idle");
       return;
@@ -91,6 +94,7 @@ export function useStepLog({
             return;
           }
           if (error instanceof StepLogNotFoundError) {
+            setNotFound(true);
             // A step that hasn't finished may simply have no archived log yet.
             setState(isTerminal ? "error" : "empty");
             return;
@@ -116,5 +120,5 @@ export function useStepLog({
     };
   }, [enabled, stepId, output, jobId, organizationId, isTerminal, attempt]);
 
-  return { state, text, truncated, incomplete, retry };
+  return { state, text, truncated, incomplete, notFound, retry };
 }
