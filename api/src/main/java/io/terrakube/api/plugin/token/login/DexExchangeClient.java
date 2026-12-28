@@ -24,6 +24,8 @@ import java.util.List;
 
 @Component
 public class DexExchangeClient {
+    private static final String REFRESH_TOKEN = "refresh_token";
+
 
     private final TerraformLoginProperties loginProperties;
     private final String issuerUri;
@@ -62,10 +64,14 @@ public class DexExchangeClient {
     }
 
     public String buildAuthorizeRedirect(String state, String codeChallenge) {
+        return buildAuthorizeRedirect(state, codeChallenge, loginProperties.getCallbackUrl(), false);
+    }
+
+    public String buildAuthorizeRedirect(String state, String codeChallenge, String callback, boolean offline) {
         String q = "response_type=code"
             + "&client_id=" + enc(dexClientId)
-            + "&redirect_uri=" + enc(loginProperties.getCallbackUrl())
-            + "&scope=" + enc("openid profile email groups")
+            + "&redirect_uri=" + enc(callback)
+            + "&scope=" + enc("openid profile email groups" + (offline ? " offline_access" : ""))
             + "&code_challenge=" + enc(codeChallenge)
             + "&code_challenge_method=S256"
             + "&state=" + enc(state);
@@ -73,13 +79,31 @@ public class DexExchangeClient {
     }
 
     public DexIdentity exchange(String code, String codeVerifier) {
+        return exchange(code, codeVerifier, loginProperties.getCallbackUrl()).identity();
+    }
+
+    public record Grant(DexIdentity identity, String subject, String refreshToken) {}
+
+    public Grant refresh(String token) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("grant_type", REFRESH_TOKEN);
+        form.add(REFRESH_TOKEN, token);
+        form.add("client_id", dexClientId);
+        return requestGrant(form);
+    }
+
+    public Grant exchange(String code, String codeVerifier, String callback) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");
         form.add("code", code);
-        form.add("redirect_uri", loginProperties.getCallbackUrl());
+        form.add("redirect_uri", callback);
         form.add("client_id", dexClientId);
         form.add("code_verifier", codeVerifier);
 
+        return requestGrant(form);
+    }
+
+    private Grant requestGrant(MultiValueMap<String, String> form) {
         String body;
         try {
             body = webClient.post().uri(tokenUrl)
@@ -107,10 +131,10 @@ public class DexExchangeClient {
                 throw new BrokerUpstreamException("id_token missing email");
             }
             List<String> groups = claims.getClaimAsStringList("groups");
-            return new DexIdentity(
+            return new Grant(new DexIdentity(
                 email,
                 claims.getClaimAsString("name"),
-                groups == null ? List.of() : new ArrayList<>(groups));
+                groups == null ? List.of() : new ArrayList<>(groups)), claims.getSubject(), json.path(REFRESH_TOKEN).asText(null));
         } catch (BrokerUpstreamException e) {
             throw e;
         } catch (JwtException e) {

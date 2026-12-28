@@ -158,6 +158,11 @@ function generateApiVars() {
 	echo "TerraformLoginApiUrl=$TerraformLoginApiUrl" >>.envApi
 	echo "TerraformLoginDexTokenUrl=$TerraformLoginDexTokenUrl" >>.envApi
 	echo "TerraformLoginDexJwkSetUrl=$TerraformLoginDexJwkSetUrl" >>.envApi
+	# Keep local MCP settings across VS Code pre-launch regeneration of .envApi.
+	if [ -f .envMcp ]; then
+		chmod 600 .envApi
+		grep -E '^(McpEnabled|McpSecret|McpMetadataUrls)=' .envMcp >>.envApi
+	fi
 	echo "TerrakubeToolsRepository=$TerrakubeToolsRepository" >>.envApi
 	echo "TerrakubeToolsBranch=$TerrakubeToolsBranch" >>.envApi
 	echo "CustomTerraformReleasesUrl=\"https://releases.hashicorp.com/terraform/index.json\"" >>.envApi

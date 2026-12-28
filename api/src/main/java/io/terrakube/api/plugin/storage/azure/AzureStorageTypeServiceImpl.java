@@ -12,6 +12,7 @@ import com.azure.storage.blob.models.BlobListDetails;
 import com.azure.storage.blob.models.BlobRange;
 import com.azure.storage.blob.models.BlobStorageException;
 import com.azure.storage.blob.models.ListBlobsOptions;
+import com.azure.storage.blob.options.BlobInputStreamOptions;
 import com.azure.storage.blob.sas.BlobSasPermission;
 import com.azure.storage.blob.sas.BlobServiceSasSignatureValues;
 import com.azure.storage.common.sas.SasProtocol;
@@ -42,6 +43,7 @@ import java.util.Optional;
 @Slf4j
 @Builder
 public class AzureStorageTypeServiceImpl implements StorageTypeService {
+    private static final String CURRENT_STATE = "%s/%s/terraform.tfstate";
 
     private static final String CONTAINER_NAME_STATE = "tfstate";
     private static final String CONTAINER_NAME_OUTPUT = "tfoutput";
@@ -156,7 +158,7 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
         StepOutputPartsReader.requirePartName(partName);
         BlobClient blobClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_OUTPUT)
                 .getBlobClient(outputPartsPrefix(organizationId, jobId, stepId) + partName);
-        return blobClient.openInputStream(new com.azure.storage.blob.options.BlobInputStreamOptions().setRange(new BlobRange(offset, length)));
+        return blobClient.openInputStream(new BlobInputStreamOptions().setRange(new BlobRange(offset, length)));
     }
 
 
@@ -191,19 +193,35 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public byte[] getCurrentTerraformState(String organizationId, String workspaceId) {
-        return downloadBlob(CONTAINER_NAME_STATE, String.format("%s/%s/terraform.tfstate", organizationId, workspaceId));
+        return downloadBlob(CONTAINER_NAME_STATE, String.format(CURRENT_STATE, organizationId, workspaceId));
+    }
+
+    @Override
+    public byte[] readCurrentStatePrefix(String organizationId, String workspaceId, int length) {
+        if (length <= 0) throw new IllegalArgumentException("State prefix length must be positive");
+        String key = String.format(CURRENT_STATE, organizationId, workspaceId);
+        var options = new BlobInputStreamOptions().setRange(new BlobRange(0, (long) length));
+        return storageRetryMetrics.withRetry("azure", "read", () -> {
+            var client = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_STATE).getBlobClient(key);
+            try (var stream = client.openInputStream(options)) {
+                return stream.readNBytes(length);
+            } catch (BlobStorageException e) {
+                if (e.getStatusCode() == 404) return new byte[0];
+                throw e;
+            }
+        });
     }
 
     @Override
     public void saveCurrentTerraformState(String organizationId, String workspaceId, byte[] stateData) {
-        String stateFileName = String.format("%s/%s/terraform.tfstate", organizationId, workspaceId);
+        String stateFileName = String.format(CURRENT_STATE, organizationId, workspaceId);
         log.info("Saving Current State File Az Storage: {}", stateFileName);
         uploadBlob(CONTAINER_NAME_STATE, stateFileName, stateData);
     }
 
     @Override
     public void deleteCurrentTerraformState(String organizationId, String workspaceId) {
-        String stateFileName = String.format("%s/%s/terraform.tfstate", organizationId, workspaceId);
+        String stateFileName = String.format(CURRENT_STATE, organizationId, workspaceId);
         log.info("Deleting Current State File Az Storage: {}", stateFileName);
         storageRetryMetrics.withRetry("azure", "delete", () -> {
             BlobContainerClient containerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME_STATE);
@@ -215,7 +233,7 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public void uploadState(String organizationId, String workspaceId, String terraformState, String historyId) {
-        String stateFileName = String.format("%s/%s/terraform.tfstate", organizationId, workspaceId);
+        String stateFileName = String.format(CURRENT_STATE, organizationId, workspaceId);
         String rawStateFileName = String.format("%s/%s/state/%s.raw.json", organizationId, workspaceId, historyId);
         log.info("New State File Az Storage: {}", stateFileName);
         log.info("New State Raw File Az Storage: {}", rawStateFileName);
@@ -742,7 +760,7 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
     @Override
     public InputStream pinnedBinary(String key, String identity) {
         return blobServiceClient.getBlobContainerClient(CONTAINER_NAME_BINARY).getBlobClient(key)
-                .openInputStream(new com.azure.storage.blob.options.BlobInputStreamOptions()
+                .openInputStream(new BlobInputStreamOptions()
                         .setRequestConditions(new com.azure.storage.blob.models.BlobRequestConditions().setIfMatch(identity)));
     }
 

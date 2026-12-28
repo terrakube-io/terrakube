@@ -1111,6 +1111,7 @@
     },
     {
       "name": "job",
+      "description": "A workspace template execution with ordered steps.",
       "root": false,
       "idType": {
         "kind": "number",
@@ -2027,6 +2028,7 @@
     },
     {
       "name": "organization",
+      "description": "A group of Terrakube projects, workspaces, teams and registry resources.",
       "root": true,
       "idType": {
         "kind": "string",
@@ -5191,6 +5193,7 @@
     },
     {
       "name": "workspace",
+      "description": "A Terraform or OpenTofu configuration and its execution settings and state.",
       "root": true,
       "idType": {
         "kind": "string",

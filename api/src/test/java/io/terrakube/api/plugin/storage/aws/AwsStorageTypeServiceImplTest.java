@@ -61,6 +61,19 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
+    void boundsCurrentStateEvenWhenTheServerIgnoresRange() {
+        var body = new ByteArrayInputStream(new byte[100]);
+        var response = new ResponseInputStream<>(GetObjectResponse.builder().build(), body);
+        when(s3Client.getObject(any(GetObjectRequest.class), any(ResponseTransformer.class))).thenReturn(response);
+
+        assertEquals(5, awsStorageTypeService.readCurrentStatePrefix("org1", "ws1", 5).length);
+        assertEquals(95, body.available());
+        verify(s3Client).getObject(argThat((GetObjectRequest r) ->
+                "bytes=0-4".equals(r.range()) && "tfstate/org1/ws1/terraform.tfstate".equals(r.key())),
+                any(ResponseTransformer.class));
+    }
+
+    @Test
     void testGetStepOutput() {
         String orgId = "org1";
         String jobId = "job1";

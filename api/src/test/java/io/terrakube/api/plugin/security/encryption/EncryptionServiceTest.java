@@ -26,6 +26,7 @@ class EncryptionServiceTest {
         assertNotNull(encrypted);
         assertTrue(encrypted.contains("/"));
         assertNotEquals(sample, encrypted);
+        assertNotEquals(encrypted, service.encrypt(sample));
 
         String decrypted = service.decrypt(encrypted);
         assertEquals(sample, decrypted);
@@ -38,6 +39,17 @@ class EncryptionServiceTest {
 
         String decrypted = service.decrypt(FIXED_CIPHERTEXT);
         assertEquals(EXPECTED_PLAINTEXT, decrypted, "Must decrypt the fixed test vector identically across api and executor");
+    }
+
+    @Test
+    void decryptsLegacyBase36Encoding() {
+        EncryptionService service = new EncryptionService();
+        ReflectionTestUtils.setField(service, "internalToken", FIXED_SECRET);
+        String[] parts = FIXED_CIPHERTEXT.split("/");
+        var decoder = java.util.Base64.getUrlDecoder();
+        String legacy = new java.math.BigInteger(decoder.decode(parts[0])).toString(36)
+                + "/" + new java.math.BigInteger(decoder.decode(parts[1])).toString(36);
+        assertEquals(EXPECTED_PLAINTEXT, service.decrypt(legacy));
     }
 
     @Test

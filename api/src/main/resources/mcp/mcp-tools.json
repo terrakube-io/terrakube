@@ -1,0 +1,4932 @@
+[ {
+  "name" : "list_organizations",
+  "description" : "List organizations with optional exact filters and pagination. A group of Terrakube projects, workspaces, teams and registry resources.",
+  "path" : "/organization",
+  "type" : "organization",
+  "fields" : [ "name", "description", "disabled" ],
+  "filters" : [ "name" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      }
+    },
+    "required" : [ ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "description" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "disabled" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_organization",
+  "description" : "Get one organization. A group of Terrakube projects, workspaces, teams and registry resources.",
+  "path" : "/organization/{organizationId}",
+  "type" : "organization",
+  "fields" : [ "name", "description", "disabled" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "description" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "disabled" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_workspaces",
+  "description" : "List workspaces with optional exact filters and pagination. A Terraform or OpenTofu configuration and its execution settings and state.",
+  "path" : "/organization/{organizationId}/workspace",
+  "type" : "workspace",
+  "fields" : [ "name", "description", "terraformVersion", "lastJobStatus", "locked", "driftStatus", "executionMode" ],
+  "filters" : [ "name", "lastJobStatus", "locked" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "lastJobStatus" : {
+        "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+        "type" : "string"
+      },
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "locked" : {
+        "type" : "boolean"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "description" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "driftStatus" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "executionMode" : {
+              "anyOf" : [ {
+                "enum" : [ "local", "remote" ],
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "lastJobStatus" : {
+              "anyOf" : [ {
+                "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "locked" : {
+              "type" : "boolean"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "terraformVersion" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_workspace",
+  "description" : "Get one workspace. A Terraform or OpenTofu configuration and its execution settings and state.",
+  "path" : "/workspace/{workspaceId}",
+  "type" : "workspace",
+  "fields" : [ "name", "description", "terraformVersion", "lastJobStatus", "locked", "driftStatus", "executionMode" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "description" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "driftStatus" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "executionMode" : {
+        "anyOf" : [ {
+          "enum" : [ "local", "remote" ],
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "lastJobStatus" : {
+        "anyOf" : [ {
+          "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "locked" : {
+        "type" : "boolean"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "terraformVersion" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_jobs",
+  "description" : "List jobs with optional exact filters and pagination. A workspace template execution with ordered steps.",
+  "path" : "/workspace/{workspaceId}/job",
+  "type" : "job",
+  "fields" : [ "status", "commitId", "templateReference", "planAdd", "planChange", "planDestroy" ],
+  "filters" : [ "status" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "status" : {
+        "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+        "type" : "string"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "commitId" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "planAdd" : {
+              "anyOf" : [ {
+                "type" : "integer"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "planChange" : {
+              "anyOf" : [ {
+                "type" : "integer"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "planDestroy" : {
+              "anyOf" : [ {
+                "type" : "integer"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "status" : {
+              "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+              "type" : "string"
+            },
+            "templateReference" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_job",
+  "description" : "Get one job. A workspace template execution with ordered steps.",
+  "path" : "/workspace/{workspaceId}/job/{jobId}",
+  "type" : "job",
+  "fields" : [ "status", "commitId", "templateReference", "planAdd", "planChange", "planDestroy" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId", "jobId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "commitId" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "planAdd" : {
+        "anyOf" : [ {
+          "type" : "integer"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "planChange" : {
+        "anyOf" : [ {
+          "type" : "integer"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "planDestroy" : {
+        "anyOf" : [ {
+          "type" : "integer"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "status" : {
+        "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+        "type" : "string"
+      },
+      "templateReference" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_steps",
+  "description" : "List steps with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/job/{jobId}/step",
+  "type" : "step",
+  "fields" : [ "name", "status", "stepNumber", "executionPhase" ],
+  "filters" : [ "status" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "status" : {
+        "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "jobId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "executionPhase" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "status" : {
+              "anyOf" : [ {
+                "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "stepNumber" : {
+              "type" : "integer"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_step",
+  "description" : "Get one step.",
+  "path" : "/organization/{organizationId}/job/{jobId}/step/{stepId}",
+  "type" : "step",
+  "fields" : [ "name", "status", "stepNumber", "executionPhase" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "stepId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "jobId", "stepId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "executionPhase" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "status" : {
+        "anyOf" : [ {
+          "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "stepNumber" : {
+        "type" : "integer"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_addresses",
+  "description" : "List addresses with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/job/{jobId}/address",
+  "type" : "address",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "jobId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_address",
+  "description" : "Get one address.",
+  "path" : "/address/{addressId}",
+  "type" : "address",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "addressId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "addressId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_histories",
+  "description" : "List histories with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/history",
+  "type" : "history",
+  "fields" : [ "serial", "jobReference" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "jobReference" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "serial" : {
+              "type" : "integer"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_history",
+  "description" : "Get one history.",
+  "path" : "/workspace/{workspaceId}/history/{historyId}",
+  "type" : "history",
+  "fields" : [ "serial", "jobReference" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "historyId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId", "historyId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "jobReference" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "serial" : {
+        "type" : "integer"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_run_triggers",
+  "description" : "List run triggers with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/runTriggers",
+  "type" : "runTrigger",
+  "fields" : [ "enabled" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "enabled" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_run_trigger",
+  "description" : "Get one run trigger.",
+  "path" : "/runTrigger/{runTriggerId}",
+  "type" : "runTrigger",
+  "fields" : [ "enabled" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "runTriggerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "runTriggerId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "enabled" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_schedules",
+  "description" : "List schedules with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/schedule",
+  "type" : "schedule",
+  "fields" : [ "enabled", "cron" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "cron" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "enabled" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_schedule",
+  "description" : "Get one schedule.",
+  "path" : "/workspace/{workspaceId}/schedule/{scheduleId}",
+  "type" : "schedule",
+  "fields" : [ "enabled", "cron" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "scheduleId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId", "scheduleId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "cron" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "enabled" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_workspace_tags",
+  "description" : "List workspace tags with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/workspaceTag",
+  "type" : "workspacetag",
+  "fields" : [ "tagId" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "tagId" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_workspace_tag",
+  "description" : "Get one workspace tag.",
+  "path" : "/workspace/{workspaceId}/workspaceTag/{workspacetagId}",
+  "type" : "workspacetag",
+  "fields" : [ "tagId" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "workspacetagId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId", "workspacetagId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "tagId" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_agents",
+  "description" : "List agents with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/agent",
+  "type" : "agent",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_agent",
+  "description" : "Get one agent.",
+  "path" : "/organization/{organizationId}/agent/{agentId}",
+  "type" : "agent",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "agentId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "agentId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_projects",
+  "description" : "List projects with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/project",
+  "type" : "project",
+  "fields" : [ "name", "description" ],
+  "filters" : [ "name" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "description" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_project",
+  "description" : "Get one project.",
+  "path" : "/project/{projectId}",
+  "type" : "project",
+  "fields" : [ "name", "description" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "projectId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "projectId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "description" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_project_summaries",
+  "description" : "List project summaries with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/projectSummary",
+  "type" : "project_summary",
+  "fields" : [ "name", "workspaceCount", "failedCount", "driftedCount" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "driftedCount" : {
+              "anyOf" : [ {
+                "type" : "integer"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "failedCount" : {
+              "anyOf" : [ {
+                "type" : "integer"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "workspaceCount" : {
+              "anyOf" : [ {
+                "type" : "integer"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_project_summary",
+  "description" : "Get one project summary.",
+  "path" : "/project_summary/{project_summaryId}",
+  "type" : "project_summary",
+  "fields" : [ "name", "workspaceCount", "failedCount", "driftedCount" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "project_summaryId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "project_summaryId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "driftedCount" : {
+        "anyOf" : [ {
+          "type" : "integer"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "failedCount" : {
+        "anyOf" : [ {
+          "type" : "integer"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "workspaceCount" : {
+        "anyOf" : [ {
+          "type" : "integer"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_project_tags",
+  "description" : "List project tags with optional exact filters and pagination.",
+  "path" : "/project/{projectId}/projectTag",
+  "type" : "project_tag",
+  "fields" : [ "tagId" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "projectId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "projectId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "tagId" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_project_tag",
+  "description" : "Get one project tag.",
+  "path" : "/project/{projectId}/projectTag/{project_tagId}",
+  "type" : "project_tag",
+  "fields" : [ "tagId" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "projectId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "project_tagId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "projectId", "project_tagId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "tagId" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_tags",
+  "description" : "List tags with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/tag",
+  "type" : "tag",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_tag",
+  "description" : "Get one tag.",
+  "path" : "/organization/{organizationId}/tag/{tagId}",
+  "type" : "tag",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "tagId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "tagId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_teams",
+  "description" : "List teams with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/team",
+  "type" : "team",
+  "fields" : [ "name", "role" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "role" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_team",
+  "description" : "Get one team.",
+  "path" : "/organization/{organizationId}/team/{teamId}",
+  "type" : "team",
+  "fields" : [ "name", "role" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "teamId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "teamId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "role" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_project_access_entries",
+  "description" : "List project access entries with optional exact filters and pagination.",
+  "path" : "/project/{projectId}/projectAccess",
+  "type" : "project_access",
+  "fields" : [ "name", "role" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "projectId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "projectId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "role" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_project_access",
+  "description" : "Get one project access.",
+  "path" : "/project/{projectId}/projectAccess/{project_accessId}",
+  "type" : "project_access",
+  "fields" : [ "name", "role" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "projectId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "project_accessId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "projectId", "project_accessId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "role" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_access_entries",
+  "description" : "List access entries with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/access",
+  "type" : "access",
+  "fields" : [ "name", "role" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "role" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_access",
+  "description" : "Get one access.",
+  "path" : "/workspace/{workspaceId}/access/{accessId}",
+  "type" : "access",
+  "fields" : [ "name", "role" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "accessId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId", "accessId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "role" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_templates",
+  "description" : "List templates with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/template",
+  "type" : "template",
+  "fields" : [ "name", "version" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "version" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_template",
+  "description" : "Get one template.",
+  "path" : "/template/{templateId}",
+  "type" : "template",
+  "fields" : [ "name", "version" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "templateId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "templateId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "version" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_actions",
+  "description" : "List actions with optional exact filters and pagination.",
+  "path" : "/action",
+  "type" : "action",
+  "fields" : [ "name", "category", "active" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      }
+    },
+    "required" : [ ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "active" : {
+              "type" : "boolean"
+            },
+            "category" : {
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_action",
+  "description" : "Get one action.",
+  "path" : "/action/{actionId}",
+  "type" : "action",
+  "fields" : [ "name", "category", "active" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "actionId" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "actionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "active" : {
+        "type" : "boolean"
+      },
+      "category" : {
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_announcements",
+  "description" : "List announcements with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/announcement",
+  "type" : "announcement",
+  "fields" : [ "title", "active", "severity" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "active" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "severity" : {
+              "enum" : [ "INFO", "WARNING", "CRITICAL" ],
+              "type" : "string"
+            },
+            "title" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_announcement",
+  "description" : "Get one announcement.",
+  "path" : "/announcement/{announcementId}",
+  "type" : "announcement",
+  "fields" : [ "title", "active", "severity" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "announcementId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "announcementId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "active" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "severity" : {
+        "enum" : [ "INFO", "WARNING", "CRITICAL" ],
+        "type" : "string"
+      },
+      "title" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_variables",
+  "description" : "List variables with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/variable",
+  "type" : "variable",
+  "fields" : [ "key", "category", "sensitive", "hcl" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "category" : {
+              "enum" : [ "TERRAFORM", "ENV" ],
+              "type" : "string"
+            },
+            "hcl" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "key" : {
+              "type" : "string"
+            },
+            "sensitive" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_variable",
+  "description" : "Get one variable.",
+  "path" : "/workspace/{workspaceId}/variable/{variableId}",
+  "type" : "variable",
+  "fields" : [ "key", "category", "sensitive", "hcl" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "variableId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId", "variableId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "category" : {
+        "enum" : [ "TERRAFORM", "ENV" ],
+        "type" : "string"
+      },
+      "hcl" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "key" : {
+        "type" : "string"
+      },
+      "sensitive" : {
+        "type" : "boolean"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_global_variables",
+  "description" : "List global variables with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/globalvar",
+  "type" : "globalvar",
+  "fields" : [ "key", "category", "sensitive", "hcl" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "category" : {
+              "enum" : [ "TERRAFORM", "ENV" ],
+              "type" : "string"
+            },
+            "hcl" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "key" : {
+              "type" : "string"
+            },
+            "sensitive" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_global_variable",
+  "description" : "Get one global variable.",
+  "path" : "/organization/{organizationId}/globalvar/{globalvarId}",
+  "type" : "globalvar",
+  "fields" : [ "key", "category", "sensitive", "hcl" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "globalvarId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "globalvarId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "category" : {
+        "enum" : [ "TERRAFORM", "ENV" ],
+        "type" : "string"
+      },
+      "hcl" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "key" : {
+        "type" : "string"
+      },
+      "sensitive" : {
+        "type" : "boolean"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_collections",
+  "description" : "List collections with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/collection",
+  "type" : "collection",
+  "fields" : [ "name", "priority" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "priority" : {
+              "type" : "integer"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_collection",
+  "description" : "Get one collection.",
+  "path" : "/organization/{organizationId}/collection/{collectionId}",
+  "type" : "collection",
+  "fields" : [ "name", "priority" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "collectionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "collectionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "priority" : {
+        "type" : "integer"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_collection_items",
+  "description" : "List collection items with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/collection/{collectionId}/item",
+  "type" : "item",
+  "fields" : [ "key", "category", "sensitive", "hcl" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "collectionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "collectionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "category" : {
+              "enum" : [ "TERRAFORM", "ENV" ],
+              "type" : "string"
+            },
+            "hcl" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "key" : {
+              "type" : "string"
+            },
+            "sensitive" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_collection_item",
+  "description" : "Get one collection item.",
+  "path" : "/organization/{organizationId}/collection/{collectionId}/item/{itemId}",
+  "type" : "item",
+  "fields" : [ "key", "category", "sensitive", "hcl" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "collectionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "itemId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "collectionId", "itemId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "category" : {
+        "enum" : [ "TERRAFORM", "ENV" ],
+        "type" : "string"
+      },
+      "hcl" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "key" : {
+        "type" : "string"
+      },
+      "sensitive" : {
+        "type" : "boolean"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_references",
+  "description" : "List references with optional exact filters and pagination.",
+  "path" : "/workspace/{workspaceId}/reference",
+  "type" : "reference",
+  "fields" : [ "scope" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "workspaceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "workspaceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "scope" : {
+              "enum" : [ "WORKSPACE", "PROJECT", "ORGANIZATION" ],
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_reference",
+  "description" : "Get one reference.",
+  "path" : "/reference/{referenceId}",
+  "type" : "reference",
+  "fields" : [ "scope" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "referenceId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "referenceId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "scope" : {
+        "enum" : [ "WORKSPACE", "PROJECT", "ORGANIZATION" ],
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_ssh_entries",
+  "description" : "List ssh entries with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/ssh",
+  "type" : "ssh",
+  "fields" : [ "name", "sshType" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "sshType" : {
+              "anyOf" : [ {
+                "enum" : [ "rsa", "ed25519" ],
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_ssh",
+  "description" : "Get one ssh.",
+  "path" : "/organization/{organizationId}/ssh/{sshId}",
+  "type" : "ssh",
+  "fields" : [ "name", "sshType" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "sshId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "sshId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "sshType" : {
+        "anyOf" : [ {
+          "enum" : [ "rsa", "ed25519" ],
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_vcs_connections",
+  "description" : "List vcs connections with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/vcs",
+  "type" : "vcs",
+  "fields" : [ "name", "vcsType", "status" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "status" : {
+              "anyOf" : [ {
+                "enum" : [ "PENDING", "COMPLETED", "ERROR" ],
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "vcsType" : {
+              "enum" : [ "GITHUB", "GITLAB", "BITBUCKET", "AZURE_DEVOPS", "AZURE_SP_MI", "PUBLIC" ],
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_vcs_connection",
+  "description" : "Get one vcs connection.",
+  "path" : "/organization/{organizationId}/vcs/{vcsId}",
+  "type" : "vcs",
+  "fields" : [ "name", "vcsType", "status" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "vcsId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "vcsId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "status" : {
+        "anyOf" : [ {
+          "enum" : [ "PENDING", "COMPLETED", "ERROR" ],
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "vcsType" : {
+        "enum" : [ "GITHUB", "GITLAB", "BITBUCKET", "AZURE_DEVOPS", "AZURE_SP_MI", "PUBLIC" ],
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_federated_credentials",
+  "description" : "List federated credentials with optional exact filters and pagination.",
+  "path" : "/federated",
+  "type" : "federated",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      }
+    },
+    "required" : [ ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_federated_credential",
+  "description" : "Get one federated credential.",
+  "path" : "/federated/{federatedId}",
+  "type" : "federated",
+  "fields" : [ "name" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "federatedId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "federatedId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_federated_claims",
+  "description" : "List federated claims with optional exact filters and pagination.",
+  "path" : "/federated/{federatedId}/claims",
+  "type" : "federated_claim",
+  "fields" : [ "claimKey" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "federatedId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      }
+    },
+    "required" : [ "federatedId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "claimKey" : {
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_federated_claim",
+  "description" : "Get one federated claim.",
+  "path" : "/federated/{federatedId}/claims/{federated_claimId}",
+  "type" : "federated_claim",
+  "fields" : [ "claimKey" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "federatedId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "federated_claimId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "federatedId", "federated_claimId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "claimKey" : {
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_notification_configurations",
+  "description" : "List notification configurations with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/notificationConfiguration",
+  "type" : "notification_configuration",
+  "fields" : [ "name", "active", "channelType" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "active" : {
+              "type" : "boolean"
+            },
+            "channelType" : {
+              "enum" : [ "SLACK", "TEAMS", "WEBHOOK" ],
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_notification_configuration",
+  "description" : "Get one notification configuration.",
+  "path" : "/notification_configuration/{notification_configurationId}",
+  "type" : "notification_configuration",
+  "fields" : [ "name", "active", "channelType" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "notification_configurationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "notification_configurationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "active" : {
+        "type" : "boolean"
+      },
+      "channelType" : {
+        "enum" : [ "SLACK", "TEAMS", "WEBHOOK" ],
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_notification_triggers",
+  "description" : "List notification triggers with optional exact filters and pagination.",
+  "path" : "/notification_configuration/{notification_configurationId}/triggers",
+  "type" : "notification_trigger",
+  "fields" : [ "eventType", "jobStatus" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "notification_configurationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      }
+    },
+    "required" : [ "notification_configurationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "eventType" : {
+              "enum" : [ "JOB_STATUS", "DRIFT_DETECTED" ],
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "jobStatus" : {
+              "anyOf" : [ {
+                "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_notification_trigger",
+  "description" : "Get one notification trigger.",
+  "path" : "/notification_trigger/{notification_triggerId}",
+  "type" : "notification_trigger",
+  "fields" : [ "eventType", "jobStatus" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "notification_triggerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "notification_triggerId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "eventType" : {
+        "enum" : [ "JOB_STATUS", "DRIFT_DETECTED" ],
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "jobStatus" : {
+        "anyOf" : [ {
+          "enum" : [ "pending", "waitingApproval", "approved", "queue", "running", "completed", "noChanges", "notExecuted", "rejected", "cancelled", "failed", "unknown", "NeverExecuted" ],
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_webhooks",
+  "description" : "List webhooks with optional exact filters and pagination.",
+  "path" : "/webhook",
+  "type" : "webhook",
+  "fields" : [ "migratedV2" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      }
+    },
+    "required" : [ ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "migratedV2" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_webhook",
+  "description" : "Get one webhook.",
+  "path" : "/webhook/{webhookId}",
+  "type" : "webhook",
+  "fields" : [ "migratedV2" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "webhookId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "webhookId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "migratedV2" : {
+        "type" : "boolean"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_webhook_events",
+  "description" : "List webhook events with optional exact filters and pagination.",
+  "path" : "/webhook/{webhookId}/events",
+  "type" : "webhook_event",
+  "fields" : [ "event", "priority" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "webhookId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "webhookId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "event" : {
+              "enum" : [ "PUSH", "PULL_REQUEST", "PR_COMMENT", "PING", "RELEASE", "UNKNOWN" ],
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "priority" : {
+              "type" : "integer"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_webhook_event",
+  "description" : "Get one webhook event.",
+  "path" : "/webhook_event/{webhook_eventId}",
+  "type" : "webhook_event",
+  "fields" : [ "event", "priority" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "webhook_eventId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "webhook_eventId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "event" : {
+        "enum" : [ "PUSH", "PULL_REQUEST", "PR_COMMENT", "PING", "RELEASE", "UNKNOWN" ],
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "priority" : {
+        "type" : "integer"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_policy_sets",
+  "description" : "List policy sets with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/policySet",
+  "type" : "policy_set",
+  "fields" : [ "name", "enforcementLevel", "global" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "enforcementLevel" : {
+              "enum" : [ "ADVISORY", "SOFT_MANDATORY", "HARD_MANDATORY" ],
+              "type" : "string"
+            },
+            "global" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_policy_set",
+  "description" : "Get one policy set.",
+  "path" : "/policy_set/{policy_setId}",
+  "type" : "policy_set",
+  "fields" : [ "name", "enforcementLevel", "global" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "policy_setId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "policy_setId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "enforcementLevel" : {
+        "enum" : [ "ADVISORY", "SOFT_MANDATORY", "HARD_MANDATORY" ],
+        "type" : "string"
+      },
+      "global" : {
+        "type" : "boolean"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_policy_set_parameters",
+  "description" : "List policy set parameters with optional exact filters and pagination.",
+  "path" : "/policy_set/{policy_setId}/parameters",
+  "type" : "policy_set_parameter",
+  "fields" : [ "key" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "policy_setId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "policy_setId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "key" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_policy_set_parameter",
+  "description" : "Get one policy set parameter.",
+  "path" : "/policy_set/{policy_setId}/parameters/{policy_set_parameterId}",
+  "type" : "policy_set_parameter",
+  "fields" : [ "key" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "policy_setId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "policy_set_parameterId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "policy_setId", "policy_set_parameterId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "key" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_policy_attachments",
+  "description" : "List policy attachments with optional exact filters and pagination.",
+  "path" : "/policy_set/{policy_setId}/attachments",
+  "type" : "policy_attachment",
+  "fields" : [ "createdDate" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "policy_setId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "policy_setId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "createdDate" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_policy_attachment",
+  "description" : "Get one policy attachment.",
+  "path" : "/policy_set/{policy_setId}/attachments/{policy_attachmentId}",
+  "type" : "policy_attachment",
+  "fields" : [ "createdDate" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "policy_attachmentId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "policy_setId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "policy_setId", "policy_attachmentId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "createdDate" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_policy_evaluations",
+  "description" : "List policy evaluations with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/job/{jobId}/policyEvaluation",
+  "type" : "policy_evaluation",
+  "fields" : [ "status", "passedRules", "hardMandatoryViolations" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "jobId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "hardMandatoryViolations" : {
+              "type" : "integer"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "passedRules" : {
+              "type" : "integer"
+            },
+            "status" : {
+              "enum" : [ "PASSED", "FAILED", "WARNING", "EXEMPTED", "OVERRIDDEN" ],
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_policy_evaluation",
+  "description" : "Get one policy evaluation.",
+  "path" : "/organization/{organizationId}/job/{jobId}/policyEvaluation/{policy_evaluationId}",
+  "type" : "policy_evaluation",
+  "fields" : [ "status", "passedRules", "hardMandatoryViolations" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "policy_evaluationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "jobId", "policy_evaluationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "hardMandatoryViolations" : {
+        "type" : "integer"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "passedRules" : {
+        "type" : "integer"
+      },
+      "status" : {
+        "enum" : [ "PASSED", "FAILED", "WARNING", "EXEMPTED", "OVERRIDDEN" ],
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_policy_override",
+  "description" : "Get one policy override.",
+  "path" : "/organization/{organizationId}/job/{jobId}/policyEvaluation/{policy_evaluationId}/override",
+  "type" : "policy_override",
+  "fields" : [ "overriddenAt" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "jobId" : {
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "policy_evaluationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "jobId", "policy_evaluationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "overriddenAt" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_provider_documentation",
+  "description" : "Get one provider documentation.",
+  "path" : "/organization/{organizationId}/provider/{providerId}/version/{versionId}/documentation",
+  "type" : "provider_documentation",
+  "fields" : [ "pageCount", "totalBytes" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "versionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId", "versionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "pageCount" : {
+        "type" : "integer"
+      },
+      "totalBytes" : {
+        "type" : "integer"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_provider_documentation_pages",
+  "description" : "List provider documentation pages with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/provider/{providerId}/version/{versionId}/documentation/page",
+  "type" : "provider_documentation_page",
+  "fields" : [ "title", "kind", "slug" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "versionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId", "versionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "kind" : {
+              "enum" : [ "overview", "resource", "data_source", "ephemeral_resource", "list_resource", "action", "function", "guide" ],
+              "type" : "string"
+            },
+            "slug" : {
+              "type" : "string"
+            },
+            "title" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_provider_documentation_page",
+  "description" : "Get one provider documentation page.",
+  "path" : "/organization/{organizationId}/provider/{providerId}/version/{versionId}/documentation/page/{provider_documentation_pageId}",
+  "type" : "provider_documentation_page",
+  "fields" : [ "title", "kind", "slug" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "provider_documentation_pageId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "versionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId", "versionId", "provider_documentation_pageId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "kind" : {
+        "enum" : [ "overview", "resource", "data_source", "ephemeral_resource", "list_resource", "action", "function", "guide" ],
+        "type" : "string"
+      },
+      "slug" : {
+        "type" : "string"
+      },
+      "title" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_policy_exemptions",
+  "description" : "List policy exemptions with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/policyExemption",
+  "type" : "policy_exemption",
+  "fields" : [ "ruleId", "expiresAt" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "expiresAt" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "ruleId" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_policy_exemption",
+  "description" : "Get one policy exemption.",
+  "path" : "/policy_exemption/{policy_exemptionId}",
+  "type" : "policy_exemption",
+  "fields" : [ "ruleId", "expiresAt" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "policy_exemptionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "policy_exemptionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "expiresAt" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "ruleId" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_modules",
+  "description" : "List modules with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/module",
+  "type" : "module",
+  "fields" : [ "name", "provider", "latestVersion" ],
+  "filters" : [ "name" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "latestVersion" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "provider" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_module",
+  "description" : "Get one module.",
+  "path" : "/organization/{organizationId}/module/{moduleId}",
+  "type" : "module",
+  "fields" : [ "name", "provider", "latestVersion" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "moduleId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "moduleId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "latestVersion" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "provider" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_module_versions",
+  "description" : "List module versions with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/module/{moduleId}/version",
+  "type" : "module_version",
+  "fields" : [ "version", "status" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "moduleId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "moduleId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "status" : {
+              "enum" : [ "active", "deprecated", "removed" ],
+              "type" : "string"
+            },
+            "version" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_module_version",
+  "description" : "Get one module version.",
+  "path" : "/organization/{organizationId}/module/{moduleId}/version/{module_versionId}",
+  "type" : "module_version",
+  "fields" : [ "version", "status" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "moduleId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "module_versionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "moduleId", "module_versionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "status" : {
+        "enum" : [ "active", "deprecated", "removed" ],
+        "type" : "string"
+      },
+      "version" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_providers",
+  "description" : "List providers with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/provider",
+  "type" : "provider",
+  "fields" : [ "name", "registryNamespace" ],
+  "filters" : [ "name" ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "registryNamespace" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_provider",
+  "description" : "Get one provider.",
+  "path" : "/organization/{organizationId}/provider/{providerId}",
+  "type" : "provider",
+  "fields" : [ "name", "registryNamespace" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "name" : {
+        "type" : "string"
+      },
+      "registryNamespace" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_provider_versions",
+  "description" : "List provider versions with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/provider/{providerId}/version",
+  "type" : "version",
+  "fields" : [ "versionNumber", "status", "verified" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "id" : {
+              "type" : "string"
+            },
+            "status" : {
+              "enum" : [ "active", "deprecated", "removed" ],
+              "type" : "string"
+            },
+            "verified" : {
+              "type" : "boolean"
+            },
+            "versionNumber" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_provider_version",
+  "description" : "Get one provider version.",
+  "path" : "/organization/{organizationId}/provider/{providerId}/version/{versionId}",
+  "type" : "version",
+  "fields" : [ "versionNumber", "status", "verified" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "versionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId", "versionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      },
+      "status" : {
+        "enum" : [ "active", "deprecated", "removed" ],
+        "type" : "string"
+      },
+      "verified" : {
+        "type" : "boolean"
+      },
+      "versionNumber" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_implementations",
+  "description" : "List implementations with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/provider/{providerId}/version/{versionId}/implementation",
+  "type" : "implementation",
+  "fields" : [ "os", "arch", "filename" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "providerId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "versionId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "providerId", "versionId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "arch" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "filename" : {
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "os" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_implementation",
+  "description" : "Get one implementation.",
+  "path" : "/implementation/{implementationId}",
+  "type" : "implementation",
+  "fields" : [ "os", "arch", "filename" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "implementationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "implementationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "arch" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "filename" : {
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "os" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_provider_publish_events",
+  "description" : "List provider publish events with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/providerPublishEvent",
+  "type" : "provider_publish_event",
+  "fields" : [ "action", "providerName", "versionNumber" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "action" : {
+              "enum" : [ "provider_created", "provider_deleted", "version_verified", "platform_published", "platform_deleted", "version_deleted", "documentation_published", "documentation_deleted", "signing_key_added", "signing_key_deleted" ],
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "providerName" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "versionNumber" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_provider_publish_event",
+  "description" : "Get one provider publish event.",
+  "path" : "/organization/{organizationId}/providerPublishEvent/{provider_publish_eventId}",
+  "type" : "provider_publish_event",
+  "fields" : [ "action", "providerName", "versionNumber" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "provider_publish_eventId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "provider_publish_eventId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "action" : {
+        "enum" : [ "provider_created", "provider_deleted", "version_verified", "platform_published", "platform_deleted", "version_deleted", "documentation_published", "documentation_deleted", "signing_key_added", "signing_key_deleted" ],
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "providerName" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      },
+      "versionNumber" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "list_provider_signing_keys",
+  "description" : "List provider signing keys with optional exact filters and pagination.",
+  "path" : "/organization/{organizationId}/providerSigningKey",
+  "type" : "provider_signing_key",
+  "fields" : [ "keyId", "algorithm", "fingerprint" ],
+  "filters" : [ ],
+  "collection" : true,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "limit" : {
+        "default" : 20,
+        "maximum" : 100,
+        "minimum" : 1,
+        "type" : "integer"
+      },
+      "offset" : {
+        "maximum" : 100000,
+        "minimum" : 0,
+        "type" : "integer"
+      },
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "items" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "algorithm" : {
+              "type" : "string"
+            },
+            "fingerprint" : {
+              "type" : "string"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "keyId" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "id" ],
+          "type" : "object"
+        },
+        "type" : "array"
+      }
+    },
+    "required" : [ "items" ],
+    "type" : "object"
+  }
+}, {
+  "name" : "get_provider_signing_key",
+  "description" : "Get one provider signing key.",
+  "path" : "/organization/{organizationId}/providerSigningKey/{provider_signing_keyId}",
+  "type" : "provider_signing_key",
+  "fields" : [ "keyId", "algorithm", "fingerprint" ],
+  "filters" : [ ],
+  "collection" : false,
+  "input" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "organizationId" : {
+        "format" : "uuid",
+        "type" : "string"
+      },
+      "provider_signing_keyId" : {
+        "format" : "uuid",
+        "type" : "string"
+      }
+    },
+    "required" : [ "organizationId", "provider_signing_keyId" ],
+    "type" : "object"
+  },
+  "output" : {
+    "additionalProperties" : false,
+    "properties" : {
+      "algorithm" : {
+        "type" : "string"
+      },
+      "fingerprint" : {
+        "type" : "string"
+      },
+      "id" : {
+        "type" : "string"
+      },
+      "keyId" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "id" ],
+    "type" : "object"
+  }
+} ]

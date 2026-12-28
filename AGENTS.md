@@ -10,6 +10,8 @@ For a structural overview of modules, packages, the end-to-end run execution pat
 * NEVER create custom Spring GraphQL controllers (`@Controller`, `@QueryMapping`) or manual JPA Criteria queries for entity CRUD, listing, or pagination. Spring GraphQL (`/graphql`, `/subscriptions`) is strictly reserved for WebSocket subscriptions.
 * Guidelines: [.agents/skills/terrakube-elide-api/SKILL.md](.agents/skills/terrakube-elide-api/SKILL.md)
 
+For MCP exposure, review the [Terrakube MCP skill](.agents/skills/terrakube-mcp/SKILL.md). Keep the read catalog and generated definitions synchronized with the exported model.
+
 ## 2. Liquibase Database Migrations Mandate
 * NEVER modify a JPA `@Entity` field, table name, column definition, or relationship constraint without adding a corresponding Liquibase migration file.
 * Migration files must be created in `api/src/main/resources/db/changelog/local/changelog-<version>-<feature>.xml`.

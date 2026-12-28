@@ -57,6 +57,7 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
     private static final String jwtTypePat = "Terrakube";
     private static final String jwtTypeInternal = "TerrakubeInternal";
     private String dexIssuerUri;
+    private String mcpIssuer;
     private List<String> dexAudiences;
     private String patJwtSecret;
     private String internalJwtSecret;
@@ -75,6 +76,9 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
     public AuthenticationManager resolve(HttpServletRequest request) {
         Map<String, Object> tokenAttributes = getJwtClaims(request);
         String issuer = FederatedTokenClaims.issuer(tokenAttributes);
+        if (issuer.equals(mcpIssuer)) {
+            throw new BadCredentialsException("MCP credentials are restricted to the MCP endpoint");
+        }
         List<String> audiences = FederatedTokenClaims.audiences(tokenAttributes);
         log.debug("Issuer: {} Audiences: {}", issuer, audiences);
 

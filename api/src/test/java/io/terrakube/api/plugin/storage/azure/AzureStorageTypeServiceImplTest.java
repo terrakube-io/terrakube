@@ -61,6 +61,21 @@ class AzureStorageTypeServiceImplTest {
     }
 
     @Test
+    void requestsOnlyTheStatePrefixAndClosesTheStream() throws IOException {
+        when(blobServiceClient.getBlobContainerClient("tfstate")).thenReturn(containerClient);
+        when(containerClient.getBlobClient("org1/ws1/terraform.tfstate")).thenReturn(blobClient);
+        var options = org.mockito.ArgumentCaptor.forClass(com.azure.storage.blob.options.BlobInputStreamOptions.class);
+        BlobInputStream stream = mock(BlobInputStream.class);
+        when(blobClient.openInputStream(options.capture())).thenReturn(stream);
+        when(stream.readNBytes(5)).thenReturn(new byte[5]);
+
+        assertEquals(5, azureStorageTypeService.readCurrentStatePrefix("org1", "ws1", 5).length);
+        assertEquals(0L, options.getValue().getRange().getOffset());
+        assertEquals(5L, options.getValue().getRange().getCount());
+        verify(stream).close();
+    }
+
+    @Test
     void testGetStepOutput() {
         when(blobServiceClient.getBlobContainerClient("tfoutput")).thenReturn(containerClient);
         when(containerClient.getBlobClient("org1/job1/step1.tfoutput")).thenReturn(blobClient);

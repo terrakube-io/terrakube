@@ -11,7 +11,7 @@ import java.util.SortedMap;
 public record ResourceModel(SortedMap<String, DateFormat> formats, List<TypeModel> types, List<String> problems) {
 
     public record TypeModel(
-            String name, boolean root, TypeDescriptor idType, List<AttributeModel> attributes,
+            String name, String description, boolean root, TypeDescriptor idType, List<AttributeModel> attributes,
             List<RelationshipModel> relationships) {
     }
 

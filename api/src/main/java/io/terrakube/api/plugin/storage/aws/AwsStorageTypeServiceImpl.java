@@ -41,6 +41,7 @@ import java.util.Optional;
 @Slf4j
 @Builder
 public class AwsStorageTypeServiceImpl implements StorageTypeService {
+    private static final String CURRENT_STATE = "tfstate/%s/%s/terraform.tfstate";
 
     private static final String TERRAFORM_PLAN_FILE = "terraformLibrary.tfPlan";
     // Written by the executor (ArtifactStorageKeys): plan-artifacts/<organization>/<workspace>/<job>/<step>/...
@@ -216,19 +217,37 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public byte[] getCurrentTerraformState(String organizationId, String workspaceId) {
-        return downloadObjectFromBucket(bucketName, String.format("tfstate/%s/%s/terraform.tfstate", organizationId, workspaceId));
+        return downloadObjectFromBucket(bucketName, String.format(CURRENT_STATE, organizationId, workspaceId));
+    }
+
+    @Override
+    public byte[] readCurrentStatePrefix(String organizationId, String workspaceId, int length) {
+        if (length <= 0) throw new IllegalArgumentException("State prefix length must be positive");
+        String key = String.format(CURRENT_STATE, organizationId, workspaceId);
+        var request = GetObjectRequest.builder().bucket(bucketName).key(key)
+                .range("bytes=0-" + (length - 1)).build();
+        return storageRetryMetrics.withRetry("aws", "read", () -> {
+            try (var stream = s3client.getObject(request, ResponseTransformer.toInputStream())) {
+                byte[] bytes = stream.readNBytes(length);
+                // Closing an unconsumed S3 response can drain it if the provider ignored Range.
+                if (bytes.length == length && stream.response().contentRange() == null) stream.abort();
+                return bytes;
+            } catch (NoSuchKeyException _) {
+                return new byte[0];
+            }
+        });
     }
 
     @Override
     public void saveCurrentTerraformState(String organizationId, String workspaceId, byte[] stateData) {
-        String blobKey = String.format("tfstate/%s/%s/terraform.tfstate", organizationId, workspaceId);
+        String blobKey = String.format(CURRENT_STATE, organizationId, workspaceId);
         log.info("Saving current terraformStateFile: {}", blobKey);
         uploadToBucket(bucketName, blobKey, RequestBody.fromBytes(stateData), "application/json");
     }
 
     @Override
     public void deleteCurrentTerraformState(String organizationId, String workspaceId) {
-        String blobKey = String.format("tfstate/%s/%s/terraform.tfstate", organizationId, workspaceId);
+        String blobKey = String.format(CURRENT_STATE, organizationId, workspaceId);
         log.info("Deleting current terraformStateFile: {}", blobKey);
         storageRetryMetrics.withRetry("aws", "delete", () -> {
             try {
@@ -242,7 +261,7 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public void uploadState(String organizationId, String workspaceId, String terraformState, String historyId) {
-        String blobKey = String.format("tfstate/%s/%s/terraform.tfstate", organizationId, workspaceId);
+        String blobKey = String.format(CURRENT_STATE, organizationId, workspaceId);
         String rawBlobKey = String.format("tfstate/%s/%s/state/%s.raw.json", organizationId, workspaceId, historyId);
         log.info("terraformStateFile: {}", blobKey);
         log.info("terraformRawStateFile: {}", rawBlobKey);
