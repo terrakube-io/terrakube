@@ -1,5 +1,6 @@
 import { axe, toHaveNoViolations } from "jest-axe";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import WorkspaceTable from "../WorkspaceTable";
 import { WorkspaceListItem } from "@/modules/workspaces/types";
@@ -84,11 +85,13 @@ describe("WorkspaceTable", () => {
     expect(await axe(container, { runOnly: ["aria-required-children", "aria-required-parent"] })).toHaveNoViolations();
   });
 
-  it("lets the project chip be used from the keyboard", () => {
+  it("lets the project filter be used from the keyboard", async () => {
+    const user = userEvent.setup();
     renderTable({ workspaces: [{ ...workspaces[0], projectId: "proj-1", projectName: "platform" }] });
 
     const chip = screen.getByRole("button", { name: "Show only workspaces in platform" });
-    fireEvent.keyDown(chip, { key: "Enter" });
+    chip.focus();
+    await user.keyboard("{Enter}");
     expect(defaultProps.onSelectProject).toHaveBeenCalledWith("proj-1");
   });
 
@@ -114,26 +117,59 @@ describe("WorkspaceTable", () => {
     expect(compliantLink).toHaveAttribute("href", "/organizations/org-1/workspaces/ws-1/settings/policies");
   });
 
-  it("renders the project as a chip on its own line beneath the name", () => {
-    const { container } = renderTable();
-    expect(screen.getByText("platform")).toBeInTheDocument();
-    const line2 = container.querySelector(".workspace-name-line2");
-    expect(line2).toContainElement(screen.getByText("platform"));
-  });
-
-  it("does not render the workspace description in the row", () => {
+  it("keeps the project and tag controls in the name cell, with separate cells for version and source", () => {
     renderTable();
-    expect(screen.queryByText("Handles invoice generation and payment webhooks")).not.toBeInTheDocument();
-    expect(document.querySelector(".workspace-name-line3")).not.toBeInTheDocument();
+    const row = screen.getAllByRole("row")[1]!;
+    const cells = within(row).getAllByRole("cell");
+    expect(cells).toHaveLength(7);
+    const name = within(cells[0]!);
+    expect(name.getByText("billing-api-staging")).toBeInTheDocument();
+    expect(name.getByRole("button", { name: "Show only workspaces in platform" })).toBeInTheDocument();
+    expect(name.getByRole("button", { name: "Show 3 tags" })).toBeInTheDocument();
+    expect(screen.queryByTitle("env = prod")).not.toBeInTheDocument();
+    expect(screen.queryByText(workspaces[0]!.description!)).not.toBeInTheDocument();
+    expect(within(cells[4]!).getByRole("img", { name: "Terraform" })).toBeInTheDocument();
+    expect(cells[4]).toHaveTextContent("1.8.0");
+    expect(within(cells[5]!).getByRole("link", { name: "acme/billing" })).toHaveAttribute(
+      "href",
+      workspaces[0]!.source
+    );
   });
 
-  // Next to the name rather than on a line of their own, so the row is no taller than one without tags
-  it("opens the tags from an icon beside the name, without the chips themselves", () => {
-    const { container } = renderTable();
-    const line1 = container.querySelector(".workspace-name-line1");
+  it.each([
+    [
+      "https://demo:sample@git.example.test:8443/?ref=private#note",
+      "git.example.test:8443",
+      "https://git.example.test:8443/",
+    ],
+    ["https://demo@git.example.test/team/repo?ref=private", "team/repo", "https://git.example.test/team/repo"],
+  ])("links only to the web origin and repository path for %s", (normalizedSource, label, href) => {
+    renderTable({ workspaces: [{ ...workspaces[0], normalizedSource }] });
+    const source = screen.getAllByRole("cell")[5]!;
+    expect(within(source).getByRole("link", { name: label })).toHaveAttribute("href", href);
+    expect(source.innerHTML).not.toMatch(/demo|sample|private|#note/);
+  });
 
-    expect(line1).toContainElement(screen.getByRole("button", { name: "Show 3 tags" }));
-    expect(screen.queryByTitle("env = prod")).not.toBeInTheDocument();
+  it.each(["git://example.test/repo", "invalid repository"])(
+    "keeps %s distinct from CLI workspaces without a web link",
+    (normalizedSource) => {
+      renderTable({ workspaces: [{ ...workspaces[0], normalizedSource }] });
+      const source = screen.getAllByRole("cell")[5]!;
+      expect(within(source).queryByRole("link")).not.toBeInTheDocument();
+      expect(source).toHaveTextContent("Repository");
+    }
+  );
+
+  it("shows the OpenTofu version and CLI origin beside the other cells when selection is available", () => {
+    renderTable({
+      workspaces: [{ ...workspaces[1], iacType: "tofu" }],
+      selection: { selected: [], onChange: jest.fn() },
+    });
+    const cells = screen.getAllByRole("cell");
+    expect(within(cells[0]!).getByRole("checkbox")).toBeInTheDocument();
+    expect(within(cells[5]!).getByRole("img", { name: "OpenTofu" })).toBeInTheDocument();
+    expect(cells[5]).toHaveTextContent("1.9.2");
+    expect(cells[6]).toHaveTextContent("CLI or API");
   });
 
   it("calls onSelectProject with the project id when the project chip is clicked", () => {
@@ -161,10 +197,11 @@ describe("WorkspaceTable", () => {
     expect(link).toHaveAttribute("href", "/organizations/org-1/workspaces/ws-1");
   });
 
-  it("truncates the source with a title attribute holding the full path", () => {
+  it("reveals the full repository path when the link receives keyboard focus", async () => {
     renderTable();
-    const link = screen.getByText("acme/billing");
-    expect(link).toHaveAttribute("title", "acme/billing");
+    const link = screen.getByRole("link", { name: "acme/billing" });
+    act(() => link.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("acme/billing");
   });
 
   it("shows pagination in flat mode", () => {
@@ -363,8 +400,7 @@ describe("WorkspaceTable", () => {
 
       it("renders each heading as a toggle that starts expanded", () => {
         renderTable(collapsibleProps());
-        const toggles = screen.getAllByRole("button", { expanded: true });
-        const headings = toggles.filter((toggle) => toggle.classList.contains("workspace-group-toggle"));
+        const headings = screen.getAllByRole("button", { expanded: true });
         expect(headings).toHaveLength(2);
         expect(headings[0]).toHaveTextContent("platform");
         expect(headings[1]).toHaveTextContent("(unassigned)");
@@ -406,10 +442,14 @@ describe("WorkspaceTable", () => {
         expect(panel).toBeEmptyDOMElement();
       });
 
-      it("leaves the project chip, row links and tag buttons working in an expanded group", () => {
-        const { container } = renderTable(collapsibleProps());
-        fireEvent.click(container.querySelector(".workspace-clickable-tag")!);
-        expect(defaultProps.onSelectProject).toHaveBeenCalledWith("proj-1");
+      it("filters from the heading without toggling the group or repeating the project in each row", () => {
+        renderTable(collapsibleProps());
+        expect(screen.getAllByText("platform")).toHaveLength(1);
+        expect(screen.queryByRole("button", { name: "Show only workspaces in platform" })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Only this project, platform" }));
+        expect(defaultProps.onSelectProject).toHaveBeenLastCalledWith("proj-1");
+        fireEvent.click(screen.getByRole("button", { name: "Only unassigned" }));
+        expect(defaultProps.onSelectProject).toHaveBeenLastCalledWith("__unassigned__");
         expect(onToggleGroup).not.toHaveBeenCalled();
         expect(screen.getByLabelText("Open workspace billing-api-staging")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Show 3 tags" })).toBeInTheDocument();
@@ -466,7 +506,7 @@ describe("WorkspaceTable", () => {
       expect(screen.getByText("$210.50/mo")).toBeInTheDocument();
       expect(screen.getByText("—")).toBeInTheDocument();
 
-      const header = screen.getByRole("button", { name: /Est\. Monthly Cost/i });
+      const header = screen.getByRole("button", { name: /Est\. cost\/mo/i });
       fireEvent.click(header);
       expect(onSortChange).toHaveBeenCalledWith("cost_desc");
 
@@ -480,7 +520,7 @@ describe("WorkspaceTable", () => {
           />
         </MemoryRouter>
       );
-      fireEvent.click(screen.getByRole("button", { name: /Est\. Monthly Cost/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Est\. cost\/mo/i }));
       expect(onSortChange).toHaveBeenCalledWith("cost_asc");
     });
   });

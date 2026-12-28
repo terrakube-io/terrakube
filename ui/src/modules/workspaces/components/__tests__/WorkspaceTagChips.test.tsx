@@ -65,6 +65,31 @@ describe("WorkspaceTagChips", () => {
     expect(labels).toEqual(["env prod", "owner alice", "team infra"]);
   });
 
+  it("marks a matching key-only default and leaves a workspace override unmarked", async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkspaceTagChips
+        bindings={[
+          { tagId: "tag-1", value: "staging" },
+          { tagId: "tag-2", value: null },
+        ]}
+        tags={tags}
+        defaultTags={
+          new Map([
+            ["tag-1", "prod"],
+            ["tag-2", ""],
+          ])
+        }
+        collapsed
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Show 2 tags" }));
+    const inherited = await screen.findByText("from project");
+    expect(inherited.parentElement).toContainElement(screen.getByTitle("team"));
+    expect(inherited.parentElement).not.toContainElement(screen.getByTitle("env = staging"));
+  });
+
   it("collapsed, shows only an icon button that names the tag count", () => {
     render(<WorkspaceTagChips bindings={threeBindings} tags={tags} collapsed />);
 

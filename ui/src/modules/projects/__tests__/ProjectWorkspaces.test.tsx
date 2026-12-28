@@ -133,11 +133,19 @@ describe("ProjectWorkspaces", () => {
   });
 
   it("uses the columns of the organization list, without the project", async () => {
+    listWorkspacePage.mockResolvedValue(page([workspace({ projectName: "Payments" })]));
     renderTab();
     await screen.findByText("network-production");
 
-    const header = document.querySelector(".workspace-list-header") as HTMLElement;
-    expect(header.textContent).toBe("NameStatusPolicyLast runEst. Monthly Cost");
+    expect(screen.getAllByRole("columnheader").map((column) => column.textContent)).toEqual([
+      "Name",
+      "Status",
+      "Policy",
+      "Last run",
+      "Version",
+      "Source",
+      "Est. cost/mo",
+    ]);
     expect(screen.queryByText("Payments")).not.toBeInTheDocument();
   });
 
@@ -162,9 +170,9 @@ describe("ProjectWorkspaces", () => {
     expect(screen.getByText("$640.00/mo")).toBeInTheDocument();
     expect(screen.getByText("$125.40/mo")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("Est. Monthly Cost"));
+    await userEvent.click(screen.getByText("Est. cost/mo"));
     await waitFor(() => expect(lastRequest().sort).toBe("cost_desc"));
-    await userEvent.click(screen.getByText("Est. Monthly Cost"));
+    await userEvent.click(screen.getByText("Est. cost/mo"));
     await waitFor(() => expect(lastRequest().sort).toBe("cost_asc"));
   });
 
@@ -175,7 +183,7 @@ describe("ProjectWorkspaces", () => {
     renderTab();
 
     await screen.findByText("network-production");
-    await userEvent.click(screen.getByText("Est. Monthly Cost"));
+    await userEvent.click(screen.getByText("Est. cost/mo"));
 
     expect(await screen.findByText("No workspaces have a cost estimate yet.")).toBeInTheDocument();
     expect(screen.queryByText("No workspaces in this project.")).not.toBeInTheDocument();
@@ -211,7 +219,11 @@ describe("ProjectWorkspaces", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(formatDateTimeWithZone(twoHoursAgo));
   });
 
-  it("sorts by last run on the server, newest first, and restarts at the first page", async () => {
+  it.each([
+    ["Last run", "lastRun_desc", "lastRun_asc"],
+    ["Version", "terraformVersion_asc", "terraformVersion_desc"],
+    ["Source", "source_asc", "source_desc"],
+  ])("sorts by %s on the server in both directions and restarts at the first page", async (column, first, second) => {
     listWorkspacePage.mockResolvedValue(page([workspace()], 45));
     renderTab();
     await screen.findByText("network-production");
@@ -219,11 +231,11 @@ describe("ProjectWorkspaces", () => {
     await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ after: 20, sort: "name_asc" })));
 
     const header = () => within(document.querySelector(".workspace-list-header") as HTMLElement);
-    await userEvent.click(header().getByText("Last run"));
-    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ after: 0, sort: "lastRun_desc" })));
+    await userEvent.click(header().getByText(column));
+    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ after: 0, sort: first })));
 
-    await userEvent.click(header().getByText("Last run"));
-    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ sort: "lastRun_asc" })));
+    await userEvent.click(header().getByText(column));
+    await waitFor(() => expect(lastRequest()).toEqual(expect.objectContaining({ sort: second })));
   });
 
   it("toggles the name order without a way to clear it", async () => {
@@ -374,13 +386,15 @@ describe("ProjectWorkspaces", () => {
     });
   });
 
-  it("marks tags that came from the project", async () => {
+  it("marks inherited tags in the popover without adding them to the row", async () => {
     listWorkspacePage.mockResolvedValue(
       page([workspace({ tags: [{ tagId: "t-env", value: "prod" }, { tagId: "t-own" }] })])
     );
     renderTab();
 
     await screen.findByText("network-production");
+    expect(screen.queryByText("from project")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 tags" }));
     expect(await screen.findAllByText("from project")).toHaveLength(1);
   });
 

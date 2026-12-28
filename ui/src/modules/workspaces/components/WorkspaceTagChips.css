@@ -95,3 +95,16 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+.workspace-tag-with-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.workspace-tag-source {
+  color: var(--tk-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
