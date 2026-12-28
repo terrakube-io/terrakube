@@ -4,10 +4,11 @@ import { useHref, useNavigate } from "react-router-dom";
 
 type Props = Omit<ButtonProps, "href"> & {
   to: string;
+  mask?: string;
 };
 
-export default function LinkButton({ to, onClick, ...buttonProps }: Props) {
-  const href = useHref(to);
+export default function LinkButton({ to, mask, onClick, ...buttonProps }: Props) {
+  const href = useHref(mask ?? to);
   const navigate = useNavigate();
 
   return (
@@ -24,7 +25,7 @@ export default function LinkButton({ to, onClick, ...buttonProps }: Props) {
           return;
         }
         event.preventDefault();
-        navigate(to);
+        navigate(to, { mask: mask ? href : undefined });
       }}
     />
   );

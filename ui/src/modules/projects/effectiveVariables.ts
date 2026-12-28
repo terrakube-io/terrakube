@@ -25,8 +25,16 @@ export type VariableSource =
 
 export type EffectiveVariable = VariableEntry & { source: VariableSource };
 
-// Same order a run uses (see CollectionResolutionService on the API): narrower scopes first, then priority.
+// Same order a run uses (see CollectionResolutionService on the API): scope, priority, then canonical UUID text.
 const SCOPE_ORDER: Record<CollectionEntry["scope"], number> = { WORKSPACE: 0, PROJECT: 1, ORGANIZATION: 2 };
+
+function compareCollections(a: CollectionEntry, b: CollectionEntry): number {
+  const precedence = SCOPE_ORDER[a.scope] - SCOPE_ORDER[b.scope] || b.priority - a.priority;
+  if (precedence) return precedence;
+  const left = a.id.toLowerCase();
+  const right = b.id.toLowerCase();
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 /**
  * The variables a run of one workspace sees, and where each one comes from. A key is taken from the first source
@@ -51,7 +59,7 @@ export function resolveEffectiveVariables(
   workspaceVariables.forEach((entry) => take(entry, { type: "workspace" }));
   globals.forEach((entry) => take(entry, { type: "global" }));
   [...collections]
-    .sort((a, b) => SCOPE_ORDER[a.scope] - SCOPE_ORDER[b.scope] || b.priority - a.priority)
+    .sort(compareCollections)
     .forEach((collection) =>
       collection.items.forEach((entry) =>
         take(entry, { type: "collection", id: collection.id, name: collection.name, scope: collection.scope })

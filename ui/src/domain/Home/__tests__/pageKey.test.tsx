@@ -3,20 +3,6 @@ import { useEffect } from "react";
 import { createMemoryRouter, Outlet, RouterProvider, useMatches, useParams } from "react-router-dom";
 import { pageKey, workspacePage } from "../pageKey";
 
-// jsdom has no fetch Request, which the data router builds on every navigation. These routes have no
-// loaders, so the router only reads the URL and the abort signal.
-if (typeof globalThis.Request === "undefined") {
-  globalThis.Request = class {
-    url: string;
-    signal: AbortSignal;
-    method = "GET";
-    constructor(url: string, init?: { signal?: AbortSignal }) {
-      this.url = url;
-      this.signal = init?.signal ?? new AbortController().signal;
-    }
-  } as unknown as typeof Request;
-}
-
 // Mirrors AppLayout: the page under the layout is keyed by pageKey().
 const Layout = () => (
   <div key={pageKey(useMatches())}>

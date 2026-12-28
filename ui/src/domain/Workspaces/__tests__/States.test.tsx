@@ -51,6 +51,7 @@ const StatefulStates = ({ history }: { history: FlatJobHistory[] }) => {
     <MemoryRouter>
       <States
         history={history}
+        runLink={(id) => ({ to: `/runs/${id}` })}
         stateDetailsVisible={visible}
         setStateDetailsVisible={setVisible}
         workspace={{ id: "ws-1" } as Workspace}

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.discovery.azdevops;
 
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class AzDevOpsRepositoryDiscoveryService implements VcsRepositoryDiscoveryProvider {
+    private final OAuthTokenReader tokens;
 
     private static final int PAGE_SIZE = 50;
     private final ObjectMapper objectMapper;
@@ -54,7 +56,8 @@ public class AzDevOpsRepositoryDiscoveryService implements VcsRepositoryDiscover
             .maximumSize(200)
             .build();
 
-    public AzDevOpsRepositoryDiscoveryService(ObjectMapper objectMapper) {
+    public AzDevOpsRepositoryDiscoveryService(OAuthTokenReader tokens, ObjectMapper objectMapper) {
+        this.tokens = tokens;
         this.objectMapper = objectMapper;
     }
 
@@ -67,14 +70,14 @@ public class AzDevOpsRepositoryDiscoveryService implements VcsRepositoryDiscover
     public List<VcsGroupSummary> listGroups(Vcs vcs) {
         requireOAuth(vcs);
 
-        JsonNode profile = callApi(profileEndpoint + "/_apis/profile/profiles/me?api-version=6.0", vcs.getAccessToken()).orElse(null);
+        JsonNode profile = callApi(profileEndpoint + "/_apis/profile/profiles/me?api-version=6.0", tokens.accessToken(vcs)).orElse(null);
         if (profile == null) {
             return new ArrayList<>();
         }
         String memberId = profile.path("id").asText();
 
         JsonNode accounts = callApi(profileEndpoint + "/_apis/accounts?memberId=" + memberId + "&api-version=6.0",
-                vcs.getAccessToken()).orElse(null);
+                tokens.accessToken(vcs)).orElse(null);
         List<VcsGroupSummary> groups = new ArrayList<>();
         if (accounts != null) {
             for (JsonNode account : accounts.path("value")) {
@@ -94,7 +97,7 @@ public class AzDevOpsRepositoryDiscoveryService implements VcsRepositoryDiscover
         String cacheKey = vcs.getId() + "/" + group;
         JsonNode response = repositoryListCache.get(cacheKey, key -> {
             String url = vcs.getApiUrl() + "/" + group + "/_apis/git/repositories?api-version=6.0";
-            return callApi(url, vcs.getAccessToken()).orElse(null);
+            return callApi(url, tokens.accessToken(vcs)).orElse(null);
         });
 
         List<VcsRepositorySummary> matches = new ArrayList<>();
@@ -115,7 +118,7 @@ public class AzDevOpsRepositoryDiscoveryService implements VcsRepositoryDiscover
     }
 
     private void requireOAuth(Vcs vcs) {
-        if (vcs.getVcsType() != VcsType.AZURE_DEVOPS || vcs.getAccessToken() == null || vcs.getAccessToken().isEmpty()) {
+        if (vcs.getVcsType() != VcsType.AZURE_DEVOPS || !org.springframework.util.StringUtils.hasText(tokens.accessToken(vcs))) {
             throw new VcsDiscoveryNotSupportedException(
                     "Repository discovery requires an OAuth Azure DevOps connection; managed-identity connections must enter the repository URL manually");
         }

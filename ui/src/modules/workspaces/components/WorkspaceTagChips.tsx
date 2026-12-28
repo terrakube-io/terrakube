@@ -11,6 +11,8 @@ import "./WorkspaceTagChips.css";
 type Props = {
   bindings?: WorkspaceTagBinding[];
   tags: TagModel[];
+  /** A matching tag and value come from the project. A workspace override does not. */
+  defaultTags?: ReadonlyMap<string, string>;
   /** Shows only an icon that opens the chips in a popover, for a layout with no room for them. */
   collapsed?: boolean;
 };
@@ -34,12 +36,19 @@ function TagChip({ binding, tags }: { binding: WorkspaceTagBinding; tags: TagMod
  * The tags of one workspace as chips, ordered by key. Collapsed, an icon button opens them in a popover. It is
  * a native button so that the keyboard and touch can open it too.
  */
-export default function WorkspaceTagChips({ bindings, tags, collapsed = false }: Props) {
+export default function WorkspaceTagChips({ bindings, tags, defaultTags, collapsed = false }: Props) {
   if (!bindings?.length) return null;
 
-  const chips = sortWorkspaceTagBindings(bindings, tags).map((binding) => (
-    <TagChip key={binding.tagId} binding={binding} tags={tags} />
-  ));
+  const chips = sortWorkspaceTagBindings(bindings, tags).map((binding) => {
+    const chip = <TagChip key={binding.tagId} binding={binding} tags={tags} />;
+    if (defaultTags?.get(binding.tagId) !== (binding.value ?? "")) return chip;
+    return (
+      <span key={binding.tagId} className="workspace-tag-with-source">
+        {chip}
+        <span className="workspace-tag-source">from project</span>
+      </span>
+    );
+  });
   if (!collapsed) return <>{chips}</>;
 
   return (

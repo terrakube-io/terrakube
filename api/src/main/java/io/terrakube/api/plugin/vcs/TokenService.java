@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.vcs;
 
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Propagation;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.security.NoSuchAlgorithmException;
@@ -8,9 +10,7 @@ import java.text.ParseException;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.quartz.SchedulerException;
@@ -53,6 +53,13 @@ public class TokenService {
     AzDevOpsTokenService azDevOpsTokenService;
     ScheduleVcsService scheduleVcsService;
 
+    OAuthTokenReader recovery;
+    TransactionTemplate transaction;
+
+    public String currentToken(Vcs vcs) {
+        return recovery.accessToken(vcs);
+    }
+
     /** Whether the provider gave a token for the code, and where to send the browser then (may be empty). */
     public record ConnectResult(boolean connected, String redirectUrl) {
     }
@@ -66,30 +73,45 @@ public class TokenService {
      * exchange changes no token; a connection that already works stays as it is, any other is marked ERROR. A failure
      * to schedule the token refresh rolls everything back (IllegalStateException).
      */
-    @Transactional
-    public ConnectResult generateAccessToken(UUID id, String tempCode) {
-        Vcs vcs = vcsRepository.findById(id).orElseThrow();
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public ConnectResult generateAccessToken(Vcs snapshot, String tempCode) {
+        // Use the snapshot from state validation. Reloading by id could pick up a newer Connect.
         ExchangedToken token;
         try {
-            token = exchange(vcs, tempCode);
+            token = exchange(snapshot, tempCode);
         } catch (TokenException | RuntimeException e) {
-            // Only the type: a WebClient exception message carries the request URI, client secret included.
-            log.error("Could not exchange the OAuth code for VCS {}: {}", vcs.getId(), e.getClass().getSimpleName());
+            // A WebClient exception message may contain a client secret.
+            log.error("Could not exchange the OAuth code for VCS {}: {}", snapshot.getId(), e.getClass().getSimpleName());
+            return transaction.execute(tx -> publish(snapshot, null));
+        }
+        return transaction.execute(tx -> publish(snapshot, token));
+    }
+
+    private ConnectResult publish(Vcs snapshot, ExchangedToken token) {
+        // Read the latest claim and backoff in this short transaction so @DynamicUpdate
+        // clears fields written while the callback was waiting for the provider.
+        Vcs vcs = vcsRepository.lockForRefresh(snapshot.getId()).orElseThrow();
+        if (snapshot.getOauthStateHash() == null || !snapshot.getOauthStateHash().equals(vcs.getOauthStateHash())
+                || vcs.getOauthStateExpiration() != null || !VcsOAuthStateService.sameSettings(snapshot, vcs)) {
+            return new ConnectResult(false, "");
+        }
+        vcs.setOauthStateHash(null);
+        if (token == null) {
             if (vcs.getStatus() != VcsStatus.COMPLETED) {
                 vcs.setStatus(VcsStatus.ERROR);
-                vcsRepository.save(vcs);
             }
             return new ConnectResult(false, "");
         }
-
         vcs.setAccessToken(token.accessToken());
         if (token.refreshCron() != null) {
             vcs.setRefreshToken(token.refreshToken());
             vcs.setTokenExpiration(token.expiration());
+            vcs.setRefreshClaim(null);
+            vcs.setRefreshAfter(null);
+            vcs.setRefreshFailures(null);
             scheduleRefresh(token.refreshCron(), vcs);
         }
         vcs.setStatus(VcsStatus.COMPLETED);
-        vcsRepository.save(vcs);
         return new ConnectResult(true, vcs.getRedirectUrl() != null ? vcs.getRedirectUrl() : "");
     }
 
@@ -135,7 +157,10 @@ public class TokenService {
         String id = vcs.getId().toString();
         String callback = vcs.getCallback();
         try {
+            if (scheduleVcsService.globalActive()) return;
             scheduleVcsService.createTask(cronExpression, id);
+            // The first successful sweep may have switched modes during the callback.
+            if (scheduleVcsService.globalActive()) scheduleVcsService.deleteTask(id);
             if (callback != null && !callback.isBlank() && !callback.equals(id) && namesOnly(callback, vcs)) {
                 scheduleVcsService.deleteTask(callback);
             }
@@ -156,60 +181,12 @@ public class TokenService {
         }
     }
 
-    public Map refreshAccessToken(String vcsId, VcsType vcsType, Date tokenExpiration, String clientId,
-            String clientSecret, String refreshToken, String callback, String endpoint) {
-        Map<String, Object> tokenInformation = new HashMap<>();
-        log.info("Renew Token before: {} {}", tokenExpiration, vcsId);
-
-        switch (vcsType) {
-            case BITBUCKET:
-                try {
-                    BitBucketToken bitBucketToken = bitbucketTokenService.refreshAccessToken(clientId, clientSecret,
-                            refreshToken, endpoint);
-                    tokenInformation.put("accessToken", bitBucketToken.getAccess_token());
-                    tokenInformation.put("refreshToken", bitBucketToken.getRefresh_token());
-                    tokenInformation.put("tokenExpiration",
-                            new Date(System.currentTimeMillis() + bitBucketToken.getExpires_in() * 1000));
-                } catch (TokenException e) {
-                    log.error(e.getMessage());
-                }
-                break;
-            case GITLAB:
-                try {
-                    GitLabToken gitLabToken = gitLabTokenService.refreshAccessToken(vcsId, clientId, clientSecret,
-                            refreshToken, callback, endpoint);
-                    tokenInformation.put("accessToken", gitLabToken.getAccess_token());
-                    tokenInformation.put("refreshToken", gitLabToken.getRefresh_token());
-                    tokenInformation.put("tokenExpiration",
-                            new Date(System.currentTimeMillis() + gitLabToken.getExpires_in() * 1000));
-                } catch (TokenException e) {
-                    log.error(e.getMessage());
-                }
-                break;
-            case AZURE_DEVOPS:
-                try {
-                    AzDevOpsToken azDevOpsToken = azDevOpsTokenService.refreshAccessToken(vcsId, clientSecret,
-                            refreshToken, callback, endpoint);
-                    tokenInformation.put("accessToken", azDevOpsToken.getAccess_token());
-                    tokenInformation.put("refreshToken", azDevOpsToken.getRefresh_token());
-                    tokenInformation.put("tokenExpiration",
-                            new Date(System.currentTimeMillis() + azDevOpsToken.getExpires_in() * 1000));
-                } catch (TokenException e) {
-                    log.error(e.getMessage());
-                }
-                break;
-            default:
-                break;
-        }
-        return tokenInformation;
-    }
-    
     // Get the access token for access to the supplied repository, ownerAndRepo is
     // an array of the owner and the repository name
     public String getAccessToken(String[] ownerAndRepo, Vcs vcs)
             throws JsonMappingException, JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException,
             VcsTokenAcquisitionException {
-        String token = vcs.getAccessToken();
+        String token = currentToken(vcs);
         // If the token is already set, return it, normally this is oAuth token
         if (token!=null && !token.isEmpty()) return token;
         
@@ -237,7 +214,7 @@ public class TokenService {
             log.info("Getting access token for repository {} using vcs id: {}", gitPath, vcs.getId());
         }
 
-        String token = vcs.getAccessToken();
+        String token = currentToken(vcs);
         // If the token is already set, return it, normally this is oAuth token
         if (token != null && !token.isEmpty()) return token;
 

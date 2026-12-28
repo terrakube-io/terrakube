@@ -21,6 +21,16 @@ describe("resolveOrganization", () => {
     expect(await resolveOrganization("missing")).toBeNull();
   });
 
+  it("filters names on the server, quoting punctuation and refusing wildcards", async () => {
+    post.mockClear();
+    post.mockResolvedValue(orgs());
+    await resolveOrganization('a"b');
+    expect(post.mock.calls[0][1].query).toContain("organization(filter: $filter)");
+    expect(post.mock.calls[0][1].variables.filter).toBe('name=ini="a\\"b"');
+    expect(await resolveOrganization("*")).toBeNull();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("does not guess between organizations that differ only by case", async () => {
     post.mockResolvedValue(orgs(["a", "Data"], ["b", "data"]));
 

@@ -1380,11 +1380,23 @@ public class RemoteTfeService {
             }
             newWorkspace.setExecutionMode(executionMode);
 
-            if (workspaceData.getData().getRelationships() != null && workspaceData.getData().getRelationships().getProject() != null) {
-                log.info("Setting project for workspace {}", newWorkspace.getName());
-                String projectId = workspaceData.getData().getRelationships().getProject().getData().getId();
-                log.info("Project Id: {}", projectId);
-                Project project = projectRepository.getReferenceById(UUID.fromString(projectId));
+            io.terrakube.api.plugin.state.model.workspace.Relationships relationships =
+                    workspaceData.getData().getRelationships();
+            Project project = null;
+            if (relationships != null && relationships.getProject() != null) {
+                Resource projectData = relationships.getProject().getData();
+                if (projectData != null && projectData.getId() != null) {
+                    log.info("Setting project for workspace {}", newWorkspace.getName());
+                    String projectId = projectData.getId();
+                    log.info("Project Id: {}", projectId);
+                    project = projectRepository.getReferenceById(UUID.fromString(projectId));
+                    newWorkspace.setProject(project);
+                }
+            } else {
+                workspaceProjectAssignmentWriter.applyOrganizationDefaultProject(newWorkspace);
+                project = newWorkspace.getProject();
+            }
+            if (project != null) {
                 newWorkspace.setProject(project);
                 // Request, then project, then organization: the same rule the Elide create applies.
                 ExecutionMode projectMode = ProjectWorkspaceDefaults.executionMode(project);
@@ -1402,7 +1414,6 @@ public class RemoteTfeService {
                 }
             }
             // go-tfe sends list-style tags as "tags" and key/value tags as "tag-bindings"
-            io.terrakube.api.plugin.state.model.workspace.Relationships relationships = workspaceData.getData().getRelationships();
             if (relationships != null) {
                 // Both lists count toward the workspace limit; checked before anything is saved
                 Set<String> requestedKeys = new HashSet<>(keyOnlyTagNames(relationships.getTags()));
@@ -2770,6 +2781,11 @@ public class RemoteTfeService {
                             break;
                         case failed:
                             applyStatus = "errored";
+                            break;
+                        case notExecuted:
+                            if (job.getStatus() == JobStatus.rejected) {
+                                applyStatus = "canceled";
+                            }
                             break;
                     }
                 }

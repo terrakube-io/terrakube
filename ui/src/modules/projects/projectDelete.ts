@@ -18,6 +18,13 @@ export async function deleteProjectWithContents(
   progress: DeleteProgress = () => undefined
 ): Promise<void> {
   if (preflight.failed.length) throw new Error("Project dependencies could not be verified.");
+  // The API refuses to delete the organization's default project, and it would refuse only after the workspaces have
+  // moved and the attachments have been removed. Stop here so the delete leaves nothing behind.
+  if (preflight.isDefaultProject) {
+    throw new Error(
+      "This project is the organization's default project. Change the default project before deleting it."
+    );
+  }
   progress("Moving workspaces to Unassigned");
   let moved = 0;
   // Each pass takes the first page, which shrinks as workspaces leave. A pass that moves nothing ends the loop.

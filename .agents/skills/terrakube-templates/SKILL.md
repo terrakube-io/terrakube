@@ -45,7 +45,7 @@ flow:
 * `type` (required): One of the `FlowType` values above.
 * `name` (optional): Human-readable title displayed in the UI step logs.
 * `step` (required): Integer step sequence number (e.g., `100`, `150`, `200`).
-* `team` (optional): Team name required for manual approval (used when `type: "approval"`).
+* `team` (optional): Team designated for manual approval (used when `type: "approval"`). Its members, the instance owner group and anyone holding `approve_job` (organization, project or workspace level) can approve or reject: the team is not exclusive. Without it, every member of the organization can approve or reject, unless `ApprovalRequirePermissionWithoutTeam=true`: then it takes the `approve_job` permission (organization, project or workspace level) or membership of the instance owner group (`io.terrakube.owner`).
 * `ignoreError` (optional, boolean): If `true`, a failure in this step will not abort subsequent steps.
 * `requireSavedPlan` (optional, boolean): On `terraformApply`, requires the saved plan artifact (`terraformLibrary.tfPlan`) to exist and be non-empty, failing before apply even if `ignoreError: true` and applying without injecting workspace Terraform variables.
 * `artifacts` (optional): Artifact glob patterns saved/restored across steps.

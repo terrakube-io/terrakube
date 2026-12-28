@@ -7,7 +7,7 @@ export const statusColors: Record<string, string> = {
   [JobStatus.Pending]: "#6e6e6e",
   [JobStatus.WaitingApproval]: "var(--tk-status-warning)",
   [JobStatus.NotExecuted]: "var(--tk-status-warning)",
-  [JobStatus.Rejected]: "var(--tk-status-error)",
+  [JobStatus.Rejected]: "#6e6e6e",
   [JobStatus.Failed]: "var(--tk-status-error)",
   [JobStatus.Cancelled]: "var(--tk-status-error)",
   [JobStatus.NoChanges]: "#c026d3",

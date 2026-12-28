@@ -17,7 +17,7 @@ import lombok.AllArgsConstructor;
 /**
  * Orders the variable collections that apply to a workspace. A key defined by more than one collection takes its
  * value from the first one in this order: collections attached to the workspace, then to its project, then to the
- * whole organization, and within each scope the higher priority first.
+ * whole organization, and within each scope the higher priority first. Ties use ascending collection UUID text.
  */
 @Service
 @AllArgsConstructor
@@ -40,7 +40,9 @@ public class CollectionResolutionService {
     private static List<Collection> byPriority(List<Reference> references) {
         return references.stream()
                 .map(Reference::getCollection)
-                .sorted(Comparator.comparing(Collection::getPriority).reversed())
+                // Match the UI's canonical text order. UUID.compareTo compares signed halves.
+                .sorted(Comparator.comparingInt(Collection::getPriority).reversed()
+                        .thenComparing(collection -> collection.getId().toString()))
                 .toList();
     }
 }

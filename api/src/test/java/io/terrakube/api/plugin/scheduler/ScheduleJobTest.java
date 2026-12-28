@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -742,6 +743,48 @@ public class ScheduleJobTest {
         verify(dispatchRetryMetrics, never()).budgetExhausted();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = JobStatus.class, names = {"pending", "approved"})
+    void importFailureRetriesBeforeExecutorSubmission(JobStatus status) throws Exception {
+        Job job = job(status);
+        job.setPlanChanges(true);
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(job).when(jobRepository).save(any());
+        doThrow(new TclService.ImportTokenException(stepId.toString(), new OAuthUnavailableException(false)))
+                .when(tclService).getNextFlow(job);
+        Assert.assertFalse(subject().runExecution(job));
+        Assertions.assertEquals(status, job.getStatus());
+        Assertions.assertEquals(1, job.getDispatchFailureCount());
+        Assertions.assertNotNull(job.getDispatchNextRetryAt());
+        verify(executorService, never()).execute(any(), any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void importReconnectOrExhaustionFailsTheStep(boolean reconnect) throws Exception {
+        Job job = job(JobStatus.pending);
+        if (!reconnect) job.setDispatchFailureCount(dispatchRetryProperties.getMaxAttempts() - 1);
+        doReturn(false).when(tclService).isTemplatePlanOnly(any());
+        doReturn(Optional.of(Collections.emptyList())).when(jobRepository)
+                .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
+        doReturn(job).when(tclService).initJobConfiguration(job);
+        doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
+        doReturn(Optional.of(job.getStep().get(0))).when(stepRepository).findById(stepId);
+        doReturn(job.getStep()).when(stepRepository).findByJobId(anyInt());
+        doReturn(null).when(stepRepository).save(any());
+        doThrow(new OAuthUnavailableException(true)).when(gitLabWebhookService).sendCommitStatus(any(), any(), any());
+        doThrow(new TclService.ImportTokenException(stepId.toString(), new OAuthUnavailableException(reconnect)))
+                .when(tclService).getNextFlow(job);
+        Assert.assertTrue(subject().runExecution(job));
+        Assertions.assertEquals(JobStatus.failed, job.getStatus());
+        Assertions.assertTrue(job.getStep().get(0).getDispatchError().contains("VCS"));
+        verify(executorService, never()).execute(any(), any(), any());
+    }
+
     @Test
     public void pendingJobFailsWhenDispatchRetryBudgetExhausted() throws Exception {
         Job job = job(JobStatus.pending);
@@ -782,21 +825,17 @@ public class ScheduleJobTest {
         job.setPlanChanges(true);
         job.setDispatchNextRetryAt(new Date(System.currentTimeMillis() + 60_000));
 
-        Flow flow = new Flow();
-        flow.setType(FlowType.terraformPlan.name());
-
         doReturn(false).when(tclService).isTemplatePlanOnly(any());
         doReturn(Optional.of(Collections.emptyList()))
                 .when(jobRepository)
                 .findByWorkspaceAndStatusNotInAndIdLessThan(any(Workspace.class), anyList(), anyInt());
         doReturn(job).when(tclService).initJobConfiguration(any(Job.class));
-        doReturn(flow).when(tclService).getNextFlow(any());
-        doReturn(stepId.toString()).when(tclService).getCurrentStepId(any());
         doReturn(1).when(workspaceRepository).updateLastJobStatus(any(), any(), any());
 
         // Still in backoff: must not even check dispatch order or call the executor.
         Assert.assertFalse(subject().runExecution(job));
 
+        verify(tclService, never()).getNextFlow(any());
         verify(jobRepository, never()).isJobNextInDispatchOrder(anyInt(), anyBoolean());
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.pending, job.getStatus());
@@ -2166,7 +2205,7 @@ public class ScheduleJobTest {
         verify(executorService, times(1)).execute(any(), any(), flowCaptor.capture());
         Assertions.assertEquals(flow.getOnReject(), flowCaptor.getValue().getCommands());
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
-        Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.failed, null);
     }
 
@@ -2178,11 +2217,13 @@ public class ScheduleJobTest {
 
         stubRejectedTeardown(job);
         doReturn(flow).when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
 
         Assertions.assertTrue(subject().runExecution(job));
 
         verify(executorService, never()).execute(any(), any(), any());
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
     }
 
     @Test
@@ -2198,8 +2239,72 @@ public class ScheduleJobTest {
         Assertions.assertTrue(subject().runExecution(job));
 
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
-        Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.failed, null);
+    }
+
+    private Step addApplyStep(Job job) {
+        Step applyStep = new Step();
+        applyStep.setId(UUID.randomUUID());
+        applyStep.setStatus(JobStatus.pending);
+        job.setStep(List.of(job.getStep().get(0), applyStep));
+        return applyStep;
+    }
+
+    @Test
+    public void rejectedJobRejectsApprovalStepAndDoesNotExecuteLaterSteps() throws Exception {
+        Job job = job(JobStatus.rejected);
+        Step approvalStep = job.getStep().get(0);
+        Step applyStep = addApplyStep(job);
+        Flow flow = approvalFlowWithOnReject();
+
+        stubRejectedTeardown(job);
+        doAnswer(invocation -> approvalStep.getStatus() == JobStatus.pending ? flow : null)
+                .when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
+        doAnswer(invocation -> {
+            approvalStep.setStatus(JobStatus.running);
+            return null;
+        }).when(executorService).execute(any(), any(), any());
+
+        ScheduleJob subject = subject();
+        Assertions.assertTrue(subject.runExecution(job));
+        Assertions.assertTrue(subject.runExecution(job));
+
+        verify(executorService, times(1)).execute(any(), eq(stepId.toString()), any());
+        Assertions.assertEquals(JobStatus.rejected, approvalStep.getStatus());
+        Assertions.assertEquals(JobStatus.notExecuted, applyStep.getStatus());
+    }
+
+    @Test
+    public void rejectedJobNotWaitingOnAnApprovalStepDoesNotExecuteRemainingSteps() throws Exception {
+        Job job = job(JobStatus.rejected);
+        Step applyStep = addApplyStep(job);
+        Flow flow = new Flow();
+        flow.setType(FlowType.terraformApply.name());
+
+        stubRejectedTeardown(job);
+        doReturn(flow).when(tclService).getNextFlow(job);
+
+        Assertions.assertTrue(subject().runExecution(job));
+
+        verify(executorService, never()).execute(any(), any(), any());
+        Assertions.assertEquals(JobStatus.notExecuted, job.getStep().get(0).getStatus());
+        Assertions.assertEquals(JobStatus.notExecuted, applyStep.getStatus());
+    }
+
+    @Test
+    public void cancelledAndFailedJobsStillFailUnfinishedSteps() {
+        for (JobStatus status : List.of(JobStatus.cancelled, JobStatus.failed)) {
+            Job job = job(status);
+            Step applyStep = addApplyStep(job);
+            stubRejectedTeardown(job);
+
+            Assertions.assertTrue(subject().runExecution(job));
+
+            Assertions.assertEquals(JobStatus.failed, job.getStep().get(0).getStatus(), status.name());
+            Assertions.assertEquals(JobStatus.failed, applyStep.getStatus(), status.name());
+        }
     }
 
     @Test

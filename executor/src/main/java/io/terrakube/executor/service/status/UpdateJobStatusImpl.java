@@ -93,10 +93,10 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
         }
         if (!executorFlagsProperties.isDisableAcknowledge()) {
             String currentJobStatus = getCurrentJobStatus(terraformJob);
-            // A rejected run keeps showing its approval step as failed: onReject command
-            // output is still saved, but its success must not repaint the step as completed.
+            // A rejected run keeps showing its approval step as rejected: onReject command
+            // output is still saved, but its result must not change the step status.
             boolean rejected = currentJobStatus.equals("rejected");
-            boolean outputSaved = updateStepStatus(successful && !rejected, terraformJob, jobOutput, jobErrorOutput, deliveryState, deliveryRevision);
+            boolean outputSaved = updateStepStatus(successful, rejected, terraformJob, jobOutput, jobErrorOutput, deliveryState, deliveryRevision);
             if (rejected || currentJobStatus.equals("cancelled"))
                 log.warn("Job {} was {} when running executor, skipping job status update", terraformJob.getJobId(), currentJobStatus);
             else
@@ -200,7 +200,7 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
      * saved but parts of it are in storage: the step is then completed as failed without a saved output, so
      * the API serves the parts with the incomplete notice. Saving a short message in its place would hide them.
      */
-    private boolean updateStepStatus(boolean status, TerraformJob terraformJob, StepOutputBuffer jobOutput, String jobErrorOutput, String deliveryState, Long deliveryRevision) {
+    private boolean updateStepStatus(boolean status, boolean rejected, TerraformJob terraformJob, StepOutputBuffer jobOutput, String jobErrorOutput, String deliveryState, Long deliveryRevision) {
         String organizationId = terraformJob.getOrganizationId();
         String jobId = terraformJob.getJobId();
         String stepId = terraformJob.getStepId();
@@ -228,7 +228,7 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
         }
         // The step keeps the output path it was given when it started, so with no output saved here the API
         // finds no final output and serves the parts.
-        String stepStatus = status && outputSaved ? "completed" : "failed";
+        String stepStatus = rejected ? "rejected" : status && outputSaved ? "completed" : "failed";
 
         StepDeliveryAttributes stepAttributes = new StepDeliveryAttributes();
         stepAttributes.setOutput(output);

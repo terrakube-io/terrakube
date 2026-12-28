@@ -370,6 +370,13 @@ class OrganizationExecutionSettingsTests extends ServerApplicationTests {
                     .isInstanceOf(WorkspaceManagementException.class);
             job.setStatus(JobStatus.completed);
             jobRepository.saveAndFlush(job);
+            workspace.setProject(project);
+            workspace = workspaceRepository.saveAndFlush(workspace);
+            assertThat(assignmentWriter.assignIfUnchanged(
+                    workspace.getId(), organization, secondProject, null)).isFalse();
+            assertThat(workspaceRepository.findById(workspace.getId()).orElseThrow().getProject().getId())
+                    .isEqualTo(project.getId());
+
             workspace.setProject(null);
             workspace = workspaceRepository.saveAndFlush(workspace);
             assertThat(assignmentWriter.assignIfUnchanged(

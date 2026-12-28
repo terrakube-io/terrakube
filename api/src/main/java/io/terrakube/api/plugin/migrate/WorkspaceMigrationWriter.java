@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.migrate;
 
 import io.terrakube.api.plugin.execution.ExecutionModeGuard;
 import io.terrakube.api.plugin.execution.ExecutionSettings;
+import io.terrakube.api.plugin.scheduler.workspace.WorkspaceMigrationPending;
 import io.terrakube.api.repository.HistoryRepository;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.OrganizationRepository;
@@ -31,6 +32,7 @@ public class WorkspaceMigrationWriter {
     private final HistoryRepository histories;
     private final ExecutionModeGuard guard;
     private final EntityManager entityManager;
+    private final WorkspaceMigrationPending pending;
 
     @Transactional
     public void move(UUID workspaceId, UUID expectedSourceId, UUID targetId) {
@@ -77,6 +79,7 @@ public class WorkspaceMigrationWriter {
                     || !targetId.equals(workspace.getAgent().getOrganization().getId()))) {
             workspace.setAgent(null);
         }
+        pending.clearWorkspace(workspaceId);
         workspace.setOrganization(target);
         workspaces.save(workspace);
         for (Job job : workspace.getJob()) {

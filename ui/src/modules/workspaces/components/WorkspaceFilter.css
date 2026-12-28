@@ -243,6 +243,7 @@
 
 .workspace-group-toggle {
   display: inline-flex;
+  margin-inline-end: auto;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;

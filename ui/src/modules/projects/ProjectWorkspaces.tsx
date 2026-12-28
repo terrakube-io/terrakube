@@ -520,7 +520,7 @@ export default function ProjectWorkspaces({
             sortOption={sort}
             onSortChange={firstPage(setSort)}
           />
-          <Flex justify="space-between" align="center" className="project-workspaces-toolbar">
+          <Flex wrap gap={8} justify="space-between" align="center" className="project-workspaces-toolbar">
             <Segmented
               aria-label="How to list workspaces"
               value={view}
@@ -533,7 +533,7 @@ export default function ProjectWorkspaces({
                 { value: "rows", icon: <UnorderedListOutlined />, label: "Compact" },
               ]}
             />
-            <Flex gap={12} align="center">
+            <Flex wrap gap={12} align="center">
               {updatedAt && (
                 <Typography.Text type={refreshFailed ? "warning" : "secondary"} role="status">
                   {refreshFailed

@@ -12,6 +12,8 @@ import io.terrakube.api.rs.vcs.VcsType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -327,6 +329,23 @@ class VcsOAuthCallbackTests extends ServerApplicationTests {
         Vcs after = vcsRepository.findById(vcs.getId()).orElseThrow();
         assertNull(after.getAccessToken());
         assertEquals(VcsStatus.ERROR, after.getStatus());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"apiUrl,https://changed.example.org", "endpoint,https://changed.example.org",
+            "clientId,changed", "clientSecret,changed", "callback,changed"})
+    void onlyOAuthSettingsChangesInvalidatePendingConnect(String attribute, String value) {
+        String state = issueState("TERRAKUBE_DEVELOPERS").extract().path("state");
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        patchVcs(ORGANIZATION_ID, vcs, token, "description", "renamed")
+                .statusCode(HttpStatus.NO_CONTENT.value());
+        assertEquals(VcsOAuthStateService.hash(state), vcsRepository.findById(vcs.getId()).orElseThrow().getOauthStateHash());
+        patchVcs(ORGANIZATION_ID, vcs, token, attribute, value)
+                .statusCode(HttpStatus.NO_CONTENT.value());
+        Vcs edited = vcsRepository.findById(vcs.getId()).orElseThrow();
+        assertNull(edited.getOauthStateHash());
+        assertNull(edited.getOauthStateExpiration());
+        callback("code-1", state).statusCode(HttpStatus.FORBIDDEN.value());
     }
 
     @Test

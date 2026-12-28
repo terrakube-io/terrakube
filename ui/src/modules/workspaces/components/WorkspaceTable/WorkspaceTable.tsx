@@ -1,6 +1,7 @@
-import { Button, Checkbox, Flex, Tag, Tooltip, Typography, Pagination } from "antd";
+import { Button, Checkbox, Tooltip, Typography, Pagination } from "antd";
 import { WorkspaceOrigin, listOrigin, rememberWorkspaceOrigin } from "@/modules/workspaces/workspaceOrigin";
 import {
+  FilterOutlined,
   FolderOutlined,
   LockOutlined,
   CaretUpOutlined,
@@ -20,6 +21,7 @@ import IacTypeLogo from "@/modules/workspaces/components/IacTypeLogo";
 import VcsLogo from "@/components/display/VcsLogo";
 import getVcsNameFromUrl from "@/modules/workspaces/utils/getVcsNameFromUrl";
 import getVcsTypeFromUrl from "@/modules/workspaces/utils/getVcsTypeFromUrl";
+import { azureRepositoryPath } from "@/modules/workspaces/utils/runVcsLinks";
 import { WorkspaceSortOption } from "@/modules/workspaces/utils/workspaceSort";
 import { COST_ESTIMATION_DISCLAIMER, formatMonthlyCost } from "@/modules/workspaces/utils/costFormat";
 import { relativeTime } from "@/modules/utils/dates";
@@ -43,9 +45,9 @@ type Props = {
   onSelectProject: (projectId: string | null) => void;
   /** Where "back" leads from a workspace opened here. The organization list unless told otherwise. */
   origin?: WorkspaceOrigin;
-  /** On a project's own list the project is the page, so its chip is left out and the tags take its place. */
+  /** The page or the active filter already identifies the project. */
   hideProject?: boolean;
-  /** The tags a project hands to its workspaces. Their rows say "from project" next to the tag. */
+  /** Project defaults are marked in the row's tags popover. */
   defaultTags?: ReadonlyMap<string, string>;
   /** Adds a checkbox to every row and to the header, for actions on several workspaces at once. */
   selection?: { selected: WorkspaceListItem[]; onChange: (rows: WorkspaceListItem[]) => void };
@@ -127,6 +129,23 @@ function SortableHeader({
   );
 }
 
+// A clone URL can include credentials and query parameters. Only link to the web repository.
+function repositoryLink(source?: string) {
+  if (!source) return;
+  try {
+    const url = new URL(source);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return;
+    const path =
+      url.hostname === "dev.azure.com"
+        ? "/" + azureRepositoryPath(url.pathname.split("/").filter(Boolean)).join("/")
+        : url.pathname;
+    const href = url.origin + path;
+    return { href, label: getVcsNameFromUrl(href) || url.host };
+  } catch {
+    return;
+  }
+}
+
 function WorkspaceRow({
   item,
   organizationId,
@@ -149,6 +168,9 @@ function WorkspaceRow({
   semantic?: boolean;
 }) {
   const checked = !!selection?.selected.some((row) => row.id === item.id);
+  const source = item.branch !== "remote-content" ? item.normalizedSource : undefined;
+  const repository = repositoryLink(source);
+  const engine = item.iacType === "tofu" ? "OpenTofu" : item.iacType === "terraform" ? "Terraform" : item.iacType;
   return (
     <div className="workspace-row" role={semantic ? "row" : undefined}>
       {selection && (
@@ -167,84 +189,29 @@ function WorkspaceRow({
         </div>
       )}
       <div className="workspace-col-name" role={semantic ? "cell" : undefined}>
-        {/* In the name cell, so a table reader reaches it from a cell. It is stretched over the whole row, which is the
-            positioned element, and what else is in the row sits above it. */}
+        {item.locked && <LockOutlined aria-label="Locked" className="workspace-lock-icon" />}
         <Link
           to={`/organizations/${organizationId}/workspaces/${item.id}`}
           className="workspace-row-link"
           aria-label={`Open workspace ${item.name}`}
           onClick={() => rememberWorkspaceOrigin(item.id, origin)}
-        />
-        <div className="workspace-name-line1">
-          {item.locked && <LockOutlined aria-label="Locked" className="workspace-lock-icon" />}
+        >
           <Typography.Text className="workspace-name" ellipsis title={item.name}>
             {item.name}
           </Typography.Text>
-          {/* The other columns have fixed widths, so the tags open from an icon and leave the room to the name */}
-          {!defaultTags && <WorkspaceTagChips bindings={item.tags} tags={tags} collapsed />}
-        </div>
-        {defaultTags && (item.tags ?? []).length > 0 && (
-          <Flex wrap gap={4} align="center" className="workspace-name-line2 workspace-name-tags">
-            {(item.tags ?? []).map((binding) => (
-              <span key={binding.tagId} className="workspace-tag-with-source">
-                <WorkspaceTagChips bindings={[binding]} tags={tags} />
-                {defaultTags.has(binding.tagId) && (defaultTags.get(binding.tagId) ?? "") === (binding.value ?? "") && (
-                  <span className="workspace-tag-source">from project</span>
-                )}
-              </span>
-            ))}
-          </Flex>
-        )}
-        {/* What the workspace runs and where it comes from: read second, so it sits under the name, not in a column. */}
-        <div className="workspace-name-meta">
-          <span className="workspace-meta-version">
-            <IacTypeLogo type={item.iacType} />
-            <span>{item.terraformVersion}</span>
-          </span>
-          {item.branch !== "remote-content" && item.normalizedSource ? (
-            <span className="workspace-meta-source">
-              <VcsLogo type={getVcsTypeFromUrl(item.normalizedSource)} />
-              <Typography.Link
-                href={item.normalizedSource}
-                target="_blank"
-                rel="noreferrer"
-                title={getVcsNameFromUrl(item.normalizedSource)}
-                className="workspace-source-link"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {getVcsNameFromUrl(item.normalizedSource)}
-              </Typography.Link>
-            </span>
-          ) : (
-            <Typography.Text type="secondary" className="workspace-source-cli">
-              CLI or API
-            </Typography.Text>
-          )}
-        </div>
+        </Link>
+        <WorkspaceTagChips bindings={item.tags} tags={tags} defaultTags={defaultTags} collapsed />
         {!hideProject && item.projectName && (
-          <div className="workspace-name-line2">
-            <Tag
-              icon={<FolderOutlined />}
-              color="blue"
-              className="workspace-clickable-tag"
-              role="button"
-              tabIndex={0}
-              aria-label={`Show only workspaces in ${item.projectName}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectProject(item.projectId ?? null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onSelectProject(item.projectId ?? null);
-                }
-              }}
-            >
-              {item.projectName}
-            </Tag>
-          </div>
+          <button
+            type="button"
+            className="workspace-project-filter"
+            aria-label={`Show only workspaces in ${item.projectName}`}
+            title={item.projectName}
+            onClick={() => onSelectProject(item.projectId ?? null)}
+          >
+            <FolderOutlined aria-hidden />
+            <span>{item.projectName}</span>
+          </button>
         )}
       </div>
       <div className="workspace-col-status" role={semantic ? "cell" : undefined}>
@@ -267,6 +234,33 @@ function WorkspaceRow({
       </div>
       <div className="workspace-col-run" role={semantic ? "cell" : undefined}>
         <LastRun lastRun={item.lastRun} />
+      </div>
+      <div className="workspace-col-version" role={semantic ? "cell" : undefined}>
+        <span role="img" aria-label={engine} title={engine}>
+          <IacTypeLogo type={item.iacType} />
+        </span>
+        <span>{item.terraformVersion ?? "—"}</span>
+      </div>
+      <div className="workspace-col-source" role={semantic ? "cell" : undefined}>
+        {repository ? (
+          <>
+            <VcsLogo type={getVcsTypeFromUrl(repository.href)} size={16} />
+            <Tooltip title={repository.label} trigger={["hover", "focus"]}>
+              <Typography.Link
+                href={repository.href}
+                target="_blank"
+                rel="noreferrer"
+                className="workspace-source-link"
+              >
+                <bdi dir="ltr">{repository.label}</bdi>
+              </Typography.Link>
+            </Tooltip>
+          </>
+        ) : source ? (
+          "Repository"
+        ) : (
+          "CLI or API"
+        )}
       </div>
       <div className="workspace-col-cost" role={semantic ? "cell" : undefined}>
         <Tooltip
@@ -374,7 +368,7 @@ export default function WorkspaceTable({
         </div>
       )}
       <div
-        className="workspace-list-body"
+        className={selection ? "workspace-list-body workspace-list-body--selectable" : "workspace-list-body"}
         role={isGrouped ? undefined : "table"}
         aria-label={isGrouped ? undefined : "Workspaces"}
       >
@@ -392,7 +386,9 @@ export default function WorkspaceTable({
                   !workspaces.every((item) => selection.selected.some((row) => row.id === item.id))
                 }
                 onChange={(event) => selection.onChange(event.target.checked ? [...workspaces] : [])}
-              />
+              >
+                <span className="workspace-select-page-label">Select this page</span>
+              </Checkbox>
             </div>
           )}
           <div className="workspace-col-name" role={isGrouped ? undefined : "columnheader"}>
@@ -422,9 +418,25 @@ export default function WorkspaceTable({
               onSortChange={onSortChange}
             />
           </div>
+          <div className="workspace-col-version" role={isGrouped ? undefined : "columnheader"}>
+            <SortableHeader
+              label="Version"
+              spec={{ asc: "terraformVersion_asc", desc: "terraformVersion_desc" }}
+              sortOption={sortOption}
+              onSortChange={onSortChange}
+            />
+          </div>
+          <div className="workspace-col-source" role={isGrouped ? undefined : "columnheader"}>
+            <SortableHeader
+              label="Source"
+              spec={{ asc: "source_asc", desc: "source_desc" }}
+              sortOption={sortOption}
+              onSortChange={onSortChange}
+            />
+          </div>
           <div className="workspace-col-cost" role={isGrouped ? undefined : "columnheader"}>
             <SortableHeader
-              label="Est. Monthly Cost"
+              label="Est. cost/mo"
               spec={{ asc: "cost_asc", desc: "cost_desc", first: "desc" }}
               sortOption={sortOption}
               onSortChange={onSortChange}
@@ -436,6 +448,7 @@ export default function WorkspaceTable({
           ? groups!.map((group) => {
               const isExpanded = expandedGroups.has(group.key);
               const isCollapsed = collapsible && !groupsForcedOpen && !!collapsedGroups?.has(group.key);
+              const unassigned = group.key === "__unassigned__";
               const visibleItems = isControlled || isExpanded ? group.items : group.items.slice(0, GROUP_PREVIEW_SIZE);
               const hiddenCount = group.items.length - visibleItems.length;
               const panelId = `${listId}-group-${group.key}`;
@@ -455,7 +468,7 @@ export default function WorkspaceTable({
                     {collapsible ? (
                       <button
                         type="button"
-                        className="workspace-group-toggle"
+                        className="workspace-group-heading"
                         aria-expanded={!isCollapsed}
                         aria-controls={panelId}
                         aria-disabled={groupsForcedOpen || undefined}
@@ -469,6 +482,15 @@ export default function WorkspaceTable({
                     ) : (
                       heading
                     )}
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<FilterOutlined aria-hidden />}
+                      aria-label={unassigned ? "Only unassigned" : `Only this project, ${group.label}`}
+                      onClick={() => onSelectProject(group.key)}
+                    >
+                      {unassigned ? "Only unassigned" : "Only this project"}
+                    </Button>
                   </div>
                   <div id={panelId}>
                     {!isCollapsed &&
@@ -480,7 +502,7 @@ export default function WorkspaceTable({
                           onSelectProject={onSelectProject}
                           tags={tags}
                           origin={rowOrigin}
-                          hideProject={hideProject}
+                          hideProject
                           defaultTags={defaultTags}
                           selection={selection}
                         />

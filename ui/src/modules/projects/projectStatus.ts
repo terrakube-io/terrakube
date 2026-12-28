@@ -4,6 +4,7 @@ const LABELS: Record<string, { label: string; tone: StatusTone }> = {
   completed: { label: "Applied", tone: "success" },
   noChanges: { label: "No changes", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
+  rejected: { label: "Discarded", tone: "neutral" },
   running: { label: "Running", tone: "info" },
   waitingApproval: { label: "Waiting approval", tone: "warning" },
   pending: { label: "Queued", tone: "neutral" },

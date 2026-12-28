@@ -34,6 +34,19 @@ do not set `inheritExecutionMode` or `inheritAgent` continue to create workspace
 settings. New workspaces created in the UI inherit the pool; the UI preserves the local default of
 CLI-driven workspaces unless the selected project supplies a mode.
 
+## Variable collection ties on upgrade to 2.35
+
+For each category and key, Terrakube checks collections attached to the workspace, then the
+project, then the organization. Within a scope, higher priority wins. If priorities tie, the
+lowest collection ID wins, comparing lowercase UUIDs as text. The previous result could vary
+with the order of the database rows. Explicit workspace values still take precedence.
+
+Before upgrading, check for duplicate keys in the same category, scope and priority. Use
+distinct priorities where the choice matters. For example, if two collections supply
+`TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR`, the selected value can change where jobs run when
+there is no effective agent pool and the job uses collection defaults. Check the source of
+the effective variable and run a plan in staging. Recreating a collection gives it a new ID.
+
 ## Upgrade note: existing workspace agent assignments
 
 After upgrading, an existing workspace with an explicitly assigned agent pool routes remote jobs to
@@ -54,6 +67,14 @@ Default-project migrations defer affected workspaces and retry with exponential 
 to a maximum of 15 minutes until their active runs finish. Retries only revisit deferred workspaces
 that still have their original project; later project assignments and changes to the organization
 default take precedence when the retry runs.
+Migration recovery schedules each organization and target project separately, so a stale retry for an
+older default cannot block the current default. Retries also pick up pending work if a default changes back.
+Migrated workspaces receive the default project's missing tags; existing tag values are preserved.
+To create a workspace without a project when an organization has a default, use JSON:API with
+`"project": {"data": null}` in `relationships`. Elide GraphQL does not support `project: null` in
+workspace creation inputs; omitting `project` instead selects the organization's default.
+An organization's default project cannot be deleted or moved to another organization until the
+default is cleared or changed to another project.
 An agent pool used as an organization or project default cannot be deleted until it is unassigned.
 Agent pools belong to their organization and cannot be moved between organizations.
 To migrate a workspace to another organization, first remove any project or explicitly selected agent

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.vcs.discovery.bitbucket;
 
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class BitbucketRepositoryDiscoveryService implements VcsRepositoryDiscoveryProvider {
+    private final OAuthTokenReader tokens;
 
     private static final int PAGE_SIZE = 50;
     private static final String PATH_VALUES = "values";
@@ -43,7 +45,8 @@ public class BitbucketRepositoryDiscoveryService implements VcsRepositoryDiscove
             RestClientFactory.DEFAULT_CONNECT_TIMEOUT, RestClientFactory.DEFAULT_READ_TIMEOUT);
     private final RestClient restClient = RestClientFactory.builder(requestFactory).build();
 
-    public BitbucketRepositoryDiscoveryService(ObjectMapper objectMapper) {
+    public BitbucketRepositoryDiscoveryService(OAuthTokenReader tokens, ObjectMapper objectMapper) {
+        this.tokens = tokens;
         this.objectMapper = objectMapper;
     }
 
@@ -71,7 +74,7 @@ public class BitbucketRepositoryDiscoveryService implements VcsRepositoryDiscove
                 .queryParam("role", "member")
                 .queryParam("pagelen", 100)
                 .toUriString();
-        JsonNode response = callApi(url, vcs.getAccessToken()).orElse(null);
+        JsonNode response = callApi(url, tokens.accessToken(vcs)).orElse(null);
         List<VcsGroupSummary> groups = new ArrayList<>();
         if (response != null) {
             for (JsonNode workspace : response.path(PATH_VALUES)) {
@@ -92,7 +95,7 @@ public class BitbucketRepositoryDiscoveryService implements VcsRepositoryDiscove
         if (search != null && !search.isBlank()) {
             builder.queryParam("q", "name~\"" + search.replace("\"", "") + "\"");
         }
-        JsonNode response = callApi(builder.toUriString(), vcs.getAccessToken()).orElse(null);
+        JsonNode response = callApi(builder.toUriString(), tokens.accessToken(vcs)).orElse(null);
         List<VcsRepositorySummary> items = new ArrayList<>();
         if (response != null) {
             for (JsonNode repo : response.path(PATH_VALUES)) {
@@ -125,7 +128,7 @@ public class BitbucketRepositoryDiscoveryService implements VcsRepositoryDiscove
         if (search != null && !search.isBlank()) {
             builder.queryParam("name", search);
         }
-        JsonNode response = callApi(builder.toUriString(), vcs.getAccessToken()).orElse(null);
+        JsonNode response = callApi(builder.toUriString(), tokens.accessToken(vcs)).orElse(null);
         List<VcsGroupSummary> groups = new ArrayList<>();
         if (response != null) {
             for (JsonNode project : response.path(PATH_VALUES)) {
@@ -147,7 +150,7 @@ public class BitbucketRepositoryDiscoveryService implements VcsRepositoryDiscove
         if (search != null && !search.isBlank()) {
             builder.queryParam("name", search);
         }
-        JsonNode response = callApi(builder.toUriString(), vcs.getAccessToken()).orElse(null);
+        JsonNode response = callApi(builder.toUriString(), tokens.accessToken(vcs)).orElse(null);
         List<VcsRepositorySummary> items = new ArrayList<>();
         if (response != null) {
             for (JsonNode repo : response.path(PATH_VALUES)) {

@@ -1,5 +1,7 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
+import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.*;
 import io.terrakube.api.repository.JobRepository;
@@ -13,9 +15,9 @@ import io.terrakube.api.rs.job.step.Step;
 import io.terrakube.api.rs.template.Template;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
-import lombok.AllArgsConstructor;
+
 import lombok.Getter;
-import lombok.Setter;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.Git;
@@ -33,20 +35,20 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.*;
 
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Service
 @Getter
-@Setter
 @Slf4j
 public class TclService {
+    private final OAuthTokenReader tokens;
 
     private static final String IMPORT_DIRECTORY = "%s/.terraform-spring-boot/importCommands/%s";
 
-    JobRepository jobRepository;
+    private final JobRepository jobRepository;
     private final JobOutcomeMetrics outcomes;
-    StepRepository stepRepository;
-    TemplateRepository templateRepository;
-    VcsRepository vcsRepository;
+    private final StepRepository stepRepository;
+    private final TemplateRepository templateRepository;
+    private final VcsRepository vcsRepository;
 
     @Transactional
     public Job initJobConfiguration(Job job) {
@@ -164,6 +166,22 @@ public class TclService {
         return flowConfig;
     }
 
+    // Import resolution happens before the scheduler receives the flow. Keep the exact
+    // pending step so a concurrent change cannot redirect the failure to a later step.
+    public static final class ImportTokenException extends RuntimeException {
+        public final String stepId;
+
+        public ImportTokenException(String stepId, OAuthUnavailableException cause) {
+            super(cause);
+            this.stepId = stepId;
+        }
+
+        @Override
+        public synchronized OAuthUnavailableException getCause() {
+            return (OAuthUnavailableException) super.getCause();
+        }
+    }
+
     public Flow getNextFlow(Job job) {
         TreeMap<Integer, Step> map = getPendingSteps(job);
 
@@ -182,7 +200,11 @@ public class TclService {
                 ImportCommands importCommands = finalFlow.getImportCommands();
                 if (importCommands != null) {
                     log.info("Import commands from {} branch {} folder {} VcsId {}", importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId());
-                    finalFlow.setCommands(importCommands(job.getOrganization(), importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
+                    try {
+                        finalFlow.setCommands(importCommands(job.getOrganization(), importCommands.getRepository(), importCommands.getBranch(), importCommands.getFolder().split(",")[0], importCommands.getVcsId()));
+                    } catch (OAuthUnavailableException e) {
+                        throw new ImportTokenException(map.firstEntry().getValue().getId().toString(), e);
+                    }
                 }
 
                 return finalFlow;
@@ -197,9 +219,12 @@ public class TclService {
     private List<Command> importCommands(Organization organization, String repository, String branch, String folder, String vcsId) {
         List<Command> commands = new ArrayList<>();
         try {
+            // Resolve credentials before allocating a checkout directory on every retry.
+            CredentialsProvider credentials = vcsId == null || vcsId.isEmpty()
+                    ? null : setupImportCredentials(organization, vcsId);
             File importFolder = generateImportFolder();
             log.info("Get commands text");
-            String commandsText = getCommandList(organization, repository, branch, folder, generateImportFolder(), vcsId);
+            String commandsText = getCommandList(repository, branch, folder, importFolder, credentials);
 
             log.info("Parsing yaml file");
             Yaml yaml = new Yaml(new Constructor(CommandConfig.class, new LoaderOptions()));
@@ -217,17 +242,17 @@ public class TclService {
         return commands;
     }
 
-    private String getCommandList(Organization organization, String repository, String branch, String folder, File folderImport, String vcsId) {
+    private String getCommandList(String repository, String branch, String folder, File folderImport, CredentialsProvider credentials) {
         String commandList = "";
         try {
 
             log.info("Cloning template import repository");
-            if(vcsId !=null && !vcsId.isEmpty()) {
+            if (credentials != null) {
                 Git.cloneRepository()
                         .setURI(repository)
                         .setDirectory(folderImport)
                         .setBranch(branch)
-                        .setCredentialsProvider(setupImportCredentials(organization, vcsId))
+                        .setCredentialsProvider(credentials)
                         .call();
             } else {
                 log.info("Importing from public repository");
@@ -271,13 +296,13 @@ public class TclService {
                 }
                 break;
             case "AZURE_DEVOPS", "AZURE_SP_MI":
-                importCredentialProvider = new UsernamePasswordCredentialsProvider("dummy", vcs.getAccessToken());
+                importCredentialProvider = new UsernamePasswordCredentialsProvider("dummy", tokens.accessToken(vcs));
                 break;
             case "GITLAB":
-                importCredentialProvider = new UsernamePasswordCredentialsProvider("oauth2", vcs.getAccessToken());
+                importCredentialProvider = new UsernamePasswordCredentialsProvider("oauth2", tokens.accessToken(vcs));
                 break;
             case "BITBUCKET":
-                importCredentialProvider = new UsernamePasswordCredentialsProvider("x-token-auth", vcs.getAccessToken());
+                importCredentialProvider = new UsernamePasswordCredentialsProvider("x-token-auth", tokens.accessToken(vcs));
                 break;
             default:
                 importCredentialProvider = null;

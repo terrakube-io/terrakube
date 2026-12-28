@@ -204,6 +204,12 @@ describe("WorkspaceFilter", () => {
     expect(screen.getByText("3")).toBeInTheDocument();
   });
 
+  it("offers a Discarded pill that filters on rejected runs", () => {
+    render(<WorkspaceFilter {...baseProps} compact statusCounts={{ All: 12, rejected: 4 }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Discarded/ }));
+    expect(baseProps.onStatusChange).toHaveBeenCalledWith("rejected");
+  });
+
   it("hides statuses with no workspaces, but keeps All and the selected status", () => {
     render(
       <WorkspaceFilter {...baseProps} status="running" statusCounts={{ All: 5, failed: 2, running: 0, completed: 0 }} />
