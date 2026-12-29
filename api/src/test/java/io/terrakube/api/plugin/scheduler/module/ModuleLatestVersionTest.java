@@ -59,6 +59,51 @@ class ModuleLatestVersionTest {
         verify(moduleRepository, never()).save(any());
     }
 
+    @Test
+    void keepsStableAsTheDefaultWhenAFeatureBranchHasANewerBaseVersion() {
+        moduleLatestVersion.recalculate(module("2.0.0-preview.pr42.g7a153fe"),
+                List.of(version("2.0.0-preview.pr42.g7a153fe", VersionStatus.active),
+                        version("1.9.0", VersionStatus.active), version("1.10.0", VersionStatus.active),
+                        version("3.0.0", VersionStatus.removed)));
+
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.10.0");
+    }
+
+    @Test
+    void ignoresPreviewsThatFollowAnUnchangedStableRelease() {
+        moduleLatestVersion.recalculate(module("1.4.0"),
+                List.of(version("1.4.0", VersionStatus.active), version("1.5.0-rc.1", VersionStatus.active)));
+
+        verifyNoInteractions(moduleRepository);
+    }
+
+    @Test
+    void fallsBackToNewestServedPrereleaseWhenThereIsNoStableRelease() {
+        moduleLatestVersion.recalculate(module(null),
+                List.of(version("1.0.0-rc.2", VersionStatus.active), version("1.0.0-rc.10", VersionStatus.active),
+                        version("2.0.0", VersionStatus.removed), version("main", VersionStatus.active)));
+
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.0.0-rc.10");
+    }
+
+    @Test
+    void preservesBuildMetadataAndTheFirstVersionWithEqualPrecedence() {
+        moduleLatestVersion.recalculate(module(null),
+                List.of(version("1.0.0+build-a", VersionStatus.active), version("1.0.0+build-b", VersionStatus.active),
+                        version("2.0.0-beta.1", VersionStatus.active)));
+
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.0.0+build-a");
+    }
+
+    @Test
+    void ignoresMalformedAndMissingVersionNumbers() {
+        moduleLatestVersion.recalculate(module(null),
+                List.of(version("branch/x", VersionStatus.active), version(null, VersionStatus.active),
+                        version("1.0.1", VersionStatus.active)));
+
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.0.1");
+    }
+
     private static Module module(String latestVersion) {
         Organization organization = new Organization();
         organization.setName("org");

@@ -22,6 +22,18 @@ A new version is in the API as soon as its refresh finishes, but the registry ca
 version list for `ModuleVersionsCacheTtlSeconds` (600 s by default). That cache still bounds how soon a
 refreshed or synced version reaches `terraform init`.
 
+## Which version is latest
+
+The registry prefers the highest stable version it still serves. For example,
+`1.9.0` stays the default when you tag `2.0.0-rc.1`. A module with only
+prereleases shows its most recent prerelease. Pin that exact version to try it.
+Removed versions never count. If there are no valid versions, the module shows
+`Version pending`.
+
+On upgrade to 2.35 the API recalculates this value from the stored versions,
+including for modules with polling disabled. It does not fetch tags, change
+version history or rewrite the versions pinned in workspaces.
+
 ## When a module is read next
 
 After a successful read, the interval depends on when a new tag was last found
