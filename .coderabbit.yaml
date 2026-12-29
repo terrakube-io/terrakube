@@ -15,13 +15,15 @@ reviews:
   collapse_walkthrough: true
   high_level_summary_in_walkthrough: true
   high_level_summary_instructions: >-
-    Summarize the user-visible effect, affected services and any upgrade impact.
+    Summarize the user-visible effect and affected services. Mention required
+    migrations, configuration changes or service upgrade order only when
+    the change requires them.
     Identify one concrete scenario worth verifying when relevant.
   auto_review:
     enabled: true
     drafts: false
     auto_incremental_review: true
-    # main is included automatically. Also cover maintenance PRs.
+    # main is included automatically. Maintenance PRs must also load this file.
     base_branches:
       - '^release/[0-9]+\.[0-9]+\.X$'
   pre_merge_checks:
@@ -56,12 +58,25 @@ reviews:
         Flag a removed, skipped or weakened assertion only when you can name
         a regression that would now pass and no equivalent coverage remains.
         Suggest a focused assertion. Leave PR testing notes to the pre-merge check.
+    - path: "common/**"
+      instructions: >-
+        Trace changes to credential handling, SSH host verification, Redis
+        defaults and storage retries through the services that use them.
+        Identify the affected caller and the behavior that would change.
+    - path: "{api,common,executor}/**"
+      instructions: >-
+        When the API and executor job contract changes, check whether an older
+        executor can still read and process jobs from the upgraded API during
+        a rolling upgrade. Point to the specific field or behavior at risk.
     - path: "api/**"
       instructions: >-
         For resource changes, check Elide permissions and organization, project
         and workspace boundaries. For schema changes, check Liquibase migrations
-        and upgrades with existing data. For scheduler changes, trace FIFO order,
-        lock release and duplicate execution on retries or cancellation.
+        and upgrades with existing data. Flag edits to already released changesets
+        and suggest a new changeset instead. Verify that each new migration
+        file is included in api/src/main/resources/db/changelog/changelog.xml.
+        For scheduler changes, trace FIFO order, lock release and duplicate
+        execution on retries or cancellation.
     - path: "executor/**"
       instructions: >-
         Check Terraform and OpenTofu plan, apply and destroy behavior. Look for
