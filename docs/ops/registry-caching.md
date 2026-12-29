@@ -61,7 +61,7 @@ The count is a display figure and can come out a little low:
 | `io.terrakube.registry.providerCacheTtlSeconds` | `ProviderCacheTtlSeconds` | `60` |
 | `io.terrakube.registry.download-count.flush-interval-seconds` | `DownloadCountFlushIntervalSeconds` | `30` |
 
-A module clone or tag lookup fails when the Git host sends nothing for `RegistryGitTimeoutSeconds`; `0` waits forever.
+`RegistryGitTimeoutSeconds` is the JGit transport timeout for module clones and tag lookups: how long one network operation may wait on a silent Git host. `0` turns it off. It does not limit the whole clone or lookup. Retries can extend the wait, and SSH authentication has its own timeout, which applies even when this one is `0`.
 
 The cache lifetimes must be at least 1. Lower values make new versions show up sooner and increase the load on the API.
 
