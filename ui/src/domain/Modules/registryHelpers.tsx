@@ -52,7 +52,8 @@ export function renderRegistryAddress(address: string) {
  * Returns the description without it, and the URL with its owner/repo label.
  */
 export function parseProviderDescription(description = "") {
-  const match = description.match(/(?:\bSource:\s*|^Source\s+)?(https?:\/\/\S+)/i);
+  const match =
+    description.match(/(?:\bSource:\s*|^Source\s+)(https?:\/\/\S+)/i) ?? description.match(/(https?:\/\/\S+)/i);
   const text = (match ? description.replace(match[0], "") : description).trim();
   // A clone URL ("…/repo.git") is not a page; links such as "/issues" are built on top of it.
   const url = match?.[1].replace(/\/+$/, "").replace(/\.git$/, "");
