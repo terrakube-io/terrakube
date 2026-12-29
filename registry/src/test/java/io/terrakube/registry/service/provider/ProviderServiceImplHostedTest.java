@@ -7,13 +7,16 @@ import io.terrakube.registry.service.provider.RegistryProviderClient.Connection;
 import io.terrakube.registry.service.provider.RegistryProviderClient.Edge;
 import io.terrakube.registry.service.provider.RegistryProviderClient.Implementation;
 import io.terrakube.registry.service.provider.RegistryProviderClient.Organization;
+import io.terrakube.registry.service.provider.RegistryProviderClient.PageInfo;
 import io.terrakube.registry.service.provider.RegistryProviderClient.Provider;
+import io.terrakube.registry.service.provider.RegistryProviderClient.Query;
 import io.terrakube.registry.service.provider.RegistryProviderClient.SearchData;
 import io.terrakube.registry.service.provider.RegistryProviderClient.SearchResponse;
 import io.terrakube.registry.service.provider.RegistryProviderClient.SigningKey;
 import io.terrakube.registry.service.provider.RegistryProviderClient.Version;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.Arrays;
 import java.util.List;
@@ -22,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ProviderServiceImplHostedTest {
@@ -50,6 +55,7 @@ class ProviderServiceImplHostedTest {
                 version("1.1.0", "active", false, KEY, linuxAmd64()),
                 version("1.2.0", "active", true, KEY),
                 version("1.3.0", "removed", true, KEY, linuxAmd64()),
+                version("1.3.1", "active", true, null, linuxAmd64()),
                 version("1.4.0", "deprecated", true, KEY, linuxAmd64(), darwinArm64())));
 
         List<VersionDTO> versions = providerService.getAvailableVersions("simple", "internal");
@@ -62,13 +68,97 @@ class ProviderServiceImplHostedTest {
     }
 
     @Test
-    void providerThatIsNotHostedListsEveryVersionAsBefore() {
+    void importedVersionsAndWarningsOnlyIncludePlatformsWithKeys() {
+        Version empty = version("3.0.2", "deprecated", false, null);
+        Version noKey = new Version(VERSION_ID, "3.0.3", "5.0", "deprecated", false, connection(),
+                connection(darwinArm64()), connection(darwinArm64()));
+        Version partial = new Version(VERSION_ID, "3.0.4", "5.0", "deprecated", false, connection(),
+                connection(linuxAmd64(), darwinArm64()), connection(darwinArm64()));
+        respond(imported(version("3.0.1", "active", false, null, linuxAmd64(), darwinArm64()),
+                empty, noKey, partial, version("3.0.5", "removed", false, null, linuxAmd64())));
+
+        List<VersionDTO> listed = providerService.getAvailableVersions("simple", "random");
+        assertThat(listed).extracting(VersionDTO::getVersion).containsExactly("3.0.1", "3.0.4");
+        assertThat(listed.get(0).getPlatforms()).hasSize(2);
+        assertThat(listed.get(1).getPlatforms()).extracting(PlatformDTO::getOs).containsExactly("linux");
+
+        respond(imported(empty, noKey, partial));
+        assertThat(providerService.getWarnings("simple", "random"))
+                .containsExactly("Version 3.0.4 of simple/random is deprecated. See the private registry for details.");
+    }
+
+    @Test
+    void importDownloadsNeedAPackageWithAPublicKey() {
+        respond(imported(version("3.0.2", "active", false, null)));
+        assertThat(providerService.getFileInformation("simple", "random", "3.0.2", "linux", "amd64").getFilename()).isNull();
+        for (String armor : new String[]{null, "", "  "}) {
+            respond(imported(version("3.0.2", "active", false, null, upstream(armor))));
+            FileDTO file = providerService.getFileInformation("simple", "random", "3.0.2", "linux", "amd64");
+            assertThat(file.getDownload_url()).isNull();
+            assertThat(file.getFilename()).isNull();
+        }
+        respond(imported(version("3.0.2", "active", false, null, upstream("public key"))));
+        assertThat(providerService.getFileInformation("simple", "random", "3.0.2", "linux", "amd64").getFilename())
+                .isEqualTo(PACKAGE);
+    }
+
+    @Test
+    void pagesAdvanceEvenWhenEveryVersionOnTheFirstPageIsIncomplete() {
+        SearchResponse first = page(new PageInfo(true, "2", 3), version("1.0.0", "deprecated", false, null),
+                version("1.1.0", "deprecated", false, null));
+        SearchResponse last = page(new PageInfo(false, "3", 3), version("1.2.0", "deprecated", false, null, linuxAmd64()));
+        when(client.search(any())).thenReturn(first, last, first, last);
+
+        assertThat(providerService.getAvailableVersions("simple", "random"))
+                .extracting(VersionDTO::getVersion).containsExactly("1.2.0");
+        assertThat(providerService.getWarnings("simple", "random"))
+                .containsExactly("Version 1.2.0 of simple/random is deprecated. See the private registry for details.");
+        ArgumentCaptor<Query> requests = ArgumentCaptor.forClass(Query.class);
+        verify(client, times(4)).search(requests.capture());
+        assertThat(requests.getAllValues()).extracting(q -> q.variables().get("after")).containsExactly("0", "2", "0", "2");
+    }
+
+    @Test
+    void repeatedPagesFailInsteadOfLoopingOrCachingAPartialList() {
+        when(client.search(any())).thenReturn(page(new PageInfo(true, "1", 2),
+                version("1.0.0", "active", false, null, linuxAmd64())));
+
+        assertThatThrownBy(() -> providerService.getAvailableVersions("simple", "random"))
+                .isInstanceOf(IllegalStateException.class);
+        verify(client, times(2)).search(any());
+    }
+
+    @Test
+    void nonAdvancingCursorFailsBeforeRequestingTheSamePage() {
+        when(client.search(any())).thenReturn(page(new PageInfo(true, "0", 2),
+                version("1.0.0", "deprecated", false, null, linuxAmd64())));
+
+        assertThatThrownBy(() -> providerService.getWarnings("simple", "random"))
+                .isInstanceOf(IllegalStateException.class);
+        verify(client).search(any());
+    }
+
+    @Test
+    void aMissingSecondPageDoesNotCacheAPartialList() {
+        when(client.search(any())).thenReturn(
+                page(new PageInfo(true, "1", 2), version("1.0.0", "active", false, null, linuxAmd64())),
+                new SearchResponse(new SearchData(connection())));
+
+        assertThatThrownBy(() -> providerService.getAvailableVersions("simple", "random"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void manualProviderListsEveryVersionAsBefore() {
         respond(provider(false,
                 version("3.0.1", "active", false, null, linuxAmd64()),
                 version("3.0.2", "active", false, null)));
 
         assertThat(providerService.getAvailableVersions("simple", "random"))
                 .extracting(VersionDTO::getVersion).containsExactly("3.0.1", "3.0.2");
+        respond(provider(false, version("3.0.1", "active", false, null, upstream(null))));
+        assertThat(providerService.getFileInformation("simple", "random", "3.0.1", "linux", "amd64").getFilename())
+                .isEqualTo(PACKAGE);
     }
 
     @Test
@@ -129,6 +219,7 @@ class ProviderServiceImplHostedTest {
     void deprecatedHostedVersionThatIsNotListedIsNotWarnedAbout() {
         respond(provider(true,
                 version("1.4.0", "deprecated", false, KEY, linuxAmd64()),
+                version("1.4.1", "deprecated", true, null, linuxAmd64()),
                 version("1.5.0", "deprecated", true, KEY)));
 
         assertThat(providerService.getWarnings("simple", "internal")).isEmpty();
@@ -171,14 +262,29 @@ class ProviderServiceImplHostedTest {
         when(client.search(any())).thenReturn(new SearchResponse(new SearchData(connection(organization))));
     }
 
+    private static SearchResponse page(PageInfo page, Version... versions) {
+        Provider provider = new Provider(PROVIDER_ID, "random", false, true, new Connection<>(connection(versions).edges(), page));
+        Organization organization = new Organization(ORG_ID, "simple", connection(provider));
+        return new SearchResponse(new SearchData(connection(organization)));
+    }
+
+    private static Provider imported(Version... versions) {
+        return new Provider(PROVIDER_ID, "random", false, true, connection(versions));
+    }
+
+    private static Implementation upstream(String armor) {
+        return new Implementation("platform", "linux", "amd64", PACKAGE, "https://example.com/random.zip",
+                "https://example.com/sums", "https://example.com/sums.sig", "41ab", "ABCD", armor, null, null, null, null);
+    }
+
     private static Provider provider(boolean hosted, Version... versions) {
-        return new Provider(PROVIDER_ID, hosted ? "internal" : "random", hosted, connection(versions));
+        return new Provider(PROVIDER_ID, hosted ? "internal" : "random", hosted, false, connection(versions));
     }
 
     private static Version version(String number, String status, boolean verified, SigningKey key,
             Implementation... implementations) {
         return new Version(VERSION_ID, number, "5.0,6.0", status, verified,
-                key == null ? new Connection<>(List.of()) : connection(key), connection(implementations));
+                key == null ? connection() : connection(key), connection(implementations), connection());
     }
 
     private static Implementation linuxAmd64() {
@@ -194,6 +300,6 @@ class ProviderServiceImplHostedTest {
 
     @SafeVarargs
     private static <T> Connection<T> connection(T... nodes) {
-        return new Connection<>(Arrays.stream(nodes).map(Edge::new).toList());
+        return new Connection<>(Arrays.stream(nodes).map(Edge::new).toList(), null);
     }
 }
