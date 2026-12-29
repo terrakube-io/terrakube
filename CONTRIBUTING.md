@@ -43,6 +43,13 @@ For a behavior change, use the local Dev Container to verify the affected flow.
 In the pull request, briefly say what you ran and checked. If something cannot
 be tested locally, say why so reviewers can help.
 
+A sentence is enough. For example, “I switched from workspace A to B while
+A's run was pending. Only B's runs appeared after the switch.”
+
+If you're blocked, be specific. For example, “I ran `yarn check` successfully.
+I couldn't check the workspace switch locally because Docker wouldn't start.”
+CodeRabbit may ask for missing details on behavior changes. This is advisory.
+
 ### Create a pull request
 
 - Keep each pull request focused and describe both the problem and the change.
@@ -50,6 +57,26 @@ be tested locally, say why so reviewers can help.
 - Add or update tests and documentation when the change needs them.
 - Include screenshots or recordings for user-interface changes.
 - Follow the project's [commit-message best practices](https://github.com/trein/dev-best-practices/wiki/Git-Commit-Best-Practices).
+
+### CodeRabbit reviews
+
+CodeRabbit automatically reviews pull requests to `main` when they're ready
+for review. Drafts skip automatic review. On maintenance branches such as
+`release/2.34.X`, automatic review depends on which configuration CodeRabbit
+loads for the pull request. Coverage can vary, especially for forks.
+
+Maintainers make the final decision. If a suggestion doesn't fit your
+change, reply in the thread and explain why.
+
+To control reviews, post one of these commands as a pull request comment.
+
+- `@coderabbitai pause` pauses automatic reviews while you make changes.
+- `@coderabbitai resume` turns automatic reviews back on.
+- `@coderabbitai review` reviews changes since the last review.
+- `@coderabbitai full review` reviews the entire pull request again.
+
+See the [Terrakube review settings](.coderabbit.yaml) and
+[CodeRabbit command reference](https://docs.coderabbit.ai/reference/review-commands).
 
 ### Pull request labels
 

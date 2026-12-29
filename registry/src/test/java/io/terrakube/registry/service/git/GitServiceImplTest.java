@@ -11,16 +11,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
+import java.io.InterruptedIOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -231,6 +238,24 @@ class GitServiceImplTest {
                 .hasMessageContaining("symbolic link");
         assertThat(handled).isEmpty();
         assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "v1.0.0")
+    void aGitHostThatDoesNotAnswerFailsAtTheTimeout(String gitTag) throws Exception {
+        // Without a tag the version is looked up with ls-remote first.
+        GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class), 1);
+        // Connections are accepted by the operating system and never answered.
+        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            ModuleVersionDownload download = new ModuleVersionDownload(
+                    "http://127.0.0.1:" + silent.getLocalPort() + "/org/repo.git", "1.0.0", gitTag, "PUBLIC",
+                    null, null, null, null);
+
+            assertTimeoutPreemptively(Duration.ofSeconds(20),
+                    () -> assertThatThrownBy(() -> gitService.withModuleZip(download, moduleZip -> { }))
+                            .hasRootCauseInstanceOf(InterruptedIOException.class));
+        }
     }
 
     private Path taggedRepository() throws Exception {

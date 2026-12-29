@@ -1,0 +1,102 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+tone_instructions: >-
+  Be welcoming and concise. Explain the failure scenario and suggest a small fix
+  or regression test. Apply the same standard to all authors. Skip style nits,
+  generic test reminders and repeated CI findings.
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  auto_approvals:
+    enabled: false
+  suggested_labels: false
+  auto_apply_labels: false
+  poem: false
+  in_progress_fortune: false
+  collapse_walkthrough: true
+  high_level_summary_in_walkthrough: true
+  high_level_summary_instructions: >-
+    Summarize the user-visible effect and affected services. Mention required
+    migrations, configuration changes or service upgrade order only when
+    the change requires them.
+    Identify one concrete scenario worth verifying when relevant.
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    # main is included automatically. Maintenance PRs must also load this file.
+    base_branches:
+      - '^release/[0-9]+\.[0-9]+\.X$'
+  pre_merge_checks:
+    # One actionable warning instead of two overlapping description checks.
+    description:
+      mode: "off"
+    custom_checks:
+      - name: "Behavior and testing"
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Apply only when the diff changes runtime behavior, including defaults
+          and migrations. Pass documentation, formatting, test-only, tooling
+          and behavior-preserving changes without asking for test evidence.
+
+          Pass when the author explains the problem or intended outcome in the
+          title or description and includes either of these in the PR body:
+          - A relevant command, named test or manual action and its observed
+            result. A reported failure counts as a result.
+          - What could not be tested and the specific reason.
+
+          Accept any format. Ignore template hints and bot summaries. Empty
+          fields, "tested", "looks good" or "CI passed" alone are insufficient.
+          Never infer that someone skipped testing from missing test files.
+
+          If anything is missing, ask once for just the missing details.
+          Suggest one small check tied to the changed behavior and state the
+          expected result. Do not claim what the author ran or demand logs.
+  path_instructions:
+    - path: "**/*"
+      instructions: >-
+        Flag a removed, skipped or weakened assertion only when you can name
+        a regression that would now pass and no equivalent coverage remains.
+        Suggest a focused assertion. Leave PR testing notes to the pre-merge check.
+    - path: "common/**"
+      instructions: >-
+        Trace changes to credential handling, SSH host verification, Redis
+        defaults and storage retries through the services that use them.
+        Identify the affected caller and the behavior that would change.
+    - path: "{api,common,executor}/**"
+      instructions: >-
+        When the API and executor job contract changes, check whether an older
+        executor can still read and process jobs from the upgraded API during
+        a rolling upgrade. Point to the specific field or behavior at risk.
+    - path: "api/**"
+      instructions: >-
+        For resource changes, check Elide permissions and organization, project
+        and workspace boundaries. For schema changes, check Liquibase migrations
+        and upgrades with existing data. Flag edits to already released changesets
+        and suggest a new changeset instead. Verify that each new migration
+        file is included in api/src/main/resources/db/changelog/changelog.xml.
+        For scheduler changes, trace FIFO order, lock release and duplicate
+        execution on retries or cancellation.
+    - path: "executor/**"
+      instructions: >-
+        Check Terraform and OpenTofu plan, apply and destroy behavior. Look for
+        leaked sensitive values in logs or structured output and incorrect final
+        job status after failure or cancellation.
+    - path: "registry/**"
+      instructions: >-
+        Check private artifact access and Terraform client compatibility for
+        discovery, version selection and downloads.
+    - path: "ui/**"
+      instructions: >-
+        Check that switching workspaces clears stale state, that permissions
+        match API behavior, and that failed or cancelled runs display correctly.
+    - path: ".github/workflows/**"
+      instructions: >-
+        For external fork PRs, check that untrusted changes cannot run with
+        write tokens or repository secrets. Preserve useful checks for forks.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"

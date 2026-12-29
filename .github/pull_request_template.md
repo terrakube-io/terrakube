@@ -6,7 +6,8 @@
 
 ## Testing
 
-<!-- Required: say what you tested locally. If you could not test it, explain why. -->
+<!-- Give a command or action and the result you saw. If blocked, say what you couldn't test and why.
+Example for a UI fix: switched from workspace A to B and saw only B's runs. -->
 
 ```text
 Ran:
