@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { message } from "antd";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { PublicProviderDetails } from "../PublicProviderDetails";
@@ -40,7 +40,7 @@ beforeEach(() => {
       { version: "main", platforms: linux },
       { version: "4.0.0-beta.1", platforms: linux },
       { version: "3.0.0", platforms: [] },
-      { version: "2.0.0", platforms: linux },
+      { version: "2.0.0", platforms: [...linux, { os: "darwin", arch: "arm64" }, { os: "windows", arch: "amd64" }] },
     ],
   });
 });
@@ -66,15 +66,32 @@ async function confirmImport() {
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/vendor \/ example · 2.0.0/)).toBeInTheDocument();
   expect(within(dialog).getByText("linux/amd64")).toBeInTheDocument();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+  });
 }
 
-it("defaults to the newest supported stable release and names the packages still missing", async () => {
-  add.mockResolvedValue({ provider: { id: "saved" }, missingPlatforms: ["darwin/arm64"] });
+it("explains partial imports before saving the newest supported stable release", async () => {
+  openProvider();
+  fireEvent.click(await screen.findByRole("button", { name: "Add to Terrakube" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("Terrakube imports available platforms and lists any it can’t add.");
+  expect(dialog).not.toHaveTextContent(/retry|refresh/i);
+  expect(add).not.toHaveBeenCalled();
+});
+
+it.each([
+  { missingPlatforms: ["darwin/arm64"], names: "darwin/arm64" },
+  { missingPlatforms: ["darwin/arm64", "windows/amd64"], names: "darwin/arm64 and windows/amd64" },
+])("warns that the saved version is missing $names", async ({ missingPlatforms, names }) => {
+  add.mockResolvedValue({ provider: { id: "saved" }, missingPlatforms });
   openProvider();
   await confirmImport();
   expect(await screen.findByText("Imported provider")).toBeInTheDocument();
-  expect(message.warning).toHaveBeenCalledWith(expect.stringContaining("darwin/arm64"), 8);
+  expect(message.warning).toHaveBeenCalledWith(
+    `Provider vendor/example 2.0.0 added to Acme without packages for ${names}.`,
+    8
+  );
   expect(message.success).not.toHaveBeenCalled();
 });
 

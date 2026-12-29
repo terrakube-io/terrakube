@@ -263,4 +263,6 @@ The provider network mirror does not serve custom providers. With `TerrakubeProv
 
 In **Public Registry Search**, open the provider and choose a version. Terrakube selects the newest stable release with a supported platform when one is available. Choose **Add to Terrakube** to [review the platforms](../images/registry/provider-import.png), then **Add** to save the provider, version and available platform metadata together.
 
-If every platform fails, [retry in the open dialog](../images/registry/provider-import-retry.png). No provider was created. If only some fail, Terrakube lists the missing platforms and retries them during refresh. After a timeout, check the existing provider before trying again.
+If no platform metadata can be downloaded, Terrakube saves nothing. [Try again in the open dialog](../images/registry/provider-import-retry.png). After a timeout, check your registry before trying again.
+
+If only some platforms fail, Terrakube saves the available ones and names the missing platforms in a warning. Some API versions skip existing releases during refresh. Check the saved version’s platform list before running `terraform init`.

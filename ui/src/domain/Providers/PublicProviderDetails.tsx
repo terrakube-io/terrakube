@@ -159,7 +159,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
       if (pending.current !== request) return;
       const added = `Provider ${namespace}/${name} ${selectedVersion} added to ${organizationName}`;
       if (missingPlatforms.length > 0) {
-        message.warning(`${added}. Terrakube will retry ${missingPlatforms.join(", ")}.`, 8);
+        message.warning(`${added} without packages for ${new Intl.ListFormat("en").format(missingPlatforms)}.`, 8);
       } else {
         message.success(added);
       }
@@ -334,9 +334,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
         <Typography.Paragraph strong>
           {namespace} / {name} · {selectedVersion && versionLabel(selectedVersion)}
         </Typography.Paragraph>
-        <Typography.Paragraph>
-          Terrakube will import the available platforms from the public registry and retry any missing ones on refresh.
-        </Typography.Paragraph>
+        <Typography.Paragraph>Terrakube imports available platforms and lists any it can’t add.</Typography.Paragraph>
         <Typography.Paragraph className="public-provider-packages">
           {selected &&
             importPlatforms(selected).map(({ os, arch }) => (
