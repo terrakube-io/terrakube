@@ -1,11 +1,24 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { copyValue } from "@/modules/utils/clipboard";
 import { ModuleDetails } from "../Details";
 
 const permissions = { manageModule: false };
 const mockModuleAttributes: Record<string, unknown> = {};
+const stable = { id: "v1", type: "module_version", attributes: { version: "1.0.0" } };
+const preview = {
+  id: "v2",
+  type: "module_version",
+  attributes: {
+    version: "2.0.0-preview.pr42.g7a153fe",
+    gitTag: "net/v2.0.0-preview.pr42.g7a153fe",
+    commit: "7a153feccad51b5bac133b354046959aa0644d98",
+  },
+};
+let mockIncluded = [stable];
 const mockPost = jest.fn(() => Promise.resolve({}));
 
+jest.mock("@/modules/utils/clipboard", () => ({ copyValue: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/modules/permissions/useOrgPermissions", () => ({
   useOrgPermissions: () => ({ permissions, loading: false }),
 }));
@@ -28,7 +41,7 @@ jest.mock("../../../config/axiosConfig", () => ({
                   ...mockModuleAttributes,
                 },
               },
-              included: [{ id: "v1", type: "version", attributes: { version: "1.0.0" } }],
+              included: mockIncluded,
             },
       }),
     delete: jest.fn(),
@@ -65,9 +78,70 @@ describe("ModuleDetails delete action", () => {
 });
 
 describe("ModuleDetails version refresh", () => {
+  const previous = window._env_;
   afterEach(() => {
+    window._env_ = previous;
     Object.keys(mockModuleAttributes).forEach((key) => delete mockModuleAttributes[key]);
+    mockIncluded = [stable];
     mockPost.mockClear();
+  });
+
+  it("uses a stable version even when an earlier API selected the preview", async () => {
+    mockModuleAttributes.latestVersion = preview.attributes.version;
+    mockIncluded = [preview, stable];
+    renderPage();
+
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent('version = "1.0.0"');
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    fireEvent.click(
+      await screen.findByText(`${preview.attributes.version} (prerelease)`, {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+    expect(usage).toHaveTextContent(`version = "${preview.attributes.version}"`);
+  });
+
+  it("identifies a preview-only module and copies an exact version", async () => {
+    window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "https://registry.example.com:8443" };
+    mockModuleAttributes.name = "123.network";
+    mockModuleAttributes.registryPath = "acme/123.network/aws";
+    mockModuleAttributes.latestVersion = preview.attributes.version;
+    mockIncluded = [preview];
+    renderPage();
+
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("Prerelease");
+    expect(usage).toHaveTextContent('version = "2.0.0-preview.pr42.g7a153fe"');
+    expect(await screen.findByText(preview.attributes.gitTag)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(usage).getByRole("button", { name: "Copy configuration" }));
+    });
+    expect(copyValue).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'module "module_123_network" {\n  source  = "registry.example.com:8443/acme/123.network/aws"\n  version = "2.0.0-preview.pr42.g7a153fe"'
+      )
+    );
+    expect(usage).toHaveTextContent('credentials "registry.example.com:8443"');
+  });
+
+  it("excludes invalid tags and removed releases from the default", async () => {
+    const removed = { id: "gone", type: "module_version", attributes: { version: "2.0.0", status: "removed" } };
+    mockIncluded = [{ id: "bad", type: "module_version", attributes: { version: "branch/x" } }, removed, stable];
+    mockModuleAttributes.latestVersion = "2.0.0";
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent('version = "1.0.0"');
+  });
+
+  it("does not offer a pending version as an installable module", async () => {
+    mockModuleAttributes.latestVersion = "Version pending";
+    mockIncluded = [];
+    renderPage();
+
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("No versions published");
+    expect(usage).not.toHaveTextContent("Version pending");
   });
 
   it("shows why the last refresh failed", async () => {

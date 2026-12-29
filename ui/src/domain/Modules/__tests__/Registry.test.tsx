@@ -29,13 +29,20 @@ const BackButton = () => {
   );
 };
 
-const renderRegistry = (modules: unknown[], initialEntries = ["/organizations/org-1/registry"]) => {
+const renderRegistry = (
+  modules: unknown[],
+  initialEntries = ["/organizations/org-1/registry"],
+  providers = {
+    data: [{ id: "p-1", type: "provider", attributes: { name: "random", hosted: false, imported: false } }],
+    included: [] as unknown[],
+  }
+) => {
   (axiosInstance.get as jest.Mock).mockImplementation((url: string) =>
     Promise.resolve({
       data: url.includes("/module")
         ? { data: modules }
         : url.includes("/provider")
-          ? { data: [{ id: "p-1", type: "provider", attributes: { name: "random" } }] }
+          ? providers
           : { data: { attributes: { name: "acme" } } },
     })
   );
@@ -56,6 +63,49 @@ const renderRegistry = (modules: unknown[], initialEntries = ["/organizations/or
 describe("Registry", () => {
   beforeEach(() => {
     permissions = { manageModule: true, manageProvider: false };
+  });
+
+  it("lists only an installable release for a hosted provider and prefers stable", async () => {
+    const version = (versionNumber: string, status = "active", verified = true, platforms = 1) => ({
+      id: versionNumber,
+      type: "version",
+      attributes: { versionNumber, status, verified },
+      relationships: {
+        provider: { data: { id: "p-1" } },
+        implementation: { data: Array.from({ length: platforms }, () => ({ id: "i" })) },
+      },
+    });
+    renderRegistry([], ["/organizations/org-1/registry?tab=providers"], {
+      data: [{ id: "p-1", type: "provider", attributes: { name: "network", hosted: true, imported: false } }],
+      included: [
+        version("4.0.0", "removed"),
+        version("3.0.0", "active", false),
+        version("2.5.0", "active", true, 0),
+        version("2.0.0-preview.1"),
+        version("1.10.0"),
+        version("1.9.0"),
+      ],
+    });
+    expect(await screen.findByText("1.10.0")).toBeInTheDocument();
+  });
+
+  it("uses the same active stable version as imported provider details", async () => {
+    const version = (versionNumber: string, status = "active", ready = true) => ({
+      type: "version",
+      id: versionNumber,
+      attributes: { versionNumber, status, verified: false },
+      relationships: { provider: { data: { id: "p-1" } }, implementation: { data: ready ? [{ id: "i" }] : [] } },
+    });
+    renderRegistry([], ["/organizations/org-1/registry?tab=providers"], {
+      data: [{ id: "p-1", type: "provider", attributes: { name: "network", hosted: false, imported: true } }],
+      included: [
+        version("3.6.0", "active", false),
+        version("4.0.0-rc.1"),
+        version("3.5.0", "deprecated"),
+        version("3.4.0"),
+      ],
+    });
+    expect(await screen.findByText("3.4.0")).toBeInTheDocument();
   });
 
   it("counts the modules that match the search", async () => {

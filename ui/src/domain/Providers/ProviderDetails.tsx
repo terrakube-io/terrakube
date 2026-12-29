@@ -24,7 +24,14 @@ import VersionStatusModal, {
   versionStatusSuffix,
 } from "@/components/modals/VersionStatusModal";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
-import { parseProviderDescription, registryHostname } from "../Modules/registryHelpers";
+import {
+  isPrerelease,
+  parseProviderDescription,
+  registryHostname,
+  renderRegistryAddress,
+  versionLabel,
+  versionSelectProps,
+} from "../Modules/registryHelpers";
 import {
   deleteHostedProvider,
   deleteImplementation,
@@ -35,8 +42,15 @@ import {
   updateVersionStatus,
 } from "./providerService";
 import { ProviderModel } from "./types";
-import { PlatformInfo, readVersions, VersionInfo } from "./versionInfo";
-import { buildDocsPath, latestPublishedVersion } from "./docs/docsNav";
+import {
+  isInstallableVersion,
+  isPublishedVersion,
+  preferredProviderVersion,
+  PlatformInfo,
+  readVersions,
+  VersionInfo,
+} from "./versionInfo";
+import { buildDocsPath } from "./docs/docsNav";
 import { CustomProviderTag } from "./ProviderList";
 import HostedVersionsTable from "./components/HostedVersionsTable";
 import ProviderActivity from "./components/ProviderActivity";
@@ -93,9 +107,8 @@ export const ProviderDetails = ({ organizationName }: Props) => {
           setVersions(versionList);
           setSelectedVersion((current) => {
             if (!initial && versionList.some((v) => v.versionNumber === current)) return current;
-            const hosted = response.data.attributes.hosted;
             const preferred =
-              (hosted ? latestPublishedVersion(versionList) : undefined) ??
+              preferredProviderVersion(response.data.attributes, versionList) ??
               recommendedVersion(versionList) ??
               versionList[0];
             return preferred?.versionNumber ?? "";
@@ -121,6 +134,7 @@ export const ProviderDetails = ({ organizationName }: Props) => {
 
   const reload = () => load(false);
   const hosted = !!provider?.attributes.hosted;
+  const imported = !!provider?.attributes.imported;
   const providerName = provider?.attributes.name || "";
   const namespace = provider?.attributes.registryNamespace || "";
   const { text: description, source } = parseProviderDescription(provider?.attributes.description);
@@ -141,12 +155,20 @@ export const ProviderDetails = ({ organizationName }: Props) => {
   }, [orgid, providerid, providerName, navigate, hosted]);
 
   const selected = versions.find((v) => v.versionNumber === selectedVersion);
-  const upgradeTo = recommendedVersion(versions)?.versionNumber;
+  const upgradeTo = recommendedVersion(
+    versions.filter((v) => !isPrerelease(v.versionNumber) && isInstallableVersion({ hosted, imported }, v))
+  )?.versionNumber;
   // Removed versions go last, as in the version menus elsewhere.
   const versionOptions = [
     ...versions.filter((v) => v.status !== "removed"),
     ...versions.filter((v) => v.status === "removed"),
-  ].map((v) => ({ value: v.versionNumber, label: v.versionNumber + versionStatusSuffix(v) }));
+  ].map((v) => ({
+    value: v.versionNumber,
+    label:
+      versionLabel(v.versionNumber) +
+      versionStatusSuffix(v) +
+      ((imported || hosted) && v.status !== "removed" && !v.platforms.length ? " (no platforms)" : ""),
+  }));
 
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
     const target = statusTarget;
@@ -239,7 +261,7 @@ export const ProviderDetails = ({ organizationName }: Props) => {
                 {hosted && <CustomProviderTag />}
               </Typography.Title>
               <span className="registry-detail-address">
-                <code>{address}</code>
+                {renderRegistryAddress(address)}
                 <Button
                   type="text"
                   size="small"
@@ -268,12 +290,11 @@ export const ProviderDetails = ({ organizationName }: Props) => {
               )}
               {versions.length > 0 && (
                 <Select
-                  aria-label="Version"
+                  {...versionSelectProps}
                   className="registry-detail-version"
                   value={selectedVersion}
                   onChange={setSelectedVersion}
                   options={versionOptions}
-                  showSearch
                 />
               )}
               <Dropdown
@@ -340,17 +361,32 @@ export const ProviderDetails = ({ organizationName }: Props) => {
                     Version {selected.versionNumber} is no longer served by the registry.
                     {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
                   </Typography.Paragraph>
+                ) : (imported || (hosted && selected?.verified)) && !selected?.platforms.length ? (
+                  <Typography.Paragraph type="secondary">
+                    No platform packages are available for this version yet.
+                    {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
+                  </Typography.Paragraph>
+                ) : hosted && (!selected || !isPublishedVersion(selected)) ? (
+                  <Typography.Paragraph type="secondary">
+                    This version is not published. Verify the signature and upload at least one platform package.
+                  </Typography.Paragraph>
                 ) : (
                   <>
                     <Typography.Paragraph type="secondary">
-                      Add this block to your configuration and run <code className="registry-mono">terraform init</code>
-                      .
+                      {isPrerelease(selectedVersion)
+                        ? "Prerelease. Keep this exact version and review the provider lock file after running "
+                        : "Add this block to your configuration and run "}
+                      <code className="registry-mono">terraform init</code>.
                       {selected?.status === "deprecated" && upgradeTo && upgradeTo !== selected.versionNumber
                         ? ` Version ${selected.versionNumber} is deprecated; consider version ${upgradeTo}.`
                         : ""}
                     </Typography.Paragraph>
                     <pre className="registry-snippet">{snippet}</pre>
-                    <Button type="primary" icon={<CopyOutlined />} onClick={() => copy(snippet, "Configuration")}>
+                    <Button
+                      type="primary"
+                      icon={<CopyOutlined aria-hidden="true" />}
+                      onClick={() => copy(snippet, "Configuration")}
+                    >
                       Copy configuration
                     </Button>
                   </>
