@@ -95,6 +95,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
 const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   const modulePath = `organization/${encodeURIComponent(orgid)}/module/${encodeURIComponent(id)}`;
+  const currentVersionId = useRef<string | undefined>(undefined);
   const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [module, setModule] = useState<ModuleModel>();
   const [moduleName, setModuleName] = useState("...");
@@ -161,7 +162,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       return [...current, item].sort((a, b) => compareDefaultVersions(a.version, b.version));
     });
     const availabilityChanged =
-      version === item.version && (selectedVersion?.status === "removed") !== (item.status === "removed");
+      currentVersionId.current === item.id && (selectedVersion?.status === "removed") !== (item.status === "removed");
     if (module && (!version || availabilityChanged)) showVersion(module.attributes.registryPath, item.version, [item]);
   };
 
@@ -183,10 +184,12 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
 
   // Removed versions are no longer served by the registry, so there is nothing to load for them.
   const showVersion = (path: string, selected: string, versions: ModuleVersionItem[], preferredSubmodule = "") => {
+    const item = versions.find((v) => v.version === selected);
+    currentVersionId.current = item?.id;
     setVersion(selected);
     setSubmodule("");
     setSubmodules([]);
-    if (!selected || versions.find((v) => v.version === selected)?.status === "removed") {
+    if (!selected || item?.status === "removed") {
       detailsRequest.current?.abort();
       setDetails(null);
       setDetailsState(selected ? "removed" : "pending");
@@ -279,6 +282,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       });
     return () => {
       request.abort();
+      currentVersionId.current = undefined;
       detailsRequest.current?.abort();
     };
   }, [orgid, modulePath]);

@@ -25,6 +25,7 @@ const mockPost = jest.fn();
 const mockStatus = jest.fn();
 const mockGet = jest.fn();
 const mockDetails = jest.fn();
+const mockPatch = jest.fn();
 
 const initial = "2026-12-27T20:00:00Z";
 const completed = "2026-12-27T20:01:00Z";
@@ -62,6 +63,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation((url: string) => Promise.resolve(moduleResponse(url.includes("/m2?") ? "m2" : "m1")));
   mockDetails.mockReset().mockResolvedValue({ data: emptyDetails });
+  mockPatch.mockReset();
   mockStatus.mockReset().mockResolvedValue(status(initial));
   mockPost.mockReset().mockResolvedValue({ status: 202 });
 });
@@ -75,7 +77,7 @@ jest.mock("../../../config/axiosConfig", () => ({
   default: {
     get: (...args: [string, unknown]) => mockGet(...args),
     delete: jest.fn(),
-    patch: jest.fn(),
+    patch: (...args: unknown[]) => mockPatch(...args),
   },
   axiosAuxiliary: {
     get: (...args: [string, unknown]) => mockRequest(...args),
@@ -185,6 +187,53 @@ describe("ModuleDetails version refresh", () => {
     await act(async () => resolveDetails({ data: { submodules: [], variables: [], outputs: [], resources: [] } }));
     expect(screen.getAllByText(/Not available because this version was removed/).length).toBeGreaterThan(0);
     expect(mockDetails).toHaveBeenCalledTimes(1);
+  });
+
+  async function changeStatus(remove: boolean) {
+    fireEvent.click(await screen.findByRole("button", { name: /Manage module/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Change status/ }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(await dialog.findByRole("radio", { name: remove ? "Removed" : "Active" }));
+    fireEvent.click(await dialog.findByRole("button", { name: remove ? /Remove version/ : "Save" }));
+  }
+
+  it("clears a removed release's details and fetches them again on restoration", async () => {
+    permissions.manageModule = true;
+    let resolveDetails!: (value: unknown) => void;
+    mockDetails.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveDetails = resolve;
+      })
+    );
+    renderPage();
+    await changeStatus(true);
+    expect(await screen.findAllByText(/Not available because this version was removed/)).not.toHaveLength(0);
+    await act(async () => resolveDetails({ data: { submodules: [], variables: [], outputs: [], resources: [] } }));
+    expect(screen.getAllByText(/Not available because this version was removed/)).not.toHaveLength(0);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await changeStatus(false);
+    await waitFor(() => expect(mockDetails).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Not available because this version was removed/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the newer selection if a status edit finishes late", async () => {
+    permissions.manageModule = true;
+    let resolvePatch!: () => void;
+    mockPatch.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolvePatch = resolve;
+      })
+    );
+    mockIncluded = [stable, { id: "older", type: "module_version", attributes: { version: "0.9.0" } }];
+    renderPage();
+    const versions = await screen.findByRole("combobox", { name: "Version" });
+    await changeStatus(true);
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    fireEvent.mouseDown(versions);
+    fireEvent.click(await screen.findByText("0.9.0", { selector: ".ant-select-item-option-content" }));
+    await act(async () => resolvePatch());
+    expect(await screen.findByRole("region", { name: "Usage" })).toHaveTextContent('version = "0.9.0"');
+    expect(mockDetails).toHaveBeenCalledTimes(2);
   });
 
   it("does not offer a pending version as an installable module", async () => {
