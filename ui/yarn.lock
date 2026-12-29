@@ -5452,7 +5452,7 @@ __metadata:
     graphql: "npm:^17.1.0"
     graphql-ws: "npm:^6.5.0"
     html-react-parser: "npm:^6.1.12"
-    html-to-image: "npm:^1.11.13"
+    html-to-image: "npm:^2.2.5"
     identity-obj-proxy: "npm:^3.0.0"
     jest: "npm:^30.5.2"
     jest-axe: "npm:^11.0.0"
@@ -8126,10 +8126,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"html-to-image@npm:^1.11.13":
-  version: 1.11.13
-  resolution: "html-to-image@npm:1.11.13"
-  checksum: 10c0/03bd7192d87b99499e37ff12a8e2b41ddce4cf8e33a93dfadff18df0f213434c7f1ba8328db2158f4805da07b7aec3c90aec3152908281153217e86784218b10
+"html-to-image@npm:^2.2.5":
+  version: 2.2.5
+  resolution: "html-to-image@npm:2.2.5"
+  checksum: 10c0/0e00eb9cd95c570ae0b9519a1759e752526373d98e52c54f59e51c07e8d28ef5332f6582f5d7951e41d9739ec20b980ac128f12e6737caa307578427609b482d
   languageName: node
   linkType: hard
 
