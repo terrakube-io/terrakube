@@ -30,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -38,7 +39,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -58,7 +58,7 @@ class ProviderRefreshJobTest {
         when(context.getJobDetail()).thenReturn(JobBuilder.newJob(ProviderRefreshJob.class)
                 .usingJobData("providerId", source.id().toString()).build());
         when(transactions.load(source.id())).thenReturn(Optional.of(new Inventory(source, Set.of(), Map.of())));
-        when(transactions.store(eq(source), anyList())).thenAnswer(call -> {
+        when(transactions.store(any(Inventory.class), anyList())).thenAnswer(call -> {
             List<DownloadedPlatform> batch = call.getArgument(1);
             writes.addAll(batch);
             return batch.size();
@@ -93,7 +93,7 @@ class ProviderRefreshJobTest {
                 {"os":"linux","arch":"%s","filename":"coderd.zip","shasum":"%s",
                  "download_url":"https://example.com/coderd.zip","shasums_url":"https://example.com/sums",
                  "shasums_signature_url":"https://example.com/sums.sig",
-                 "signing_keys":{"gpg_public_keys":[{"trust_signature":"%s"}]}}
+                 "signing_keys":{"gpg_public_keys":[{"ascii_armor":"public-key","trust_signature":"%s"}]}}
                 """.formatted(arch, "a".repeat(64), SIGNATURE);
     }
 
@@ -110,17 +110,19 @@ class ProviderRefreshJobTest {
                 Map.of("0.0.22", Set.of(new Platform("linux", "amd64"))))));
         job.execute(context);
         assertThat(requests).containsExactly("/v1/providers/coder/coderd/0.0.22/download/linux/amd64");
-        verify(transactions).store(eq(source), anyList());
+        verify(transactions).store(any(Inventory.class), anyList());
     }
 
     @Test
     void missingOrMismatchedMetadataCannotCreateAnEmptyVersion() {
         for (String invalid : List.of("", "{}", "broken", metadata("arm64"), metadata("amd64").replace("a".repeat(64), ""),
+                metadata("amd64").replace("\"ascii_armor\":\"public-key\",", ""),
+                metadata("amd64").replace("public-key", "  "),
                 metadata("amd64").replace("\"trust_signature\"", "\"key_id\":\"" + "x".repeat(33) + "\",\"trust_signature\""))) {
             registry(release(22), path -> invalid);
             job.execute(context);
         }
-        assertThat(requests).hasSize(6);
+        assertThat(requests).hasSize(8);
         verify(transactions, never()).store(any(), anyList());
         registry(release(22), path -> metadata("amd64"));
         job.execute(context);
@@ -157,7 +159,7 @@ class ProviderRefreshJobTest {
         // A new version appears while the previous batch is still failing.
         registry(catalog + "," + release(size), path -> "{}");
         job.execute(context);
-        assertThat(requests.get(ProviderRefreshJob.BATCH_SIZE)).contains("/0.0." + size + "/");
+        assertThat(requests.get(ProviderRefreshJob.BATCH_SIZE + 1)).contains("/0.0." + size + "/");
         assertThat(requests.stream().distinct()).hasSize(size + 1);
         assertThat(requests.subList(ProviderRefreshJob.BATCH_SIZE, requests.size())).doesNotHaveDuplicates();
         verify(transactions, never()).store(any(), anyList());
@@ -192,6 +194,47 @@ class ProviderRefreshJobTest {
         } finally {
             responses.forEach(response -> response.cancel(false));
         }
+    }
+
+    @Test
+    void aRateLimitedLatestReleaseDoesNotStarveTheResumeCursor() {
+        var releases = IntStream.range(0, 12).mapToObj(this::release).collect(Collectors.joining(","));
+        var data = context.getJobDetail().getJobDataMap();
+        data.put("nextPlatform", "0.0.4/linux/amd64");
+        var client = WebClient.builder().exchangeFunction(request -> {
+            String path = request.url().getPath();
+            if (path.endsWith("/versions")) {
+                return Mono.just(ClientResponse.create(HttpStatus.OK).body("{\"versions\":[" + releases + "]}").build());
+            }
+            requests.add(path);
+            if (path.contains("/0.0.11/")) return Mono.just(ClientResponse.create(HttpStatus.TOO_MANY_REQUESTS).build());
+            return Mono.just(ClientResponse.create(HttpStatus.OK).body(metadata("amd64")).build());
+        }).build();
+        ReflectionTestUtils.setField(job, "webClient", client);
+        job.execute(context);
+        job.execute(context);
+        assertThat(writes).extracting(DownloadedPlatform::version).containsExactly("0.0.4", "0.0.3");
+        assertThat(requests).hasSize(4);
+        assertThat(data.getString("nextPlatform")).isEqualTo("0.0.2/linux/amd64");
+    }
+
+    @Test
+    void aCheckedTimeoutDoesNotDiscardOtherPackages() {
+        var client = WebClient.builder().exchangeFunction(request -> {
+            String path = request.url().getPath();
+            if (path.endsWith("/versions")) {
+                return Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .body("{\"versions\":[" + release(1) + "," + release(2) + "]}").build());
+            }
+            if (path.contains("/0.0.1/")) {
+                return Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .body(reactor.core.publisher.Flux.error(new TimeoutException())).build());
+            }
+            return Mono.just(ClientResponse.create(HttpStatus.OK).body(metadata("amd64")).build());
+        }).build();
+        ReflectionTestUtils.setField(job, "webClient", client);
+        job.execute(context);
+        assertThat(writes).singleElement().extracting(DownloadedPlatform::version).isEqualTo("0.0.2");
     }
 
     @Test

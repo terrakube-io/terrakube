@@ -154,7 +154,8 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
             return response("""
                     {"os":"%s","arch":"%s","filename":"example.zip","shasum":"%s",
                      "download_url":"https://example.com/content.zip","shasums_url":"https://example.com/sums",
-                     "shasums_signature_url":"https://example.com/sums.sig"}
+                     "shasums_signature_url":"https://example.com/sums.sig",
+                     "signing_keys":{"gpg_public_keys":[{"ascii_armor":"public-key"}]}}
                     """.formatted(linux ? "linux" : "darwin", linux ? "amd64" : "arm64", "a".repeat(64)));
         }).build();
         Runnable refreshProvider = refreshWith(provider, client);
@@ -205,7 +206,8 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
             return response("""
                     {"os":"linux","arch":"amd64","filename":"good.zip","shasum":"%s",
                      "download_url":"https://example.com/good.zip","shasums_url":"https://example.com/sums",
-                     "shasums_signature_url":"https://example.com/sums.sig"}
+                     "shasums_signature_url":"https://example.com/sums.sig",
+                     "signing_keys":{"gpg_public_keys":[{"ascii_armor":"public-key"}]}}
                     """.formatted("a".repeat(64)));
         }).build();
         Runnable refreshProvider = refreshWith(provider, client);
@@ -261,7 +263,8 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
             return response("""
                     {"os":"linux","arch":"amd64","filename":"stale.zip","shasum":"%s",
                      "download_url":"https://example.com/stale.zip","shasums_url":"https://example.com/sums",
-                     "shasums_signature_url":"https://example.com/sums.sig"}
+                     "shasums_signature_url":"https://example.com/sums.sig",
+                     "signing_keys":{"gpg_public_keys":[{"ascii_armor":"public-key"}]}}
                     """.formatted("a".repeat(64)));
         }).build();
         Runnable refreshProvider = refreshWith(provider, client);
@@ -273,6 +276,28 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
         assertThat(calls.getLast()).contains("/replacement/");
         assertThat(implementationRepository.findAllByVersionId(existing.getId())).singleElement()
                 .satisfies(platform -> assertThat(platform.getFilename()).isNotEqualTo("stale.zip"));
+    }
+
+    @Test
+    void aVersionDeletedDuringDownloadIsNotRecreated() {
+        var provider = importedProvider();
+        var existing = version(provider, "1.0.0");
+        WebClient client = WebClient.builder().exchangeFunction(request -> {
+            if (request.url().getPath().endsWith("/versions")) {
+                return response("""
+                        {"versions":[{"version":"1.0.0","platforms":[{"os":"linux","arch":"amd64"}]}]}
+                        """);
+            }
+            versionRepository.deleteById(existing.getId());
+            return response("""
+                    {"os":"linux","arch":"amd64","filename":"example.zip","shasum":"%s",
+                     "download_url":"https://example.com/example.zip","shasums_url":"https://example.com/sums",
+                     "shasums_signature_url":"https://example.com/sums.sig",
+                     "signing_keys":{"gpg_public_keys":[{"ascii_armor":"public-key"}]}}
+                    """.formatted("a".repeat(64)));
+        }).build();
+        refreshWith(provider, client).run();
+        assertThat(versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.0.0")).isEmpty();
     }
 
     private Runnable refreshWith(Provider provider, WebClient client) {
