@@ -1,4 +1,4 @@
-import axiosInstance, { axiosRegistry } from "../../config/axiosConfig";
+import axiosInstance, { axiosAuxiliary, axiosRegistry } from "../../config/axiosConfig";
 import { apiUrl } from "../../config/apiUrls";
 import {
   DocsKind,
@@ -105,24 +105,29 @@ export const updateVersionProtocols = async (
   orgId: string,
   providerId: string,
   versionId: string,
-  protocols: string
+  protocols: string,
+  signal?: AbortSignal
 ): Promise<void> => {
-  await axiosInstance.patch(
+  await axiosAuxiliary.patch(
     `organization/${orgId}/provider/${providerId}/version/${versionId}`,
     { data: { type: "version", id: versionId, attributes: { protocols } } },
-    { headers: { "Content-Type": JSON_API_CONTENT_TYPE } }
+    { headers: { "Content-Type": JSON_API_CONTENT_TYPE }, signal }
   );
 };
 
 export const findVersion = async (
   orgId: string,
   providerId: string,
-  versionNumber: string
+  versionNumber: string,
+  signal?: AbortSignal
 ): Promise<{ id: string; protocols: string } | undefined> => {
-  const response = await axiosInstance.get(`organization/${orgId}/provider/${providerId}/version`, {
+  const response = await axiosAuxiliary.get(`organization/${orgId}/provider/${providerId}/version`, {
+    signal,
     params: { "filter[version]": `versionNumber=='${versionNumber}'`, "fields[version]": "versionNumber,protocols" },
   });
-  const version = (response.data.data as ProviderVersionModel[] | undefined)?.[0];
+  const version = (response.data.data as ProviderVersionModel[] | undefined)?.find(
+    (item) => item.attributes.versionNumber === versionNumber
+  );
   return version && { id: version.id, protocols: version.attributes.protocols };
 };
 
@@ -154,9 +159,9 @@ const publishUrl = (organizationName: string, providerName: string, version: str
   );
 
 const progressHandler =
-  (onProgress?: (percent: number) => void) =>
-  ({ loaded, total }: { loaded: number; total?: number }) => {
-    if (onProgress && total) onProgress(Math.round((loaded / total) * 100));
+  (onProgress?: (percent: number) => void, size?: number) =>
+  ({ loaded, total = size }: { loaded: number; total?: number }) => {
+    if (onProgress && total) onProgress(Math.min(100, Math.floor((loaded / total) * 100)));
   };
 
 /** Uploads one release file. The organization name, not its id, is part of the publish URL. */
@@ -165,12 +170,18 @@ export const uploadReleaseFile = async (
   providerName: string,
   version: string,
   file: File,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
 ): Promise<ReleaseUploadResult> => {
-  const response = await axiosInstance.put(
+  // A busy API can return 503 for a single upload. Keep the drawer and the other file results visible.
+  const response = await axiosAuxiliary.put(
     publishUrl(organizationName, providerName, version, `file/${encodeURIComponent(file.name)}`),
     file,
-    { headers: { "Content-Type": "application/octet-stream" }, onUploadProgress: progressHandler(onProgress) }
+    {
+      headers: { "Content-Type": "application/octet-stream" },
+      onUploadProgress: progressHandler(onProgress, file.size),
+      signal,
+    }
   );
   return response.data.data;
 };

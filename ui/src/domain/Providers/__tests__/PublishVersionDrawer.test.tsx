@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { copyValue } from "@/modules/utils/clipboard";
 import PublishVersionDrawer from "../components/PublishVersionDrawer";
 import { findVersion, updateVersionProtocols, uploadReleaseFile } from "../providerService";
 
@@ -7,6 +8,7 @@ const permissions = { manageProvider: true };
 jest.mock("@/modules/permissions/useOrgPermissions", () => ({
   useOrgPermissions: () => ({ permissions, loading: false }),
 }));
+jest.mock("@/modules/utils/clipboard", () => ({ copyValue: jest.fn() }));
 jest.mock("../providerService", () => ({
   uploadReleaseFile: jest.fn(),
   findVersion: jest.fn(),
@@ -17,22 +19,32 @@ const upload = uploadReleaseFile as jest.Mock;
 
 const prefix = "terraform-provider-internal_1.0.0_";
 const releaseFile = (suffix: string) => new File(["content"], prefix + suffix);
+const filesSent = () => upload.mock.calls.map((call) => (call[3] as File).name.slice(prefix.length));
+const release = (...packages: string[]) => ["SHA256SUMS", "SHA256SUMS.sig", ...packages].map(releaseFile);
+const verified = { versionNumber: "1.0.0", verified: true };
+
+const pendingUpload = () => {
+  let finish!: () => void;
+  const response = new Promise((resolve) => {
+    finish = () => resolve(result("accepted"));
+  });
+  return { response, finish: () => act(async () => finish()) };
+};
 
 const renderDrawer = (props: Partial<React.ComponentProps<typeof PublishVersionDrawer>> = {}) => {
   const onPublished = jest.fn();
-  render(
-    <PublishVersionDrawer
-      open
-      orgId="org-1"
-      organizationName="acme"
-      providerId="p1"
-      providerName="internal"
-      onClose={jest.fn()}
-      onPublished={onPublished}
-      {...props}
-    />
-  );
-  return { onPublished };
+  const current = {
+    open: true,
+    orgId: "org-1",
+    organizationName: "acme",
+    providerId: "p1",
+    providerName: "internal",
+    onClose: jest.fn(),
+    onPublished,
+    ...props,
+  };
+  const { rerender } = render(<PublishVersionDrawer {...current} />);
+  return { onPublished, update: (next: typeof props) => rerender(<PublishVersionDrawer {...current} {...next} />) };
 };
 
 const choose = (files: File[]) => {
@@ -54,7 +66,9 @@ const result = (file: string, extra: Record<string, unknown> = {}) => ({
 
 describe("PublishVersionDrawer", () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    upload.mockImplementation(async (_org, _provider, _version, file: File) => result(file.name));
+    (findVersion as jest.Mock).mockResolvedValue({ id: "v1", protocols: "5.0" });
     permissions.manageProvider = true;
   });
 
@@ -62,6 +76,130 @@ describe("PublishVersionDrawer", () => {
     permissions.manageProvider = false;
     renderDrawer();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("stops queued packages and forgets the selected files when publish permission is lost", async () => {
+    const sums = pendingUpload();
+    upload.mockReturnValueOnce(sums.response);
+    const { update } = renderDrawer();
+    choose(release("linux_amd64.zip"));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 3 files" }));
+    permissions.manageProvider = false;
+    update({});
+    expect(upload.mock.calls[0][5].aborted).toBe(true);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await sums.finish();
+    permissions.manageProvider = true;
+    update({});
+    expect(filesSent()).toEqual(["SHA256SUMS"]);
+    expect(screen.queryByTestId("release-file")).not.toBeInTheDocument();
+  });
+
+  describe("hosted provider previews", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const version = "1.1.0-preview.pr42.g0123456789ab";
+    const names = ["SHA256SUMS", "SHA256SUMS.sig", "manifest.json", "linux_amd64.zip"].map(
+      (suffix) => `terraform-provider-internal_${version}_${suffix}`
+    );
+    const bundle = () => names.map((name) => new File(["content"], name));
+    const field = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    const prepare = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Prepare a preview" }));
+      field("Base version", "1.1.0");
+      field("Preview label", "pr42");
+      field("Reviewed commit SHA", sha);
+    };
+
+    it("keeps preview preparation optional and refuses malformed or oversized versions", () => {
+      renderDrawer();
+      expect(screen.queryByLabelText("Base version")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Upload files" })).toBeDisabled();
+      prepare();
+      field("Base version", "01.0.0");
+      field("Preview label", "pr42-");
+      field("Reviewed commit SHA", sha.slice(0, 12));
+      for (const label of ["Base version", "Preview label", "Reviewed commit SHA"]) {
+        expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
+      }
+      expect(screen.queryByText(version)).not.toBeInTheDocument();
+      expect(document.querySelector('input[type="file"]')).toBeDisabled();
+      field("Base version", "123456789.123456789.123456789");
+      field("Preview label", "a".repeat(24));
+      field("Reviewed commit SHA", sha);
+      expect(screen.getByText(/within 64 characters/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Copy version" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel preview" }));
+      expect(document.querySelector('input[type="file"]')).toBeEnabled();
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it("copies the exact preview version and example release filenames without uploading", async () => {
+      jest.mocked(copyValue).mockResolvedValue(undefined);
+      renderDrawer();
+      prepare();
+      expect(screen.getByText(version)).toBeVisible();
+      fireEvent.click(screen.getByText("Expected filenames"));
+      expect(screen.getByText(/manifest is optional/)).toBeVisible();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy version" }));
+        fireEvent.click(screen.getByRole("button", { name: "Copy filenames" }));
+      });
+      expect(copyValue).toHaveBeenNthCalledWith(1, version);
+      expect(copyValue).toHaveBeenNthCalledWith(2, names.join("\n"));
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it("blocks an otherwise complete stable bundle for a preview and resets when the destination changes", async () => {
+      const { update } = renderDrawer();
+      prepare();
+      choose(release("linux_amd64.zip"));
+      expect(await screen.findByText("These files are for version 1.0.0.")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Upload 3 files" })).toBeDisabled();
+      expect(screen.queryByLabelText("Reviewed commit SHA")).not.toBeInTheDocument();
+      expect(screen.queryByText("Cancel preview")).not.toBeInTheDocument();
+      expect(upload).not.toHaveBeenCalled();
+      update({ providerId: "p2" });
+      expect(screen.queryByText(version)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Prepare a preview" }));
+      expect(screen.getByLabelText("Reviewed commit SHA")).toHaveValue("");
+    });
+
+    it("still requires the signature and sends the actual matching files only on upload", async () => {
+      const { onPublished } = renderDrawer();
+      prepare();
+      const [sums, sig, manifest, pkg] = bundle();
+      choose([pkg, sums, manifest]);
+      expect(await screen.findByText(/SHA256SUMS.sig is missing/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Upload 3 files" })).toBeDisabled();
+      choose([sig]);
+      const submit = await screen.findByRole("button", { name: "Upload 4 files" });
+      expect(submit).toBeEnabled();
+      expect(upload).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1));
+      expect(upload).toHaveBeenCalledTimes(4);
+      [sums, sig, manifest, pkg].forEach((file, index) => {
+        expect(upload.mock.calls[index][2]).toBe(version);
+        expect(upload.mock.calls[index][3]).toBe(file);
+      });
+    });
+
+    it("stops a preview before its packages if signature verification fails", async () => {
+      upload
+        .mockResolvedValueOnce(result(names[0], { version, result: "stored" }))
+        .mockRejectedValueOnce(new Error("signature rejected"));
+      renderDrawer();
+      prepare();
+      choose(bundle());
+      fireEvent.click(await screen.findByRole("button", { name: "Upload 4 files" }));
+      expect(await screen.findByText("Refused")).toBeInTheDocument();
+      expect(upload.mock.calls.map((call) => call[3].name)).toEqual(names.slice(0, 2));
+    });
+
+    it("never changes the target version when adding platforms", () => {
+      renderDrawer({ version: verified });
+      expect(screen.queryByText("Prepare a preview")).not.toBeInTheDocument();
+    });
   });
 
   it("uploads the files in order and shows a result for each", async () => {
@@ -89,7 +227,14 @@ describe("PublishVersionDrawer", () => {
       prefix + "manifest.json",
       prefix + "linux_amd64.zip",
     ]);
-    expect(upload).toHaveBeenCalledWith("acme", "internal", "1.0.0", expect.any(File), expect.any(Function));
+    expect(upload).toHaveBeenCalledWith(
+      "acme",
+      "internal",
+      "1.0.0",
+      expect.any(File),
+      expect.any(Function),
+      expect.any(AbortSignal)
+    );
 
     const rows = screen.getAllByTestId("release-file");
     expect(within(rows[0]).getByText("Stored")).toBeInTheDocument();
@@ -100,7 +245,7 @@ describe("PublishVersionDrawer", () => {
     expect(screen.queryByLabelText("Protocol versions")).not.toBeInTheDocument();
     expect(updateVersionProtocols).not.toHaveBeenCalled();
     // Every file went through: uploading the same files again would change nothing.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Upload 4 files" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Files uploaded" })).toBeDisabled());
   });
 
   it("shows the server's refusal and stops the files after it", async () => {
@@ -134,8 +279,11 @@ describe("PublishVersionDrawer", () => {
     expect(within(rows[0]).getByText("Stored")).toBeInTheDocument();
     expect(within(rows[1]).getByText("Refused")).toBeInTheDocument();
     expect(within(rows[2]).getByText("Not uploaded")).toBeInTheDocument();
-    // After a refusal the same files can be sent again, for example once the key is registered.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Upload 3 files" })).toBeEnabled());
+    // Registering the key only requires retrying the signature and the skipped package.
+    fireEvent.click(await screen.findByRole("button", { name: "Retry 2 files" }));
+    await waitFor(() =>
+      expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.sig", "linux_amd64.zip"])
+    );
   });
 
   it("reports invalid choices before any upload", async () => {
@@ -147,9 +295,22 @@ describe("PublishVersionDrawer", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
-  it("asks for the protocol versions without a manifest and sets them after the upload", async () => {
-    upload.mockImplementation(async (_org, _provider, _version, file: File) => result(file.name));
-    (findVersion as jest.Mock).mockResolvedValue({ id: "v1", protocols: "5.0" });
+  it("lets the publisher remove an unrecognised file and rejects overlong protocols before sending anything", async () => {
+    renderDrawer();
+    choose([...release("linux_amd64.zip"), new File(["extra"], "notes.txt")]);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove notes.txt" }));
+    expect(screen.queryByText(/not a release file/)).not.toBeInTheDocument();
+    const input = screen.getByLabelText("Protocol versions");
+    fireEvent.change(input, { target: { value: "5.0,".repeat(16) + "6.0" } });
+    expect(screen.getByRole("button", { name: "Upload 3 files" })).toBeDisabled();
+    fireEvent.change(input, { target: { value: "5.0, 6.0" } });
+    expect(screen.getByRole("button", { name: "Upload 3 files" })).toBeEnabled();
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("waits for the chosen protocols before making a package available without a manifest", async () => {
+    const patch = pendingUpload();
+    (updateVersionProtocols as jest.Mock).mockReturnValueOnce(patch.response);
     const { onPublished } = renderDrawer();
 
     choose([releaseFile("SHA256SUMS"), releaseFile("SHA256SUMS.sig"), releaseFile("linux_amd64.zip")]);
@@ -158,10 +319,196 @@ describe("PublishVersionDrawer", () => {
     fireEvent.change(protocols, { target: { value: "6.0" } });
     fireEvent.click(screen.getByRole("button", { name: "Upload 3 files" }));
 
-    await waitFor(() => expect(updateVersionProtocols).toHaveBeenCalledWith("org-1", "p1", "v1", "6.0"));
-    expect(findVersion).toHaveBeenCalledWith("org-1", "p1", "1.0.0");
+    await waitFor(() =>
+      expect(updateVersionProtocols).toHaveBeenCalledWith("org-1", "p1", "v1", "6.0", expect.any(AbortSignal))
+    );
+    expect(findVersion).toHaveBeenCalledWith("org-1", "p1", "1.0.0", expect.any(AbortSignal));
+    expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig"]);
+    await patch.finish();
     await waitFor(() => expect(onPublished).toHaveBeenCalled());
+    expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig", "linux_amd64.zip"]);
   });
+
+  it("keeps packages waiting when the version lookup fails and retries only unfinished work", async () => {
+    (findVersion as jest.Mock).mockResolvedValueOnce(undefined);
+    renderDrawer();
+    choose(release("linux_amd64.zip"));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 3 files" }));
+    expect(await screen.findByText(/could not find version 1\.0\.0/i)).toBeInTheDocument();
+    expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig"]);
+    expect(screen.getByText("Not uploaded")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry 1 file" }));
+    await waitFor(() => expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig", "linux_amd64.zip"]));
+  });
+
+  it("retries a failed protocol change even when there are no packages", async () => {
+    (updateVersionProtocols as jest.Mock).mockRejectedValueOnce(new Error("Could not save protocols"));
+    const { onPublished } = renderDrawer();
+    choose(release());
+    fireEvent.change(await screen.findByLabelText("Protocol versions"), { target: { value: "5.0, 6.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
+    expect(await screen.findByText(/Could not save protocols/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry protocols" }));
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(2));
+    expect(updateVersionProtocols).toHaveBeenCalledTimes(2);
+    expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig"]);
+    expect(screen.queryByText(/Could not save protocols/)).not.toBeInTheDocument();
+  });
+
+  it("finishes the manifest before starting up to two packages and keeps successful files on retry", async () => {
+    const manifest = pendingUpload();
+    const darwin = pendingUpload();
+    const windows = pendingUpload();
+    const { onPublished } = renderDrawer();
+    upload
+      .mockResolvedValueOnce(result("sums"))
+      .mockResolvedValueOnce(result("sig"))
+      .mockReturnValueOnce(manifest.response)
+      .mockReturnValueOnce(darwin.response)
+      .mockRejectedValueOnce(new Error("ZIP has the wrong checksum"))
+      .mockReturnValueOnce(windows.response);
+    choose(release("manifest.json", "linux_amd64.zip", "windows_arm64.zip", "darwin_arm64.zip"));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 6 files" }));
+    await waitFor(() => expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig", "manifest.json"]));
+    await manifest.finish();
+    expect(await screen.findByText("ZIP has the wrong checksum")).toBeInTheDocument();
+    expect(filesSent().slice(3)).toEqual(["darwin_arm64.zip", "linux_amd64.zip", "windows_arm64.zip"]);
+    expect(onPublished).not.toHaveBeenCalled();
+    await windows.finish();
+    expect(onPublished).not.toHaveBeenCalled();
+    await darwin.finish();
+    expect(onPublished).toHaveBeenCalledTimes(1);
+    choose([releaseFile("linux_amd64.zip")]);
+    await waitFor(() => expect(screen.queryByText("ZIP has the wrong checksum")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /1 file$/ }));
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(2));
+    expect(filesSent().slice(6)).toEqual(["linux_amd64.zip"]);
+  });
+
+  it("stops scheduling after the server runs out of slots and retries remaining packages serially", async () => {
+    const darwin = pendingUpload();
+    const linux = pendingUpload();
+    upload
+      .mockReturnValueOnce(darwin.response)
+      .mockRejectedValueOnce({
+        response: {
+          status: 503,
+          headers: { "retry-after": "0" },
+          data: { errors: [{ code: "too_many_uploads", detail: "Too many packages." }] },
+        },
+      })
+      .mockReturnValueOnce(linux.response);
+    renderDrawer({ version: verified });
+    choose(["darwin_arm64.zip", "linux_amd64.zip", "windows_arm64.zip"].map(releaseFile));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 3 files" }));
+    expect(await screen.findByText("Too many packages.")).toBeInTheDocument();
+    await darwin.finish();
+    expect(filesSent()).toEqual(["darwin_arm64.zip", "linux_amd64.zip"]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry 2 files" }));
+    expect(filesSent().slice(2)).toEqual(["linux_amd64.zip"]);
+    await linux.finish();
+    expect(filesSent().slice(2)).toEqual(["linux_amd64.zip", "windows_arm64.zip"]);
+  });
+
+  it.each([
+    [{ "retry-after": "3" }, 3],
+    [undefined, 10],
+  ] as const)(
+    "respects the retry interval with headers %j without resending files automatically",
+    async (headers, seconds) => {
+      jest.useFakeTimers();
+      try {
+        upload.mockRejectedValueOnce({
+          response: {
+            status: 503,
+            headers,
+            data: { errors: [{ code: "too_many_uploads", detail: "Slots full." }] },
+          },
+        });
+        renderDrawer({ version: verified });
+        choose([releaseFile("darwin_arm64.zip")]);
+        fireEvent.click(await screen.findByRole("button", { name: "Upload 1 file" }));
+        expect(await screen.findByRole("button", { name: `Retry in ${seconds}s` })).toBeDisabled();
+        for (let i = 0; i < seconds; i++) {
+          act(() => {
+            jest.advanceTimersByTime(1000);
+          });
+        }
+        expect(screen.getByRole("button", { name: "Retry 1 file" })).toBeEnabled();
+        expect(upload).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it("can stop an active upload and refresh accepted files without sending more packages", async () => {
+    const onClose = jest.fn();
+    const { onPublished, update } = renderDrawer({ onClose });
+    const platform = pendingUpload();
+    upload
+      .mockResolvedValueOnce(result("sums"))
+      .mockResolvedValueOnce(result("sig"))
+      .mockReturnValue(platform.response);
+    choose(release("darwin_arm64.zip", "linux_amd64.zip", "windows_arm64.zip"));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 5 files" }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(4));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[3][5].aborted).toBe(true);
+    update({ open: false });
+    await platform.finish();
+    expect(upload).toHaveBeenCalledTimes(4);
+    expect(onPublished).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses two package slots, keeps progress local to each file and ignores late progress", async () => {
+    const darwin = pendingUpload();
+    const linux = pendingUpload();
+    const windows = pendingUpload();
+    upload
+      .mockReturnValueOnce(darwin.response)
+      .mockReturnValueOnce(linux.response)
+      .mockReturnValueOnce(windows.response);
+    const { onPublished } = renderDrawer({ version: verified });
+    choose(["darwin_arm64.zip", "linux_amd64.zip", "windows_arm64.zip"].map(releaseFile));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 3 files" }));
+    const report = upload.mock.calls[0][4];
+    act(() => report(75));
+    expect(filesSent()).toEqual(["darwin_arm64.zip", "linux_amd64.zip"]);
+    const rows = screen.getAllByTestId("release-file");
+    expect(within(rows[0]).getByText("75%")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("Waiting")).toBeInTheDocument();
+    act(() => report(100));
+    expect(within(rows[0]).getByText("Checking")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("0 of 3 files accepted");
+    await darwin.finish();
+    expect(filesSent()[2]).toEqual("windows_arm64.zip");
+    act(() => report(100));
+    expect(within(rows[0]).getByText("Published")).toBeInTheDocument();
+    await windows.finish();
+    await linux.finish();
+    expect(screen.getByRole("status")).toHaveTextContent("3 of 3 files accepted");
+    expect(onPublished).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ providerId: "p2" }, { orgId: "org-2" }, { version: verified }, { open: false }])(
+    "discards the previous upload when switching to %j",
+    async (next) => {
+      const sums = pendingUpload();
+      const { onPublished, update } = renderDrawer();
+      upload.mockReturnValueOnce(sums.response);
+      choose(release("linux_amd64.zip"));
+      fireEvent.click(await screen.findByRole("button", { name: "Upload 3 files" }));
+      update(next);
+      expect(upload.mock.calls[0][5].aborted).toBe(true);
+      update({ open: true });
+      await sums.finish();
+      expect(filesSent()).toEqual(["SHA256SUMS"]);
+      expect(onPublished).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("release-file")).not.toBeInTheDocument();
+    }
+  );
 
   it("adds platforms to an existing verified version", async () => {
     upload.mockImplementation(async (_org, _provider, _version, file: File) => result(file.name));
