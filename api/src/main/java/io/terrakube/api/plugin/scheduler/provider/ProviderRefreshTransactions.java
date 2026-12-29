@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.provider;
 
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.repository.ProviderImplementationRepository;
 import io.terrakube.api.repository.ProviderRepository;
 import io.terrakube.api.repository.ProviderVersionRepository;
@@ -29,6 +30,7 @@ public class ProviderRefreshTransactions {
     private final ProviderRepository providers;
     private final ProviderVersionRepository versions;
     private final ProviderImplementationRepository implementations;
+    private final RegistryChangeFeed registryChanges;
     private final EntityManager entityManager;
 
     record Source(UUID id, UUID organization, String namespace, String name) {
@@ -112,6 +114,9 @@ public class ProviderRefreshTransactions {
             metadata.setVersion(version);
             implementations.save(metadata);
             added++;
+        }
+        if (added > 0) {
+            registryChanges.provider(provider.getOrganization().getName(), source.name());
         }
         return added;
     }

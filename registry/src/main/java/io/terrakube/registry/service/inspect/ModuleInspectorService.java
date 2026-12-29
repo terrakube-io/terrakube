@@ -28,6 +28,7 @@ import java.util.zip.ZipInputStream;
  * Replaces the browser downloading the whole archive and parsing HCL client-side.
  */
 @Service
+@org.springframework.cache.annotation.CacheConfig(keyGenerator = "moduleRegistryKeys")
 @AllArgsConstructor
 @Slf4j
 public class ModuleInspectorService {

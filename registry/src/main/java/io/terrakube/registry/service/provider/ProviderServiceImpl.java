@@ -31,6 +31,7 @@ import java.util.stream.Stream;
 
 @Slf4j
 @Service
+@org.springframework.cache.annotation.CacheConfig(keyGenerator = "providerRegistryKeys")
 public class ProviderServiceImpl implements ProviderService {
 
     @Autowired
