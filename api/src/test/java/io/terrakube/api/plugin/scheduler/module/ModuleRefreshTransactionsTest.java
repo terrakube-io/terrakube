@@ -1,8 +1,8 @@
 package io.terrakube.api.plugin.scheduler.module;
 
-import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.vcs.Vcs;

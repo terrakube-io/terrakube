@@ -9,13 +9,17 @@ import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.Normaliz
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
+import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.module.ModuleVersion;
+import io.terrakube.api.rs.team.Team;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectIdRef;
 import org.eclipse.jgit.lib.Ref;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -46,6 +50,9 @@ class RegistryChangeApiTest extends ProviderPublishTestBase {
     @Autowired ModuleVersionRepository moduleVersions;
 
     private Module module;
+    private Organization target;
+    private Team targetTeam;
+    private UUID movedProvider;
 
     @AfterEach
     void cleanUpModule() {
@@ -53,6 +60,13 @@ class RegistryChangeApiTest extends ProviderPublishTestBase {
             moduleVersions.deleteAll(moduleVersions.findAllByModuleId(module.getId()));
             modules.findById(module.getId()).ifPresent(modules::delete);
         }
+        if (movedProvider != null) providerRepository.deleteById(movedProvider);
+        if (targetTeam != null) teamRepository.deleteById(targetTeam.getId());
+        if (target != null) organizationRepository.deleteById(target.getId());
+        module = null;
+        movedProvider = null;
+        targetTeam = null;
+        target = null;
     }
 
     @Test
@@ -179,6 +193,63 @@ class RegistryChangeApiTest extends ProviderPublishTestBase {
         verify(changes).module(ORGANIZATION_NAME, module.getName(), "aws");
         verify(changes).module(ORGANIZATION_NAME, renamed, "google");
         verifyNoMoreInteractions(changes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void movingAModuleAnnouncesOnlyTheOldAndNewAddresses(boolean rename) {
+        createModule();
+        String name = rename ? uniqueName("next") : module.getName();
+        String provider = rename ? "google" : module.getProvider();
+        String attributes = rename ? "\"name\":\"" + name + "\",\"provider\":\"google\"" : "";
+        String path = "/api/v1/organization/" + ORGANIZATION_ID + "/module/" + module.getId();
+        move(path, "module", module.getId(), attributes);
+        assertThat(modules.findById(module.getId()).orElseThrow().getOrganization().getId()).isEqualTo(target.getId());
+
+        verify(changes).module(ORGANIZATION_NAME, module.getName(), "aws");
+        verify(changes).module(target.getName(), name, provider);
+        verifyNoMoreInteractions(changes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void movingAProviderAnnouncesOnlyTheOldAndNewAddresses(boolean rename) {
+        var provider = provider(false);
+        movedProvider = provider.getId();
+        String name = rename ? uniqueName("next") : provider.getName();
+        move(providerPath(provider), "provider", movedProvider, rename ? "\"name\":\"" + name + "\"" : "");
+        assertThat(providerRepository.findById(movedProvider).orElseThrow().getOrganization().getId()).isEqualTo(target.getId());
+
+        verify(changes).provider(ORGANIZATION_NAME, provider.getName());
+        verify(changes).provider(target.getName(), name);
+        verifyNoMoreInteractions(changes);
+    }
+
+    private void move(String path, String type, UUID id, String attributes) {
+        target = new Organization();
+        target.setName(uniqueName("destination"));
+        target = organizationRepository.saveAndFlush(target);
+        targetTeam = new Team();
+        targetTeam.setOrganization(target);
+        targetTeam.setName("TERRAKUBE_ADMIN");
+        targetTeam.setRole("admin");
+        targetTeam.setManageState(true);
+        targetTeam.setManageCollection(true);
+        targetTeam.setManageJob(true);
+        targetTeam.setManageWorkspace(true);
+        targetTeam.setManageModule(true);
+        targetTeam.setManageProvider(true);
+        targetTeam.setManageVcs(true);
+        targetTeam.setManageTemplate(true);
+        targetTeam.setManagePolicies(true);
+        targetTeam.setPlanJob(true);
+        targetTeam.setApproveJob(true);
+        targetTeam.setDestroyJob(true);
+        targetTeam = teamRepository.saveAndFlush(targetTeam);
+        jsonApi(generatePAT("TERRAKUBE_ADMIN", MANAGER), "PATCH", path, """
+                {"data":{"type":"%s","id":"%s","attributes":{%s},
+                  "relationships":{"organization":{"data":{"type":"organization","id":"%s"}}}}}
+                """.formatted(type, id, attributes, target.getId())).statusCode(204);
     }
 
     private void createModule() {

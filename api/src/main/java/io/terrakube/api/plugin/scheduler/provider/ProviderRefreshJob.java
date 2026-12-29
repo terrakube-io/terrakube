@@ -59,8 +59,14 @@ public class ProviderRefreshJob implements Job {
     @Autowired
     private ObjectMapper objectMapper;
     private final WebClient webClient;
+    private final Duration downloadTimeout;
 
     public ProviderRefreshJob() {
+        this(Duration.ofSeconds(10));
+    }
+
+    ProviderRefreshJob(Duration downloadTimeout) {
+        this.downloadTimeout = downloadTimeout;
         webClient = WebClient.builder()
                 .baseUrl("https://registry.terraform.io")
                 .defaultHeaders(h -> {
@@ -215,7 +221,7 @@ public class ProviderRefreshJob implements Job {
                 .switchIfEmpty(Mono.error(new IllegalArgumentException("Empty provider metadata")))
                 .map(this::readJson)
                 .map(json -> new DownloadedPlatform(request.version(), request.protocols(), metadata(json, request.platform())))
-                .timeout(Duration.ofSeconds(10));
+                .timeout(downloadTimeout);
     }
 
     private JsonNode readJson(String response) {

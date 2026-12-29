@@ -76,6 +76,8 @@ public class Module extends GenericAuditFields {
     private int downloadQuantity = 0;
 
     @UpdatePermission(expression = "user is a superuser")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @ManyToOne
     private Organization organization;
 
