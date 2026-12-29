@@ -37,6 +37,14 @@ describe("registryHostname", () => {
 });
 
 describe("parseProviderDescription", () => {
+  it("keeps words containing source and only removes the label next to a link", () => {
+    expect(
+      parseProviderDescription("Azure subscriptions and resource groups. Source: https://github.com/acme/x").text
+    ).toBe("Azure subscriptions and resource groups.");
+    expect(parseProviderDescription("Open source https://github.com/acme/x").text).toBe("Open source");
+    expect(parseProviderDescription("Source HTTPS://github.com/acme/x").source?.label).toBe("acme/x");
+    expect(parseProviderDescription("Source control for resources").text).toBe("Source control for resources");
+  });
   it("drops a .git suffix so links built on the URL resolve", () => {
     expect(parseProviderDescription("Source: https://github.com/acme/terraform-provider-x.git").source).toEqual({
       url: "https://github.com/acme/terraform-provider-x",
