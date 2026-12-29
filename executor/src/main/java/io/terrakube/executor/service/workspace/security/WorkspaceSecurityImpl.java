@@ -120,12 +120,15 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
         return url;
     }
 
-    /** The CLI configuration block for the mirror, or an empty string when it is off or cannot be built. */
+    /** An empty block enables implicit direct installation. Never omit it in mirror-only mode. */
     String providerInstallationBlock(String organizationName) {
         if (!providerMirrorEnabled) {
             return "";
         }
         if (organizationName == null || organizationName.isBlank() || providerMirrorRegistryUrl.isEmpty()) {
+            if (providerMirrorOnly) {
+                throw new IllegalStateException("Provider mirror-only mode requires an organization name and registry URL");
+            }
             log.warn("Provider mirror is enabled but the organization name or the registry URL is unknown: providers are installed from their origin");
             return "";
         }
@@ -221,6 +224,7 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
                                         String jobId, String stepId) {
 
         if (bootstrapAuthEnabled) return;
+        String mirrorBlock = providerInstallationBlock(organizationName);
         String token = generateAccessToken(60, organizationId, workspaceId, jobId, stepId);
         String credentialFileContent = String.format(CREDENTIALS_CONTENT, registryDomain, token);
         String credentialFileContent2 = "";
@@ -243,16 +247,14 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
                     )
             );
             synchronized (this) {
-                FileUtils.writeStringToFile(credentialFile, credentialFileContent, Charset.defaultCharset(), false);
-                FileUtils.writeStringToFile(credentialFile, "\n", Charset.defaultCharset(), true);
-                FileUtils.writeStringToFile(credentialFile, credentialFileContent2, Charset.defaultCharset(), true);
-                String mirrorBlock = providerInstallationBlock(organizationName);
-                if (!mirrorBlock.isEmpty()) {
-                    FileUtils.writeStringToFile(credentialFile, "\n" + mirrorBlock, Charset.defaultCharset(), true);
-                }
-
+                String contents = credentialFileContent + "\n" + credentialFileContent2
+                        + (mirrorBlock.isEmpty() ? "" : "\n" + mirrorBlock);
+                FileUtils.writeStringToFile(credentialFile, contents, Charset.defaultCharset(), false);
             }
         } catch (IOException e) {
+            if (providerMirrorEnabled && providerMirrorOnly) {
+                throw new IllegalStateException("Could not write the mirror-only CLI configuration", e);
+            }
             log.error(e.getMessage());
         }
     }
@@ -265,9 +267,9 @@ public class WorkspaceSecurityImpl implements WorkspaceSecurity {
     @Override
     public Path initCredentials(io.terrakube.executor.service.mode.TerraformJob job) throws IOException {
         if (!bootstrapAuthEnabled) return null;
+        String mirrorBlock = providerInstallationBlock(job.getOrganizationName());
         String token = executorTokenManager.runnerToken("registry", job.getWorkspaceId(), job.getJobId(), job.getStepId());
-        String contents = String.format(CREDENTIALS_CONTENT, registryDomain, token)
-                + "\n" + providerInstallationBlock(job.getOrganizationName());
+        String contents = String.format(CREDENTIALS_CONTENT, registryDomain, token) + "\n" + mirrorBlock;
         return temporaryConfig(contents);
     }
 

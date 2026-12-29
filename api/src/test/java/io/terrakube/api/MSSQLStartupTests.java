@@ -6,8 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Timestamp;
 import java.util.UUID;
 
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import liquibase.Contexts;
+import liquibase.Liquibase;
+import liquibase.database.DatabaseFactory;
+import liquibase.database.jvm.JdbcConnection;
+import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.Test;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
@@ -15,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -27,6 +34,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
+import io.terrakube.api.plugin.scheduler.module.StableModuleLatestMigration;
 import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventDispatchService;
 import io.terrakube.api.repository.AgentRepository;
 import io.terrakube.api.repository.HistoryRepository;
@@ -47,6 +55,8 @@ import io.terrakube.api.rs.workspace.history.History;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEvent;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEventStatus;
 import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
+import liquibase.database.core.MSSQLDatabase;
+import liquibase.exception.CustomChangeException;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -121,6 +131,34 @@ class MSSQLStartupTests {
     private EntityManager entityManager;
 
     @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void moduleSourceUpgradeIndexesExpandedUnicodeOnSqlServer() throws Exception {
+        // Exercise the real backfill before the index exists, separate from the bootstrapped schema.
+        try (var connection = mssqlServerContainer.createConnection("");
+             var sql = connection.createStatement()) {
+            sql.execute("CREATE DATABASE module_source_upgrade");
+            connection.setCatalog("module_source_upgrade");
+            sql.execute("CREATE TABLE module (id varchar(36) PRIMARY KEY, source varchar(1024) COLLATE Turkish_100_CI_AS)");
+            String source = "https://git.example.test/org/" + "İ".repeat(900) + ".git";
+            try (var insert = connection.prepareStatement("INSERT INTO module (id, source) VALUES ('test', ?)")) {
+                insert.setString(1, source);
+                insert.executeUpdate();
+            }
+            var db = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            var migration = new Liquibase("db/changelog/local/changelog-2.35.0-module-normalized-source.xml",
+                    new ClassLoaderResourceAccessor(), db);
+            migration.update(new Contexts());
+
+            try (var row = sql.executeQuery("SELECT source, normalized_source, DATALENGTH(normalized_source) FROM module")) {
+                assertThat(row.next()).isTrue();
+                assertThat(row.getString(1)).isEqualTo(source);
+                assertThat(row.getString(2)).isEqualTo(RepoUrlNormalizer.sourceLookupKey(source));
+                assertThat(row.getInt(3)).isEqualTo(64);
+            }
+        }
+    }
+
+    @Test
     void projectSummaryAggregateRunsOnSqlServer() {
         ProjectSummaryDatabaseCheck.run(organizationRepository, projectRepository, workspaceRepository, entityManager);
     }
@@ -144,6 +182,38 @@ class MSSQLStartupTests {
         assertThat(workspaceRepository.detachDeletedFromProject(project.getId().toString())).isEqualTo(1);
         assertThat(live.getId()).isNotNull();
         assertThat(removed.getId()).isNotNull();
+    }
+
+    @Test
+    void verifiesAFullPageOfCachedModuleDefaultsOnSqlServer(@Autowired JdbcTemplate jdbc) {
+        Organization organization = new Organization();
+        organization.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
+        String org = organizationRepository.saveAndFlush(organization).getId().toString();
+        jdbc.batchUpdate("""
+                INSERT INTO module (id, name, organization_id, provider, source, latest_version)
+                VALUES (?, ?, ?, 'aws', 'https://example.test/network.git', '2.0.0-rc.1')
+                """, java.util.stream.IntStream.range(0, 128)
+                .mapToObj(i -> new Object[] { UUID.randomUUID().toString(), "network-" + i, org }).toList());
+        jdbc.update("""
+                INSERT INTO module_version (id, module_id, version, status, commit_info)
+                SELECT NEWID(), id, '1.0.0', CASE WHEN name = 'network-0' THEN 'removed' ELSE 'active' END, 'seed'
+                FROM module WHERE organization_id = ?
+                """, org);
+
+        entityManager.unwrap(org.hibernate.Session.class).doWork(connection -> {
+            try {
+                MSSQLDatabase database = new MSSQLDatabase();
+                database.setConnection(new liquibase.database.jvm.JdbcConnection(connection));
+                database.setDefaultSchemaName("dbo");
+                new StableModuleLatestMigration().execute(database);
+            } catch (CustomChangeException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        String count = "SELECT COUNT(*) FROM module WHERE organization_id = ? AND latest_version = ?";
+        assertThat(jdbc.queryForObject(count, Integer.class, org, "1.0.0")).isEqualTo(127);
+        assertThat(jdbc.queryForObject(count, Integer.class, org, "Version pending")).isOne();
     }
 
     private Workspace workspaceIn(Organization organization, io.terrakube.api.rs.project.Project project, boolean deleted) {
