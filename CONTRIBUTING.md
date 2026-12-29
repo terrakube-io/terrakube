@@ -60,9 +60,12 @@ CodeRabbit may ask for missing details on behavior changes. This is advisory.
 
 ### CodeRabbit reviews
 
-CodeRabbit automatically reviews pull requests to `main` and maintenance branches
-such as `release/2.34.X` when they're ready for review. Drafts skip automatic
-review. Maintainers make the final decision. If a suggestion doesn't fit your
+CodeRabbit automatically reviews pull requests to `main` when they're ready
+for review. Drafts skip automatic review. On maintenance branches such as
+`release/2.34.X`, automatic review depends on which configuration CodeRabbit
+loads for the pull request. Coverage can vary, especially for forks.
+
+Maintainers make the final decision. If a suggestion doesn't fit your
 change, reply in the thread and explain why.
 
 To control reviews, post one of these commands as a pull request comment.
