@@ -1,4 +1,5 @@
 import type { AxiosError } from "axios";
+import { DateTime } from "luxon";
 import { mapWithLimit } from "@/modules/utils/mapWithLimit";
 import { findVersion, updateVersionProtocols, uploadReleaseFile } from "./providerService";
 import type { ReleaseUploadResult } from "./types";
@@ -23,6 +24,17 @@ type ReleaseUpload = {
   setStatus: (name: string, status: FileStatus) => void;
 };
 
+function retryDeadline(header: unknown, fallbackSeconds: number) {
+  const now = Date.now();
+  const value = typeof header === "string" || typeof header === "number" ? String(header).trim() : "";
+  // Date.parse also accepts fractional numbers and unrelated date formats. Only accept HTTP dates.
+  if (value) {
+    const deadline = /^\d+$/.test(value) ? now + Number(value) * 1000 : DateTime.fromHTTP(value).toMillis();
+    if (Number.isSafeInteger(deadline)) return deadline;
+  }
+  return now + fallbackSeconds * 1000;
+}
+
 export async function uploadRelease({
   orgId,
   organizationName,
@@ -35,7 +47,7 @@ export async function uploadRelease({
   signal,
   setStatus,
 }: ReleaseUpload) {
-  const outcome = { accepted: false, serial, retryAt: 0, protocolsError: "" };
+  const outcome = { writeStarted: false, accepted: false, serial, retryAt: 0, protocolsError: "" };
   let paused = false;
 
   const refuse = (error: unknown) => {
@@ -46,10 +58,7 @@ export async function uploadRelease({
     if (code === "too_many_uploads") outcome.serial = true;
     // Split-host deployments may not expose Retry-After through CORS. Use the publish API defaults there.
     const fallback = code === "too_many_uploads" ? 10 : code === "storage_unavailable" ? 5 : 0;
-    const seconds = Number(response?.headers?.["retry-after"] ?? fallback);
-    if (Number.isSafeInteger(seconds) && seconds > 0) {
-      outcome.retryAt = Math.max(outcome.retryAt, Date.now() + seconds * 1000);
-    }
+    outcome.retryAt = Math.max(outcome.retryAt, retryDeadline(response?.headers?.["retry-after"], fallback));
     return uploadRefusal(error);
   };
 
@@ -61,6 +70,7 @@ export async function uploadRelease({
     };
     progress(0);
     try {
+      outcome.writeStarted = true;
       const result = await uploadReleaseFile(organizationName, providerName, version, file, progress, signal);
       if (signal.aborted) return false;
       setStatus(file.name, { state: "done", result });
@@ -89,6 +99,7 @@ export async function uploadRelease({
         return outcome;
       }
       if (!signal.aborted && target.protocols !== protocols) {
+        outcome.writeStarted = true;
         await updateVersionProtocols(orgId, providerId, target.id, protocols, signal);
         outcome.accepted = true;
       }

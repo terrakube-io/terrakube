@@ -1,6 +1,6 @@
 import { CloseOutlined, InboxOutlined } from "@ant-design/icons";
 import { Alert, Button, Drawer, Flex, Form, Input, Progress, Tag, Typography, Upload } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import { previewVersion } from "@/modules/utils/previewVersion";
 import { planReleaseUpload, releaseFileName } from "../releaseFiles";
@@ -19,7 +19,7 @@ type Props = {
   // Set for "Add platform": the files are added to this version.
   version?: { versionNumber: string; verified?: boolean };
   onClose: () => void;
-  // Refresh the parent after any accepted file or protocol change.
+  // A stopped request may also have committed before the client saw its response.
   onPublished: () => void;
 };
 
@@ -34,7 +34,6 @@ const PROTOCOLS = /^\d+\.\d+(,\d+\.\d+)*$/;
 
 export default function PublishVersionDrawer(props: Props) {
   const { permissions } = useOrgPermissions();
-  if (!props.open || !permissions.manageProvider) return null;
   // The selection, requests and accepted files belong to exactly one destination.
   const { orgId, organizationName, providerId, providerName, version } = props;
   const target = JSON.stringify([
@@ -45,10 +44,32 @@ export default function PublishVersionDrawer(props: Props) {
     version?.versionNumber,
     version?.verified,
   ]);
-  return <PublishSession key={target} {...props} />;
+  // A stopped upload may settle after the drawer closes. Discard its refresh if the
+  // provider changes, permission is lost, the parent unmounts or a new session opens.
+  const stopped = useRef<AbortSignal | null>(null);
+  useLayoutEffect(
+    () => () => {
+      stopped.current = null;
+    },
+    [orgId, organizationName, providerId, providerName, permissions.manageProvider]
+  );
+  useLayoutEffect(() => {
+    if (props.open) stopped.current = null;
+  }, [props.open, target]);
+  if (!props.open || !permissions.manageProvider) return null;
+  return <PublishSession key={target} {...props} stopped={stopped} />;
 }
 
-function PublishSession({ orgId, organizationName, providerId, providerName, version, onClose, onPublished }: Props) {
+function PublishSession({
+  orgId,
+  organizationName,
+  providerId,
+  providerName,
+  version,
+  onClose,
+  onPublished,
+  stopped,
+}: Props & { stopped: React.RefObject<AbortSignal | null> }) {
   const [files, setFiles] = useState<File[]>([]);
   const [preview, setPreview] = useState<PreviewFields>();
   const [statuses, setStatuses] = useState<Record<string, FileStatus>>({});
@@ -59,7 +80,7 @@ function PublishSession({ orgId, organizationName, providerId, providerName, ver
   const [waitSeconds, setWaitSeconds] = useState(0);
   const activeUpload = useRef<AbortController | null>(null);
 
-  useEffect(() => () => activeUpload.current?.abort(), []);
+  useLayoutEffect(() => () => activeUpload.current?.abort(), []);
   useEffect(() => {
     if (!waitSeconds) return;
     const timer = setTimeout(() => setWaitSeconds(waitSeconds - 1), 1000);
@@ -115,7 +136,13 @@ function PublishSession({ orgId, organizationName, providerId, providerName, ver
         signal: controller.signal,
         setStatus: (name, status) => setStatuses((current) => ({ ...current, [name]: status })),
       });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        if (stopped.current === controller.signal) {
+          stopped.current = null;
+          if (result.writeStarted) onPublished();
+        }
+        return;
+      }
       setProtocolsError(result.protocolsError);
       setSerial(result.serial);
       setWaitSeconds(Math.max(0, Math.ceil((result.retryAt - Date.now()) / 1000)));
@@ -128,8 +155,8 @@ function PublishSession({ orgId, organizationName, providerId, providerName, ver
 
   const close = () => {
     if (activeUpload.current) {
+      stopped.current = activeUpload.current.signal;
       activeUpload.current.abort();
-      if (accepted) onPublished();
     }
     onClose();
   };
@@ -299,7 +326,7 @@ function PublishSession({ orgId, organizationName, providerId, providerName, ver
             <Input
               id="release-protocols"
               value={protocols}
-              disabled={uploading || published}
+              disabled={uploading || published || finished}
               onChange={(e) => setProtocols(e.target.value)}
             />
           </Form.Item>

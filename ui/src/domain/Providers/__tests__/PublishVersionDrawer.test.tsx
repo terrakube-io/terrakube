@@ -348,11 +348,32 @@ describe("PublishVersionDrawer", () => {
     fireEvent.change(await screen.findByLabelText("Protocol versions"), { target: { value: "5.0, 6.0" } });
     fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
     expect(await screen.findByText(/Could not save protocols/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Protocol versions")).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Retry protocols" }));
     await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(2));
     expect(updateVersionProtocols).toHaveBeenCalledTimes(2);
     expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig"]);
     expect(screen.queryByText(/Could not save protocols/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Protocol versions")).toBeDisabled();
+  });
+
+  it("locks saved protocols after the checksums and signature until there is another file to send", async () => {
+    const { onPublished } = renderDrawer();
+    choose(release());
+    const input = await screen.findByLabelText("Protocol versions");
+    fireEvent.change(input, { target: { value: "5.0, 6.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
+    expect(await screen.findByRole("button", { name: "Files uploaded" })).toBeDisabled();
+    expect(input).toBeDisabled();
+    expect(updateVersionProtocols).toHaveBeenCalledWith("org-1", "p1", "v1", "5.0,6.0", expect.any(AbortSignal));
+    choose([releaseFile("linux_amd64.zip")]);
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.change(input, { target: { value: "6.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload 1 file" }));
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(2));
+    expect(updateVersionProtocols).toHaveBeenLastCalledWith("org-1", "p1", "v1", "6.0", expect.any(AbortSignal));
+    expect(filesSent()).toEqual(["SHA256SUMS", "SHA256SUMS.sig", "linux_amd64.zip"]);
+    expect(input).toBeDisabled();
   });
 
   it("finishes the manifest before starting up to two packages and keeps successful files on retry", async () => {
@@ -411,30 +432,34 @@ describe("PublishVersionDrawer", () => {
   });
 
   it.each([
-    [{ "retry-after": "3" }, 3],
-    [undefined, 10],
+    [{ "retry-after": "3" }, 3, "too_many_uploads"],
+    [{ "retry-after": "Wed, 21 Oct 2015 07:28:04 GMT" }, 4, "too_many_uploads"],
+    [{ "retry-after": "Wed, 21 Oct 2015 07:27:59 GMT" }, 0, "too_many_uploads"],
+    [{ "retry-after": "2.5" }, 10, "too_many_uploads"],
+    [{ "retry-after": "invalid" }, 5, "storage_unavailable"],
+    [undefined, 10, "too_many_uploads"],
   ] as const)(
     "respects the retry interval with headers %j without resending files automatically",
-    async (headers, seconds) => {
-      jest.useFakeTimers();
+    async (headers, seconds, code) => {
+      jest.useFakeTimers({ now: new Date("2015-10-21T07:28:00Z") });
       try {
         upload.mockRejectedValueOnce({
           response: {
             status: 503,
             headers,
-            data: { errors: [{ code: "too_many_uploads", detail: "Slots full." }] },
+            data: { errors: [{ code, detail: "Temporarily unavailable." }] },
           },
         });
         renderDrawer({ version: verified });
         choose([releaseFile("darwin_arm64.zip")]);
         fireEvent.click(await screen.findByRole("button", { name: "Upload 1 file" }));
-        expect(await screen.findByRole("button", { name: `Retry in ${seconds}s` })).toBeDisabled();
+        if (seconds) expect(await screen.findByRole("button", { name: `Retry in ${seconds}s` })).toBeDisabled();
         for (let i = 0; i < seconds; i++) {
           act(() => {
             jest.advanceTimersByTime(1000);
           });
         }
-        expect(screen.getByRole("button", { name: "Retry 1 file" })).toBeEnabled();
+        expect(await screen.findByRole("button", { name: "Retry 1 file" })).toBeEnabled();
         expect(upload).toHaveBeenCalledTimes(1);
       } finally {
         jest.useRealTimers();
@@ -456,10 +481,58 @@ describe("PublishVersionDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop and close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[3][5].aborted).toBe(true);
+    expect(onPublished).not.toHaveBeenCalled();
     update({ open: false });
     await platform.finish();
     expect(upload).toHaveBeenCalledTimes(4);
     expect(onPublished).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes after stopping the first PUT even if the server accepted it just before cancellation", async () => {
+    const sums = pendingUpload();
+    upload.mockReturnValueOnce(sums.response);
+    const onClose = jest.fn();
+    const { onPublished, update } = renderDrawer({ onClose });
+    choose(release("linux_amd64.zip"));
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 3 files" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0][5].aborted).toBe(true);
+    update({ open: false });
+    expect(onPublished).not.toHaveBeenCalled();
+    await sums.finish();
+    expect(onPublished).toHaveBeenCalledTimes(1);
+    expect(filesSent()).toEqual(["SHA256SUMS"]);
+  });
+
+  it("refreshes an existing version when its first package request rejects on abort", async () => {
+    upload.mockImplementationOnce(
+      (_org, _provider, _version, _file, _progress, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
+    );
+    const { onPublished, update } = renderDrawer({ version: verified });
+    choose([releaseFile("linux_amd64.zip")]);
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 1 file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and close" }));
+    update({ open: false, version: undefined });
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    { open: false, providerId: "p2" },
+    { open: true, version: verified },
+  ])("does not refresh a new destination after stopping the previous PUT and switching to %j", async (next) => {
+    const sums = pendingUpload();
+    upload.mockReturnValueOnce(sums.response);
+    const { onPublished, update } = renderDrawer();
+    choose(release());
+    fireEvent.click(await screen.findByRole("button", { name: "Upload 2 files" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and close" }));
+    update({ open: false });
+    update(next);
+    await sums.finish();
+    expect(onPublished).not.toHaveBeenCalled();
+    expect(filesSent()).toEqual(["SHA256SUMS"]);
   });
 
   it("uses two package slots, keeps progress local to each file and ignores late progress", async () => {
