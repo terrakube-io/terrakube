@@ -657,6 +657,10 @@ describe("PolicyChecksOutput", () => {
       expect(document.querySelector(".ant-select-loading")).not.toBeInTheDocument();
     });
 
+    const addressInput = screen.getByLabelText("Resource address");
+    expect(addressInput).toHaveValue("azurerm_network_security_rule.allow_ssh");
+    fireEvent.change(addressInput, { target: { value: "" } });
+    expect(screen.getByPlaceholderText("Why this rule does not apply here")).toHaveValue("");
     const ticketInput = screen.getByPlaceholderText("SEC-8842");
     const neverExpiresSwitch = screen.getByRole("switch", { name: "Never expires" });
 

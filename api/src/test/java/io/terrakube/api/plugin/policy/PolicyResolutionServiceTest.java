@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.policy;
 
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyContext;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyExemptionContext;
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.repository.PolicyAttachmentRepository;
@@ -244,6 +245,7 @@ class PolicyResolutionServiceTest {
         PolicyExemption pe = new PolicyExemption();
         pe.setId(UUID.randomUUID());
         pe.setPolicySet(policySet);
+        pe.setResourceAddress("module.db.aws_instance.node[0]");
         pe.setRuleId("azure_apim_no_public_network");
         pe.setTicketReference("SEC-9988");
         pe.setJustification("Legacy billing integration migration in progress");
@@ -257,6 +259,15 @@ class PolicyResolutionServiceTest {
         assertEquals(1, exemptions.size());
 
         PolicyExemptionContext ec = exemptions.get(0);
+        assertEquals("module.db.aws_instance.node[0]", ec.getResourceAddress());
+        ExecutorContext dispatch = new ExecutorContext();
+        PolicyExemptionContext broad = PolicyExemptionContext.builder().ruleId(ec.getRuleId()).build();
+        dispatch.assignPolicyExemptions(java.util.Arrays.asList(ec, null, broad));
+        assertEquals(List.of(broad), dispatch.getPolicyExemptionList());
+        assertEquals(List.of(ec), dispatch.getResourcePolicyExemptionList());
+        dispatch.assignPolicyExemptions(null);
+        assertTrue(dispatch.getPolicyExemptionList().isEmpty());
+        assertTrue(dispatch.getResourcePolicyExemptionList().isEmpty());
         assertEquals("azure_apim_no_public_network", ec.getRuleId());
         assertEquals("SEC-9988", ec.getTicketReference());
         assertEquals("Legacy billing integration migration in progress", ec.getJustification());

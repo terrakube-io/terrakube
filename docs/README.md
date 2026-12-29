@@ -16,6 +16,7 @@ The full user and administrator documentation is at [docs.terrakube.io](https://
 | [Per-job Terraform variables](ops/job-variables.md) | You want to pass `TF_VAR_*` values to a single run. |
 | [SSH host key verification](ops/ssh-host-key-verification.md) | A git clone over SSH is refused because of its host key, or you use a self-hosted git server over SSH. |
 | [Execution settings](ops/execution-settings.md) | You want to configure inherited execution modes and agent pools. |
+| [Resource-specific policy exemptions](ops/policy-exemptions.md) | You want to waive one Terraform resource or are upgrading an executor fleet. |
 | [JVM direct memory limit](ops/jvm-direct-memory.md) | A service logs `OutOfDirectMemoryError`, or a container stops starting after an image upgrade because the memory calculator runs out of room. |
 | [Request header size](ops/api-request-header-size.md) | The UI shows "Network Error" or `terraform init` fails for users in many groups, or the API or the registry logs `Request header is too large`. |
 | [Single-domain route table](single-domain/README.md) | You add an endpoint under a new root path, or change single-domain routing. |
