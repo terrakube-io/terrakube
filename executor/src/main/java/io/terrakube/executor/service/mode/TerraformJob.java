@@ -73,6 +73,10 @@ public class TerraformJob {
     private List<PolicyContext> policyList;
     private List<PolicyExemptionContext> policyExemptionList;
     private Long deliveryRevision;
+    // True only once terraform plan -detailed-exitcode returned 0 for this step, the one result
+    // that proves the plan succeeded with no changes. Gates the noChangePlan context marker.
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean planSucceededWithNoChanges;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Long executionDurationMs;
     @com.fasterxml.jackson.annotation.JsonIgnore

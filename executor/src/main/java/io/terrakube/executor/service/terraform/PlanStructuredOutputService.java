@@ -113,12 +113,13 @@ public class PlanStructuredOutputService {
 
             if (executorFlagsProperties.isAsyncStructuredOutput() && persistenceQueue != null) {
                 publishFinalPlanSnapshot(terraformJob.getOrganizationId(), terraformJob.getJobId(),
-                        terraformJob.getStepId(), changes, jobDiagnostics);
+                        terraformJob.getStepId(), changes, jobDiagnostics, terraformJob.isPlanSucceededWithNoChanges());
                 return;
             }
 
             publishFinalPlanSnapshotSynchronous(terraformJob.getOrganizationId(), terraformJob.getJobId(),
-                    terraformJob.getStepId(), changes, jobDiagnostics);
+                    terraformJob.getStepId(), ContextRevision.next(terraformJob.getJobId()), changes, jobDiagnostics,
+                    terraformJob.isPlanSucceededWithNoChanges());
         } catch (InterruptedException e) {
             log.error("Interrupted while publishing plan summary", e);
             Thread.currentThread().interrupt();
@@ -162,7 +163,8 @@ public class PlanStructuredOutputService {
             }
 
             return publishFinalPlanSnapshotSynchronous(terraformJob.getOrganizationId(), terraformJob.getJobId(),
-                    terraformJob.getStepId(), deliveryRevision, changes, jobDiagnostics);
+                    terraformJob.getStepId(), deliveryRevision, changes, jobDiagnostics,
+                    terraformJob.isPlanSucceededWithNoChanges());
         } catch (InterruptedException e) {
             log.error("Interrupted while publishing plan summary", e);
             Thread.currentThread().interrupt();
@@ -181,10 +183,18 @@ public class PlanStructuredOutputService {
 
     public String publishFinalPlanSnapshotSynchronous(String organizationId, String jobId, String stepId, long deliveryRevision,
                                                       List<Map<String, Object>> changes, List<Map<String, Object>> jobDiagnostics) {
+        return publishFinalPlanSnapshotSynchronous(organizationId, jobId, stepId, deliveryRevision, changes, jobDiagnostics, false);
+    }
+
+    public String publishFinalPlanSnapshotSynchronous(String organizationId, String jobId, String stepId, long deliveryRevision,
+                                                      List<Map<String, Object>> rawChanges, List<Map<String, Object>> jobDiagnostics,
+                                                      boolean planSucceededWithNoChanges) {
         if (deliveryRevision <= 0) {
             deliveryRevision = ContextRevision.next(jobId);
         }
-        Map<String, Object> patch = buildPlanPatch(stepId, changes, jobDiagnostics, true);
+        // The same filtered rows go to the context patch and to the live SSE push below.
+        List<Map<String, Object>> changes = filterPublishableChanges(rawChanges);
+        Map<String, Object> patch = buildPlanPatch(stepId, changes, jobDiagnostics, true, planSucceededWithNoChanges);
         patch.put("structuredOutputStatus", Map.of(
                 "state", "PERSISTED",
                 "updatedAtEpochMs", System.currentTimeMillis(),
@@ -241,7 +251,7 @@ public class PlanStructuredOutputService {
     }
 
     void publishPlanProgress(String organizationId, String jobId, String stepId, List<Map<String, Object>> liveChanges, List<Map<String, Object>> jobDiagnostics) {
-        publishPlanStructured(organizationId, jobId, stepId, liveChanges, jobDiagnostics, false);
+        publishPlanStructured(organizationId, jobId, stepId, liveChanges, jobDiagnostics, false, false);
     }
 
     /**
@@ -251,17 +261,25 @@ public class PlanStructuredOutputService {
      */
     public void publishFinalPlanSnapshot(String organizationId, String jobId, String stepId,
                                          List<Map<String, Object>> liveChanges, List<Map<String, Object>> jobDiagnostics) {
-        publishPlanStructured(organizationId, jobId, stepId, liveChanges, jobDiagnostics, true);
+        publishFinalPlanSnapshot(organizationId, jobId, stepId, liveChanges, jobDiagnostics, false);
+    }
+
+    public void publishFinalPlanSnapshot(String organizationId, String jobId, String stepId,
+                                         List<Map<String, Object>> liveChanges, List<Map<String, Object>> jobDiagnostics,
+                                         boolean planSucceededWithNoChanges) {
+        publishPlanStructured(organizationId, jobId, stepId, liveChanges, jobDiagnostics, true, planSucceededWithNoChanges);
     }
 
     private void publishPlanStructured(String organizationId, String jobId, String stepId,
                                        List<Map<String, Object>> liveChanges, List<Map<String, Object>> jobDiagnostics,
-                                       boolean finalSnapshot) {
+                                       boolean finalSnapshot, boolean planSucceededWithNoChanges) {
+        // Filtered once here so the queued snapshot (context write and SSE push) carries the same rows.
+        List<Map<String, Object>> publishedChanges = filterPublishableChanges(liveChanges);
         if (executorFlagsProperties.isAsyncStructuredOutput() && persistenceQueue != null) {
             try {
                 StructuredSnapshot snapshot = StructuredSnapshot.copyOf(organizationId, jobId, stepId,
                         StructuredSnapshot.Phase.PLAN, persistenceQueue.nextSequence(jobId), finalSnapshot,
-                        liveChanges, jobDiagnostics, objectMapper);
+                        planSucceededWithNoChanges, publishedChanges, jobDiagnostics, objectMapper);
                 persistenceQueue.submit(snapshot);
             } catch (StructuredSnapshot.SnapshotSerializationException _) {
                 persistenceQueue.dropSerialization();
@@ -273,7 +291,7 @@ public class PlanStructuredOutputService {
 
         try {
             jobContextService.patchContextFresh(organizationId, jobId,
-                    buildPlanPatch(stepId, liveChanges, jobDiagnostics, finalSnapshot));
+                    buildPlanPatch(stepId, publishedChanges, jobDiagnostics, finalSnapshot, planSucceededWithNoChanges));
         } catch (Exception e) {
             log.warn("Unable to publish live plan progress for job {} step {}", jobId, stepId, e);
         }
@@ -512,7 +530,18 @@ public class PlanStructuredOutputService {
      */
     Map<String, Object> buildPlanPatch(String stepId, List<Map<String, Object>> changes,
                                        List<Map<String, Object>> jobDiagnostics, boolean finalSnapshot) {
-        List<Map<String, Object>> publishedChanges = dropNoOpEntriesWithoutDiagnostics(changes);
+        return buildPlanPatch(stepId, changes, jobDiagnostics, finalSnapshot, false);
+    }
+
+    /**
+     * As above, but the marker is only ever set when {@code planSucceededWithNoChanges} confirms the
+     * plan exited 0. A final snapshot of an interrupted or failed stream clears it instead, since
+     * an empty filtered list there proves nothing.
+     */
+    Map<String, Object> buildPlanPatch(String stepId, List<Map<String, Object>> changes,
+                                       List<Map<String, Object>> jobDiagnostics, boolean finalSnapshot,
+                                       boolean planSucceededWithNoChanges) {
+        List<Map<String, Object>> publishedChanges = filterPublishableChanges(changes);
 
         // LinkedHashMap, not Map.of: values may be null.
         Map<String, Object> set = new LinkedHashMap<>();
@@ -520,7 +549,7 @@ public class PlanStructuredOutputService {
         set.put(CONTEXT_UI_KEY + "/" + stepId, STRUCTURED_PLAN_MARKER);
         set.put(CONTEXT_JOB_DIAGNOSTICS_KEY + "/" + stepId, jobDiagnostics);
         if (finalSnapshot) {
-            boolean noChanges = !hasPlanErrors(publishedChanges, jobDiagnostics) && (publishedChanges == null || publishedChanges.isEmpty());
+            boolean noChanges = planSucceededWithNoChanges && !hasPlanErrors(publishedChanges, jobDiagnostics) && (publishedChanges == null || publishedChanges.isEmpty());
             set.put(CONTEXT_NO_CHANGE_PLAN_KEY, noChanges ? Map.of("planStepId", stepId) : null);
         }
         return set;
@@ -533,8 +562,9 @@ public class PlanStructuredOutputService {
     // 12,014 resources with 14 real changes produced a 941 KB payload purely from no-op entries.
     // The UI already excludes a no-op-with-no-diagnostics row from rendering (StructuredPlanOutput.tsx);
     // this stops shipping it over the wire at all. A no-op kept for a diagnostic (a warning on an
-    // otherwise-unchanged resource) is preserved, matching the UI's own exception for that case.
-    private static List<Map<String, Object>> dropNoOpEntriesWithoutDiagnostics(List<Map<String, Object>> changes) {
+    // otherwise-unchanged resource) is preserved, matching the UI's own exception for that case, as
+    // is one carrying drift, an error, or a refresh that never completed (an interrupted stream).
+    static List<Map<String, Object>> filterPublishableChanges(List<Map<String, Object>> changes) {
         if (changes == null || changes.isEmpty()) {
             return changes;
         }
@@ -543,7 +573,10 @@ public class PlanStructuredOutputService {
         for (Map<String, Object> change : changes) {
             boolean isNoOp = "no-op".equals(change.get("action"));
             boolean hasDiagnostics = change.get("diagnostics") instanceof List<?> diagnostics && !diagnostics.isEmpty();
-            if (!isNoOp || hasDiagnostics) {
+            boolean hasDrift = change.get("driftAction") != null;
+            Object status = change.get("status");
+            boolean erroredOrUnfinished = "errored".equals(status) || "refreshing".equals(status);
+            if (!isNoOp || hasDiagnostics || hasDrift || erroredOrUnfinished) {
                 filtered.add(change);
             }
         }

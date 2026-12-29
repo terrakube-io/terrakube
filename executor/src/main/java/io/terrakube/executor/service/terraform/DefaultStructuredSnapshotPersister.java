@@ -46,7 +46,8 @@ public class DefaultStructuredSnapshotPersister implements StructuredSnapshotPer
         boolean planPhase = snapshot.getPhase() == StructuredSnapshot.Phase.PLAN;
         try {
             Map<String, Object> set = planPhase
-                    ? planStructuredOutputService.buildPlanPatch(stepId, snapshot.getChanges(), snapshot.getJobDiagnostics(), snapshot.isFinalSnapshot())
+                    ? planStructuredOutputService.buildPlanPatch(stepId, snapshot.getChanges(), snapshot.getJobDiagnostics(), snapshot.isFinalSnapshot(),
+                            snapshot.isPlanSucceededWithNoChanges())
                     : applyStructuredOutputService.buildApplyPatch(stepId, snapshot.getChanges(), snapshot.getJobDiagnostics());
             // Machine-readable persistence status the API/UI can reason about without reading any
             // Terraform payload content. Carries no variable values or secrets.

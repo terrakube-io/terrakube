@@ -90,9 +90,23 @@ class DefaultStructuredSnapshotPersisterTest {
     void finalEmptyPlanSnapshotWritesTheNoChangePlanMarker() {
         when(ctx.patchContext(eq("o"), eq("1"), anyLong(), any())).thenReturn(PatchResult.APPLIED);
 
-        assertTrue(persister.persist(planSnapshot(2L, true, List.of())));
+        assertTrue(persister.persist(StructuredSnapshot.copyOf("o", "1", "step-1", StructuredSnapshot.Phase.PLAN, 2L,
+                true, true, List.of(), List.of(), mapper)));
 
         assertEquals(Map.of("planStepId", "step-1"), patchedSet(2L).get("noChangePlan"));
+    }
+
+    // An interrupted or failed stream still publishes its final snapshot, but an empty list there
+    // proves nothing, so the marker is cleared rather than set.
+    @Test
+    void finalEmptyPlanSnapshotWithoutAConfirmedResultClearsTheNoChangePlanMarker() {
+        when(ctx.patchContext(eq("o"), eq("1"), anyLong(), any())).thenReturn(PatchResult.APPLIED);
+
+        assertTrue(persister.persist(planSnapshot(2L, true, List.of())));
+
+        Map<String, Object> set = patchedSet(2L);
+        assertTrue(set.containsKey("noChangePlan"));
+        assertNull(set.get("noChangePlan"));
     }
 
     @Test

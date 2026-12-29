@@ -398,7 +398,7 @@ class PlanStructuredOutputServiceTest {
 
         assertTrue(changes.isEmpty());
 
-        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true);
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true, true);
         assertEquals(Map.of("planStepId", "step-1"), set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
     }
 
@@ -429,7 +429,7 @@ class PlanStructuredOutputServiceTest {
         List<Map<String, Object>> changes = List.of();
         List<Map<String, Object>> jobDiagnostics = List.of(Map.of("severity", "warning", "summary", "Deprecated syntax"));
 
-        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, jobDiagnostics, true);
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, jobDiagnostics, true, true);
 
         assertEquals(Map.of("planStepId", "step-1"), set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
     }
@@ -503,23 +503,98 @@ class PlanStructuredOutputServiceTest {
         changes.add(mapOf("address", "null_resource.a", "action", "no-op", "status", "pending"));
         changes.add(mapOf("address", "null_resource.b", "action", "no-op", "status", "pending"));
 
-        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true);
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true, true);
 
         assertEquals(Map.of("planStepId", "step-1"), set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
     }
 
     // Folding is not scoped to the final snapshot only - a progress write mid-run must not stream
-    // thousands of still-refreshing no-op entries to live viewers either.
+    // thousands of refreshed no-op entries to live viewers either.
     @Test
     void buildPlanPatchDropsNoOpEntriesOnProgressWritesToo() {
         List<Map<String, Object>> changes = new ArrayList<>();
-        changes.add(mapOf("address", "null_resource.refreshing", "action", "no-op", "status", "refreshing"));
+        changes.add(mapOf("address", "null_resource.refreshed", "action", "no-op", "status", "pending"));
 
         Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), false);
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> published = (List<Map<String, Object>>) set.get("planStructuredOutput/step-1");
         assertTrue(published.isEmpty());
+    }
+
+    // The stream stopped mid-refresh (refresh_start, no refresh_complete, no diagnostic) and the
+    // plan result is unknown. Dropping the unfinished rows would leave an empty list that used to
+    // be read as a no-change plan.
+    @Test
+    void interruptedRefreshKeepsRefreshingRowsAndNeverSetsTheNoChangeMarker() {
+        TerraformJsonEventParser parser = new TerraformJsonEventParser(new ObjectMapper());
+        List<Map<String, Object>> changes = new ArrayList<>();
+        List<Map<String, Object>> diagnostics = new ArrayList<>();
+        parser.parseLine("{\"type\":\"refresh_start\",\"hook\":{\"resource\":{\"addr\":\"null_resource.a\"}}}", changes, diagnostics);
+        parser.parseLine("{\"type\":\"refresh_start\",\"hook\":{\"resource\":{\"addr\":\"null_resource.b\"}}}", changes, diagnostics);
+
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, diagnostics, true, false);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> published = (List<Map<String, Object>>) set.get("planStructuredOutput/step-1");
+        assertEquals(2, published.size());
+        assertTrue(published.stream().allMatch(c -> "refreshing".equals(c.get("status"))));
+        assertTrue(set.containsKey(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
+        assertNull(set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
+    }
+
+    @Test
+    void emptyFinalPlanWithoutAConfirmedSuccessDoesNotSetTheNoChangeMarker() {
+        Map<String, Object> set = subject().buildPlanPatch("step-1", List.of(), List.of(), true, false);
+
+        assertTrue(set.containsKey(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
+        assertNull(set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
+    }
+
+    @Test
+    void successfulEmptyPlanSetsTheNoChangeMarker() {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        changes.add(mapOf("address", "null_resource.a", "action", "no-op", "status", "pending"));
+
+        Map<String, Object> set = subject().buildPlanPatch("step-1", changes, List.of(), true, true);
+
+        assertEquals(Map.of("planStepId", "step-1"), set.get(PlanStructuredOutputService.CONTEXT_NO_CHANGE_PLAN_KEY));
+    }
+
+    @Test
+    void filterKeepsNoOpRowsCarryingDriftOrAnError() {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        changes.add(mapOf("address", "a.drifted", "action", "no-op", "status", "pending", "driftAction", "update"));
+        changes.add(mapOf("address", "a.errored", "action", "no-op", "status", "errored"));
+        changes.add(mapOf("address", "a.refreshing", "action", "no-op", "status", "refreshing"));
+        changes.add(mapOf("address", "a.plain", "action", "no-op", "status", "pending"));
+
+        List<Map<String, Object>> published = PlanStructuredOutputService.filterPublishableChanges(changes);
+
+        assertEquals(List.of("a.drifted", "a.errored", "a.refreshing"),
+                published.stream().map(c -> c.get("address")).toList());
+    }
+
+    @Test
+    void asyncPathQueuesTheFilteredRowsAndTheConfirmedResult() {
+        io.terrakube.executor.configuration.ExecutorFlagsProperties flags =
+                new io.terrakube.executor.configuration.ExecutorFlagsProperties();
+        flags.setAsyncStructuredOutput(true);
+        io.terrakube.executor.service.terraform.structured.StructuredOutputPersistenceQueue queue =
+                Mockito.mock(io.terrakube.executor.service.terraform.structured.StructuredOutputPersistenceQueue.class);
+        PlanStructuredOutputService service = new PlanStructuredOutputService(
+                Mockito.mock(JobContextService.class), new ObjectMapper(), Mockito.mock(TerraformClient.class), queue, flags);
+        List<Map<String, Object>> changes = new ArrayList<>();
+        changes.add(mapOf("address", "a.plain", "action", "no-op", "status", "pending"));
+        changes.add(mapOf("address", "a.new", "action", "create", "status", "planned"));
+
+        service.publishFinalPlanSnapshot("o", "1", "step-1", changes, List.of(), true);
+
+        ArgumentCaptor<io.terrakube.executor.service.terraform.structured.StructuredSnapshot> captor =
+                ArgumentCaptor.forClass(io.terrakube.executor.service.terraform.structured.StructuredSnapshot.class);
+        Mockito.verify(queue).submit(captor.capture());
+        assertEquals(List.of("a.new"), captor.getValue().getChanges().stream().map(c -> c.get("address")).toList());
+        assertTrue(captor.getValue().isPlanSucceededWithNoChanges());
     }
 
     private static Map<String, Object> mapOf(Object... keyValues) {

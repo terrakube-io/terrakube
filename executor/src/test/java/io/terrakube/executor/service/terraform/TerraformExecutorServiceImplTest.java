@@ -1650,10 +1650,73 @@ class TerraformExecutorServiceImplTest {
 
         subject.plan(terraformJob, tempDir.toFile(), false);
 
+        // Exit code 1: the final snapshot must not be allowed to claim a no-change plan.
         verify(planStructuredOutputService, Mockito.atLeastOnce()).publishFinalPlanSnapshot(
-                eq("org"), eq("42"), eq("1"), any(), any());
+                eq("org"), eq("42"), eq("1"), any(), any(), eq(false));
+        assertFalse(terraformJob.isPlanSucceededWithNoChanges());
         assertEquals("plan", terraformJob.getExecutionPhase());
         assertNotNull(terraformJob.getExecutionDurationMs());
+    }
+
+    @Test
+    void successfulEmptyPlanMarksTheFinalSnapshotAsNoChange() throws Exception {
+        TerraformExecutorServiceImpl subject = spy(subject());
+        TerraformJob terraformJob = createJob();
+
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        TerraformClient jsonPlanClient = Mockito.mock(TerraformClient.class);
+        when(jsonPlanClient.planDetailExitCode(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenAnswer(invocation -> {
+                    Consumer<String> lineConsumer = invocation.getArgument(1);
+                    lineConsumer.accept("{\"type\":\"change_summary\",\"@message\":\"Plan: 0 to add, 0 to change, 0 to destroy.\","
+                            + "\"changes\":{\"add\":0,\"change\":0,\"remove\":0,\"operation\":\"plan\"}}");
+                    return CompletableFuture.completedFuture(0);
+                });
+        doReturn(jsonPlanClient).when(subject).buildJsonEnabledPlanClient();
+
+        subject.plan(terraformJob, tempDir.toFile(), false);
+
+        assertTrue(terraformJob.isPlanSucceededWithNoChanges());
+        verify(planStructuredOutputService).publishFinalPlanSnapshot(
+                eq("org"), eq("42"), eq("1"), any(), any(), eq(true));
+    }
+
+    // The stream ends mid-refresh: no later non-refresh event closes the streak, so the executor
+    // must flush the refresh summary itself, and an unknown result never claims no changes.
+    @Test
+    void interruptedRefreshFlushesTheRefreshSummaryAndNeverClaimsNoChanges() throws Exception {
+        TerraformExecutorServiceImpl subject = spy(subject());
+        TerraformJob terraformJob = createJob();
+
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
+        TerraformClient jsonPlanClient = Mockito.mock(TerraformClient.class);
+        when(jsonPlanClient.planDetailExitCode(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenAnswer(invocation -> {
+                    Consumer<String> lineConsumer = invocation.getArgument(1);
+                    lineConsumer.accept("{\"type\":\"refresh_start\",\"@message\":\"null_resource.a: Refreshing state...\","
+                            + "\"hook\":{\"resource\":{\"addr\":\"null_resource.a\"}}}");
+                    lineConsumer.accept("{\"type\":\"refresh_complete\",\"@message\":\"null_resource.a: Refresh complete\","
+                            + "\"hook\":{\"resource\":{\"addr\":\"null_resource.a\"}}}");
+                    lineConsumer.accept("{\"type\":\"refresh_start\",\"@message\":\"null_resource.b: Refreshing state...\","
+                            + "\"hook\":{\"resource\":{\"addr\":\"null_resource.b\"}}}");
+                    return CompletableFuture.completedFuture(1);
+                });
+        doReturn(jsonPlanClient).when(subject).buildJsonEnabledPlanClient();
+
+        ExecutorJobResult result = subject.plan(terraformJob, tempDir.toFile(), false);
+
+        try {
+            assertTrue(outputOf(result).contains("Refreshed 1 resource."), outputOf(result));
+        } finally {
+            result.getOutputBuffer().close();
+        }
+        assertFalse(terraformJob.isPlanSucceededWithNoChanges());
+        verify(planStructuredOutputService).publishFinalPlanSnapshot(
+                eq("org"), eq("42"), eq("1"),
+                argThat(changes -> changes.stream().anyMatch(c -> "refreshing".equals(c.get("status")))),
+                any(), eq(false));
     }
 
     // Regression test for #3602: when the plan never streamed -json (e.g. a version constraint made
@@ -1684,6 +1747,7 @@ class TerraformExecutorServiceImplTest {
 
         verify(planStructuredOutputService, never()).publishPlanProgress(any(), any(), any(), any(), any());
         verify(planStructuredOutputService, never()).publishFinalPlanSnapshot(any(), any(), any(), any(), any());
+        verify(planStructuredOutputService, never()).publishFinalPlanSnapshot(any(), any(), any(), any(), any(), anyBoolean());
 
         InOrder inOrder = Mockito.inOrder(planStructuredOutputService, structuredOutputPersistenceQueue);
         inOrder.verify(structuredOutputPersistenceQueue).awaitDrain(any());

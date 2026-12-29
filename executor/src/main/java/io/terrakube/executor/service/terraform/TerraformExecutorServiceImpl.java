@@ -283,7 +283,16 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                         }
                     } finally {
                         release(jsonPlanClient);
+                        // parseLine only closes a refresh streak on the next non-refresh event, so a
+                        // stream that ends mid-refresh would otherwise never print its summary.
+                        String pendingRefreshSummary = eventParser.closeRefreshStreak();
+                        if (pendingRefreshSummary != null) {
+                            acceptConsoleLines(planOutput, pendingRefreshSummary);
+                        }
                     }
+
+                    // -detailed-exitcode 0 is the only proof of a successful plan with no changes.
+                    terraformJob.setPlanSucceededWithNoChanges(exitCode == 0);
 
                     // Unconditional final snapshot - the periodic flush above only fires when a json
                     // line arrives more than APPLY_PROGRESS_FLUSH_INTERVAL_MS after the last one, so
@@ -537,7 +546,7 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         }
         planStructuredOutputService.publishFinalPlanSnapshot(
                 terraformJob.getOrganizationId(), terraformJob.getJobId(), terraformJob.getStepId(),
-                liveChanges, jobDiagnostics);
+                liveChanges, jobDiagnostics, terraformJob.isPlanSucceededWithNoChanges());
     }
 
     // Give the async structured-output queue a bounded window to finish persisting before the job

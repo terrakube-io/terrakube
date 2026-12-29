@@ -44,6 +44,8 @@ public final class StructuredSnapshot {
     private final Phase phase;
     private final long sequence;
     private final boolean finalSnapshot;
+    /** Only meaningful on a final plan snapshot: the plan is known to have succeeded with no changes. */
+    private final boolean planSucceededWithNoChanges;
     private final long createdAtEpochMs;
     private final List<Map<String, Object>> changes;
     private final List<Map<String, Object>> jobDiagnostics;
@@ -51,14 +53,15 @@ public final class StructuredSnapshot {
     private final long estimatedBytes;
 
     private StructuredSnapshot(String organizationId, String jobId, String stepId, Phase phase, long sequence,
-                              boolean finalSnapshot, long createdAtEpochMs, List<Map<String, Object>> changes,
-                              List<Map<String, Object>> jobDiagnostics) {
+                              boolean finalSnapshot, boolean planSucceededWithNoChanges, long createdAtEpochMs,
+                              List<Map<String, Object>> changes, List<Map<String, Object>> jobDiagnostics) {
         this.organizationId = organizationId;
         this.jobId = jobId;
         this.stepId = stepId;
         this.phase = phase;
         this.sequence = sequence;
         this.finalSnapshot = finalSnapshot;
+        this.planSucceededWithNoChanges = planSucceededWithNoChanges;
         this.createdAtEpochMs = createdAtEpochMs;
         this.changes = changes;
         this.jobDiagnostics = jobDiagnostics;
@@ -107,13 +110,21 @@ public final class StructuredSnapshot {
                                             List<Map<String, Object>> changes,
                                             List<Map<String, Object>> jobDiagnostics,
                                             ObjectMapper objectMapper) {
+        return copyOf(organizationId, jobId, stepId, phase, sequence, finalSnapshot, false, changes, jobDiagnostics, objectMapper);
+    }
+
+    public static StructuredSnapshot copyOf(String organizationId, String jobId, String stepId, Phase phase,
+                                            long sequence, boolean finalSnapshot, boolean planSucceededWithNoChanges,
+                                            List<Map<String, Object>> changes,
+                                            List<Map<String, Object>> jobDiagnostics,
+                                            ObjectMapper objectMapper) {
         try {
             List<Map<String, Object>> safeChanges = objectMapper.convertValue(
                     changes == null ? List.of() : changes, LIST_OF_MAPS);
             List<Map<String, Object>> safeDiagnostics = objectMapper.convertValue(
                     jobDiagnostics == null ? List.of() : jobDiagnostics, LIST_OF_MAPS);
             return new StructuredSnapshot(organizationId, jobId, stepId, phase, sequence, finalSnapshot,
-                    System.currentTimeMillis(),
+                    planSucceededWithNoChanges, System.currentTimeMillis(),
                     Collections.unmodifiableList(safeChanges), Collections.unmodifiableList(safeDiagnostics));
         } catch (IllegalArgumentException e) {
             throw new SnapshotSerializationException(e);
