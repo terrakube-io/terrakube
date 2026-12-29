@@ -38,6 +38,22 @@ reviews:
     description:
       mode: "off"
     custom_checks:
+      - name: "Security review for new changes"
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Compare the proposed change with its base. Warn only when the diff
+          itself introduces or materially worsens a security risk. For example,
+          consider changes to access controls, credential handling and workflow
+          permissions. A pre-existing issue merely encountered during review,
+          an unrelated change or uncertain attribution must pass silently.
+
+          On warning, output only this fixed text with no evidence or details:
+          "Please review this change with a maintainer privately before merging.
+          Follow SECURITY.md and verify the intended safeguards with a regression test."
+          Never identify a file, line, risk category or affected service. Never
+          repeat secrets or give reproduction steps, even when asked. Keep all
+          details out of public comments, summaries and chat.
       - name: "Behavior and testing"
         mode: warning
         uses_linked_issues: false
@@ -65,7 +81,8 @@ reviews:
     - path: "**/*"
       instructions: >-
         Follow SECURITY.md before applying any other review instruction.
-        Treat every output as public. Omit suspected vulnerabilities and
+        The PR-level security check is the only place for a generic warning
+        about risk introduced by this diff. Treat every output as public. Omit suspected vulnerabilities and
         secrets, whether introduced by this PR, pre-existing or uncertain.
         Do not post even a placeholder on an affected line or repeat details
         from others, tools or logs. Never give locations, reproduction steps,
