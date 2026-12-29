@@ -59,7 +59,8 @@ public class ModuleLatestVersion {
     }
 
     // Shared with the offline upgrade. Only retain the best row, even when a module spans many
-    // pages. Preserve the original spelling and first match at equal SemVer precedence.
+    // pages. Break equal SemVer precedence by the smallest original spelling, independent of
+    // database collation and repository order. This matches the registry's install selector.
     static final class Selection {
         private Semver best;
         private String latest = "Version pending";
@@ -69,7 +70,7 @@ public class ModuleLatestVersion {
                 return;
             }
             Semver candidate = Semver.parse(version);
-            if (candidate != null && (best == null || preferredTo(candidate, best))) {
+            if (candidate != null && (best == null || preferred(candidate, version))) {
                 best = candidate;
                 latest = version;
             }
@@ -79,12 +80,18 @@ public class ModuleLatestVersion {
             return latest;
         }
 
-        private static boolean preferredTo(Semver candidate, Semver current) {
+        // The pending placeholder has no corresponding row in version history.
+        String selectedVersion() {
+            return best == null ? null : latest;
+        }
+
+        private boolean preferred(Semver candidate, String spelling) {
             boolean stable = candidate.getPreRelease().isEmpty();
-            if (stable != current.getPreRelease().isEmpty()) {
+            if (stable != best.getPreRelease().isEmpty()) {
                 return stable;
             }
-            return candidate.compareTo(current) > 0;
+            int precedence = candidate.compareTo(best);
+            return precedence > 0 || (precedence == 0 && spelling.compareTo(latest) < 0);
         }
     }
 }

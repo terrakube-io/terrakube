@@ -27,8 +27,10 @@ refreshed or synced version reaches `terraform init`.
 The registry prefers the highest stable version it still serves. For example,
 `1.9.0` stays the default when you tag `2.0.0-rc.1`. A module with only
 prereleases shows its most recent prerelease. Pin that exact version to try it.
-Removed versions never count. If there are no valid versions, the module shows
-`Version pending`.
+If versions have equal precedence, the first spelling in case-sensitive lexical
+order wins. For example, `1.0.0+build-a` wins over `1.0.0+build-b` regardless of
+tag order. Removed versions never count. If there are no valid versions, the
+module shows `Version pending`.
 
 On upgrade to 2.35 the API recalculates this value from the stored versions,
 including for modules with polling disabled. It does not fetch tags, change
@@ -155,6 +157,11 @@ threads or replicas; every replica claims modules.
 
 ## Upgrading
 
+- **Stop older API writers before upgrading to 2.35.** Pause module and version changes and drain
+  all older API replicas before starting the first 2.35 replica. Let Liquibase finish repairing cached
+  defaults before scaling out on 2.35 and resuming writes. An older writer could restore a prerelease
+  as the default. If a concurrent edit causes a module to be skipped, use **Check for new versions**
+  after the upgrade, especially if polling is disabled.
 - **The fixed interval is gone.** `io.terrakube.api.module.refresh.interval` (`ModuleRefreshInterval`)
   is replaced by the activity-based intervals above. If it is still set, the API logs a deprecation
   warning at startup and keeps using it as the interval after a successful read (failures still use
@@ -171,6 +178,3 @@ threads or replicas; every replica claims modules.
   refresh their modules on tag pushes right after the upgrade, without any change on the provider. To
   register webhooks for modules, set `ModuleRefreshWebhookEnabled=true`; existing modules join on their
   next **Check for new versions** or source/connection change.
-- **Rolling deploys.** Old and new replicas can run side by side. New replicas poll on their own, so old
-  ones do not slow them down. Old replicas keep refreshing through their per-module jobs until the new
-  ones delete those jobs; a per-module job that fires on a new replica deletes itself.

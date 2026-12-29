@@ -87,12 +87,25 @@ class ModuleLatestVersionTest {
     }
 
     @Test
-    void preservesBuildMetadataAndTheFirstVersionWithEqualPrecedence() {
+    void usesTheSmallestOriginalSpellingWhenPrecedenceIsEqual() {
         moduleLatestVersion.recalculate(module(null),
-                List.of(version("1.0.0+build-a", VersionStatus.active), version("1.0.0+build-b", VersionStatus.active),
+                List.of(version("1.0.0+build-b", VersionStatus.active), version("1.0.0+build-a", VersionStatus.active),
                         version("2.0.0-beta.1", VersionStatus.active)));
 
         verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.0.0+build-a");
+    }
+
+    @Test
+    void prefersTheUnadornedSpellingAndBreaksPrereleaseTiesInTheSameOrder() {
+        moduleLatestVersion.recalculate(module(null),
+                List.of(version("v1.0.0", VersionStatus.active), version("1.0.0+build-a", VersionStatus.active),
+                        version("1.0.0", VersionStatus.active)));
+        moduleLatestVersion.recalculate(module(null),
+                List.of(version("2.0.0-rc.2+b", VersionStatus.active), version("2.0.0-rc.2+a", VersionStatus.active),
+                        version("2.0.0-rc.1", VersionStatus.active)));
+
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "1.0.0");
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "2.0.0-rc.2+a");
     }
 
     @Test

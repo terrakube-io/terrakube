@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -27,6 +28,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
+import io.terrakube.api.plugin.scheduler.module.StableModuleLatestMigration;
 import io.terrakube.api.plugin.scheduler.trigger.RunTriggerEventDispatchService;
 import io.terrakube.api.repository.AgentRepository;
 import io.terrakube.api.repository.HistoryRepository;
@@ -47,6 +49,8 @@ import io.terrakube.api.rs.workspace.history.History;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEvent;
 import io.terrakube.api.rs.workspace.trigger.RunTriggerEventStatus;
 import io.terrakube.api.rs.workspace.trigger.WorkspaceRunTrigger;
+import liquibase.database.core.MSSQLDatabase;
+import liquibase.exception.CustomChangeException;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -144,6 +148,38 @@ class MSSQLStartupTests {
         assertThat(workspaceRepository.detachDeletedFromProject(project.getId().toString())).isEqualTo(1);
         assertThat(live.getId()).isNotNull();
         assertThat(removed.getId()).isNotNull();
+    }
+
+    @Test
+    void verifiesAFullPageOfCachedModuleDefaultsOnSqlServer(@Autowired JdbcTemplate jdbc) {
+        Organization organization = new Organization();
+        organization.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
+        String org = organizationRepository.saveAndFlush(organization).getId().toString();
+        jdbc.batchUpdate("""
+                INSERT INTO module (id, name, organization_id, provider, source, latest_version)
+                VALUES (?, ?, ?, 'aws', 'https://example.test/network.git', '2.0.0-rc.1')
+                """, java.util.stream.IntStream.range(0, 128)
+                .mapToObj(i -> new Object[] { UUID.randomUUID().toString(), "network-" + i, org }).toList());
+        jdbc.update("""
+                INSERT INTO module_version (id, module_id, version, status, commit_info)
+                SELECT NEWID(), id, '1.0.0', CASE WHEN name = 'network-0' THEN 'removed' ELSE 'active' END, 'seed'
+                FROM module WHERE organization_id = ?
+                """, org);
+
+        entityManager.unwrap(org.hibernate.Session.class).doWork(connection -> {
+            try {
+                MSSQLDatabase database = new MSSQLDatabase();
+                database.setConnection(new liquibase.database.jvm.JdbcConnection(connection));
+                database.setDefaultSchemaName("dbo");
+                new StableModuleLatestMigration().execute(database);
+            } catch (CustomChangeException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        String count = "SELECT COUNT(*) FROM module WHERE organization_id = ? AND latest_version = ?";
+        assertThat(jdbc.queryForObject(count, Integer.class, org, "1.0.0")).isEqualTo(127);
+        assertThat(jdbc.queryForObject(count, Integer.class, org, "Version pending")).isOne();
     }
 
     private Workspace workspaceIn(Organization organization, io.terrakube.api.rs.project.Project project, boolean deleted) {

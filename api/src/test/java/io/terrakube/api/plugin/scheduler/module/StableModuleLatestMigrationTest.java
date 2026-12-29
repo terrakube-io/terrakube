@@ -1,11 +1,17 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.repository.ModuleRepository;
+import io.terrakube.api.repository.ModuleVersionRepository;
+import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.module.Module;
+import io.terrakube.api.rs.module.ModuleVersion;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
 import liquibase.Liquibase;
 import liquibase.database.Database;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
+import liquibase.exception.DatabaseException;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,10 +22,16 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class StableModuleLatestMigrationTest {
     private Connection connection;
@@ -95,6 +107,40 @@ class StableModuleLatestMigrationTest {
     }
 
     @Test
+    void reversedRefreshAfterMigrationDoesNotRewriteAnEqualPrecedenceDefault() throws Exception {
+        try (Statement sql = connection.createStatement()) {
+            sql.execute("INSERT INTO module VALUES ('build', '1.0.0+build-b')");
+            sql.execute("""
+                    INSERT INTO module_version VALUES
+                        ('build', '1.0.0+build-b', 'active', NULL),
+                        ('build', '1.0.0+build-a', 'active', NULL)
+                    """);
+        }
+        migrate();
+        Module module = new Module();
+        module.setId(UUID.randomUUID());
+        module.setOrganization(new Organization());
+        module.setLatestVersion(latest("build"));
+        assertThat(module.getLatestVersion()).isEqualTo("1.0.0+build-a");
+
+        var history = new ArrayList<ModuleVersion>();
+        try (Statement sql = connection.createStatement();
+             ResultSet rows = sql.executeQuery("SELECT version FROM module_version ORDER BY version DESC")) {
+            while (rows.next()) {
+                ModuleVersion version = new ModuleVersion();
+                version.setVersion(rows.getString(1));
+                history.add(version);
+            }
+        }
+        ModuleRepository modules = mock(ModuleRepository.class);
+        ModuleVersionRepository versions = mock(ModuleVersionRepository.class);
+        when(versions.findAllByModuleId(module.getId())).thenReturn(history);
+        new ModuleLatestVersion(modules, versions).recalculate(module);
+        verify(versions).findAllByModuleId(module.getId());
+        verifyNoInteractions(modules);
+    }
+
+    @Test
     void wideningPreservesExistingNotNullConstraints() throws Exception {
         try (Statement sql = connection.createStatement()) {
             sql.execute("ALTER TABLE module ALTER COLUMN latest_version SET NOT NULL");
@@ -110,6 +156,54 @@ class StableModuleLatestMigrationTest {
         }
         migrate();
         assertColumn(512, ResultSetMetaData.columnNoNulls);
+    }
+
+    @Test
+    void skipsRemovedOrDeletedSelectionsEvenWhenTheCacheHasNotChanged() throws Exception {
+        try (Statement sql = connection.createStatement()) {
+            sql.execute("""
+                    INSERT INTO module VALUES
+                        ('removed', '2.0.0-rc.1'), ('deleted', NULL),
+                        ('refreshed', '2.0.0-rc.1'), ('unchanged', '2.0.0-rc.1')
+                    """);
+            sql.execute("INSERT INTO module_version SELECT id, '1.9.0', 'active', NULL FROM module");
+            sql.execute("INSERT INTO module_version SELECT id, '2.0.0-rc.1', 'active', NULL FROM module");
+        }
+        if (!connection.getAutoCommit()) {
+            connection.commit();
+        }
+        String url = connection.getMetaData().getURL();
+        // Commit another writer's changes after the migration has selected 1.9.0 for all four rows.
+        database.setConnection(new JdbcConnection(connection) {
+            @Override
+            public PreparedStatement prepareStatement(String sql) throws DatabaseException {
+                if (sql.startsWith("UPDATE ")) {
+                    try (Connection writer = DriverManager.getConnection(url);
+                         Statement edit = writer.createStatement()) {
+                        assertThat(edit.executeUpdate("""
+                                UPDATE module_version SET status = 'removed'
+                                WHERE module_id = 'removed' AND version = '1.9.0'
+                                """)).isOne();
+                        assertThat(edit.executeUpdate("""
+                                DELETE FROM module_version WHERE module_id = 'deleted' AND version = '1.9.0'
+                                """)).isOne();
+                        assertThat(edit.executeUpdate("""
+                                UPDATE module SET latest_version = '3.0.0' WHERE id = 'refreshed'
+                                """)).isOne();
+                    } catch (SQLException e) {
+                        throw new DatabaseException(e);
+                    }
+                }
+                return super.prepareStatement(sql);
+            }
+        });
+        StableModuleLatestMigration migration = new StableModuleLatestMigration();
+        migration.execute(database);
+        assertThat(latest("removed")).isEqualTo("2.0.0-rc.1");
+        assertThat(latest("deleted")).isNull();
+        assertThat(latest("refreshed")).isEqualTo("3.0.0");
+        assertThat(latest("unchanged")).isEqualTo("1.9.0");
+        assertThat(migration.getConfirmationMessage()).isEqualTo("Refreshed 1 cached module versions");
     }
 
     @Test

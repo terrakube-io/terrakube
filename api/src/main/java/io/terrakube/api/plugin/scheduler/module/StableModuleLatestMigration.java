@@ -82,7 +82,8 @@ public final class StableModuleLatestMigration implements CustomTaskChange {
                     break;
                 }
                 selectDefaults(readVersions, page, cursor);
-                updated += writeChanges(connection, modules, page.values().stream().filter(CachedModule::changed).toList());
+                updated += writeChanges(connection, modules, versions,
+                        page.values().stream().filter(CachedModule::changed).toList());
                 if (page.size() < MODULE_PAGE_SIZE) {
                     break;
                 }
@@ -119,19 +120,28 @@ public final class StableModuleLatestMigration implements CustomTaskChange {
         } while (!cursor && count == VERSION_PAGE_SIZE);
     }
 
-    // One UPDATE per changed page, with at most 512 parameters (SQL Server's limit is 2100).
-    // Compare against the observed value to avoid overwriting a concurrent refresh.
-    private static int writeChanges(JdbcConnection connection, String table, List<CachedModule> changes)
+    // One UPDATE per changed page, with at most 768 parameters (SQL Server's limit is 2100).
+    private static int writeChanges(JdbcConnection connection, String modules, String versions, List<CachedModule> changes)
             throws SQLException, DatabaseException {
         if (changes.isEmpty()) {
             return 0;
         }
         StringJoiner where = new StringJoiner(" OR ");
+        StringJoiner candidates = new StringJoiner(", ");
         for (CachedModule change : changes) {
             where.add(change.previous() == null ? "(id = ? AND latest_version IS NULL)" : "(id = ? AND latest_version = ?)");
+            candidates.add("(CAST(? AS varchar(36)), CAST(? AS varchar(256)))");
         }
-        String sql = "UPDATE " + table + " SET latest_version = CASE id" + " WHEN ? THEN ?".repeat(changes.size())
-                + " ELSE latest_version END WHERE " + where;
+        // Removing the chosen version need not change the old cache. Check both in the same
+        // statement, using the unique (module_id, version) key. A null candidate means pending.
+        String sql = """
+                UPDATE %s SET latest_version = CASE id%s ELSE latest_version END
+                WHERE (%s) AND id IN (
+                    SELECT c.module_id FROM (VALUES %s) AS c(module_id, version)
+                    LEFT JOIN %s v ON v.module_id = c.module_id AND v.version = c.version
+                    WHERE c.version IS NULL OR (v.version IS NOT NULL AND (v.status IS NULL OR v.status <> 'removed'))
+                )
+                """.formatted(modules, " WHEN ? THEN ?".repeat(changes.size()), where, candidates, versions);
         try (PreparedStatement update = connection.prepareStatement(sql)) {
             int index = 1;
             for (CachedModule change : changes) {
@@ -143,6 +153,10 @@ public final class StableModuleLatestMigration implements CustomTaskChange {
                 if (change.previous() != null) {
                     update.setString(index++, change.previous());
                 }
+            }
+            for (CachedModule change : changes) {
+                update.setString(index++, change.id());
+                update.setString(index++, change.selection().selectedVersion());
             }
             return update.executeUpdate();
         }
