@@ -30,7 +30,7 @@ export const listProviders = async (orgId: string): Promise<{ data: ProviderMode
 export const getProvider = async (
   orgId: string,
   providerId: string,
-  options?: { background?: boolean }
+  options?: { background?: boolean; signal?: AbortSignal }
 ): Promise<{
   data: ProviderModel;
   included?: (ProviderVersionModel | ProviderImplementationModel | ProviderSigningKeyModel)[];
@@ -41,6 +41,7 @@ export const getProvider = async (
   // A refresh after a partially successful upload must leave the drawer's retry queue mounted.
   const client = options?.background ? axiosAuxiliary : axiosInstance;
   const response = await client.get(`organization/${orgId}/provider/${providerId}`, {
+    signal: options?.signal,
     params: {
       include: "version,version.implementation,version.signingKey",
       "fields[provider]":
