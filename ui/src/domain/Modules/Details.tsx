@@ -97,6 +97,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   const [vcsProvider, setVCSProvider] = useState<VcsType>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const currentVersionId = useRef<string | undefined>(undefined);
   const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [details, setDetails] = useState<ModuleDetails | null>(null);
   const [detailsState, setDetailsState] = useState<DetailsState>("loading");
@@ -125,6 +126,10 @@ export const ModuleDetails = ({ organizationName }: Props) => {
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
       setAllVersions((versions) => versions.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
+      const availabilityChanged = (selectedVersion.status === "removed") !== (status.status === "removed");
+      if (module && availabilityChanged && currentVersionId.current === selectedVersion.id) {
+        showVersion(module.attributes.registryPath, selectedVersion.version, [{ ...selectedVersion, ...status }]);
+      }
       setVersionStatusOpen(false);
       message.success(versionStatusChangeMessage(selectedVersion.version, status, "module"));
     } catch (err) {
@@ -134,10 +139,12 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
   // Removed versions are no longer served by the registry, so there is nothing to load for them.
   const showVersion = (path: string, selected: string, versions: ModuleVersionItem[]) => {
+    const item = versions.find((v) => v.version === selected);
+    currentVersionId.current = item?.id;
     setVersion(selected);
     setSubmodule("");
     setSubmodules([]);
-    if (!selected || versions.find((v) => v.version === selected)?.status === "removed") {
+    if (!selected || item?.status === "removed") {
       detailsRequest.current?.abort();
       setDetails(null);
       setDetailsState(selected ? "removed" : "pending");
@@ -193,6 +200,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
       });
     return () => {
       request.abort();
+      currentVersionId.current = undefined;
       detailsRequest.current?.abort();
     };
   }, [orgid, id]);

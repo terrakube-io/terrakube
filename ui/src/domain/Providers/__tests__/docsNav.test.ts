@@ -157,6 +157,11 @@ describe("latestPublishedVersion", () => {
     expect(latestPublishedVersion([...previews, published("1.10.0+build-7")])?.versionNumber).toBe("1.10.0+build-7");
     expect(latestPublishedVersion(previews)?.versionNumber).toBe("3.0.0-rc.10");
   });
+  it("accepts provider versions above the module parser's integer limit", () => {
+    const large = { versionNumber: "2147483648.0.0", verified: true, platforms: [{}] };
+    expect(latestPublishedVersion([large, { ...large, versionNumber: "9.0.0" }])).toEqual(large);
+  });
+
   it("is the newest verified version with a platform that is not removed", () => {
     const versions = [
       { versionNumber: "1.0.0", verified: true, status: "active" as const, platforms: [{}] },
