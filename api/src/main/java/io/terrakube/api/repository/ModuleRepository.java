@@ -48,7 +48,8 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     // the caller loads the module in between and keeps using it. Refresh results never go through an
     // entity save, which would also move updatedDate on every refresh.
     @Modifying
-    @Query("UPDATE module m SET m.lastRefresh = :now WHERE m.id = :id AND m.nextRefresh = :lease")
+    @Query("UPDATE module m SET m.lastRefresh = :now, m.refreshRevision = m.refreshRevision + 1 "
+            + "WHERE m.id = :id AND m.nextRefresh = :lease")
     int markRefreshed(@Param("id") UUID id, @Param("lease") Date lease, @Param("now") Date now);
 
     @Modifying
@@ -58,7 +59,8 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
             @Param("lastTagDetectedAt") Date lastTagDetectedAt);
 
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = :next, m.lastRefresh = :now, m.lastRefreshError = :error "
+    @Query("UPDATE module m SET m.nextRefresh = :next, m.lastRefresh = :now, m.lastRefreshError = :error, "
+            + "m.refreshRevision = m.refreshRevision + 1 "
             + "WHERE m.id = :id AND m.nextRefresh = :lease")
     int recordFailure(@Param("id") UUID id, @Param("lease") Date lease, @Param("next") Date next,
             @Param("now") Date now, @Param("error") String error);
@@ -78,8 +80,8 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id = :id AND m.organization.id = :organizationId")
     int markDue(@Param("id") UUID id, @Param("organizationId") UUID organizationId);
 
-    @Query("SELECT m.lastRefresh FROM module m WHERE m.id = :id")
-    Date lastRefreshAtSync(@Param("id") UUID id);
+    @Query("SELECT m.refreshRevision FROM module m WHERE m.id = :id")
+    long refreshRevisionAtSync(@Param("id") UUID id);
 
     // Webhook-triggered refresh (RepoWebhookService). No clearing: it runs inside webhook transactions that keep
     // using the entities they loaded, and no module entity is saved there.

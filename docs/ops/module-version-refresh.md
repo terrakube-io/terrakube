@@ -77,10 +77,14 @@ POST /module/v1/organization/{organizationId}/module/{moduleId}/sync
 The API answers `202 Accepted` and marks the module due for the next poll. The caller needs
 permission to manage modules in the publishing organisation. Internal tokens are refused.
 
-The response includes `lastRefreshEpochMillis`, the last completed check at the time the API
-queued this one, or zero for a new module. The page waits for a later completion before
-loading the version list. If an older API returns an empty response, reload the page to
-check the result.
+The response includes the module's `refreshRevision` when the API queues the check.
+Each completed check advances it, including a failure. The page waits for a higher
+revision before loading the result. Two checks can finish in the same second, so
+`lastRefresh` is only used to display the time.
+
+During an upgrade, update the API replicas before the UI. If an older API returns an
+empty response or finishes the check without advancing the revision, reload the
+module page to see the result.
 
 ## Tag webhooks
 

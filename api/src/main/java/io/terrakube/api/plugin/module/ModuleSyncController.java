@@ -34,7 +34,7 @@ public class ModuleSyncController {
         this.repoWebhookSyncScheduler = repoWebhookSyncScheduler;
     }
 
-    public record RefreshQueued(long lastRefreshEpochMillis) {}
+    public record RefreshQueued(long refreshRevision) {}
 
     // Marks the module due: the poller reads its tags on its next tick (within a minute). Accepted whether
     // or not a refresh is already running; a running one then writes nothing and is redone. With module

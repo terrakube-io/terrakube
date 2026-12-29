@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.module.ModuleManageHook;
+import io.terrakube.api.rs.hooks.registry.RegistryChangeHook;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import jakarta.persistence.*;
@@ -31,6 +32,7 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = ModuleManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, hook = ModuleManageHook.class)
 @Include(rootLevel = false)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
 @Getter
 @Setter
 @Entity(name = "module")
@@ -44,12 +46,16 @@ public class Module extends GenericAuditFields {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @Column(name = "name")
     private String name;
 
     @Column(name = "description")
     private String description;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @Column(name = "provider")
     private String provider;
 
@@ -83,6 +89,8 @@ public class Module extends GenericAuditFields {
     private int downloadQuantity = 0;
 
     @UpdatePermission(expression = "user is a superuser")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @ManyToOne
     private Organization organization;
 
@@ -120,6 +128,12 @@ public class Module extends GenericAuditFields {
     @Column(name = "last_refresh")
     @Temporal(TemporalType.TIMESTAMP)
     private Date lastRefresh;
+
+    // Only a committed result advances the revision. Refresh timestamps can repeat or move backwards.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "refresh_revision", insertable = false, updatable = false, nullable = false)
+    private long refreshRevision;
 
     @CreatePermission(expression = "NONE")
     @UpdatePermission(expression = "NONE")

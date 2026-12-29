@@ -169,16 +169,16 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       setVersionEdits((count) => count + 1);
       setAllVersions((current) => current.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
       const current = currentSelection.current;
-      if (
-        current?.item.id === selectedVersion.id &&
-        (current.item.status === "removed") !== (status.status === "removed")
-      ) {
+      if (current?.item.id !== selectedVersion.id) return;
+      if ((current.item.status === "removed") !== (status.status === "removed")) {
         showVersion(current.path, current.item.version, [{ ...current.item, ...status }]);
       }
       setAction((current) => (current === "status" ? undefined : current));
       message.success(versionStatusChangeMessage(selectedVersion.version, status, "module"));
     } catch (err) {
-      message.error("Failed to update version: " + getErrorMessage(err));
+      if (currentSelection.current?.item.id === selectedVersion.id) {
+        message.error("Failed to update version: " + getErrorMessage(err));
+      }
     }
   };
 
@@ -187,6 +187,9 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     const item = versions.find((v) => v.version === selected);
     const previous = currentSelection.current?.item;
     const restoring = previous?.status === "removed" && previous.id === item?.id;
+    if (previous && previous.id !== item?.id) {
+      setAction((current) => (current === "status" ? undefined : current));
+    }
     currentSelection.current = item ? { item, path } : undefined;
     setVersion(selected);
     setSubmodule("");
@@ -760,7 +763,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                       key={versionEdits}
                       path={modulePath}
                       selected={version}
-                      lastChecked={attributes.lastRefresh}
+                      lastRevision={attributes.refreshRevision}
                       onView={(v) => showVersion(attributes.registryPath, v, allVersions)}
                       onRefresh={refreshVersions}
                     />

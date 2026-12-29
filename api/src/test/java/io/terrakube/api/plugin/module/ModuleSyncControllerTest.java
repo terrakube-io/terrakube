@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.module;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -59,6 +60,19 @@ class ModuleSyncControllerTest {
         controller.sync(organizationId.toString(), moduleId.toString());
 
         verify(transactions).markDue(moduleId, organizationId);
+        verify(repoWebhookSyncScheduler, never()).scheduleSync(any(), any());
+    }
+
+    @Test
+    void rejectedSyncDoesNotReturnARevisionOrScheduleAWebhook() {
+        properties.getWebhook().setEnabled(true);
+        when(transactions.markDue(moduleId, organizationId)).thenReturn(OptionalLong.empty());
+
+        var response = controller.sync(organizationId.toString(), moduleId.toString());
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        assertThat(response.getBody()).isNull();
+        verify(moduleRepository, never()).findById(any());
         verify(repoWebhookSyncScheduler, never()).scheduleSync(any(), any());
     }
 

@@ -17,19 +17,17 @@ export type CheckResult = { message: string; failed?: boolean; version?: string 
 type Props = {
   path: string;
   selected: string;
-  lastChecked?: string | null;
+  lastRevision?: number;
   onView: (version: string) => void;
   onRefresh: (document: ModuleDocument) => CheckResult;
 };
 
-function checkedAt(value?: string | null) {
-  if (!value) return 0;
-  const time = Date.parse(value);
-  if (!Number.isFinite(time)) throw new Error("Invalid refresh time.");
-  return time;
+function revision(value?: number) {
+  if (value === undefined || !Number.isSafeInteger(value) || value < 0) throw new Error("Invalid refresh revision.");
+  return value;
 }
 
-export default function ModuleVersionCheck({ path, selected, lastChecked, onView, onRefresh }: Props) {
+export default function ModuleVersionCheck({ path, selected, lastRevision, onView, onRefresh }: Props) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<CheckResult>();
   // A user can change version or submodule while the background worker reads the repository.
@@ -58,40 +56,40 @@ export default function ModuleVersionCheck({ path, selected, lastChecked, onView
       setChecking(false);
     }
 
-    const lastRefresh = async () => {
-      const { data } = await axiosAuxiliary.get<{ data: { attributes: { lastRefresh: string | null } } }>(
-        `${path}?fields[module]=lastRefresh`,
+    const readRevision = async () => {
+      const { data } = await axiosAuxiliary.get<{ data: { attributes: { refreshRevision: number } } }>(
+        `${path}?fields[module]=refreshRevision`,
         config
       );
-      return checkedAt(data.data.attributes.lastRefresh);
+      return revision(data.data.attributes.refreshRevision);
     };
 
     async function check() {
-      const queued = await axiosAuxiliary.post<{ lastRefreshEpochMillis: number }>(
+      const queued = await axiosAuxiliary.post<{ refreshRevision: number }>(
         apiUrl(`/module/v1/${path}/sync`),
         undefined,
         config
       );
       if (signal.aborted) return;
       // Only the API can read the baseline while invalidating the preceding lease. An
-      // older replica can still accept the request without returning a completion time.
-      const baseline = queued.data?.lastRefreshEpochMillis;
+      // older replica can still accept the request without returning a revision.
+      const baseline = queued.data?.refreshRevision;
       if (!Number.isSafeInteger(baseline) || baseline < 0) {
         finish({ message: "Version check queued. Reload the page in a moment to see the result." });
         return;
       }
-      const before = Math.max(checkedAt(lastChecked), baseline);
+      const before = Math.max(revision(lastRevision ?? 0), baseline);
       for (let delay = 2_000; !signal.aborted; delay = Math.min(delay * 2, 10_000)) {
         await new Promise<void>((resolve) => {
           timer = window.setTimeout(resolve, delay);
         });
         if (signal.aborted) return;
-        const completed = await lastRefresh();
+        const completed = await readRevision();
         if (signal.aborted || completed <= before) continue;
 
         const { data } = await axiosAuxiliary.get<ModuleDocument>(`${path}?include=vcs,version`, config);
         if (signal.aborted) return;
-        if (checkedAt(data.data.attributes.lastRefresh) < completed) throw new Error("Version data is out of date.");
+        if (revision(data.data.attributes.refreshRevision) < completed) throw new Error("Version data is out of date.");
         finish(applyRefresh(data));
         return;
       }
@@ -102,7 +100,7 @@ export default function ModuleVersionCheck({ path, selected, lastChecked, onView
       finish({ failed: true, message: "Could not check versions. " + getErrorMessage(error) });
     });
     return stop;
-  }, [checking, path, lastChecked]);
+  }, [checking, path, lastRevision]);
 
   const label = checking ? "Checking versions…" : "Check for new versions";
   const version = result?.version;
