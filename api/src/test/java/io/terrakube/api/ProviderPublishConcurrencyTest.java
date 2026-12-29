@@ -6,7 +6,9 @@ import io.terrakube.api.rs.provider.event.ProviderPublishAction;
 import io.terrakube.api.rs.provider.event.ProviderPublishEvent;
 import io.terrakube.api.rs.provider.implementation.Implementation;
 import io.terrakube.api.rs.provider.implementation.Version;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.junit.jupiter.api.RepeatedTest;
+import org.springframework.aop.framework.Advised;
 import org.springframework.http.HttpStatus;
 
 import java.util.ArrayList;
@@ -16,6 +18,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,7 +39,7 @@ class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
             start.countDown();
             List<Integer> statuses = new ArrayList<>();
             for (Future<Integer> result : results) {
-                statuses.add(result.get());
+                statuses.add(result.get(30, TimeUnit.SECONDS));
             }
             return statuses;
         } finally {
@@ -75,14 +78,31 @@ class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
         String linux = release.packageName("linux_amd64");
         String darwin = release.packageName("darwin_arm64");
 
-        List<Integer> warnings = race(List.of(
-                () -> upload(token, provider.getName(), release.version, linux, release.file(linux))
-                        .statusCode(HttpStatus.CREATED.value()).extract().jsonPath().getList("data.warnings").size(),
-                () -> upload(token, provider.getName(), release.version, darwin, release.file(darwin))
-                        .statusCode(HttpStatus.CREATED.value()).extract().jsonPath().getList("data.warnings").size()));
-
-        assertThat(warnings).containsExactlyInAnyOrder(0, 1);
+        // Hold both uploads just before the row lock. A platform count taken outside it would see zero twice.
         Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), release.version).orElseThrow();
+        CountDownLatch beforeLock = new CountDownLatch(2);
+        MethodInterceptor rendezvous = invocation -> {
+            if (invocation.getMethod().getName().equals("lockById") && version.getId().equals(invocation.getArguments()[0])) {
+                beforeLock.countDown();
+                assertThat(beforeLock.await(10, TimeUnit.SECONDS)).as("both uploads reached the version lock").isTrue();
+            }
+            return invocation.proceed();
+        };
+        Advised repository = (Advised) versionRepository;
+        repository.addAdvice(0, rendezvous);
+        List<Integer> warnings;
+        try {
+            warnings = race(List.of(
+                    () -> upload(token, provider.getName(), release.version, linux, release.file(linux))
+                            .statusCode(HttpStatus.CREATED.value()).extract().jsonPath().getList("data.warnings").size(),
+                    () -> upload(token, provider.getName(), release.version, darwin, release.file(darwin))
+                            .statusCode(HttpStatus.CREATED.value()).extract().jsonPath().getList("data.warnings").size()));
+        } finally {
+            repository.removeAdvice(rendezvous);
+        }
+
+        assertThat(beforeLock.getCount()).isZero();
+        assertThat(warnings).containsExactlyInAnyOrder(0, 1);
         assertThat(implementationRepository.findAllByVersionId(version.getId()))
                 .extracting(Implementation::getFilename).containsExactlyInAnyOrder(linux, darwin);
     }
