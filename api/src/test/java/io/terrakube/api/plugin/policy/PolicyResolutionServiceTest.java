@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.policy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorContext;
 import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyExemptionContext;
@@ -271,6 +272,26 @@ class PolicyResolutionServiceTest {
         assertEquals("azure_apim_no_public_network", ec.getRuleId());
         assertEquals("SEC-9988", ec.getTicketReference());
         assertEquals("Legacy billing integration migration in progress", ec.getJustification());
+    }
+
+    @Test
+    void unrestrictedExemptionsKeepTheOlderExecutorPayload() {
+        var mapper = new ObjectMapper();
+        var dispatch = new ExecutorContext();
+        var broad = PolicyExemptionContext.builder().ruleId("tag").build();
+        var scoped = PolicyExemptionContext.builder().ruleId("tag").resourceAddress("aws_instance.app[0]").build();
+
+        dispatch.assignPolicyExemptions(List.of(broad));
+        var unrestricted = mapper.valueToTree(dispatch);
+        var entry = unrestricted.at("/policyExemptionList/0");
+        assertEquals("tag", entry.path("ruleId").asText());
+        assertFalse(entry.has("resourceAddress"));
+        assertFalse(unrestricted.has("resourcePolicyExemptionList"));
+
+        dispatch.assignPolicyExemptions(List.of(scoped));
+        var payload = mapper.valueToTree(dispatch);
+        assertTrue(payload.path("policyExemptionList").isEmpty());
+        assertEquals(scoped.getResourceAddress(), payload.at("/resourcePolicyExemptionList/0/resourceAddress").asText());
     }
 
     @Test
