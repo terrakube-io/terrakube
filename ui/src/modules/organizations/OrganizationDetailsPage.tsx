@@ -11,7 +11,6 @@ import {
   WorkspacePageInfo,
   WorkspacePageRequest,
 } from "@/modules/workspaces/types";
-import { JobStatus } from "@/domain/types";
 import { DriftStatusFilter } from "@/modules/workspaces/utils/workspaceFilter";
 import { Link, useParams } from "react-router-dom";
 import { LinkButton } from "@/components/navigation/LinkButton";
@@ -41,6 +40,8 @@ type Props = {
 };
 
 const DEFAULT_PAGE_SIZE = 20;
+const PAGE_POLL_MS = 10000;
+const STATUS_REFRESH_MS = 2000;
 
 export default function OrganizationsDetailPage({ organizationName, setOrganizationName }: Props) {
   const { id } = useParams();
@@ -66,8 +67,13 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorInformation>();
   const requestSequence = useRef(0);
+  const lastAppliedSequence = useRef(0);
+  const pageBusyUntil = useRef(0);
+  const pollDeferred = useRef(false);
+  const statusRefresh = useRef<number | undefined>(undefined);
   const loadedOnce = useRef(false);
-  const loadedCountsKey = useRef("");
+  const statusRevision = useRef(0);
+  const loadedCounts = useRef({ key: "", revision: 0 });
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedSearch(filterState.search), 300);
@@ -124,15 +130,47 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
     [request]
   );
 
+  const cancelStatusRefresh = useCallback(() => {
+    window.clearTimeout(statusRefresh.current);
+    statusRefresh.current = undefined;
+  }, []);
+
   const fetchPage = useCallback(
-    async (silent = false) => {
+    async (source: "navigation" | "poll" | "event" = "navigation") => {
+      const silent = source !== "navigation";
       if (!request) return;
-      const includeStatusCounts = !silent && countsKey !== loadedCountsKey.current;
+      if (silent && performance.now() < pageBusyUntil.current) {
+        if (source === "poll") pollDeferred.current = true;
+        return;
+      }
+      pollDeferred.current = false;
+      cancelStatusRefresh();
+      // Keep event reads cheap. The next poll picks up changed facets, including events during a count.
+      const revision = statusRevision.current;
+      const includeStatusCounts =
+        source !== "event" &&
+        (countsKey !== loadedCounts.current.key || (source === "poll" && revision !== loadedCounts.current.revision));
       const sequence = ++requestSequence.current;
-      const response = await workspaceService.listWorkspacePage(request, includeStatusCounts);
-      if (sequence !== requestSequence.current) return;
+      // The API client has no timeout. Let a later poll recover if this request stalls.
+      pageBusyUntil.current = performance.now() + 2 * PAGE_POLL_MS;
+      const response = await workspaceService.listWorkspacePage(request, includeStatusCounts).finally(() => {
+        if (sequence === requestSequence.current) pageBusyUntil.current = 0;
+      });
+      // A newer request may still be pending. Only a newer result or navigation invalidates this one.
+      if (sequence <= lastAppliedSequence.current) return;
+      lastAppliedSequence.current = sequence;
 
       if (response.isError || !response.data) {
+        const status = response.error?.statusCode ?? response.responseCode;
+        if (status === 401 || status === 403) {
+          cancelStatusRefresh();
+          loadedOnce.current = false;
+          loadedCounts.current = { key: "", revision: 0 };
+          setWorkspaces([]);
+          costSummarySequence.current++;
+          costSummaryInFlight.current = false;
+          setCostSummary(null);
+        }
         if (!loadedOnce.current) {
           setError({
             title: response.error?.status || "Failed to load workspaces",
@@ -153,24 +191,29 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
       }
       loadedOnce.current = true;
       setPageInfo(response.data.pageInfo);
+      // A status change can remove the last row on a filtered page.
+      const lastPage = Math.max(1, Math.ceil(response.data.pageInfo.totalRecords / request.first));
+      if (request.after >= lastPage * request.first) setPage(lastPage);
       if (includeStatusCounts) {
         setStatusCounts(response.data.statusCounts);
         setPolicyCounts(response.data.policyCounts);
         setDriftCounts(response.data.driftCounts ?? {});
-        loadedCountsKey.current = countsKey;
+        loadedCounts.current = { key: countsKey, revision };
       }
       setError(undefined);
       setLoading(false);
     },
-    [request, countsKey, setOrganizationName]
+    [request, countsKey, setOrganizationName, cancelStatusRefresh]
   );
 
   useEffect(() => {
     fetchPage();
     return () => {
-      requestSequence.current += 1;
+      lastAppliedSequence.current = requestSequence.current;
+      pageBusyUntil.current = 0;
+      cancelStatusRefresh();
     };
-  }, [fetchPage]);
+  }, [fetchPage, cancelStatusRefresh]);
 
   const fetchCostSummary = useCallback(
     async (fromPoll = false) => {
@@ -225,10 +268,10 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
 
   usePolling(
     async () => {
-      await Promise.all([fetchPage(true), fetchCostSummary(true)]);
+      await Promise.all([fetchPage("poll"), fetchCostSummary(true)]);
     },
     {
-      interval: 10000,
+      interval: PAGE_POLL_MS,
       enabled: Boolean(request),
       immediate: false,
     }
@@ -237,12 +280,24 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   useOrganizationJobStatusSubscription({
     organizationId: id ?? "",
     enabled: Boolean(id),
-    onEvent: (event) => {
-      setWorkspaces((current) =>
-        current.map((workspace) =>
-          workspace.id === event.workspaceId ? { ...workspace, lastStatus: event.status as JobStatus } : workspace
-        )
-      );
+    onEvent: ({ workspaceId }) => {
+      // A job finishing can leave another job at the head of the queue. Read the workspace status from Elide.
+      statusRevision.current++;
+      if (document.hidden || statusRefresh.current !== undefined) return;
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) return;
+
+      // Coalesce visible changes, including events arriving while a page request is in flight.
+      const refresh = () => {
+        statusRefresh.current = undefined;
+        if (document.hidden) return;
+        if (pageBusyUntil.current) {
+          statusRefresh.current = window.setTimeout(refresh, STATUS_REFRESH_MS);
+        } else {
+          // A busy page can miss every poll. Let the next scheduled read take its place.
+          void fetchPage(pollDeferred.current ? "poll" : "event");
+        }
+      };
+      statusRefresh.current = window.setTimeout(refresh, STATUS_REFRESH_MS);
     },
   });
 
