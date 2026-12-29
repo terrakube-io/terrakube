@@ -13,6 +13,7 @@ import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -127,6 +128,28 @@ class ModuleTests extends ServerApplicationTests {
         assertThat(stored.getNextRefresh()).isNull();
         assertThat(stored.getNormalizedSource())
                 .isEqualTo(RepoUrlNormalizer.lookupKey("https://git.example.test/acme/network-v2"));
+    }
+
+    @Test
+    void savingADescriptionRepairsSourcesWrittenByAnOlderReplica(@Autowired JdbcTemplate jdbc) {
+        for (String oldKey : new String[] {null, RepoUrlNormalizer.sourceLookupKey("https://git.example.test/old")}) {
+            UUID id = claimedModule();
+            String source = "https://git.example.test/acme/" + id;
+            // Simulate an insert or a move by an old replica after the migration was recorded.
+            jdbc.update("UPDATE module SET source = ?, normalized_source = ?, description = ? WHERE id = ?",
+                    source + ".git", oldKey, "Original", id.toString());
+            String key = RepoUrlNormalizer.lookupKey(source);
+            assertThat(moduleRepository.findTagTargets(key)).isEmpty();
+
+            assertThat(patchModule(id, "{\"description\":\"Temporary description\"}"))
+                    .isEqualTo(HttpStatus.NO_CONTENT.value());
+            assertThat(moduleRepository.findTagTargets(key)).extracting(row -> row[0]).containsExactly(id);
+            assertThat(patchModule(id, "{\"description\":\"Original\"}")).isEqualTo(HttpStatus.NO_CONTENT.value());
+            assertThat(moduleRefreshTransactions.markDueBySource(source, "v1.0.0")).isOne();
+            Module stored = moduleRepository.findById(id).orElseThrow();
+            assertThat(stored.getDescription()).isEqualTo("Original");
+            assertThat(stored.getSource()).isEqualTo(source + ".git");
+        }
     }
 
     @Test

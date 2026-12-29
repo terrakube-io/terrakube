@@ -16,6 +16,15 @@ class RepoUrlNormalizerTest {
     }
 
     @Test
+    void caseEquivalentGreekMarksMatchBeforeCanonicalReordering() {
+        String webhook = "https://git.example.test/org/a\u03b9\u0301";
+        String source = "https://git.example.test/org/a\u0345\u0301.git";
+
+        assertThat(RepoUrlNormalizer.matchesSource(webhook, source)).isTrue();
+        assertThat(RepoUrlNormalizer.lookupKey(webhook)).isEqualTo(RepoUrlNormalizer.sourceLookupKey(source));
+    }
+
+    @Test
     void lookupKeysAreBoundedEvenWhenUnicodeLowercasingExpandsTheSource() {
         String source = "https://git.example.test/org/" + "İ".repeat(900) + ".git";
         assertThat(RepoUrlNormalizer.sourceLookupKey(source)).matches("[0-9a-f]{64}");

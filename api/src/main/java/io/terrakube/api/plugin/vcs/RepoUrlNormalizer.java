@@ -70,12 +70,14 @@ public final class RepoUrlNormalizer {
         if (normalizedUrl == null) {
             return null;
         }
-        String folded = Normalizer.normalize(normalizedUrl, Normalizer.Form.NFD).codePoints()
-                .filter(codePoint -> codePoint != '\u0307')
+        // Fold before decomposing. NFD can reorder a combining mark such as U+0345 before
+        // Character.toUpperCase has mapped it to the same letter as a literal Greek iota.
+        String caseFolded = normalizedUrl.codePoints()
                 .map(Character::toUpperCase)
                 .map(Character::toLowerCase)
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
                 .toString();
+        String folded = Normalizer.normalize(caseFolded, Normalizer.Form.NFD).replace("\u0307", "");
         int end = folded.length();
         while (folded.startsWith(".git", end - 4)) {
             end -= 4;
