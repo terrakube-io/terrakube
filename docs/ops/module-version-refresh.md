@@ -143,6 +143,19 @@ threads or replicas; every replica claims modules.
 
 ## Upgrading
 
+- **Stop all old API replicas before the first upgraded API starts.** The migration backfills
+  a fixed-length lookup key in `module.normalized_source` and indexes it for tag webhooks.
+  Existing webhook URLs stay in place. An older API can
+  change a module source without updating the index. Allow time and disk space for the index
+  build. Once the new replicas are ready, push a matching tag to a test repository and check
+  that the module refreshes. For modules with a tag prefix, include it in the test tag.
+- **If you rolled back only the API images**, an older replica may have added a module or
+  changed its source after the migration. A second upgrade skips the recorded backfill.
+  Once all replicas are upgraded, check the modules created or edited during the rollback.
+  For each one, save a temporary change to its description, then restore the original
+  description and save again. A real edit recalculates the lookup key. Saving an unchanged
+  source can skip that step. Verify with a matching tag push. If the affected modules are
+  unknown, repeat the repair for all modules.
 - **The fixed interval is gone.** `io.terrakube.api.module.refresh.interval` (`ModuleRefreshInterval`)
   is replaced by the activity-based intervals above. If it is still set, the API logs a deprecation
   warning at startup and keeps using it as the interval after a successful read (failures still use
@@ -159,6 +172,3 @@ threads or replicas; every replica claims modules.
   refresh their modules on tag pushes right after the upgrade, without any change on the provider. To
   register webhooks for modules, set `ModuleRefreshWebhookEnabled=true`; existing modules join on their
   next **Check for new versions** or source/connection change.
-- **Rolling deploys.** Old and new replicas can run side by side. New replicas poll on their own, so old
-  ones do not slow them down. Old replicas keep refreshing through their per-module jobs until the new
-  ones delete those jobs; a per-module job that fires on a new replica deletes itself.
