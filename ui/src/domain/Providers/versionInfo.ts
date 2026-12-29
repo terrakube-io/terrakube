@@ -1,5 +1,10 @@
 import type { VersionStatus, VersionStatusValue } from "@/components/modals/VersionStatusModal";
-import { compareDefaultVersions, compareVersionsDesc, isPrerelease } from "../Modules/registryHelpers";
+import {
+  compareDefaultVersions,
+  compareVersionsDesc,
+  isPrerelease,
+  isRegistryVersion,
+} from "../Modules/registryHelpers";
 import {
   ProviderAttributes,
   ProviderImplementationModel,
@@ -64,9 +69,14 @@ export function isPublishedVersion(v: PublishedCandidate): boolean {
   return !!v.verified && v.platforms.length > 0 && v.status !== "removed";
 }
 
+export function isProviderVersion(version: unknown): version is string {
+  return isRegistryVersion(version) && version.length <= 64;
+}
+
 type ProviderKind = Pick<ProviderAttributes, "hosted" | "imported">;
 
 export function isInstallableVersion(provider: ProviderKind, version: PublishedCandidate): boolean {
+  if (!isProviderVersion(version.versionNumber)) return false;
   if (provider.hosted) return isPublishedVersion(version);
   return version.status !== "removed" && (!provider.imported || version.platforms.length > 0);
 }
@@ -77,7 +87,7 @@ function releaseOrder(provider: ProviderKind, candidate: PublishedCandidate, cur
   return (
     Number(isPrerelease(candidate.versionNumber)) - Number(isPrerelease(current.versionNumber)) ||
     Number(candidate.status === "deprecated") - Number(current.status === "deprecated") ||
-    compareVersionsDesc(candidate.versionNumber, current.versionNumber)
+    compareDefaultVersions(candidate.versionNumber, current.versionNumber)
   );
 }
 

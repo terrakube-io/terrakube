@@ -81,10 +81,16 @@ export const versionSelectProps = {
 // Older records may contain a branch name, an empty version or an invalid tag. Only
 // offer a version the CLI can select. Build identifiers may have leading zeros.
 export function isModuleVersion(version: unknown): version is string {
+  return typeof version === "string" && isRegistryVersion(version.replace(/^v/, ""));
+}
+
+export function isRegistryVersion(version: unknown): version is string {
   if (typeof version !== "string") return false;
-  const parts = /^v?(\d+\.\d+\.\d+)(?:-([A-Za-z0-9.-]+))?(?:\+([A-Za-z0-9.-]+))?$/.exec(version);
+  const parts = /^(\d+\.\d+\.\d+)(?:-([A-Za-z0-9.-]+))?(?:\+([A-Za-z0-9.-]+))?$/.exec(version);
   if (!parts) return false;
   const [, core, pre, build] = parts;
+  // The API's SemVer parser stores major, minor and patch as signed 32-bit integers.
+  if (core.split(".").some((part) => Number(part) > 2147483647)) return false;
   const identifiers = [...core.split("."), ...(pre?.split(".") ?? [])];
   return identifiers.every((part) => part && !/^0\d+$/.test(part)) && !build?.split(".").includes("");
 }
@@ -123,5 +129,8 @@ export function compareVersionsDesc(a: string, b: string): number {
 
 /** The install default prefers stable releases, even if a preview targets a newer major. */
 export function compareDefaultVersions(a: string, b: string): number {
-  return Number(isPrerelease(a)) - Number(isPrerelease(b)) || compareVersionsDesc(a, b);
+  // Break precedence ties by spelling, independently of database order.
+  return (
+    Number(isPrerelease(a)) - Number(isPrerelease(b)) || compareVersionsDesc(a, b) || (a === b ? 0 : a < b ? -1 : 1)
+  );
 }

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import ProviderDocs from "../docs/ProviderDocs";
 import { getDocumentation, getDocumentationPage, getProvider } from "../providerService";
 import { DocsNavEntry } from "../types";
@@ -57,6 +57,7 @@ const renderDocs = (path: string) =>
       <Routes>
         <Route path={docsRoute} element={<ProviderDocs organizationName="acme" />} />
       </Routes>
+      <Link to="/organizations/org-1/registry/providers/p2/docs">Switch provider</Link>
       <Location />
     </MemoryRouter>
   );
@@ -121,6 +122,21 @@ describe("ProviderDocs", () => {
       "href",
       `${base}/1.1.0/resource/gadget`
     );
+  });
+
+  it("ignores a previous provider's delayed response after navigation", async () => {
+    let resolveFirst!: (value: ReturnType<typeof provider>) => void;
+    (getProvider as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      })
+    );
+    renderDocs(base);
+    fireEvent.click(screen.getByRole("link", { name: "Switch provider" }));
+    await screen.findByRole("heading", { name: "index of v110" });
+    await act(async () => resolveFirst(provider([version("old", "9.9.9")])));
+    expect(getDocumentation).not.toHaveBeenCalledWith("org-1", "p2", "old");
+    expect(screen.getByRole("heading", { name: "index of v110" })).toBeInTheDocument();
   });
 
   it("opens the first page when the version has no overview", async () => {

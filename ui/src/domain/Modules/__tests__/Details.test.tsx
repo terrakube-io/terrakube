@@ -15,7 +15,8 @@ const preview = {
     commit: "7a153feccad51b5bac133b354046959aa0644d98",
   },
 };
-let mockIncluded = [stable];
+let mockIncluded: (typeof stable & { attributes: { status?: string } })[] = [stable];
+const mockDetails = jest.fn();
 const mockPost = jest.fn(() => Promise.resolve({}));
 
 jest.mock("@/modules/utils/clipboard", () => ({ copyValue: jest.fn().mockResolvedValue(undefined) }));
@@ -26,6 +27,7 @@ jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
   default: {
     get: (url: string) =>
+      (url.includes("/details") && mockDetails(url)) ||
       Promise.resolve({
         data: url.includes("/details")
           ? { submodules: [], variables: [], outputs: [], resources: [], readme: null }
@@ -84,6 +86,7 @@ describe("ModuleDetails version refresh", () => {
     Object.keys(mockModuleAttributes).forEach((key) => delete mockModuleAttributes[key]);
     mockIncluded = [stable];
     mockPost.mockClear();
+    mockDetails.mockReset();
   });
 
   it("uses a stable version even when an earlier API selected the preview", async () => {
@@ -132,6 +135,25 @@ describe("ModuleDetails version refresh", () => {
     renderPage();
     const usage = await screen.findByRole("region", { name: "Usage" });
     expect(usage).toHaveTextContent('version = "1.0.0"');
+  });
+
+  it("keeps a removed selection when the previous details load late", async () => {
+    let resolveDetails!: (value: unknown) => void;
+    mockDetails.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveDetails = resolve;
+      })
+    );
+    mockIncluded = [
+      stable,
+      { id: "gone", type: "module_version", attributes: { version: "2.0.0", status: "removed" } },
+    ];
+    renderPage();
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Version" }));
+    fireEvent.click(await screen.findByText("2.0.0 (removed)", { selector: ".ant-select-item-option-content" }));
+    await act(async () => resolveDetails({ data: { submodules: [], variables: [], outputs: [], resources: [] } }));
+    expect(screen.getAllByText(/Not available because this version was removed/).length).toBeGreaterThan(0);
+    expect(mockDetails).toHaveBeenCalledTimes(1);
   });
 
   it("does not offer a pending version as an installable module", async () => {
