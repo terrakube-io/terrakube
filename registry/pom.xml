@@ -32,7 +32,7 @@
         </sonar.coverage.jacoco.xmlReportPaths>
         <!--BUILDPACK DATA-->
         <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.251</buildpack.builder>
-        <buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
+        <buildpack.java>paketobuildpacks/java:25.1.0</buildpack.java>
         <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.5</buildpack.telemetry>
     </properties>
     <build>
