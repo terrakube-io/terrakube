@@ -24,7 +24,38 @@ reviews:
     # main is included automatically. Also cover maintenance PRs.
     base_branches:
       - '^release/[0-9]+\.[0-9]+\.X$'
+  pre_merge_checks:
+    # One actionable warning instead of two overlapping description checks.
+    description:
+      mode: "off"
+    custom_checks:
+      - name: "Behavior and testing"
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Apply only when the diff changes runtime behavior, including defaults
+          and migrations. Pass documentation, formatting, test-only, tooling
+          and behavior-preserving changes without asking for test evidence.
+
+          Pass when the author explains the problem or intended outcome in the
+          title or description and includes either of these in the PR body:
+          - A relevant command, named test or manual action and its observed
+            result. A reported failure counts as a result.
+          - What could not be tested and the specific reason.
+
+          Accept any format. Ignore template hints and bot summaries. Empty
+          fields, "tested", "looks good" or "CI passed" alone are insufficient.
+          Never infer that someone skipped testing from missing test files.
+
+          If anything is missing, ask once for just the missing details.
+          Suggest one small check tied to the changed behavior and state the
+          expected result. Do not claim what the author ran or demand logs.
   path_instructions:
+    - path: "**/*"
+      instructions: >-
+        Flag a removed, skipped or weakened assertion only when you can name
+        a regression that would now pass and no equivalent coverage remains.
+        Suggest a focused assertion. Leave PR testing notes to the pre-merge check.
     - path: "api/**"
       instructions: >-
         For resource changes, check Elide permissions and organization, project
