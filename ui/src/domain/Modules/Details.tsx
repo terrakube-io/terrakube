@@ -1,4 +1,4 @@
-import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined } from "@ant-design/icons";
+import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined, ShareAltOutlined } from "@ant-design/icons";
 import { Alert, Button, Dropdown, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -33,6 +33,7 @@ import VersionStatusModal, {
   versionStatusSuffix,
 } from "@/components/modals/VersionStatusModal";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
+import ShareModuleDrawer from "./components/ShareModuleDrawer";
 
 type ModuleDetails = {
   submodules: string[];
@@ -74,7 +75,7 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type ModuleAction = "status" | "delete";
+type ModuleAction = "share" | "status" | "delete";
 
 type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
 
@@ -455,6 +456,12 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                                 },
                               ]
                             : []),
+                          {
+                            key: "share",
+                            label: "Share module…",
+                            icon: <ShareAltOutlined aria-hidden="true" />,
+                            onClick: () => setAction("share"),
+                          },
                           { type: "divider" as const },
                         ]
                       : []),
@@ -793,6 +800,15 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
           status={selectedVersion}
           onCancel={() => setAction(undefined)}
           onSave={saveVersionStatus}
+        />
+      )}
+      {action === "share" && module && (
+        <ShareModuleDrawer
+          organizationId={orgid}
+          module={module}
+          versions={allVersions}
+          onCopy={(text) => copy(text, "Configuration")}
+          onClose={() => setAction(undefined)}
         />
       )}
       <DeleteConfirmationModal

@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { axe, toHaveNoViolations } from "jest-axe";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { ModuleDetails } from "../Details";
+
+expect.extend(toHaveNoViolations);
 
 const first = "11111111-1111-4111-8111-111111111111";
 const second = "22222222-2222-4222-8222-222222222222";
@@ -94,11 +98,11 @@ it("withholds every management control while organization permissions are loadin
   await act(async () => {
     view.rerender(page());
   });
-  expect(menu.getAllByRole("menuitem")).toHaveLength(2);
+  expect(menu.getAllByRole("menuitem")).toHaveLength(3);
   expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
 });
 
-it.each([/Change status/, /Delete module/])(
+it.each([/Share module/, /Change status/, /Delete module/])(
   "closes %s when membership changes and does not reopen it on return",
   async (action) => {
     const view = render(page());
@@ -150,3 +154,21 @@ it("aborts a pending version check when a manager loses access", async () => {
   expect(screen.queryByRole("button", { name: /versions/ })).not.toBeInTheDocument();
   expect(mockRead).toHaveBeenCalledTimes(1);
 });
+
+it("labels the sharing drawer and confirmation for keyboard and screen reader users", async () => {
+  render(page());
+  const drawer = await openAction(/Share module/);
+  const target = await screen.findByLabelText("Organization ID");
+  await act(async () => {
+    expect(await axe(drawer)).toHaveNoViolations();
+  });
+  fireEvent.change(target, { target: { value: second } });
+  act(() => target.focus());
+  await userEvent.keyboard("{Enter}");
+  const confirmation = await screen.findByText("Share this module?");
+  expect(confirmation).toBeInTheDocument();
+  await act(async () => {
+    expect(await axe(confirmation.closest('[role="dialog"]') as HTMLElement)).toHaveNoViolations();
+  });
+  expect(mockPost).not.toHaveBeenCalled();
+}, 20_000);
