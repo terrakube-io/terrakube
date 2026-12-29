@@ -81,7 +81,16 @@ export const versionSelectProps = {
 // Older records may contain a branch name, an empty version or an invalid tag. Only
 // offer a version the CLI can select. Build identifiers may have leading zeros.
 export function isModuleVersion(version: unknown): version is string {
-  return typeof version === "string" && isRegistryVersion(version.replace(/^v/, ""));
+  if (typeof version !== "string") return false;
+  const value = version.replace(/^v/, "");
+  // Only the module parser stores major, minor and patch as signed 32-bit integers.
+  return (
+    isRegistryVersion(value) &&
+    value
+      .split(/[-+]/, 1)[0]
+      .split(".")
+      .every((part) => Number(part) <= 2147483647)
+  );
 }
 
 export function isRegistryVersion(version: unknown): version is string {
@@ -89,8 +98,6 @@ export function isRegistryVersion(version: unknown): version is string {
   const parts = /^(\d+\.\d+\.\d+)(?:-([A-Za-z0-9.-]+))?(?:\+([A-Za-z0-9.-]+))?$/.exec(version);
   if (!parts) return false;
   const [, core, pre, build] = parts;
-  // The API's SemVer parser stores major, minor and patch as signed 32-bit integers.
-  if (core.split(".").some((part) => Number(part) > 2147483647)) return false;
   const identifiers = [...core.split("."), ...(pre?.split(".") ?? [])];
   return identifiers.every((part) => part && !/^0\d+$/.test(part)) && !build?.split(".").includes("");
 }
