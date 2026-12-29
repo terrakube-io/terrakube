@@ -16,12 +16,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Slf4j
@@ -34,7 +39,7 @@ public class ProviderServiceImpl implements ProviderService {
 
     // Path values travel as GraphQL variables so they can never change the query itself.
     private static final String SEARCH_PROVIDER_VERSIONS = """
-            query ($organizationFilter: String, $providerFilter: String) {
+            query ($organizationFilter: String, $providerFilter: String, $after: StringOrInt!) {
               organization(filter: $organizationFilter) {
                 edges {
                   node {
@@ -46,7 +51,9 @@ public class ProviderServiceImpl implements ProviderService {
                           id
                           name
                           hosted
-                          version(filter: "status!=removed") {
+                          imported
+                          version(filter: "status!=removed", first: 500, after: $after, sort: "id") {
+                            pageInfo { hasNextPage endCursor totalRecords }
                             edges {
                               node {
                                 id
@@ -54,6 +61,10 @@ public class ProviderServiceImpl implements ProviderService {
                                 protocols
                                 status
                                 verified
+                                signingKey { edges { node { id } } }
+                                missingKey: implementation(filter: "asciiArmor=isnull=true,asciiArmor==''") {
+                                  edges { node { id } }
+                                }
                                 implementation {
                                   edges {
                                     node {
@@ -88,6 +99,7 @@ public class ProviderServiceImpl implements ProviderService {
                           id
                           name
                           hosted
+                          imported
                           version(filter: $versionFilter) {
                             edges {
                               node {
@@ -138,7 +150,7 @@ public class ProviderServiceImpl implements ProviderService {
             """;
 
     private static final String SEARCH_DEPRECATED_PROVIDER_VERSIONS = """
-            query ($organizationFilter: String, $providerFilter: String) {
+            query ($organizationFilter: String, $providerFilter: String, $after: StringOrInt!) {
               organization(filter: $organizationFilter) {
                 edges {
                   node {
@@ -146,12 +158,18 @@ public class ProviderServiceImpl implements ProviderService {
                       edges {
                         node {
                           hosted
-                          version(filter: "status==deprecated") {
+                          imported
+                          version(filter: "status==deprecated", first: 500, after: $after, sort: "id") {
+                            pageInfo { hasNextPage endCursor totalRecords }
                             edges {
                               node {
                                 versionNumber
                                 status
                                 verified
+                                signingKey { edges { node { id } } }
+                                missingKey: implementation(filter: "asciiArmor=isnull=true,asciiArmor==''") {
+                                  edges { node { id } }
+                                }
                                 implementation {
                                   edges {
                                     node {
@@ -187,25 +205,17 @@ public class ProviderServiceImpl implements ProviderService {
         log.info("Organization Provider: {} {}", organization, provider);
         List<VersionDTO> versionDTOList = new ArrayList<>();
 
-        search(SEARCH_PROVIDER_VERSIONS, Map.of(
-                ORGANIZATION_FILTER, NAME_EQUALS + organization,
-                PROVIDER_FILTER, NAME_EQUALS + provider)).forEach(organizationNode -> {
-            nodes(organizationNode.provider()).forEach(providerNode -> {
-                nodes(providerNode.version()).filter(versionNode -> isListed(providerNode, versionNode)).forEach(versionNode -> {
-                    VersionDTO versionDTO = new VersionDTO();
-                    versionDTO.setVersion(versionNode.versionNumber());
-                    versionDTO.setProtocols(Arrays.asList(versionNode.protocols().split(",")));
-                    List<PlatformDTO> platformDTOList = new ArrayList<>();
-                    nodes(versionNode.implementation()).forEach(implementationNode -> {
-                        PlatformDTO platformDTO = new PlatformDTO();
-                        platformDTO.setOs(implementationNode.os());
-                        platformDTO.setArch(implementationNode.arch());
-                        platformDTOList.add(platformDTO);
-                    });
-                    versionDTO.setPlatforms(platformDTOList);
-                    versionDTOList.add(versionDTO);
-                });
-            });
+        forEachListed(SEARCH_PROVIDER_VERSIONS, organization, provider, (version, platforms) -> {
+            VersionDTO dto = new VersionDTO();
+            dto.setVersion(version.versionNumber());
+            dto.setProtocols(Arrays.asList(version.protocols().split(",")));
+            dto.setPlatforms(platforms.stream().map(row -> {
+                PlatformDTO platform = new PlatformDTO();
+                platform.setOs(row.os());
+                platform.setArch(row.arch());
+                return platform;
+            }).toList());
+            versionDTOList.add(dto);
         });
 
         return versionDTOList;
@@ -220,13 +230,9 @@ public class ProviderServiceImpl implements ProviderService {
                 || !RegistryPathValidator.isValidIdentifier(provider)) {
             return List.of();
         }
-        List<String> deprecated = search(SEARCH_DEPRECATED_PROVIDER_VERSIONS, Map.of(
-                ORGANIZATION_FILTER, NAME_EQUALS + organization,
-                PROVIDER_FILTER, NAME_EQUALS + provider))
-                .flatMap(organizationNode -> nodes(organizationNode.provider()))
-                .flatMap(providerNode -> nodes(providerNode.version()).filter(versionNode -> isListed(providerNode, versionNode)))
-                .map(Version::versionNumber)
-                .toList();
+        List<String> deprecated = new ArrayList<>();
+        forEachListed(SEARCH_DEPRECATED_PROVIDER_VERSIONS, organization, provider,
+                (version, platforms) -> deprecated.add(version.versionNumber()));
         if (deprecated.isEmpty()) {
             return List.of();
         }
@@ -263,10 +269,13 @@ public class ProviderServiceImpl implements ProviderService {
                 "implementationFilter", "os==" + os + ";arch==" + arch)).forEach(organizationNode -> {
             nodes(organizationNode.provider()).forEach(providerNode -> {
                 nodes(providerNode.version()).forEach(versionNode -> {
+                    if (!isPublished(providerNode, versionNode)) {
+                        return;
+                    }
                     if (providerNode.hosted()) {
                         setHostedFile(fileDTO, organizationNode, providerNode, versionNode);
                     } else {
-                        setFile(fileDTO, versionNode);
+                        setFile(fileDTO, versionNode, providerNode.imported());
                     }
                 });
             });
@@ -275,9 +284,12 @@ public class ProviderServiceImpl implements ProviderService {
         return fileDTO;
     }
 
-    private static void setFile(FileDTO fileDTO, Version versionNode) {
-        fileDTO.setProtocols(Arrays.asList(versionNode.protocols().split(",")));
+    private static void setFile(FileDTO fileDTO, Version versionNode, boolean imported) {
         nodes(versionNode.implementation()).forEach(implementationNode -> {
+            if (imported && !StringUtils.hasText(implementationNode.asciiArmor())) {
+                return;
+            }
+            fileDTO.setProtocols(Arrays.asList(versionNode.protocols().split(",")));
             fileDTO.setOs(implementationNode.os());
             fileDTO.setArch(implementationNode.arch());
             fileDTO.setFilename(implementationNode.filename());
@@ -300,7 +312,7 @@ public class ProviderServiceImpl implements ProviderService {
     private static void setHostedFile(FileDTO fileDTO, Organization organizationNode, Provider providerNode, Version versionNode) {
         SigningKey signingKey = nodes(versionNode.signingKey()).findFirst().orElse(null);
         Implementation implementationNode = nodes(versionNode.implementation()).findFirst().orElse(null);
-        if (!isListed(providerNode, versionNode) || signingKey == null || implementationNode == null) {
+        if (signingKey == null || implementationNode == null) {
             return;
         }
         fileDTO.setHosted(true);
@@ -326,14 +338,75 @@ public class ProviderServiceImpl implements ProviderService {
         return signingKeys;
     }
 
-    /** Every version of a provider that is not hosted; a hosted one only when verified, published and not removed. */
-    private static boolean isListed(Provider providerNode, Version versionNode) {
-        if (!providerNode.hosted()) {
-            return true;
+    private static boolean isPublished(Provider provider, Version version) {
+        return !"removed".equals(version.status()) && (!provider.hosted()
+                || (version.verified() && nodes(version.signingKey()).findAny().isPresent()));
+    }
+
+    // Elide defaults to 500 versions. Advance on the raw page, even when no row is installable.
+    // Elide needs totalRecords to resolve hasNextPage.
+    private void forEachListed(String query, String organization, String provider,
+            BiConsumer<Version, List<Implementation>> accept) {
+        String after = "0";
+        Integer expectedTotal = null;
+        Set<String> seen = new HashSet<>();
+        while (true) {
+            Provider match = search(query, Map.of(
+                    ORGANIZATION_FILTER, NAME_EQUALS + organization,
+                    PROVIDER_FILTER, NAME_EQUALS + provider,
+                    "after", after)).flatMap(org -> nodes(org.provider())).findFirst().orElse(null);
+            if (match == null && seen.isEmpty()) {
+                return;
+            }
+            if (match == null || match.version() == null || (!seen.isEmpty() && match.version().pageInfo() == null)) {
+                throw new IllegalStateException("The API returned an incomplete provider version page");
+            }
+            Connection<Version> page = match.version();
+            // Elide's cursor is an offset. A removal can shift a release behind it, even on the final page.
+            if (page.pageInfo() != null) {
+                if (expectedTotal == null) {
+                    expectedTotal = page.pageInfo().totalRecords();
+                } else if (page.pageInfo().totalRecords() != expectedTotal) {
+                    throw new IllegalStateException("The provider version count changed between pages");
+                }
+            }
+            int previousCount = seen.size();
+            nodes(page).forEach(version -> {
+                if (!seen.add(version.versionNumber())) {
+                    throw new IllegalStateException("The API repeated a provider version");
+                }
+                if (isPublished(match, version)) {
+                    List<Implementation> platforms = platforms(match, version);
+                    if (!platforms.isEmpty() || (!match.imported() && !match.hosted())) {
+                        accept.accept(version, platforms);
+                    }
+                }
+            });
+            if (page.pageInfo() == null) {
+                return;
+            }
+            if (!page.pageInfo().hasNextPage()) {
+                if (seen.size() != page.pageInfo().totalRecords()) {
+                    throw new IllegalStateException("The API returned an incomplete provider version page");
+                }
+                return;
+            }
+            String next = page.pageInfo().endCursor();
+            if (!StringUtils.hasText(next) || next.equals(after) || seen.size() == previousCount
+                    || seen.size() >= page.pageInfo().totalRecords()) {
+                throw new IllegalStateException("The API did not advance the provider version page");
+            }
+            after = next;
         }
-        return versionNode.verified()
-                && !"removed".equals(versionNode.status())
-                && nodes(versionNode.implementation()).findAny().isPresent();
+    }
+
+    // Imported packages carry their own keys. Project only the IDs of legacy rows missing a key.
+    private static List<Implementation> platforms(Provider provider, Version version) {
+        if (!provider.imported() || provider.hosted() || nodes(version.missingKey()).findAny().isEmpty()) {
+            return nodes(version.implementation()).toList();
+        }
+        Set<String> missing = nodes(version.missingKey()).map(Implementation::id).collect(Collectors.toSet());
+        return nodes(version.implementation()).filter(row -> !missing.contains(row.id())).toList();
     }
 
     // A GraphQL error comes back without data. Failing keeps an empty answer out of the provider caches.

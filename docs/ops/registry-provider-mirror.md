@@ -52,7 +52,8 @@ Add `include = ["registry.terraform.io/*/*"]` to the `network_mirror` block, plu
 - Archive URLs in `{version}.json` are relative to the document and carry a short-lived download ticket (`io.terrakube.registry.ticket-ttl-seconds`, 300 s by default). Clients send no credentials for the archive itself. A module download ticket is not accepted for a mirror archive, and the other way round.
 - When the storage backend presigns URLs (`AwsS3PresignedRedirectEnabled`, `AzureBlobPresignedRedirectEnabled` or `GcpPresignedRedirectEnabled`), the archive request redirects to storage. Otherwise the registry streams it.
 - Path parts are checked before use: hostname `[a-z0-9.-]`, namespace and type `[A-Za-z0-9_-]`, version `[0-9A-Za-z.+-]` without `..`, platform `<os>_<arch>`. Anything else is `400`.
-- A missing provider, version or archive is `404`. An upstream failure during pull-through is `502`. A stored `{version}.json` that is not valid JSON is `500`, with the file named in the registry log. When every pull-through download slot is busy, the archive request is `503` with `Retry-After: 10`.
+- A missing provider index or archive is `404`. An authorized query for a version the mirror lacks returns `200` with `{"archives":{}}` so the CLI can check the next configured installation method.
+- An upstream failure during pull-through is `502`. A stored `{version}.json` that is not valid JSON is `500`, with the file named in the registry log. When every pull-through download slot is busy, the archive request is `503` with `Retry-After: 10`.
 
 ## Uploading providers
 
@@ -134,9 +135,9 @@ Executors can install providers through the organization's mirror with no change
 | `TerrakubeProviderMirrorOnly` | `io.terrakube.provider-mirror.only` | `false` | Leave out the `direct {}` fallback, so a provider that is not in the mirror fails `init`. This includes providers published only in Terrakube's private provider registry (see below). |
 | `TerrakubeProviderMirrorRegistryUrl` | `io.terrakube.provider-mirror.registry-url` | derived | Registry base URL: `https://<TerrakubeRegistryDomain>`, or `<TerrakubePublicUrl>/api/private-registry` when no registry domain is set. |
 
-The run uses the token the executor already sends to the registry. The mirror URL names the run's organization, which the API sends with the job. With an older API that does not send it, the mirror stays off and providers install from their origin.
+The run uses the token the executor already sends to the registry. The API sends the organization's name with the job for use in the mirror URL. If the name is missing, the executor can use the origin only when direct installation is allowed. Mirror-only jobs stop before `init` if the executor cannot configure the mirror.
 
-- The block ends with `direct {}` by default, which the CLI uses for a provider the mirror does not have. It does not cover an unreachable mirror: `init` then fails with "Failed to query available provider packages". Set `TerrakubeProviderMirrorOnly` for installs without internet access.
+- The block ends with `direct {}` by default. The CLI checks both the mirror and the origin for available versions and can install from the origin when the mirror lacks the package. An unreachable mirror still fails `init`. Set `TerrakubeProviderMirrorOnly` for installs without internet access.
 - These settings are executor-wide, not per workspace. Set them in the executor's configuration (`application.properties` or its environment). Ephemeral executor pods read them from their environment, so add them to the ConfigMap or Secret that carries `TerrakubeRegistryDomain`. Do not set them as workspace variables or in `EPHEMERAL_JOB_ENV_VARS`: the registry URL is written into `~/.terraformrc`, so it must come from the operator, not from workspace users.
 - A mirror records only the current platform's hashes (see "Client configuration"), so keep committing a `.terraform.lock.hcl` made with `providers lock` for every platform you use.
 

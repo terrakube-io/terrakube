@@ -13,12 +13,12 @@ import CreateProviderModal from "../Providers/components/CreateProviderModal";
 import axiosInstance from "../../config/axiosConfig";
 import { ORGANIZATION_ARCHIVE, ORGANIZATION_NAME } from "../../config/actionTypes";
 import { FlatModule } from "../types";
-import { FlatProvider } from "../Providers/types";
+import { FlatProvider, ProviderModel, ProviderVersionModel } from "../Providers/types";
+import { preferProviderVersion, PublishedCandidate } from "../Providers/versionInfo";
 import { ErrorInformation } from "@/modules/api/types";
 import ListViewToggle from "@/components/display/ListViewToggle/ListViewToggle";
 import { getStoredListViewMode, ListViewMode } from "@/components/display/ListViewToggle/listViewPreference";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
-import { compareVersionsDesc } from "./registryHelpers";
 import "./Module.css";
 
 const PAGE_SIZE = 10;
@@ -37,7 +37,7 @@ type Props = {
 
 // Lightweight fetch: only the fields the list views actually need
 // Modules: ~1.5KB instead of ~73KB (98% smaller)
-// Providers: ~200B instead of ~2KB (attributes include `hosted`, which marks custom providers)
+// Providers need the platform identifiers, without the packages or their signing material.
 // Org name: ~100B instead of ~75KB
 
 async function fetchModules(orgId: string): Promise<FlatModule[]> {
@@ -48,31 +48,32 @@ async function fetchModules(orgId: string): Promise<FlatModule[]> {
 }
 
 async function fetchProviders(orgId: string): Promise<FlatProvider[]> {
-  const response = await axiosInstance.get(`organization/${orgId}/provider?include=version`);
-  const data = response.data.data || [];
-  const included = response.data.included || [];
+  const response = await axiosInstance.get(`organization/${orgId}/provider`, {
+    params: {
+      include: "version",
+      "fields[provider]": "name,description,hosted,imported,registryNamespace,version",
+      "fields[version]": "versionNumber,status,verified,provider,implementation",
+    },
+  });
+  const data: ProviderModel[] = response.data.data ?? [];
+  const included: ProviderVersionModel[] = response.data.included ?? [];
+  const providers = new Map(data.map((p) => [p.id, p.attributes]));
+  const latest = new Map<string, PublishedCandidate>();
 
-  // Build a map of providerId -> latest version number
-  const providerVersions: Record<string, string[]> = {};
   for (const item of included) {
-    if (item.type === "version") {
-      const providerId = item.relationships?.provider?.data?.id;
-      if (providerId) {
-        if (!providerVersions[providerId]) providerVersions[providerId] = [];
-        providerVersions[providerId].push(item.attributes.versionNumber);
-      }
-    }
+    if (item.type !== "version") continue;
+    const providerId = item.relationships?.provider?.data?.id;
+    if (!providerId || !item.attributes.versionNumber) continue;
+    const provider = providers.get(providerId);
+    const release = { ...item.attributes, platforms: item.relationships?.implementation?.data ?? [] };
+    if (provider && preferProviderVersion(provider, release, latest.get(providerId))) latest.set(providerId, release);
   }
 
-  return data.map((p: any) => {
-    const versions = providerVersions[p.id] || [];
-    versions.sort(compareVersionsDesc);
-    return {
-      id: p.id,
-      ...p.attributes,
-      latestVersion: versions[0] || undefined,
-    };
-  });
+  return data.map((p) => ({
+    id: p.id,
+    ...p.attributes,
+    latestVersion: latest.get(p.id)?.versionNumber,
+  }));
 }
 
 async function fetchOrgName(orgId: string): Promise<string> {

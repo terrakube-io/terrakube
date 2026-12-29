@@ -99,14 +99,13 @@ public class ModuleRefreshTransactions {
      * Modules whose source is the repository normalizedSource (see RepoUrlNormalizer) and whose tag prefix,
      * if any, the tag starts with. Other tags never become versions of the module.
      */
-    // ponytail: reads every module per tag event, like WorkspaceRepository.findByNormalizedSourceWithMigratedWebhook.
-    // Add a normalized_source column when module counts make this slow.
     private List<UUID> findIdsByNormalizedSource(String normalizedSource, String tag) {
         if (normalizedSource == null) {
             return List.of();
         }
-        return moduleRepository.findIdSourceAndTagPrefix().stream()
-                .filter(row -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize((String) row[1])))
+        // The digest narrows the candidates. Verify the URL and the case-sensitive tag prefix in Java.
+        return moduleRepository.findTagTargets(RepoUrlNormalizer.lookupKey(normalizedSource)).stream()
+                .filter(row -> RepoUrlNormalizer.matchesSource(normalizedSource, (String) row[1]))
                 .filter(row -> row[2] == null || ((String) row[2]).isEmpty() || tag.startsWith((String) row[2]))
                 .map(row -> (UUID) row[0])
                 .toList();
@@ -129,9 +128,10 @@ public class ModuleRefreshTransactions {
         if (normalizedSource == null) {
             return List.of();
         }
-        return moduleRepository.findAllWithVcsTypeIn(WEBHOOK_VCS_TYPES).stream()
+        return moduleRepository.findByNormalizedSourceAndVcsTypes(RepoUrlNormalizer.lookupKey(normalizedSource),
+                WEBHOOK_VCS_TYPES).stream()
                 .filter(ModuleRefreshTransactions::canRegisterWebhook)
-                .filter(m -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize(m.getSource())))
+                .filter(m -> RepoUrlNormalizer.matchesSource(normalizedSource, m.getSource()))
                 .toList();
     }
 
