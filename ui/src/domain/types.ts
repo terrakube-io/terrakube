@@ -367,6 +367,8 @@ export type ModuleVersionAttributes = {
   version: string;
   commit: string;
   gitTag?: string;
+  previewBranch?: string | null;
+  previewSha256?: string | null;
   status?: VersionStatusValue;
   deprecationMessage?: string | null;
 };

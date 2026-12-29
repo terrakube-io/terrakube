@@ -21,6 +21,7 @@ import {
   versionLabel,
   versionSelectProps,
 } from "./registryHelpers";
+import PublishPreviewModal from "./components/PublishPreviewModal";
 import "./Module.css";
 import VcsLogo from "@/components/display/VcsLogo";
 import { relativeTime } from "@/modules/utils/dates";
@@ -75,7 +76,7 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type ModuleAction = "share" | "status" | "delete";
+type ModuleAction = "preview" | "share" | "status" | "delete";
 
 type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
 
@@ -154,7 +155,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     ...allVersions.filter((v) => v.status === "removed"),
   ].map((v) => ({
     value: v.version,
-    label: versionLabel(v.version) + versionStatusSuffix(v),
+    label: (v.previewBranch ? `${v.version} (private preview)` : versionLabel(v.version)) + versionStatusSuffix(v),
   }));
 
   const applyVersionEdit = (item: ModuleVersionItem) => {
@@ -443,6 +444,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                   items: [
                     ...(canManage
                       ? [
+                          { key: "preview", label: "Publish preview…", onClick: () => setAction("preview") },
                           ...(selectedVersion
                             ? [
                                 {
@@ -544,9 +546,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                 ) : (
                   <>
                     <Typography.Paragraph type="secondary">
-                      {isPrerelease(version)
-                        ? "Prerelease. Keep the exact version below when testing this module."
-                        : "Add this block to your configuration and set the module’s inputs."}
+                      {selectedVersion.previewBranch
+                        ? "Private preview. Use this exact version to stay pinned to the reviewed commit."
+                        : isPrerelease(version)
+                          ? "Prerelease. Keep the exact version below when testing this module."
+                          : "Add this block to your configuration and set the module’s inputs."}
                       {selectedVersion?.status === "deprecated" && upgradeTo && upgradeTo !== version
                         ? ` Version ${version} is deprecated; consider version ${upgradeTo}.`
                         : ""}
@@ -718,10 +722,24 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                     <code>{selectedVersion.gitTag}</code>
                   </li>
                 )}
+                {selectedVersion?.previewBranch && (
+                  <li>
+                    <span className="registry-rail-label">Preview branch</span>
+                    <code>{selectedVersion.previewBranch}</code>
+                  </li>
+                )}
                 {selectedVersion?.commit && (
                   <li>
                     <span className="registry-rail-label">Commit</span>
-                    <code title={selectedVersion.commit}>{selectedVersion.commit.slice(0, 12)}</code>
+                    <code title={selectedVersion.commit}>
+                      {selectedVersion.previewBranch ? selectedVersion.commit : selectedVersion.commit.slice(0, 12)}
+                    </code>
+                  </li>
+                )}
+                {selectedVersion?.previewSha256 && (
+                  <li>
+                    <span className="registry-rail-label">SHA-256</span>
+                    <code>{selectedVersion.previewSha256}</code>
                   </li>
                 )}
                 <li>
@@ -791,6 +809,16 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
             </aside>
           </div>
         </div>
+      )}
+      {action === "preview" && module && (
+        <PublishPreviewModal
+          module={module}
+          organizationId={orgid}
+          organizationName={organizationName}
+          onClose={() => setAction(undefined)}
+          onPublished={applyVersionEdit}
+          onCopy={(text) => copy(text, "Configuration")}
+        />
       )}
       {selectedVersion && (
         <VersionStatusModal
