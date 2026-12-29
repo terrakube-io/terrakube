@@ -7,6 +7,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 
 import com.yahoo.elide.annotation.CreatePermission;
 import com.yahoo.elide.annotation.DeletePermission;
+import com.yahoo.elide.annotation.Exclude;
 import com.yahoo.elide.annotation.Include;
 import com.yahoo.elide.annotation.LifeCycleHookBinding;
 import com.yahoo.elide.annotation.ReadPermission;
@@ -38,9 +39,15 @@ import lombok.Setter;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ModuleVersionManageHook.class)
 @ReadPermission(expression = "team view module version OR user is a registry service")
 @CreatePermission(expression = "team manage module version")
-@UpdatePermission(expression = "team manage module version OR user is a super service OR user is a registry service")
-@DeletePermission(expression = "team manage module version")
+@UpdatePermission(expression = "(team manage module version OR user is a super service OR user is a registry service) "
+        + "AND NOT published module preview")
+@DeletePermission(expression = "team manage module version AND NOT published module preview")
 public class ModuleVersion {
+    // Field permissions replace the class permission in Elide. Keep the existing tag permissions,
+    // and let module managers use only the status workflow for published previews.
+    private static final String CHANGE_STATUS = "team manage module version OR "
+            + "((user is a super service OR user is a registry service) AND NOT published module preview)";
+
     @Id
     @JdbcTypeCode(Types.VARCHAR)
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -58,12 +65,31 @@ public class ModuleVersion {
     @Column(name = "git_tag")
     private String gitTag;
 
+    // Only ModulePreviewTransactions writes these, after the archive has been stored. Existing
+    // tag-backed rows have neither marker, including old rows that predate gitTag.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "preview_branch", length = 128, updatable = false)
+    private String previewBranch;
+
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "preview_sha256", length = 64, updatable = false)
+    private String previewSha256;
+
+    @Exclude
+    public boolean isPreview() {
+        return previewBranch != null || previewSha256 != null;
+    }
+
+    @UpdatePermission(expression = CHANGE_STATUS)
     @NotNull
     @Enumerated(EnumType.STRING)
     @Column(name = "status")
     private VersionStatus status = VersionStatus.active;
 
     // Shown for deprecated and removed versions, e.g. a removal date or upgrade instructions.
+    @UpdatePermission(expression = CHANGE_STATUS)
     @Size(max = 1024)
     @Convert(converter = DeprecationMessageConverter.class)
     @Column(name = "deprecation_message")

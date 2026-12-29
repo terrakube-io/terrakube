@@ -1829,6 +1829,22 @@
           "optional": false
         },
         {
+          "name": "previewBranch",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "previewSha256",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "status",
           "type": {
             "kind": "enum",

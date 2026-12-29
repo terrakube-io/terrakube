@@ -5,6 +5,7 @@ import com.yahoo.elide.core.RequestScope;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.module.ModuleManageHook;
+import io.terrakube.api.rs.hooks.module.ModulePreviewOwnerHook;
 import io.terrakube.api.rs.hooks.module.ModuleShareSourceHook;
 import io.terrakube.api.rs.hooks.registry.RegistryChangeHook;
 import io.terrakube.api.rs.ssh.Ssh;
@@ -79,6 +80,7 @@ public class Module extends GenericAuditFields {
     @Column(name = "download_quantity")
     private int downloadQuantity = 0;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModulePreviewOwnerHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleShareSourceHook.class)
     @UpdatePermission(expression = "user is a superuser")
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)

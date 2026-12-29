@@ -909,6 +909,8 @@ export const API_FIELDS = literal({
       commit: f("commit", "string"),
       deprecationMessage: f("deprecationMessage", "string", "nullable"),
       gitTag: f("gitTag", "string", "nullable"),
+      previewBranch: f("previewBranch", "string", "nullable"),
+      previewSha256: f("previewSha256", "string", "nullable"),
       status: f("status", { enum: VersionStatus }),
       version: f("version", "string"),
     }),
