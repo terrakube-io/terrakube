@@ -68,6 +68,10 @@ public class DynamicCredentialsService {
     private static final Pattern TRAILING_SLASHES = Pattern.compile("/+$");
     private static final Pattern EDGE_SLASHES = Pattern.compile("(^/+)|(/+$)");
 
+    private static final String WORKLOAD_AUDIENCE = "TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE";
+    private static final String WORKLOAD_TOKEN = "TERRAKUBE_WORKLOAD_IDENTITY_TOKEN";
+    private static final Pattern WORKLOAD_SUFFIX = Pattern.compile("_[A-Za-z0-9_]+");
+
     // The characters AWS allows in a session tag value, minus ':', and AWS's 256-character limit.
     private static final int MAX_SESSION_TAG_VALUE_LENGTH = 256;
     private static final Pattern SESSION_TAG_VALUE =
@@ -165,6 +169,40 @@ public class DynamicCredentialsService {
     private static boolean isRunPhaseSubjectEnabled(Map<String, String> workspaceEnvVariables) {
         String value = workspaceEnvVariables.get("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE");
         return value != null && Boolean.parseBoolean(value.trim());
+    }
+
+    public static boolean isWorkloadIdentityAudience(Map.Entry<String, String> entry) {
+        String key = entry.getKey();
+        if (!WORKLOAD_AUDIENCE.equals(key) && !key.startsWith(WORKLOAD_AUDIENCE + "_")) {
+            return false;
+        }
+        // Even a disabled plan override must fail validation before the base audience can be used.
+        String value = entry.getValue();
+        return key.endsWith("_PLAN") || (value != null && !value.isBlank() && !"false".equalsIgnoreCase(value.trim()));
+    }
+
+    @Transactional
+    public Map<String, String> generateWorkloadIdentityTokens(Job job, Map<String, String> environment, String runPhase) {
+        String phase = normalizeRunPhase(runPhase);
+        boolean includePhase = isRunPhaseSubjectEnabled(environment);
+        Map<String, String> tokens = new HashMap<>();
+        for (var entry : environment.entrySet()) {
+            if (!isWorkloadIdentityAudience(entry)) {
+                continue;
+            }
+            String suffix = entry.getKey().substring(WORKLOAD_AUDIENCE.length());
+            if (suffix.endsWith("_PLAN")) {
+                throw new DynamicCredentialsException("Workload identity audience names ending in _PLAN are reserved. "
+                        + "Per-phase audience overrides are not supported.");
+            }
+            if (!suffix.isEmpty() && ("_TYPE".equals(suffix) || !WORKLOAD_SUFFIX.matcher(suffix).matches())) {
+                throw new DynamicCredentialsException("Invalid workload identity tag. Use letters, digits or "
+                        + "underscores after " + WORKLOAD_AUDIENCE + "_. TYPE is reserved.");
+            }
+            tokens.put(WORKLOAD_TOKEN + suffix, entry.getValue());
+        }
+        tokens.replaceAll((key, audience) -> generateJwt(job, audience, null, phase, includePhase));
+        return tokens;
     }
 
     @Transactional

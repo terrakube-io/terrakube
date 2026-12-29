@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.security.*;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -260,6 +261,73 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
         dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null), "project");
+    }
+
+    @Test
+    void signsEachWorkloadAudienceIndependentlyAlongsideAzure() throws Exception {
+        var job = createMockJob();
+        var env = new HashMap<String, String>();
+        var audiences = Map.of("", "default", "_EXAMPLE", "https://example.org", "_other_2", "second");
+        audiences.forEach((suffix, value) -> env.put("TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE" + suffix, value));
+        env.put("TFC_WORKLOAD_IDENTITY_AUDIENCE", "ignored");
+        env.put("WORKLOAD_IDENTITY_AUDIENCE_AZURE", "azure");
+        env.put("ENABLE_DYNAMIC_CREDENTIALS_RUN_PHASE", "true");
+
+        var tokens = dynamicCredentialsService.generateWorkloadIdentityTokens(job, env, "plan");
+        assertEquals(3, tokens.size());
+        env.putAll(tokens);
+        dynamicCredentialsService.generateDynamicCredentialsAzure(job, env, "plan");
+        assertEquals(List.of("azure"), SignedJWT.parse(env.get("ARM_OIDC_TOKEN")).getJWTClaimsSet().getAudience());
+        var verifier = new RSASSAVerifier(
+                new PemDynamicCredentialSigner(publicKeyFile.toString(), privateKeyFile.toString()).publicKey());
+        var ids = new HashSet<String>();
+        for (var entry : audiences.entrySet()) {
+            var jwt = SignedJWT.parse(env.get("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN" + entry.getKey()));
+            assertTrue(jwt.verify(verifier));
+            var claims = jwt.getJWTClaimsSet();
+            assertEquals(List.of(entry.getValue()), claims.getAudience());
+            assertTrue(claims.getSubject().endsWith(":run_phase:plan"));
+            assertEquals("plan", claims.getStringClaim("terrakube_run_phase"));
+            assertTrue(claims.getExpirationTime().after(claims.getIssueTime()));
+            assertTrue(ids.add(claims.getJWTID()));
+        }
+        var apply = dynamicCredentialsService.generateWorkloadIdentityTokens(job, env, "apply");
+        var claims = SignedJWT.parse(apply.get("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN")).getJWTClaimsSet();
+        assertTrue(claims.getSubject().endsWith(":run_phase:apply"));
+        assertTrue(ids.add(claims.getJWTID()));
+    }
+
+    @Test
+    void rejectsInvalidWorkloadAudienceSettingsWithoutEchoingValues() {
+        var job = createMockJob();
+        for (var suffix : List.of("_", "_TYPE", "_invalid-tag")) {
+            var env = Map.of("TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE" + suffix, "private-value");
+            var error = assertThrows(DynamicCredentialsException.class,
+                    () -> dynamicCredentialsService.generateWorkloadIdentityTokens(job, env, "plan"));
+            assertFalse(error.getMessage().contains("private-value"));
+        }
+    }
+
+    @Test
+    void planSuffixIsReservedForAllAudiencesEvenWhenPhaseIsDisabled() {
+        var job = createMockJob();
+        for (String suffix : List.of("", "_EXAMPLE")) {
+            var key = "TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE" + suffix;
+            var env = Map.of(key, "apply-audience", key + "_PLAN", "plan-audience");
+            for (String phase : new String[] {"plan", "apply", null}) {
+                assertThrows(DynamicCredentialsException.class,
+                        () -> dynamicCredentialsService.generateWorkloadIdentityTokens(job, env, phase));
+            }
+        }
+    }
+
+    @Test
+    void workloadAudienceOptOutIsPerTag() {
+        var env = Map.of("TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE", "  ",
+                "TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE_OFF", " FaLsE ",
+                "TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE_ON", "active");
+        var tokens = dynamicCredentialsService.generateWorkloadIdentityTokens(createMockJob(), env, "plan");
+        assertEquals(List.of("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_ON"), List.copyOf(tokens.keySet()));
     }
 
     // Session tags replace characters AWS does not allow with '_', so "prod#eu" would be tagged like a workspace
