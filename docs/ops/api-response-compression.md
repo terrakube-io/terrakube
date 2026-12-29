@@ -1,26 +1,33 @@
 # API response compression
 
-The API served large JSON and plain-text responses uncompressed even when the client sent `Accept-Encoding: gzip`. Confirmed live: a `/context/v1/{jobId}` response for a job with 12,014 resources returned 7,255,849 bytes with no `Content-Encoding` header, for a workspace with a tiny real diff (14 resources) buried in thousands of routine refresh entries. JSON and plain text compress very well (typically 80-95% for repetitive, structured data like a plan's resource list), so enabling compression cuts transfer size for every large response with no application logic change.
+The API served large JSON responses uncompressed even when the client sent `Accept-Encoding: gzip`. For example, a `/context/v1/{jobId}` response for a job with 12,014 resources returned 7,255,849 bytes with no `Content-Encoding` header. Structured JSON like a plan's resource list typically compresses by 80-95%, so enabling compression for JSON cuts transfer size with no application logic change.
 
 ## Setting
 
 | Property | Value |
 | --- | --- |
 | `server.compression.enabled` | `true` |
-| `server.compression.mime-types` | `application/json,application/vnd.api+json,application/octet-stream,text/plain` |
+| `server.compression.mime-types` | `application/json,application/vnd.api+json` |
 | `server.compression.min-response-size` | `1KB` |
 
-Applies to the structured plan/apply context (`/context/v1/{jobId}`), Elide's own JSON:API endpoints under `/api/v1/...` (served as `application/vnd.api+json`, not plain `application/json` - confirmed live that a workspace fetch needed this entry before compression applied), and any other JSON or plain-text response over the size threshold. Raw step-log downloads (`/tfoutput/v1/...`) are not compressed: they support HTTP Range requests (`Accept-Ranges: bytes`), and the embedded server correctly refuses to compress a range-capable resource, since byte offsets into a compressed stream don't map to the original content.
+This applies to:
 
-## Tomcat refuses to compress a response with a pre-set Content-Length
+- The structured plan/apply context, `/context/v1/{jobId}` (`application/json`).
+- Elide's JSON:API endpoints under `/api/v1/...`, which are served as `application/vnd.api+json`, not plain `application/json`, so they need their own entry.
+- Any other JSON response over the size threshold.
 
-The deployed API runs on an embedded Tomcat server, not the embedded Jetty some test suites use, and the two differ here: Tomcat will not compress a response that already carries an explicit `Content-Length` header, no matter how well it qualifies by content-type and size. A `ResponseEntity<String>` body gets exactly that kind of `Content-Length` by default from Spring's message converter, so the setting above alone did not help `/context/v1/{jobId}` - confirmed live at every size from 8 KB to 7.26 MB, with no `Content-Encoding` header despite a qualifying content type and a size well over `server.compression.min-response-size`. The symptom was easy to miss during development: it worked under the Maven test suite's embedded Jetty, and only failed silently once deployed.
+## Why step logs (`application/octet-stream`) and `text/plain` are excluded
 
-`ContextController.getContextHttp` works around this by wrapping the body in a `StreamingResponseBody` (the same pattern already used in `BinaryCacheController.streamBinaryContent`), which writes to the response output stream directly instead of returning a sized body, so no `Content-Length` is ever committed and the server falls back to chunked transfer encoding, which compression can wrap. The response's `Content-Type` has to be set explicitly on the builder in this path too - the `@GetMapping(produces = ...)` attribute alone does not set it for a `StreamingResponseBody` body, confirmed live (the header was simply missing without it, and Traefik then substituted its own default `text/plain` downstream).
+Raw step-log downloads (`/tfoutput/v1/organization/{org}/job/{job}/step/{step}`) are range-capable (`Accept-Ranges: bytes`). The UI (`ui/src/domain/Jobs/fetchStepLog.ts`) first sends a `HEAD` request and reads `Content-Length`. For a log of 2 MiB or more it then asks only for the tail with `Range: bytes=-262144`.
 
-Confirmed live after the fix: a 7,255,849-byte context (job 1, 12,014 resources) compressed to 262,560 bytes (96.4% smaller), decoded back to the identical byte count through `curl --compressed`.
+If `application/octet-stream` is in the compression list, Tomcat compresses the `HEAD` response for a client that sends `Accept-Encoding: gzip`. A compressed response has no known length, so `Content-Length` is dropped. A range `GET` still returns `206`, but without the length the UI cannot decide to fetch only the tail and downloads the whole log instead. Reproduced on Tomcat 11.0.30 with a 3 MiB log. `text/plain` is excluded for the same reason, since range-capable plain-text responses would behave the same way.
 
-The internal `ContextController.getContext(int, Principal)` method is kept unchanged and un-annotated for this reason - several unit tests call it directly and expect a plain `ResponseEntity<String>`. Only the new, `@GetMapping`-annotated `getContextHttp` wraps its result for the real HTTP path.
+`ResponseCompressionTests.largeStepLogKeepsContentLengthOnHeadAndServesATailRange` covers this: `HEAD` on a 3 MiB log returns the full `Content-Length` and no `Content-Encoding`, and the follow-up `Range: bytes=-262144` request returns `206`, the matching `Content-Range` and a 262,144-byte body.
+
+## Tomcat notes
+
+- Tomcat 11 compresses a qualifying JSON response even when its length is known, so `ContextController.getContext` keeps returning a plain `ResponseEntity<String>`. Confirmed on Tomcat 11.0.30, both manually and by `ResponseCompressionTests` (which runs the full application over real HTTP on embedded Tomcat).
+- Compression changes the response to chunked transfer encoding, so a compressed response never carries `Content-Length`. That is harmless for JSON but breaks the step-log flow above, which is why compression is limited to the two JSON types.
 
 ## Why `text/event-stream` is excluded
 
@@ -28,4 +35,4 @@ The internal `ContextController.getContext(int, Principal)` method is kept uncha
 
 ## Proxies in front of the API
 
-A reverse proxy (Traefik, an ingress controller, a load balancer) can also compress responses, or can decompress and re-serve them uncompressed depending on its own configuration. Check that an upstream proxy's compression settings do not conflict with or redundantly duplicate this one, and that it forwards `Accept-Encoding` to the API instead of stripping it.
+A reverse proxy (Traefik, an ingress controller, a load balancer) can also compress responses, or can decompress and re-serve them uncompressed depending on its own configuration. Check that an upstream proxy's compression settings do not conflict with or redundantly duplicate this one, and that it forwards `Accept-Encoding` to the API instead of stripping it. A proxy that compresses `application/octet-stream` itself will drop `Content-Length` on step-log `HEAD` responses in the same way.

@@ -12,7 +12,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import io.terrakube.api.plugin.logs.LogsService;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.plugin.streaming.StreamingService;
@@ -25,7 +24,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Set;
 import java.io.IOException;
 import java.security.Principal;
-import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @RestController
@@ -87,10 +85,8 @@ public class ContextController {
         return getContext(jobId, (Principal) null);
     }
 
-    // Not an HTTP endpoint itself (see getContextHttp below for that) - computes the body and
-    // status so a direct, in-process caller (several unit tests call this exact method) still gets
-    // a plain ResponseEntity<String>, unaffected by how the real HTTP response gets written.
-    ResponseEntity<String> getContext(int jobId, Principal principal) throws IOException {
+    @GetMapping(value = "/{jobId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> getContext(@PathVariable("jobId") int jobId, Principal principal) throws IOException {
         Authentication authentication = principal instanceof Authentication a ? a : null;
         if (jobLogAccessService != null) {
             JobLogAccessService.LogAccessResult access = jobLogAccessService.checkJobAccess(authentication, jobId);
@@ -113,25 +109,6 @@ public class ContextController {
         }
 
         return new ResponseEntity<>(contextSanitizer.sanitize(context), HttpStatus.OK);
-    }
-
-    // Tomcat (the real embedded server; some tests run under embedded Jetty, which behaves
-    // differently here) will not compress a response that already carries an explicit
-    // Content-Length, and a ResponseEntity<String> body gets one by default from Spring's message
-    // converter - confirmed live at every size from 8 KB to 7.26 MB, no Content-Encoding header
-    // despite a qualifying content type and size well over server.compression.min-response-size.
-    // Streaming the same body instead never commits a Content-Length, so compression can apply.
-    // See docs/ops/api-response-compression.md.
-    @GetMapping(value = "/{jobId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<StreamingResponseBody> getContextHttp(@PathVariable("jobId") int jobId, Principal principal) throws IOException {
-        ResponseEntity<String> inner = getContext(jobId, principal);
-        String body = inner.getBody();
-        StreamingResponseBody streamingBody = body == null ? null : outputStream -> outputStream.write(body.getBytes(StandardCharsets.UTF_8));
-        ResponseEntity.BodyBuilder builder = ResponseEntity.status(inner.getStatusCode());
-        if (streamingBody != null) {
-            builder = builder.contentType(MediaType.APPLICATION_JSON);
-        }
-        return builder.body(streamingBody);
     }
 
     public ResponseEntity<String> saveContext(int jobId, String context) throws IOException {

@@ -650,46 +650,6 @@ class ContextControllerTest {
     }
 
     @Test
-    void getContextHttpStreamsTheSameBodyAndStatusAsTheDirectRead() throws Exception {
-        // getContext(int, Principal) stays a plain in-process method for the unit tests above; the
-        // real HTTP GET is now served by getContextHttp, which wraps that same result in a
-        // StreamingResponseBody so the embedded server never commits a Content-Length (see
-        // docs/ops/api-response-compression.md). This test proves that wrapping doesn't change
-        // what a real client over HTTP actually receives.
-        //
-        // A StreamingResponseBody is written asynchronously by Spring MVC, so the first perform()
-        // only gets as far as starting that async dispatch - the body isn't written yet. The second
-        // perform(asyncDispatch(...)) drives it to completion before the response is read.
-        StorageTypeService storageTypeService = inMemoryStorage("{\"planRenderedText\":{\"s1\":\"text\"}}");
-        MockMvc mvc = mockMvc(controller(storageTypeService, Mockito.mock(JobRepository.class)));
-
-        MvcResult started = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/context/v1/1")
-                .principal(uiPrincipal)).andReturn();
-        MvcResult response = started.getRequest().isAsyncStarted()
-                ? mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(started)).andReturn()
-                : started;
-
-        assertEquals(HttpStatus.OK.value(), response.getResponse().getStatus());
-        assertEquals("{\"planRenderedText\":{\"s1\":\"text\"}}", response.getResponse().getContentAsString());
-    }
-
-    @Test
-    void getContextHttpReturnsNotFoundForAMissingJobWithNoBody() throws Exception {
-        io.terrakube.api.plugin.security.job.JobLogAccessService accessService =
-                Mockito.mock(io.terrakube.api.plugin.security.job.JobLogAccessService.class);
-        when(accessService.checkJobAccess(Mockito.any(), Mockito.eq(99)))
-                .thenReturn(io.terrakube.api.plugin.security.job.JobLogAccessService.LogAccessResult.NOT_FOUND);
-        MockMvc mvc = mockMvc(controller(inMemoryStorage(null), Mockito.mock(JobRepository.class),
-                new SimpleMeterRegistry(), Mockito.mock(StreamingService.class), accessService));
-
-        MvcResult response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/context/v1/99")
-                .principal(uiPrincipal)).andReturn();
-
-        assertEquals(HttpStatus.NOT_FOUND.value(), response.getResponse().getStatus());
-        assertEquals("", response.getResponse().getContentAsString());
-    }
-
-    @Test
     void successfulWriteRefreshesTheReadCache() throws IOException {
         StorageTypeService storageTypeService = Mockito.mock(StorageTypeService.class);
         JobRepository jobRepository = Mockito.mock(JobRepository.class);
