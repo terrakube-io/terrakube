@@ -281,7 +281,7 @@ const AppLayout = () => {
       <AnnouncementProvider orgId={urlOrgId}>
         <div className="app-shell">
           <AnnouncementBanner />
-          <Layout className="layout mh-100">
+          <Layout className="layout">
             <AppSidebar
               organizationName={currentOrgName}
               setOrganizationName={setOrganizationName}

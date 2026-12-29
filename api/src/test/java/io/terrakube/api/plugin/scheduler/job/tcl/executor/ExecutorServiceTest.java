@@ -1199,6 +1199,69 @@ class ExecutorServiceTest {
     }
 
     @Test
+    void taggedAudienceAloneEnablesWorkloadIdentityForTheStep() throws Exception {
+        dispatchableJob();
+        Variable audience = new Variable();
+        audience.setKey("TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE_EXAMPLE");
+        audience.setValue("https://example.org");
+        audience.setCategory(Category.ENV);
+        Variable stale = new Variable();
+        stale.setKey("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE");
+        stale.setValue("stale");
+        stale.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(audience, stale)));
+        when(dynamicCredentialsService.runPhase(eq(job), any())).thenReturn("plan");
+
+        when(dynamicCredentialsService.generateWorkloadIdentityTokens(eq(job), any(), eq("plan")))
+                .thenReturn(Map.of("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE", "signed"));
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getEnvironmentVariables())
+                .containsEntry("TERRAKUBE_RUN_PHASE", "plan")
+                .containsEntry("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE", "signed");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "  ", " FALSE "})
+    void workspaceCanDisableInheritedWorkloadAudience(String value) throws Exception {
+        dispatchableJob();
+        var global = new io.terrakube.api.rs.globalvar.Globalvar();
+        global.setKey("TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE_EXAMPLE");
+        global.setCategory(Category.ENV);
+        global.setValue("inherited");
+        when(globalVarRepository.findByOrganization(job.getOrganization())).thenReturn(List.of(global));
+        Variable override = new Variable();
+        override.setKey(global.getKey());
+        override.setCategory(Category.ENV);
+        override.setValue(value);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(override)));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        org.mockito.Mockito.verifyNoInteractions(dynamicCredentialsService);
+        verify(persistentExecutorService).send(eq(job), any());
+    }
+
+    @Test
+    void workloadIdentityFailureStopsDispatch() throws Exception {
+        dispatchableJob();
+        Variable audience = new Variable();
+        audience.setKey("TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE");
+        audience.setValue("example");
+        audience.setCategory(Category.ENV);
+        when(variableRepository.findByWorkspace(workspace)).thenReturn(Optional.of(List.of(audience)));
+        var failure = new io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException("signing unavailable");
+        when(dynamicCredentialsService.generateWorkloadIdentityTokens(eq(job), any(), isNull())).thenThrow(failure);
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isExactlyInstanceOf(ExecutionException.class).hasCause(failure);
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    @Test
     void applyStepSetsRunPhaseVariables() throws Exception {
         dispatchableJob();
         Variable enableAws = new Variable();

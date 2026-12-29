@@ -23,15 +23,15 @@
         <msal4j.version>1.26.1</msal4j.version>
         <lombok.version>1.18.48</lombok.version>
         <semver4j.version>6.2.0</semver4j.version>
-        <wiremock.version>4.4.3</wiremock.version>
+        <wiremock.version>4.4.5</wiremock.version>
         <jgit.version>8.0.0.202612020050-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
         <rest-assured.version>6.3.0</rest-assured.version>
         <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
-        <aws-sdk.version>2.61.0</aws-sdk.version>
-        <gcp-libraries-bom.version>26.96.0</gcp-libraries-bom.version>
+        <aws-sdk.version>2.61.5</aws-sdk.version>
+        <gcp-libraries-bom.version>26.97.0</gcp-libraries-bom.version>
         <jjwt.version>0.13.0</jjwt.version>
         <commons-text.version>1.15.0</commons-text.version>
         <commons-collections4.version>4.6.0</commons-collections4.version>
@@ -43,8 +43,8 @@
         <kubernetes-client.version>8.0.0</kubernetes-client.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <!--BUILDPACK DATA-->
-        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.241</buildpack.builder>
-        <buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
+        <buildpack.builder>paketobuildpacks/builder-noble-java-tiny:0.0.251</buildpack.builder>
+        <buildpack.java>paketobuildpacks/java:25.1.0</buildpack.java>
         <buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.5</buildpack.telemetry>
     </properties>
     <build>

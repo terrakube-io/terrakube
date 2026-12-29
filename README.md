@@ -51,7 +51,7 @@ Open Terrakube in a GitHub Codespace to test it from your browser:
 
 - **Remote Backend:** Terrakube supports both `remote backend` and `cloud` block so you can run your workflow directly from the Terraform / OpenTofu CLI.
 
-- **Dynamic Credentials:** Give runs short-lived access to AWS, Azure, GCP or Vault through workload identity, so you do not store long-lived cloud keys in workspaces.
+- **Dynamic Credentials:** Give runs short-lived access to AWS, Azure, GCP or Vault through workload identity. You can also [request OIDC tokens for other providers](#workload-identity-for-other-providers).
 
 - **Flexible Executors:** Run on the built-in executor, on self-hosted agents, or as ephemeral Kubernetes jobs that exist only for the length of a run.
 
@@ -60,6 +60,34 @@ Open Terrakube in a GitHub Codespace to test it from your browser:
 - **Pull Request and CI Integration:** Webhooks from GitHub, GitLab, Bitbucket and Azure DevOps trigger plans for your pull requests, and Terrakube posts the result back to the pull request on GitHub, GitLab and Bitbucket. You can also run Terrakube jobs from your pipelines with the [Terrakube GitHub Action](https://github.com/terrakube-io/terrakube-action-github).
 
 - **Manage Terrakube as Code:** Use the [Terraform provider](https://registry.terraform.io/providers/terrakube-io/terrakube/latest), the Terrakube CLI or the API to configure organizations, workspaces and policies.
+
+## Workload identity for other providers
+
+With dynamic credential signing configured, set one or more **environment** variables in your workspace.
+Terrakube signs a fresh JWT for each audience at step dispatch. These work alongside the built-in cloud integrations.
+
+| Environment variable you set | Example audience | Environment variable the provider reads |
+| --- | --- | --- |
+| `TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE` | `https://service.example` | `TERRAKUBE_WORKLOAD_IDENTITY_TOKEN` |
+| `TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE_EXAMPLE` | `example-client-id` | `TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE` |
+| `TERRAKUBE_WORKLOAD_IDENTITY_AUDIENCE_CI_2` | `https://ci.example` | `TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_CI_2` |
+
+The untagged audience is optional. Tags are case-sensitive and accept ASCII letters, digits and underscores.
+To opt out of an inherited audience, set that workspace environment variable to `false` (case-insensitive)
+or a blank string. Other audiences remain active.
+An empty tag, the tag `TYPE`, or any audience key ending in `_PLAN` stops dispatch.
+Per-phase audience overrides are unsupported. A configured audience applies to both plan and apply steps.
+Generated tokens override matching workspace token variables.
+
+Configure the receiving service to trust your Terrakube issuer, the exact audience and the intended subject.
+Tokens follow the existing subject and run-phase settings. Tags select environment variable names only.
+For providers that accept a command to read a token, configure the provider to capture its output directly.
+
+```hcl
+identity_token_command = ["printenv", "TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE"]
+```
+
+All code in the step can access these short-lived credentials. Only run trusted code and keep tokens out of logs and Terraform state.
 
 ## Use it from the Terraform CLI
 
