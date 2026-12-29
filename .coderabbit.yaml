@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+tone_instructions: >-
+  Be welcoming and concise. Explain the failure scenario and suggest a small fix
+  or regression test. Apply the same standard to all authors. Skip style nits,
+  generic test reminders and repeated CI findings.
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  auto_approvals:
+    enabled: false
+  suggested_labels: false
+  auto_apply_labels: false
+  poem: false
+  in_progress_fortune: false
+  collapse_walkthrough: true
+  high_level_summary_in_walkthrough: true
+  high_level_summary_instructions: >-
+    Summarize the user-visible effect, affected services and any upgrade impact.
+    Identify one concrete scenario worth verifying when relevant.
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    # main is included automatically. Also cover maintenance PRs.
+    base_branches:
+      - '^release/[0-9]+\.[0-9]+\.X$'
+  path_instructions:
+    - path: "api/**"
+      instructions: >-
+        For resource changes, check Elide permissions and organization, project
+        and workspace boundaries. For schema changes, check Liquibase migrations
+        and upgrades with existing data. For scheduler changes, trace FIFO order,
+        lock release and duplicate execution on retries or cancellation.
+    - path: "executor/**"
+      instructions: >-
+        Check Terraform and OpenTofu plan, apply and destroy behavior. Look for
+        leaked sensitive values in logs or structured output and incorrect final
+        job status after failure or cancellation.
+    - path: "registry/**"
+      instructions: >-
+        Check private artifact access and Terraform client compatibility for
+        discovery, version selection and downloads.
+    - path: "ui/**"
+      instructions: >-
+        Check that switching workspaces clears stale state, that permissions
+        match API behavior, and that failed or cancelled runs display correctly.
+    - path: ".github/workflows/**"
+      instructions: >-
+        For external fork PRs, check that untrusted changes cannot run with
+        write tokens or repository secrets. Preserve useful checks for forks.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
