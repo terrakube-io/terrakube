@@ -43,6 +43,13 @@ For a behavior change, use the local Dev Container to verify the affected flow.
 In the pull request, briefly say what you ran and checked. If something cannot
 be tested locally, say why so reviewers can help.
 
+A sentence is enough. For example, “I switched from workspace A to B while
+A's run was pending. Only B's runs appeared after the switch.”
+
+If you're blocked, be specific. For example, “I ran `yarn check` successfully.
+I couldn't check the workspace switch locally because Docker wouldn't start.”
+CodeRabbit may ask for missing details on behavior changes. This is advisory.
+
 ### Create a pull request
 
 - Keep each pull request focused and describe both the problem and the change.
