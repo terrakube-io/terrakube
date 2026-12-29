@@ -157,15 +157,16 @@ threads or replicas; every replica claims modules.
 
 ## Upgrading
 
-- **Stop older API writers before upgrading to 2.35.** Pause module and version changes and drain
-  all older API replicas before starting the first 2.35 replica. Let Liquibase finish repairing cached
-  defaults before scaling out on 2.35 and resuming writes. An older writer could restore a prerelease
-  as the default. If a concurrent edit causes a module to be skipped, use **Check for new versions**
-  after the upgrade, especially if polling is disabled.
 - **The fixed interval is gone.** `io.terrakube.api.module.refresh.interval` (`ModuleRefreshInterval`)
   is replaced by the activity-based intervals above. If it is still set, the API logs a deprecation
   warning at startup and keeps using it as the interval after a successful read (failures still use
   `error-interval-minutes`). Remove it to use the new intervals.
+- **Recalculating defaults on 2.35.** Pause module and version changes and drain older API replicas
+  before starting the first 2.35 replica. Wait for Liquibase to finish before resuming writes.
+  If a concurrent edit caused a module to be skipped, make sure at least one upgraded API replica
+  runs the poller (`io.terrakube.api.module.refresh.poller-enabled` defaults to `true`). Choose
+  **Check for new versions** on the module. This only queues the check. Wait for a successful Git
+  read and verify the default before disabling the poller again.
 - **Existing modules start on the active interval.** The `2.35.0` database migration sets
   `last_tag_detected_at` to the upgrade time for every existing module, so they are read every 15
   minutes for the first 30 days, then fall back to 60 and 360 minutes unless a new tag shows up.

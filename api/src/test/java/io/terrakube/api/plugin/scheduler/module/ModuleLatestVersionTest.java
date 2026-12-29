@@ -40,6 +40,17 @@ class ModuleLatestVersionTest {
     }
 
     @Test
+    void ignoresCoreComponentsBeyondTheSemverParserLimit() {
+        moduleLatestVersion.recalculate(module(null), List.of(
+                version("2147483648.1.1", VersionStatus.active),
+                version("2147483647.2147483648.1", VersionStatus.active),
+                version("2147483647.2147483647.2147483648", VersionStatus.active),
+                version("2147483647.2147483647.2147483647", VersionStatus.active)));
+
+        verify(moduleRepository).updateLatestVersion(MODULE_ID, "2147483647.2147483647.2147483647");
+    }
+
+    @Test
     void skipsTheWriteWhenTheLatestVersionIsUnchanged() {
         Module module = module("1.2.0");
 
