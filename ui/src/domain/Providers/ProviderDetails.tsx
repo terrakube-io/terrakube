@@ -44,6 +44,7 @@ import {
 import { ProviderModel } from "./types";
 import {
   isInstallableVersion,
+  isProviderVersion,
   isPublishedVersion,
   preferredProviderVersion,
   PlatformInfo,
@@ -359,6 +360,11 @@ export const ProviderDetails = ({ organizationName }: Props) => {
                 {selected?.status === "removed" ? (
                   <Typography.Paragraph type="secondary">
                     Version {selected.versionNumber} is no longer served by the registry.
+                    {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
+                  </Typography.Paragraph>
+                ) : selected && !isProviderVersion(selectedVersion) ? (
+                  <Typography.Paragraph type="secondary">
+                    This version is not a valid provider release.
                     {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
                   </Typography.Paragraph>
                 ) : (imported || (hosted && selected?.verified)) && !selected?.platforms.length ? (

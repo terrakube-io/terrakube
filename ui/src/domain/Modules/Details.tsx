@@ -1,6 +1,6 @@
 import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined } from "@ant-design/icons";
 import { Alert, Button, Dropdown, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
@@ -97,6 +97,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   const [vcsProvider, setVCSProvider] = useState<VcsType>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [details, setDetails] = useState<ModuleDetails | null>(null);
   const [detailsState, setDetailsState] = useState<DetailsState>("loading");
   const [submodules, setSubmodules] = useState<string[]>([]);
@@ -135,9 +136,10 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   const showVersion = (path: string, selected: string, versions: ModuleVersionItem[]) => {
     setVersion(selected);
     setSubmodule("");
+    setSubmodules([]);
     if (!selected || versions.find((v) => v.version === selected)?.status === "removed") {
+      detailsRequest.current?.abort();
       setDetails(null);
-      setSubmodules([]);
       setDetailsState(selected ? "removed" : "pending");
       return;
     }
@@ -170,41 +172,51 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   };
 
   useEffect(() => {
+    const request = new AbortController();
     setLoading(true);
     setError(null);
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid!);
     axiosInstance
-      .get(`organization/${orgid}/module/${id}?include=vcs,version`)
+      .get(`organization/${orgid}/module/${id}?include=vcs,version`, { signal: request.signal })
       .then((response) => {
+        if (request.signal.aborted) return;
         setModule(response.data.data);
         setModuleName(response.data.data.attributes.name);
         const versions = setModuleInclude(response.data.included, setVCSProvider, setAllVersions);
         showVersion(response.data.data.attributes.registryPath, defaultVersion(versions), versions);
       })
       .catch((err) => {
-        setError(getErrorMessage(err));
+        if (!request.signal.aborted) setError(getErrorMessage(err));
       })
       .finally(() => {
-        setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       });
+    return () => {
+      request.abort();
+      detailsRequest.current?.abort();
+    };
   }, [orgid, id]);
 
   // The registry unpacks the module archive and parses the HCL; the browser only renders the result.
   const loadModuleDetails = (path: string, version: string, submodule = "") => {
+    detailsRequest.current?.abort();
+    const request = new AbortController();
+    detailsRequest.current = request;
     setDetails(null);
     setDetailsState("loading");
     axiosInstance
       .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
+        signal: request.signal,
         params: submodule ? { submodule } : undefined,
       })
       .then((resp) => {
+        if (request.signal.aborted) return;
         setDetails(resp.data);
         setDetailsState("ready");
         if (submodule === "") setSubmodules(resp.data.submodules);
       })
-      .catch((err) => {
-        console.error("Error loading module details:", err);
-        setDetailsState("failed");
+      .catch(() => {
+        if (!request.signal.aborted) setDetailsState("failed");
       });
   };
 

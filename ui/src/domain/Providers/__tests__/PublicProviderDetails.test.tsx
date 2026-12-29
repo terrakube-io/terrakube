@@ -2,7 +2,13 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { message } from "antd";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { PublicProviderDetails } from "../PublicProviderDetails";
-import { getProviderVersions, getPublicProvider, importProvider, listProviders } from "../providerService";
+import {
+  getProviderVersions,
+  getPublicProvider,
+  importProvider,
+  listProvidersForImport,
+  UnconfirmedImport,
+} from "../providerService";
 
 jest.mock("@/modules/permissions/useOrgPermissions", () => ({
   useOrgPermissions: () => ({ permissions: { manageProvider: true } }),
@@ -13,11 +19,11 @@ jest.mock("../providerService", () => ({
   getProviderVersions: jest.fn(),
   getPublicProvider: jest.fn(),
   importProvider: jest.fn(),
-  listProviders: jest.fn(),
+  listProvidersForImport: jest.fn(),
 }));
 
 const add = importProvider as jest.Mock;
-const list = listProviders as jest.Mock;
+const list = listProvidersForImport as jest.Mock;
 const versions = getProviderVersions as jest.Mock;
 const linux = [{ os: "linux", arch: "amd64" }];
 const originalEnv = window._env_;
@@ -31,6 +37,7 @@ beforeEach(() => {
   list.mockResolvedValue({ data: [] });
   versions.mockResolvedValue({
     versions: [
+      { version: "main", platforms: linux },
       { version: "4.0.0-beta.1", platforms: linux },
       { version: "3.0.0", platforms: [] },
       { version: "2.0.0", platforms: linux },
@@ -78,6 +85,18 @@ it("keeps the dialog open for a retry when no platform could be saved", async ()
   expect(await screen.findByText("No platform metadata could be downloaded. Try again.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
   expect(message.success).not.toHaveBeenCalled();
+  expect(list).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the retry dialog open when the write and recovery lookup both fail", async () => {
+  list.mockResolvedValueOnce({ data: [] }).mockRejectedValueOnce(new Error("503 Service Unavailable"));
+  add.mockRejectedValueOnce(new UnconfirmedImport("503 Service Unavailable"));
+  openProvider();
+  await confirmImport();
+  expect(await screen.findByText("503 Service Unavailable")).toBeInTheDocument();
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Add" })).toBeEnabled();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(add).toHaveBeenCalledTimes(1);
 });
 
 it("labels a prerelease explicitly and retains the registry port in its exact version snippet", async () => {
@@ -93,7 +112,7 @@ it("links to a saved provider when a timeout hides the commit", async () => {
   list
     .mockResolvedValueOnce({ data: [] })
     .mockResolvedValueOnce({ data: [{ id: "saved", attributes: { name: "example" } }] });
-  add.mockRejectedValue(new Error("Timeout"));
+  add.mockRejectedValue(new UnconfirmedImport("Timeout"));
   openProvider();
   await confirmImport();
   expect(await screen.findByText("In your registry")).toBeInTheDocument();

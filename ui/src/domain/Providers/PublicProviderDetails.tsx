@@ -20,9 +20,11 @@ import {
   getPublicProvider,
   importPlatforms,
   importProvider,
-  listProviders,
+  listProvidersForImport,
+  UnconfirmedImport,
 } from "./providerService";
 import { ProviderModel, TerraformRegistryProviderDetails, TerraformRegistryProviderVersions } from "./types";
+import { isProviderVersion } from "./versionInfo";
 import "./PublicProviderDetails.css";
 
 type Props = {
@@ -65,14 +67,14 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
       getPublicProvider(namespace, name),
       getProviderVersions(namespace, name),
       // The page still works for users who cannot list the organization's providers.
-      listProviders(orgid).catch(() => ({ data: [] as ProviderModel[] })),
+      listProvidersForImport(orgid).catch(() => ({ data: [] as ProviderModel[] })),
     ])
       .then(([provider, versionData, existing]) => {
         if (stale) return;
         setLatest(provider);
         setDetails(provider);
         const releases = (versionData.versions ?? [])
-          .filter((v) => typeof v?.version === "string")
+          .filter((v) => isProviderVersion(v?.version))
           .sort((a, b) => compareDefaultVersions(a.version, b.version));
         setVersions({ versions: releases });
         setSelectedVersion(releases.find((v) => importPlatforms(v).length > 0)?.version);
@@ -165,8 +167,9 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
     } catch (e) {
       if (pending.current !== request) return;
       setImportError(e instanceof Error ? e.message : "Failed to add provider");
+      if (!(e instanceof UnconfirmedImport)) return;
       // A timeout can hide a successful commit. Offer the saved provider instead of adding it twice.
-      const existing = await listProviders(orgid).catch(() => ({ data: [] as ProviderModel[] }));
+      const existing = await listProvidersForImport(orgid).catch(() => ({ data: [] as ProviderModel[] }));
       if (pending.current !== request) return;
       const saved = existing.data.find((p) => p.attributes.name.toLowerCase() === name.toLowerCase());
       if (saved) {

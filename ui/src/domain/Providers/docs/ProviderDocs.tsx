@@ -39,7 +39,13 @@ type Props = {
 type Loaded<T> = { value: T } | { error: string };
 
 /** The documentation reader of a custom provider. Its address is the shareable link of a page. */
-export default function ProviderDocs({ organizationName }: Props) {
+export default function ProviderDocs(props: Props) {
+  const { orgid, providerid } = useParams<Params>();
+  // Keep requests and cached pages scoped to one provider, including during route changes.
+  return <ProviderReader key={`${orgid}/${providerid}`} {...props} />;
+}
+
+function ProviderReader({ organizationName }: Props) {
   const { orgid = "", providerid = "", version: versionParam, kind: kindParam, slug: slugParam } = useParams<Params>();
   const navigate = useNavigate();
   const [providerName, setProviderName] = useState("");

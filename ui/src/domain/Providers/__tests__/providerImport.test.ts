@@ -1,5 +1,5 @@
 import { axiosAuxiliary } from "@/config/axiosConfig";
-import { importProvider } from "../providerService";
+import { importProvider, listProvidersForImport, UnconfirmedImport } from "../providerService";
 
 jest.mock("@/config/axiosConfig", () => ({
   __esModule: true,
@@ -23,7 +23,7 @@ describe("provider imports", () => {
     shasum: "1".repeat(64),
     shasums_url: "https://example.org/SHA256SUMS",
     shasums_signature_url: "https://example.org/SHA256SUMS.sig",
-    signing_keys: { gpg_public_keys: [{ trust_signature: "x".repeat(100) }] },
+    signing_keys: { gpg_public_keys: [{ ascii_armor: "public-key", trust_signature: "x".repeat(100) }] },
   };
   const runImport = (available = platforms) =>
     importProvider("org-1", "vendor", "example", "2.0.0", undefined, {
@@ -95,6 +95,30 @@ describe("provider imports", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("saves only the usable packages when another has no signing key", async () => {
+    get.mockResolvedValueOnce({ data: download }).mockResolvedValueOnce({
+      data: { ...download, ...platforms[1], signing_keys: { gpg_public_keys: [{ ascii_armor: " " }] } },
+    });
+    post.mockResolvedValueOnce({
+      data: {
+        "atomic:results": [
+          { data: { id: "p", type: "provider" } },
+          { data: { id: "v", type: "version" } },
+          { data: { id: "i", type: "implementation" } },
+        ],
+      },
+    });
+    expect((await runImport()).missingPlatforms).toEqual(["darwin/arm64"]);
+    expect(post.mock.calls[0][1]["atomic:operations"]).toHaveLength(3);
+    expect(post.mock.calls[0][1]["atomic:operations"][2].data.attributes.asciiArmor).toBe("public-key");
+  });
+
+  it("looks up an unconfirmed commit without a global backend error", async () => {
+    get.mockRejectedValueOnce(new Error("503"));
+    await expect(listProvidersForImport("org-1")).rejects.toThrow("503");
+    expect(get).toHaveBeenCalledWith("organization/org-1/provider", { auxClass: "provider-import" });
+  });
+
   it("does not start an import when none of the advertised platforms are supported", async () => {
     await expect(runImport([{ os: "other", arch: "arm" }])).rejects.toThrow("no supported platforms");
     expect(get).not.toHaveBeenCalled();
@@ -105,7 +129,11 @@ describe("provider imports", () => {
     { filename: "../escape.zip" },
     { download_url: "http://example.org/unsafe" },
     { shasums_url: "https://user@example.org/invalid" },
-    { signing_keys: { gpg_public_keys: [{ key_id: "x".repeat(33) }] } },
+    { signing_keys: undefined },
+    { signing_keys: { gpg_public_keys: [] } },
+    { signing_keys: { gpg_public_keys: [{ trust_signature: "signature" }] } },
+    { signing_keys: { gpg_public_keys: [{ ascii_armor: "  \n " }] } },
+    { signing_keys: { gpg_public_keys: [{ ascii_armor: "public-key", key_id: "x".repeat(33) }] } },
   ])("rejects unusable package metadata before attempting a write", async (invalid) => {
     get.mockResolvedValueOnce({ data: { ...download, ...invalid } });
     await expect(runImport([platforms[0]])).rejects.toThrow("No platform metadata");
@@ -131,7 +159,7 @@ describe("provider imports", () => {
   it("reports a failed atomic write and does not resend the operation", async () => {
     get.mockResolvedValueOnce({ data: download });
     post.mockRejectedValueOnce(new Error("Could not save"));
-    await expect(runImport([platforms[0]])).rejects.toThrow("Could not save");
+    await expect(runImport([platforms[0]])).rejects.toBeInstanceOf(UnconfirmedImport);
     expect(post).toHaveBeenCalledTimes(1);
   });
 });

@@ -17,7 +17,7 @@ import {
   TerraformRegistryProviderDetails,
 } from "./types";
 import { VersionStatus } from "@/components/modals/VersionStatusModal";
-import { isModuleVersion } from "../Modules/registryHelpers";
+import { isProviderVersion } from "./versionInfo";
 
 const JSON_API_CONTENT_TYPE = "application/vnd.api+json";
 
@@ -389,9 +389,7 @@ const STANDARD_PLATFORMS = [
 export function importPlatforms(version: TerraformRegistryProviderVersions["versions"][number]) {
   const protocols = version.protocols ?? [];
   if (
-    !isModuleVersion(version.version) ||
-    version.version.startsWith("v") ||
-    version.version.length > 64 ||
+    !isProviderVersion(version.version) ||
     !Array.isArray(version.platforms) ||
     !Array.isArray(protocols) ||
     !protocols.every((p) => typeof p === "string" && /^\d+\.\d+$/.test(p)) ||
@@ -418,6 +416,8 @@ function optionalText(value: string | undefined, limit: number, fallback = "") {
 function platformAttributes(download: TerraformRegistryProviderDownload, os: string, arch: string) {
   const urls = [download.download_url, download.shasums_url, download.shasums_signature_url];
   const key = download.signing_keys?.gpg_public_keys?.[0];
+  const asciiArmor = optionalText(key?.ascii_armor, 256 * 1024);
+  if (!asciiArmor.trim()) throw new Error("Missing provider public key.");
   if (
     download.os !== os ||
     download.arch !== arch ||
@@ -442,7 +442,7 @@ function platformAttributes(download: TerraformRegistryProviderDownload, os: str
     shasumsSignatureUrl: download.shasums_signature_url,
     shasum: download.shasum,
     keyId: optionalText(key?.key_id, 32),
-    asciiArmor: optionalText(key?.ascii_armor, 256 * 1024),
+    asciiArmor,
     trustSignature: optionalText(key?.trust_signature, 256 * 1024),
     source: optionalText(key?.source, 64, "unknown"),
     sourceUrl: optionalText(key?.source_url, 512, "https://unknown"),
@@ -450,6 +450,14 @@ function platformAttributes(download: TerraformRegistryProviderDownload, os: str
 }
 
 const ATOMIC_CONTENT_TYPE = 'application/vnd.api+json;ext="https://jsonapi.org/ext/atomic"';
+
+// Only a failed write or an incomplete receipt can hide a committed import.
+export class UnconfirmedImport extends Error {}
+
+export const listProvidersForImport = async (orgId: string): Promise<{ data: ProviderModel[] }> => {
+  const response = await axiosAuxiliary.get(`organization/${orgId}/provider`, { auxClass: "provider-import" });
+  return response.data;
+};
 
 // Collect the five standard packages before committing anything. Provider creation schedules the
 // background refresh immediately, so the selected version must already exist at that point.
@@ -489,46 +497,50 @@ export const importProvider = async (
   const versionId = crypto.randomUUID();
   const providers = `/organization/${orgId}/provider`;
   const versionPath = `${providers}/${providerId}/version`;
-  const response = await axiosAuxiliary.post(
-    "/operations",
-    {
-      "atomic:operations": [
-        {
-          op: "add",
-          href: providers,
-          data: {
-            type: "provider",
-            id: providerId,
-            attributes: {
-              name,
-              description: (description || `${namespace}/${name}`).substring(0, 256),
-              imported: true,
-              registryNamespace: namespace,
+  const response = await axiosAuxiliary
+    .post(
+      "/operations",
+      {
+        "atomic:operations": [
+          {
+            op: "add",
+            href: providers,
+            data: {
+              type: "provider",
+              id: providerId,
+              attributes: {
+                name,
+                description: (description || `${namespace}/${name}`).substring(0, 256),
+                imported: true,
+                registryNamespace: namespace,
+              },
             },
           },
-        },
-        {
-          op: "add",
-          href: versionPath,
-          data: {
-            type: "version",
-            id: versionId,
-            attributes: { versionNumber: version, protocols: info.protocols?.join(",") || "5.0" },
+          {
+            op: "add",
+            href: versionPath,
+            data: {
+              type: "version",
+              id: versionId,
+              attributes: { versionNumber: version, protocols: info.protocols?.join(",") || "5.0" },
+            },
           },
-        },
-        ...packages.map((attributes) => ({
-          op: "add",
-          href: `${versionPath}/${versionId}/implementation`,
-          data: { type: "implementation", id: crypto.randomUUID(), attributes },
-        })),
-      ],
-    },
-    {
-      headers: { "Content-Type": ATOMIC_CONTENT_TYPE, Accept: ATOMIC_CONTENT_TYPE },
-      auxClass: "provider-import",
-      timeout: 35000,
-    }
-  );
+          ...packages.map((attributes) => ({
+            op: "add",
+            href: `${versionPath}/${versionId}/implementation`,
+            data: { type: "implementation", id: crypto.randomUUID(), attributes },
+          })),
+        ],
+      },
+      {
+        headers: { "Content-Type": ATOMIC_CONTENT_TYPE, Accept: ATOMIC_CONTENT_TYPE },
+        auxClass: "provider-import",
+        timeout: 35000,
+      }
+    )
+    .catch((error: unknown) => {
+      throw new UnconfirmedImport(error instanceof Error ? error.message : "Failed to add provider");
+    });
   const saved = response.data?.["atomic:results"];
   const provider = saved?.[0]?.data;
   const savedVersion = saved?.[1]?.data;
@@ -542,7 +554,7 @@ export const importProvider = async (
     }) ||
     new Set(saved.map((item) => item.data.id)).size !== saved.length
   ) {
-    throw new Error("Could not confirm the import. Check the private registry before trying again.");
+    throw new UnconfirmedImport("Could not confirm the import. Check the private registry before trying again.");
   }
   return { provider, version: savedVersion, missingPlatforms };
 };
