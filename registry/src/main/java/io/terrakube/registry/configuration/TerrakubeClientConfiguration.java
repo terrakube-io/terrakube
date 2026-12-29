@@ -12,6 +12,7 @@ import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
 import io.terrakube.registry.service.module.RegistryVcsClient;
 import io.terrakube.registry.service.provider.RegistryProviderClient;
+import io.terrakube.registry.service.cache.RegistryChangeClient;
 import io.terrakube.registry.service.ssh.SshHostKeyPinClient;
 import io.terrakube.registry.service.token.RegistryTokenService;
 import io.terrakube.registry.service.token.TokenStatusClient;
@@ -75,6 +76,15 @@ public class TerrakubeClientConfiguration {
             RegistryTokenService registryTokenService) {
         return buildFeignBuilder(restClientProperties, registryTokenService)
                 .target(RegistryProviderClient.class, restClientProperties.getUrl());
+    }
+
+    @Bean
+    public RegistryChangeClient registryChangeClient(
+            RestClientProperties properties, RegistryTokenService tokens) {
+        return buildFeignBuilder(properties, tokens)
+                .options(new Request.Options(2, TimeUnit.SECONDS, 2, TimeUnit.SECONDS, false))
+                .retryer(feign.Retryer.NEVER_RETRY)
+                .target(RegistryChangeClient.class, properties.getUrl());
     }
 
     private Feign.Builder buildFeignBuilder(

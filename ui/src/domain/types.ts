@@ -359,6 +359,7 @@ export type ModuleAttributes = {
   tagPrefix?: string;
   updatedDate?: string;
   lastRefresh?: string | null;
+  refreshRevision?: number;
   nextRefresh?: string | null;
   lastRefreshError?: string | null;
 } & AuditFieldBase;

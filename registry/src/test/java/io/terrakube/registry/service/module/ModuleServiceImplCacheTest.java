@@ -1,5 +1,7 @@
 package io.terrakube.registry.service.module;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.graphql.GraphQLResponse;
 import io.terrakube.client.model.graphql.queries.search.module.OrganizationConnection;
@@ -17,6 +19,9 @@ import io.terrakube.client.model.response.Response;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.service.cache.RegistryCacheKeys;
+import io.terrakube.registry.service.cache.RegistryChangeClient;
+import io.terrakube.registry.service.cache.RegistryChangePoller;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -24,8 +29,10 @@ import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,6 +68,7 @@ class ModuleServiceImplCacheTest {
 
     @Configuration
     @EnableCaching
+    @Import(RegistryCacheKeys.class)
     static class TestConfig {
         @Bean
         CacheConfig cacheConfig() {
@@ -416,6 +424,54 @@ class ModuleServiceImplCacheTest {
         moduleService.isVersionRemoved("a", "b-c", "aws", "1.0.0");
 
         verify(terrakubeClient, times(4)).searchOrganizationModules(any());
+    }
+
+    @Test
+    void aLateResponseCannotRefillTheCacheAfterPublication() throws Exception {
+        context = new AnnotationConfigApplicationContext(TestConfig.class);
+        TerrakubeClient api = context.getBean(TerrakubeClient.class);
+        ModuleService modules = context.getBean(ModuleService.class);
+        RegistryCacheKeys keys = context.getBean(RegistryCacheKeys.class);
+        RegistryChangeClient changes = mock(RegistryChangeClient.class);
+        RegistryChangePoller poller = new RegistryChangePoller(changes, keys);
+
+        // A different address activates the feed and must keep its warm entry.
+        UUID cursor = UUID.randomUUID();
+        when(changes.changes(null)).thenReturn(new RegistryChangeClient.Page(cursor, true, List.of()));
+        when(changes.changes(cursor)).thenReturn(new RegistryChangeClient.Page(UUID.randomUUID(), false,
+                List.of(new RegistryChangeClient.Change("module", "org", "module", "aws"))));
+        when(api.searchOrganizationModules(any())).thenReturn(noVersions());
+        modules.getAvailableVersions("org", "other", "aws");
+        poller.poll();
+        modules.getAvailableVersions("org", "other", "aws");
+
+        GraphQLResponse<SearchOrganizationModuleResponse> published = new ObjectMapper().readValue("""
+                {"data":{"organization":{"edges":[{"node":{"name":"org","module":{"edges":[{"node":{
+                    "name":"module","provider":"aws","version":{"edges":[{"node":{"version":"1.0.0"}}]}
+                }}]}}}]}}}
+                """, new TypeReference<>() {});
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        when(api.searchOrganizationModules(any())).thenAnswer(invocation -> {
+            started.countDown();
+            assertTrue(finish.await(10, TimeUnit.SECONDS));
+            return noVersions();
+        }).thenReturn(published);
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            var old = executor.submit(() -> modules.getAvailableVersions("org", "module", "aws"));
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS));
+                poller.poll();
+            } finally {
+                finish.countDown();
+            }
+            assertEquals(List.of(), old.get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(List.of("1.0.0"), modules.getAvailableVersions("org", "module", "aws"));
+        assertEquals(List.of("1.0.0"), modules.getAvailableVersions("org", "module", "aws"));
+        assertEquals(List.of(), modules.getAvailableVersions("org", "other", "aws"));
+        verify(api, times(4)).searchOrganizationModules(any());
     }
 
     @Test

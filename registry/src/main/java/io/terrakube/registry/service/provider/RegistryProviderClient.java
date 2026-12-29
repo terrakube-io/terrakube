@@ -29,7 +29,10 @@ public interface RegistryProviderClient {
     record SearchData(Connection<Organization> organization) {
     }
 
-    record Connection<T>(List<Edge<T>> edges) {
+    record Connection<T>(List<Edge<T>> edges, PageInfo pageInfo) {
+    }
+
+    record PageInfo(boolean hasNextPage, String endCursor, int totalRecords) {
     }
 
     record Edge<T>(T node) {
@@ -38,7 +41,7 @@ public interface RegistryProviderClient {
     record Organization(String id, String name, Connection<Provider> provider) {
     }
 
-    record Provider(String id, String name, boolean hosted, Connection<Version> version) {
+    record Provider(String id, String name, boolean hosted, boolean imported, Connection<Version> version) {
     }
 
     record Version(
@@ -48,7 +51,8 @@ public interface RegistryProviderClient {
             String status,
             boolean verified,
             Connection<SigningKey> signingKey,
-            Connection<Implementation> implementation) {
+            Connection<Implementation> implementation,
+            Connection<Implementation> missingKey) {
     }
 
     record SigningKey(String id, String keyId, String asciiArmor) {

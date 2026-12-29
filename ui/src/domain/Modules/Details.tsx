@@ -101,7 +101,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
 const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   const modulePath = `organization/${encodeURIComponent(orgid)}/module/${encodeURIComponent(id)}`;
-  const currentVersionId = useRef<string | undefined>(undefined);
+  const currentSelection = useRef<{ item: ModuleVersionItem; path: string } | undefined>(undefined);
   const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [module, setModule] = useState<ModuleModel>();
   const [moduleName, setModuleName] = useState("...");
@@ -158,24 +158,6 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     label: (v.previewBranch ? `${v.version} (private preview)` : versionLabel(v.version)) + versionStatusSuffix(v),
   }));
 
-  const applyVersionEdit = (item: ModuleVersionItem) => {
-    // A successful write supersedes any older list request. Remounting the check cancels that request.
-    setVersionEdits((count) => count + 1);
-    setAllVersions((current) => {
-      if (current.some((v) => v.version === item.version)) {
-        return current.map((v) => (v.version === item.version ? item : v));
-      }
-      return [...current, item].sort((a, b) => compareDefaultVersions(a.version, b.version));
-    });
-    const availabilityChanged =
-      currentVersionId.current === item.id && (selectedVersion?.status === "removed") !== (item.status === "removed");
-    if (module && availabilityChanged && selectedVersion?.status === "removed") {
-      loadModuleDetails(module.attributes.registryPath, item.version, { restoring: true });
-    } else if (module && (!version || availabilityChanged)) {
-      showVersion(module.attributes.registryPath, item.version, [item]);
-    }
-  };
-
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
     if (action !== "status" || !selectedVersion) return;
     try {
@@ -184,18 +166,33 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
         { data: { type: "module_version", id: selectedVersion.id, attributes: status } },
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
-      applyVersionEdit({ ...selectedVersion, ...status });
+      // Keep tag and commit metadata from a refresh that completed during the PATCH.
+      // A different row can now occupy the same version, so match only by ID.
+      setVersionEdits((count) => count + 1);
+      setAllVersions((current) => current.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
+      const current = currentSelection.current;
+      if (current?.item.id !== selectedVersion.id) return;
+      if ((current.item.status === "removed") !== (status.status === "removed")) {
+        showVersion(current.path, current.item.version, [{ ...current.item, ...status }]);
+      }
       setAction((current) => (current === "status" ? undefined : current));
       message.success(versionStatusChangeMessage(selectedVersion.version, status, "module"));
     } catch (err) {
-      message.error("Failed to update version: " + getErrorMessage(err));
+      if (currentSelection.current?.item.id === selectedVersion.id) {
+        message.error("Failed to update version: " + getErrorMessage(err));
+      }
     }
   };
 
   // Removed versions are no longer served by the registry, so there is nothing to load for them.
   const showVersion = (path: string, selected: string, versions: ModuleVersionItem[], preferredSubmodule = "") => {
     const item = versions.find((v) => v.version === selected);
-    currentVersionId.current = item?.id;
+    const previous = currentSelection.current?.item;
+    const restoring = previous?.status === "removed" && previous.id === item?.id;
+    if (previous && previous.id !== item?.id) {
+      setAction((current) => (current === "status" ? undefined : current));
+    }
+    currentSelection.current = item ? { item, path } : undefined;
     setVersion(selected);
     setSubmodule("");
     setSubmodules([]);
@@ -205,7 +202,21 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       setDetailsState(selected ? "removed" : "pending");
       return;
     }
-    loadModuleDetails(path, selected, { preferredSubmodule });
+    loadModuleDetails(path, selected, { preferredSubmodule, restoring });
+  };
+
+  const addPreview = (preview: ModuleVersionItem) => {
+    // A check that started before publication cannot replace the confirmed preview.
+    setVersionEdits((count) => count + 1);
+    setAllVersions((current) =>
+      [...current.filter((item) => item.version !== preview.version), preview].sort((a, b) =>
+        compareDefaultVersions(a.version, b.version)
+      )
+    );
+    const current = currentSelection.current;
+    if (module && (!current || (current.item.version === preview.version && archiveChanged(preview, current.item)))) {
+      showVersion(module.attributes.registryPath, preview.version, [preview]);
+    }
   };
 
   const onSelectSubmodule = (name: string) => {
@@ -292,7 +303,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       });
     return () => {
       request.abort();
-      currentVersionId.current = undefined;
+      currentSelection.current = undefined;
       detailsRequest.current?.abort();
     };
   }, [orgid, modulePath]);
@@ -791,7 +802,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                       key={versionEdits}
                       path={modulePath}
                       selected={version}
-                      lastChecked={attributes.lastRefresh}
+                      lastRevision={attributes.refreshRevision}
                       onView={(v) => showVersion(attributes.registryPath, v, allVersions)}
                       onRefresh={refreshVersions}
                     />
@@ -816,7 +827,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
           organizationId={orgid}
           organizationName={organizationName}
           onClose={() => setAction(undefined)}
-          onPublished={applyVersionEdit}
+          onPublished={addPreview}
           onCopy={(text) => copy(text, "Configuration")}
         />
       )}

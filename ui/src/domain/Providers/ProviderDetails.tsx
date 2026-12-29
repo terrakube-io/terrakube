@@ -9,12 +9,13 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, message, Select, Tooltip, Typography } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import { copyValue } from "@/modules/utils/clipboard";
 import { getErrorMessage } from "@/config/axiosConfig";
+import { useAbortController } from "@/hooks/useAbortableFetch";
 import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
 import VersionStatusModal, {
   recommendedVersion,
@@ -72,6 +73,19 @@ type Params = {
 
 export const ProviderDetails = ({ organizationName }: Props) => {
   const { orgid, providerid } = useParams<Params>();
+  if (!orgid || !providerid) return null;
+  // Keep open drawers, version selection and pending reads scoped to this provider.
+  return (
+    <ProviderPage
+      key={`${orgid}/${providerid}`}
+      orgid={orgid}
+      providerid={providerid}
+      organizationName={organizationName}
+    />
+  );
+};
+
+const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) => {
   const navigate = useNavigate();
   const [provider, setProvider] = useState<ProviderModel | null>(null);
   const [versions, setVersions] = useState<VersionInfo[]>([]);
@@ -92,16 +106,21 @@ export const ProviderDetails = ({ organizationName }: Props) => {
   } | null>(null);
   const [activityKey, setActivityKey] = useState(0);
   const { permissions } = useOrgPermissions();
+  const { getSignal } = useAbortController();
+  const mounted = useRef(false);
 
   const load = useCallback(
     (initial: boolean) => {
-      if (!orgid || !providerid) return;
+      // A completed write can request a refresh after navigation or while an older read is pending.
+      if (!mounted.current) return;
+      const signal = getSignal();
       if (initial) {
         setLoading(true);
         setError(undefined);
       }
-      return getProvider(orgid, providerid)
+      return getProvider(orgid, providerid, { background: !initial, signal })
         .then((response) => {
+          if (signal.aborted) return;
           // Read the versions first: a response that cannot be read then shows the error, not a half-set page.
           const versionList = readVersions(response.included);
           setProvider(response.data);
@@ -117,20 +136,23 @@ export const ProviderDetails = ({ organizationName }: Props) => {
           if (!initial) setActivityKey((key) => key + 1);
         })
         .catch((error) => {
-          console.error("Error loading provider:", error);
+          if (signal.aborted) return;
           if (initial) setError("Failed to load provider details: " + getErrorMessage(error));
           else message.error("Failed to reload the provider: " + getErrorMessage(error));
         })
-        .finally(() => initial && setLoading(false));
+        .finally(() => initial && !signal.aborted && setLoading(false));
     },
-    [orgid, providerid]
+    [orgid, providerid, getSignal]
   );
 
   // Load provider data
   useEffect(() => {
-    if (!orgid || !providerid) return;
+    mounted.current = true;
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
     load(true);
+    return () => {
+      mounted.current = false;
+    };
   }, [orgid, providerid, load]);
 
   const reload = () => load(false);

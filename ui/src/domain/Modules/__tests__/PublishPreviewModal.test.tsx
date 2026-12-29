@@ -337,26 +337,44 @@ describe("Module details preview integration", () => {
     expect(confirmReview()).not.toBeChecked();
   });
 
+  it("stops offering the selected preview if the retry finds that it has been withdrawn", async () => {
+    mockRead.mockResolvedValueOnce({ data: { data: publisher, included: [preview] } });
+    mockPost.mockResolvedValueOnce({ status: 200, data: receipt });
+    mockVersion.mockResolvedValueOnce({
+      data: { data: [{ ...preview, attributes: { ...preview.attributes, status: "removed" } }] },
+    });
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent(receipt.version);
+    await openPreview();
+    await submit();
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("removed");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(usage).toHaveTextContent("no longer served");
+    expect(usage).not.toHaveTextContent("version =");
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
   it("retains a published preview if an older version list arrives after publication", async () => {
     jest.useFakeTimers();
-    const stamp = "2026-12-28T08:00:00Z";
+    const revision = 1;
     let finish!: (response: unknown) => void;
     mockVersion
-      .mockResolvedValueOnce({ data: { data: { attributes: { lastRefresh: null } } } })
-      .mockResolvedValueOnce({ data: { data: { attributes: { lastRefresh: stamp } } } })
+      .mockResolvedValueOnce({ data: { data: { attributes: { refreshRevision: revision } } } })
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             finish = resolve;
           })
       );
-    mockPost.mockResolvedValueOnce({ status: 202 });
+    mockPost.mockResolvedValueOnce({ status: 202, data: { refreshRevision: 0 } });
     renderPage();
     const check = await screen.findByRole("button", { name: "Check for new versions" });
     await act(async () => {
       fireEvent.click(check);
     });
     await act(async () => jest.advanceTimersByTimeAsync(2_000));
+    expect(finish).toEqual(expect.any(Function));
     await openPreview();
     await submit();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -365,7 +383,7 @@ describe("Module details preview integration", () => {
     await act(async () =>
       finish({
         data: {
-          data: { ...publisher, attributes: { ...publisher.attributes, lastRefresh: stamp } },
+          data: { ...publisher, attributes: { ...publisher.attributes, refreshRevision: revision } },
           included: [stable],
         },
       })

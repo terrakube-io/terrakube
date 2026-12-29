@@ -1,7 +1,9 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -32,6 +34,7 @@ class ModuleRefreshTransactionsTest {
     void findWebhookEligibleBySourceExcludesModulesWithForeignOrMissingVcsOrganization() {
         ModuleRepository moduleRepository = mock(ModuleRepository.class);
         ModuleRefreshTransactions transactions = new ModuleRefreshTransactions(
+                mock(RegistryChangeFeed.class),
                 moduleRepository,
                 mock(ModuleVersionRepository.class),
                 mock(ModuleLatestVersion.class),
@@ -75,7 +78,8 @@ class ModuleRefreshTransactionsTest {
         missingModuleOrg.setSource(repo + ".git");
         missingModuleOrg.setVcs(vcsA);
 
-        when(moduleRepository.findAllWithVcsTypeIn(ModuleRefreshTransactions.WEBHOOK_VCS_TYPES))
+        when(moduleRepository.findByNormalizedSourceAndVcsTypes(RepoUrlNormalizer.lookupKey(repo),
+                ModuleRefreshTransactions.WEBHOOK_VCS_TYPES))
                 .thenReturn(List.of(sameOrg, foreignOrg, missingVcsOrg, missingModuleOrg));
 
         assertThat(transactions.findWebhookEligibleBySource(repo))

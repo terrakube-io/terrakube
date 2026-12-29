@@ -47,14 +47,26 @@ const VISIBLE_GRANTS = 8;
 // A failed page must not make a module look private or leave an incomplete list of grants to manage.
 async function readGrants(path: string, signal: AbortSignal): Promise<Grant[]> {
   const grants = new Map<string, Grant>();
+  let expected: number | undefined;
   for (let page = 1; ; page++) {
-    const { data } = await axiosAuxiliary.get<{ data: Grant[] }>(path, {
+    const { data } = await axiosAuxiliary.get<{ data: Grant[]; meta: { page: { totalRecords: number } } }>(path, {
       signal,
       timeout: 15000,
-      params: { "page[size]": PAGE_SIZE, "page[number]": page, sort: "id" },
+      params: { "page[size]": PAGE_SIZE, "page[number]": page, "page[totals]": true, sort: "id" },
     });
     signal.throwIfAborted();
-    if (!Array.isArray(data?.data) || data.data.length > PAGE_SIZE) throw new Error("Invalid module access list");
+    // Deleting an earlier grant moves the next row behind the offset. Never show
+    // a partial access list or allow changes until every page agrees.
+    const total = data?.meta?.page?.totalRecords;
+    expected ??= total;
+    if (
+      !Number.isSafeInteger(total) ||
+      total !== expected ||
+      !Array.isArray(data?.data) ||
+      data.data.length !== Math.min(PAGE_SIZE, total - grants.size)
+    ) {
+      throw new Error("Incomplete module access list");
+    }
     for (const grant of data.data) {
       if (
         grant?.type !== "module_share" ||
@@ -68,7 +80,7 @@ async function readGrants(path: string, signal: AbortSignal): Promise<Grant[]> {
       }
       grants.set(grant.id, grant);
     }
-    if (data.data.length < PAGE_SIZE) return Array.from(grants.values());
+    if (grants.size === total) return Array.from(grants.values());
   }
 }
 

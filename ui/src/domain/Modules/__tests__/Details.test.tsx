@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { message } from "antd";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { copyValue } from "@/modules/utils/clipboard";
 import { ModuleDetails } from "../Details";
@@ -27,8 +28,8 @@ const mockGet = jest.fn();
 const mockDetails = jest.fn();
 const mockPatch = jest.fn();
 
-const initial = "2026-12-27T20:00:00Z";
-const completed = "2026-12-27T20:01:00Z";
+const initial = 8;
+const completed = 9;
 
 function moduleResponse(moduleId: string) {
   return {
@@ -49,7 +50,7 @@ function moduleResponse(moduleId: string) {
   };
 }
 
-const status = (lastRefresh: string | null) => ({ data: { data: { id: "m1", attributes: { lastRefresh } } } });
+const status = (refreshRevision: number) => ({ data: { data: { id: "m1", attributes: { refreshRevision } } } });
 const emptyDetails = { submodules: [], variables: [], outputs: [], resources: [], readme: null };
 const mockRequest = (url: string, config: unknown) => {
   if (url.includes("/details")) return mockDetails(url, config);
@@ -65,7 +66,7 @@ beforeEach(() => {
   mockDetails.mockReset().mockResolvedValue({ data: emptyDetails });
   mockPatch.mockReset();
   mockStatus.mockReset().mockResolvedValue(status(initial));
-  mockPost.mockReset().mockResolvedValue({ status: 202 });
+  mockPost.mockReset().mockResolvedValue({ status: 202, data: { refreshRevision: initial } });
 });
 
 jest.mock("@/modules/utils/clipboard", () => ({ copyValue: jest.fn().mockResolvedValue(undefined) }));
@@ -273,6 +274,30 @@ describe("ModuleDetails version refresh", () => {
       expect(mockDetails).toHaveBeenCalledTimes(1);
     });
 
+    it("ignores a failed restore still in flight when a different version is selected", async () => {
+      mockIncluded = [removed, { ...removed, id: "older", attributes: { version: "0.9.0", status: "removed" } }];
+      let rejectRead!: (error: unknown) => void;
+      mockDetails.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectRead = reject;
+        })
+      );
+      renderPage();
+      await changeStatus(false);
+      await advance(0);
+      expect(screen.getByText(/Restoring module details/)).toBeVisible();
+      expect(mockDetails).toHaveBeenCalledTimes(1);
+
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+      fireEvent.click(await screen.findByText("0.9.0 (removed)", { selector: ".ant-select-item-option-content" }));
+      await act(async () => rejectRead({ response: { status: 500 } }));
+      await advance(60_000);
+
+      expect(screen.getAllByText(/Not available because this version was removed/)[0]).toBeVisible();
+      expect(screen.queryByText("The module details could not be loaded.")).not.toBeInTheDocument();
+      expect(mockDetails).toHaveBeenCalledTimes(1);
+    });
+
     it.each(["version", "route", "unmount"])("cancels retries on %s change", async (change) => {
       mockIncluded = [removed, { ...removed, id: "older", attributes: { version: "0.9.0", status: "removed" } }];
       mockDetails.mockRejectedValue(cached);
@@ -370,9 +395,9 @@ describe("ModuleDetails version refresh", () => {
     return act(async () => jest.advanceTimersByTimeAsync(ms));
   }
 
-  async function complete(delay = 2_000, stamp = completed) {
-    mockModuleAttributes.lastRefresh = stamp;
-    mockStatus.mockResolvedValue(status(stamp));
+  async function complete(delay = 2_000, revision = completed) {
+    mockModuleAttributes.refreshRevision = revision;
+    mockStatus.mockResolvedValue(status(revision));
     await advance(delay);
   }
 
@@ -403,13 +428,13 @@ describe("ModuleDetails version refresh", () => {
     mockModuleAttributes.lastRefresh = "2026-12-26T12:00:00Z";
     await check();
     expect(mockPost).toHaveBeenCalledTimes(1);
-    expect(mockStatus).toHaveBeenCalledTimes(1);
-    expect(mockStatus.mock.calls[0][0]).toBe("organization/org-1/module/m1?fields[module]=lastRefresh");
+    expect(mockStatus).not.toHaveBeenCalled();
     const busy = screen.getByRole("button", { name: "Checking versions…" });
     expect(busy).toBeDisabled();
     fireEvent.click(busy);
     await advance(2_000);
-    expect(mockStatus).toHaveBeenCalledTimes(2);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(mockStatus.mock.calls[0][0]).toBe("organization/org-1/module/m1?fields[module]=refreshRevision");
     expect(mockPost).toHaveBeenCalledTimes(1);
     expect(mockGet).toHaveBeenCalledTimes(1);
     mockIncluded = [stable, preview];
@@ -423,7 +448,7 @@ describe("ModuleDetails version refresh", () => {
     await click(screen.getByRole("button", { name: "View " + preview.attributes.version }));
     expect(usage).toHaveTextContent(preview.attributes.version);
     await advance(100_000);
-    expect(mockStatus).toHaveBeenCalledTimes(3);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
     expect(mockGet).toHaveBeenCalledTimes(2);
     expect(mockGet).toHaveBeenLastCalledWith(
       "organization/org-1/module/m1?include=vcs,version",
@@ -446,7 +471,7 @@ describe("ModuleDetails version refresh", () => {
 
   it("shows the first version when a previously pending module refreshes", async () => {
     mockIncluded = [];
-    mockStatus.mockResolvedValueOnce(status(null));
+    mockPost.mockResolvedValueOnce({ status: 202, data: { refreshRevision: 0 } });
     await check();
     expect(mockDetails).not.toHaveBeenCalled();
     mockIncluded = [preview, stable];
@@ -516,6 +541,54 @@ describe("ModuleDetails version refresh", () => {
     expect(mockDetails).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["v1", "replacement"])(
+    "keeps refreshed tag and commit for %s when a status write finishes late",
+    async (id) => {
+      let finishSave!: () => void;
+      mockPatch.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishSave = resolve;
+        })
+      );
+      await check();
+      await changeStatus(true);
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+      mockIncluded = [
+        { ...stable, id, attributes: { version: "1.0.0", gitTag: "net/v1.0.0", commit: "b".repeat(40) } },
+      ];
+      await complete();
+      expect(screen.getByText("net/v1.0.0")).toBeVisible();
+      const success = jest.spyOn(message, "success");
+      try {
+        await act(async () => finishSave());
+        if (id === stable.id) expect(success).toHaveBeenCalledWith(expect.stringContaining("Version 1.0.0 removed"));
+        else expect(success).not.toHaveBeenCalled();
+      } finally {
+        success.mockRestore();
+      }
+
+      expect(screen.getByText("net/v1.0.0")).toBeVisible();
+      expect(screen.getByTitle("b".repeat(40))).toBeVisible();
+      const usage = screen.getByRole("region", { name: "Usage" });
+      if (id === stable.id) expect(usage).toHaveTextContent("no longer served by the registry");
+      else expect(usage).toHaveTextContent('version = "1.0.0"');
+    }
+  );
+
+  it("retries a cached 404 when a check discovers that another manager restored the current version", async () => {
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, status: "removed" } }];
+    mockDetails.mockRejectedValueOnce({ response: { status: 404 } });
+    await check();
+    expect(mockDetails).not.toHaveBeenCalled();
+    mockIncluded = [stable];
+    await complete();
+    expect(screen.getByText(/Restoring module details/)).toBeVisible();
+    await advance(1_000);
+    expect(screen.getByText("This module has no README.")).toBeVisible();
+    expect(mockDetails).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
   it("identifies a moved tag even when the number of versions is unchanged", async () => {
     await check();
     mockIncluded = [{ ...stable, attributes: { ...stable.attributes, commit: "updated" } }];
@@ -536,7 +609,7 @@ describe("ModuleDetails version refresh", () => {
     await click(screen.getByRole("button", { name: "Check for new versions" }));
     mockIncluded = [stable];
     mockDetails.mockResolvedValue({ data: emptyDetails });
-    await complete(2_000, "2026-12-27T20:02:00Z");
+    await complete(2_000, completed + 1);
     expect(screen.getByRole("region", { name: "Usage" })).not.toHaveTextContent("//modules/private");
     expect(screen.queryByRole("combobox", { name: "Submodule" })).not.toBeInTheDocument();
   });
@@ -549,7 +622,7 @@ describe("ModuleDetails version refresh", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Could not read versions");
     await click(screen.getByRole("button", { name: "Check for new versions" }));
     mockModuleAttributes.lastRefreshError = null;
-    await complete(2_000, "2026-12-27T20:02:00Z");
+    await complete(2_000, completed + 1);
     expect(screen.queryByText("Repository unavailable")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("No version changes.");
   });
@@ -561,14 +634,14 @@ describe("ModuleDetails version refresh", () => {
     expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
     await advance(60_000);
     expect(mockPost).toHaveBeenCalledTimes(1);
-    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(mockStatus).not.toHaveBeenCalled();
   });
 
   it("keeps the current snapshot when the completed check returns stale data", async () => {
     await check();
     mockStatus.mockResolvedValue(status(completed));
     mockIncluded = [];
-    mockModuleAttributes.lastRefresh = initial;
+    mockModuleAttributes.refreshRevision = initial;
     await advance(2_000);
     expect(screen.getByRole("status")).toHaveTextContent("out of date");
     expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent('version = "1.0.0"');
@@ -582,11 +655,63 @@ describe("ModuleDetails version refresh", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Checks unavailable");
     expect(mockPost).toHaveBeenCalledTimes(1);
     expect(mockGet).toHaveBeenCalledTimes(1);
-    expect(mockStatus).toHaveBeenCalledTimes(2);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
   });
 
-  it("uses the newer time if the page is ahead of the first status read", async () => {
-    mockModuleAttributes.lastRefresh = completed;
+  it("waits past a scheduled refresh committed after the page loaded but before sync", async () => {
+    mockModuleAttributes.refreshRevision = initial;
+    mockPost.mockResolvedValueOnce({ status: 202, data: { refreshRevision: completed } });
+    mockStatus.mockResolvedValue(status(completed));
+    await check();
+    await advance(2_000);
+    expect(screen.queryByText("No version changes.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checking versions…" })).toBeDisabled();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+
+    mockIncluded = [stable, preview];
+    await complete(4_000, completed + 1);
+    expect(screen.getByRole("button", { name: "View " + preview.attributes.version })).toBeEnabled();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["2026-12-27T20:00:00Z", "2026-12-27T19:59:59Z"])(
+    "recognizes completion by revision even if the clock reads %s",
+    async (time) => {
+      mockModuleAttributes.lastRefresh = "2026-12-27T20:00:00Z";
+      mockModuleAttributes.refreshRevision = initial;
+      await check();
+      mockModuleAttributes.lastRefresh = time;
+      mockIncluded = [stable, preview];
+      await complete();
+      expect(screen.getByRole("button", { name: "View " + preview.attributes.version })).toBeEnabled();
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+    "does not treat an invalid revision %s as complete",
+    async (value) => {
+      await check();
+      mockStatus.mockResolvedValue(status(value));
+      await advance(2_000);
+      expect(screen.getByRole("status")).toHaveTextContent("Invalid refresh revision.");
+      expect(mockGet).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("reports a queued check without assuming completion on an older API", async () => {
+    mockPost.mockResolvedValueOnce({ status: 202 });
+    await check();
+    await advance(90_000);
+    expect(screen.getByRole("status")).toHaveTextContent("Version check queued.");
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the newer revision if the page is ahead of the queued response", async () => {
+    mockModuleAttributes.refreshRevision = completed;
     await check();
     mockStatus.mockResolvedValue(status(completed));
     await advance(2_000);
@@ -594,7 +719,7 @@ describe("ModuleDetails version refresh", () => {
     expect(screen.getByRole("button", { name: "Checking versions…" })).toBeDisabled();
   });
 
-  it("times out on unchanged timestamps instead of claiming a completed refresh", async () => {
+  it("times out when the completion revision stays unchanged", async () => {
     await check();
     await advance(91_000);
     expect(screen.getByRole("status")).toHaveTextContent("still be running");
@@ -610,11 +735,11 @@ describe("ModuleDetails version refresh", () => {
   });
 
   it("never overlaps polls and aborts a stalled request on unmount", async () => {
-    mockStatus.mockResolvedValueOnce(status(initial)).mockImplementationOnce(() => new Promise(() => {}));
+    mockStatus.mockImplementationOnce(() => new Promise(() => {}));
     const view = await check();
     await advance(30_000);
-    expect(mockStatus).toHaveBeenCalledTimes(2);
-    const signal = mockStatus.mock.calls[1][1].signal;
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    const signal = mockStatus.mock.calls[0][1].signal;
     expect(signal.aborted).toBe(false);
     view.unmount();
     expect(signal.aborted).toBe(true);
@@ -622,7 +747,7 @@ describe("ModuleDetails version refresh", () => {
 
   it("ignores a previous module's in-flight check after navigation", async () => {
     let resolveStatus!: (value: unknown) => void;
-    mockStatus.mockResolvedValueOnce(status(initial)).mockImplementationOnce(
+    mockStatus.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveStatus = resolve;
@@ -631,7 +756,7 @@ describe("ModuleDetails version refresh", () => {
     await check();
     await advance(2_000);
     await click(screen.getByRole("link", { name: "Other module" }));
-    expect(mockStatus.mock.calls[1][1].signal.aborted).toBe(true);
+    expect(mockStatus.mock.calls[0][1].signal.aborted).toBe(true);
     await act(async () => resolveStatus(status(completed)));
     await advance(60_000);
     expect(mockGet).toHaveBeenCalledTimes(2);

@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 
 @Slf4j
 @Service
+@org.springframework.cache.annotation.CacheConfig(keyGenerator = "moduleRegistryKeys")
 public class ModuleServiceImpl implements ModuleService {
 
     private static final Pattern GITHUB_OWNER_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,100}$");
@@ -336,11 +337,15 @@ public class ModuleServiceImpl implements ModuleService {
             return;
         }
         Module module = modules.get(0);
-        ModuleRequest moduleRequest = new ModuleRequest();
+        // The GET includes protected relationships. A counter flush must never write them back.
         ModuleAttributes moduleAttributes = new ModuleAttributes();
         moduleAttributes.setDownloadQuantity(module.getAttributes().getDownloadQuantity() + (int) delta);
-        module.setAttributes(moduleAttributes);
-        moduleRequest.setData(module);
+        Module patch = new Module();
+        patch.setType(module.getType());
+        patch.setId(module.getId());
+        patch.setAttributes(moduleAttributes);
+        ModuleRequest moduleRequest = new ModuleRequest();
+        moduleRequest.setData(patch);
 
         terrakubeClient.updateModule(moduleRequest, organizationId, module.getId());
     }

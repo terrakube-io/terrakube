@@ -51,7 +51,11 @@ export default function ProviderActivity({ orgId, providerName, refreshKey }: Pr
   useEffect(() => {
     let current = true;
     listPublishEvents(orgId, providerName)
-      .then((list) => current && setEvents(list))
+      .then((list) => {
+        if (!current) return;
+        setError(undefined);
+        setEvents(list);
+      })
       .catch((err) => current && setError(getErrorMessage(err)));
     return () => {
       current = false;

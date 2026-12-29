@@ -5,6 +5,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -16,6 +17,7 @@ import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
@@ -43,13 +45,16 @@ public class ModuleRefreshTransactions {
     // scheme://user:secret@host: JGit messages quote the remote URL, which can carry credentials.
     private static final Pattern URL_USER_INFO = Pattern.compile("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\\s]+@");
 
+    private final RegistryChangeFeed registryChanges;
     private final ModuleRepository moduleRepository;
     private final ModuleVersionRepository moduleVersionRepository;
     private final ModuleLatestVersion moduleLatestVersion;
     private final ModuleRefreshProperties moduleRefreshProperties;
 
-    ModuleRefreshTransactions(ModuleRepository moduleRepository, ModuleVersionRepository moduleVersionRepository,
+    ModuleRefreshTransactions(RegistryChangeFeed registryChanges, ModuleRepository moduleRepository,
+            ModuleVersionRepository moduleVersionRepository,
             ModuleLatestVersion moduleLatestVersion, ModuleRefreshProperties moduleRefreshProperties) {
+        this.registryChanges = registryChanges;
         this.moduleRepository = moduleRepository;
         this.moduleVersionRepository = moduleVersionRepository;
         this.moduleLatestVersion = moduleLatestVersion;
@@ -75,8 +80,13 @@ public class ModuleRefreshTransactions {
     }
 
     @Transactional
-    public void markDue(UUID id) {
-        moduleRepository.markDue(id);
+    public OptionalLong markDue(UUID id, UUID organizationId) {
+        // The update takes the module row lock and invalidates any old lease. A scheduled
+        // refresh either finished before this write or can no longer publish its result.
+        if (moduleRepository.markDue(id, organizationId) != 1) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(moduleRepository.refreshRevisionAtSync(id));
     }
 
     /** Makes the modules of a repository due after a webhook reported a new tag. */
@@ -95,14 +105,13 @@ public class ModuleRefreshTransactions {
      * Modules whose source is the repository normalizedSource (see RepoUrlNormalizer) and whose tag prefix,
      * if any, the tag starts with. Other tags never become versions of the module.
      */
-    // ponytail: reads every module per tag event, like WorkspaceRepository.findByNormalizedSourceWithMigratedWebhook.
-    // Add a normalized_source column when module counts make this slow.
     private List<UUID> findIdsByNormalizedSource(String normalizedSource, String tag) {
         if (normalizedSource == null) {
             return List.of();
         }
-        return moduleRepository.findIdSourceAndTagPrefix().stream()
-                .filter(row -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize((String) row[1])))
+        // The digest narrows the candidates. Verify the URL and the case-sensitive tag prefix in Java.
+        return moduleRepository.findTagTargets(RepoUrlNormalizer.lookupKey(normalizedSource)).stream()
+                .filter(row -> RepoUrlNormalizer.matchesSource(normalizedSource, (String) row[1]))
                 .filter(row -> row[2] == null || ((String) row[2]).isEmpty() || tag.startsWith((String) row[2]))
                 .map(row -> (UUID) row[0])
                 .toList();
@@ -125,9 +134,10 @@ public class ModuleRefreshTransactions {
         if (normalizedSource == null) {
             return List.of();
         }
-        return moduleRepository.findAllWithVcsTypeIn(WEBHOOK_VCS_TYPES).stream()
+        return moduleRepository.findByNormalizedSourceAndVcsTypes(RepoUrlNormalizer.lookupKey(normalizedSource),
+                WEBHOOK_VCS_TYPES).stream()
                 .filter(ModuleRefreshTransactions::canRegisterWebhook)
-                .filter(m -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize(m.getSource())))
+                .filter(m -> RepoUrlNormalizer.matchesSource(normalizedSource, m.getSource()))
                 .toList();
     }
 
@@ -245,6 +255,9 @@ public class ModuleRefreshTransactions {
         }
         if (newVersions.isEmpty() && staleVersions.isEmpty() && retaggedVersions.isEmpty()) {
             log.info("No version changes found for module {}", module.getName());
+        } else if (module.getOrganization() != null) {
+            // One hint for this module, even when a refresh imported a large tag history.
+            registryChanges.module(module.getOrganization().getName(), module.getName(), module.getProvider());
         }
 
         Date lastTagDetectedAt = newVersions.isEmpty() ? module.getLastTagDetectedAt() : now;

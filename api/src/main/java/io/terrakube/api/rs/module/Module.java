@@ -3,11 +3,14 @@ package io.terrakube.api.rs.module;
 import com.yahoo.elide.annotation.*;
 import com.yahoo.elide.core.RequestScope;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.module.ModuleManageHook;
+import io.terrakube.api.rs.hooks.registry.RegistryChangeHook;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import jakarta.persistence.*;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +32,7 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = ModuleManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, hook = ModuleManageHook.class)
 @Include(rootLevel = false)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
 @Getter
 @Setter
 @Entity(name = "module")
@@ -42,12 +46,16 @@ public class Module extends GenericAuditFields {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @Column(name = "name")
     private String name;
 
     @Column(name = "description")
     private String description;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @Column(name = "provider")
     private String provider;
 
@@ -58,6 +66,17 @@ public class Module extends GenericAuditFields {
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ModuleManageHook.class)
     @Column(name = "source")
     private String source;
+
+    @Exclude
+    @Setter(AccessLevel.NONE)
+    @Column(name = "normalized_source", length = 64)
+    private String normalizedSource;
+
+    @PrePersist
+    @PreUpdate
+    private void indexSource() {
+        normalizedSource = RepoUrlNormalizer.sourceLookupKey(source);
+    }
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleManageHook.class)
     @Column(name = "tag_prefix")
@@ -70,6 +89,8 @@ public class Module extends GenericAuditFields {
     private int downloadQuantity = 0;
 
     @UpdatePermission(expression = "user is a superuser")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @ManyToOne
     private Organization organization;
 
@@ -91,7 +112,7 @@ public class Module extends GenericAuditFields {
         return organization.getName() + "/" + name + "/" + provider;
     }
 
-    @Column(name = "latest_version")
+    @Column(name = "latest_version", length = 256)
     private String latestVersion;
 
     // Refresh state, written by the module refresh poller only. NULL next_refresh means due now; while a
@@ -107,6 +128,12 @@ public class Module extends GenericAuditFields {
     @Column(name = "last_refresh")
     @Temporal(TemporalType.TIMESTAMP)
     private Date lastRefresh;
+
+    // Only a committed result advances the revision. Refresh timestamps can repeat or move backwards.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "refresh_revision", insertable = false, updatable = false, nullable = false)
+    private long refreshRevision;
 
     @CreatePermission(expression = "NONE")
     @UpdatePermission(expression = "NONE")
