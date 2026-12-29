@@ -301,6 +301,17 @@ class ModuleServiceImplMovedTagTest {
         second.versionCacheExpires();
         assertThat(second.download()).isEqualTo("old");
 
+        // The same version flipped back to active, with only the version cache expired, must not keep serving the
+        // earlier zip from the path cache: an active version whose tag is gone cannot be served. Because the path
+        // cache key and requireUnchanged include the status, the reactivated version re-resolves instead.
+        status = "active";
+        second.versionCacheExpires();
+        assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");
+
+        status = "deprecated";
+        second.versionCacheExpires();
+        assertThat(second.download()).isEqualTo("old");
+
         Files.delete(earlier);
         second.versionCacheExpires();
         assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");

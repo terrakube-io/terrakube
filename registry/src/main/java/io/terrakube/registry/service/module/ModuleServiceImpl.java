@@ -38,6 +38,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -261,7 +262,9 @@ public class ModuleServiceImpl implements ModuleService {
             if (row == null || row.removed()) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Module version not found: " + version);
             }
-            SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, row.archiveKey());
+            // The status is part of the key: a deprecated version that lost its tag is served an earlier archive,
+            // so the same path must not be reused once the version is active again (its tag must resolve or fail).
+            SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, row.status(), row.archiveKey());
             ModuleArchive cached = archives.get(key, ModuleArchive.class);
             if (cached != null) {
                 // The API deletes the archive of a version whose tag moved or is gone.
@@ -312,7 +315,8 @@ public class ModuleServiceImpl implements ModuleService {
 
     private void requireUnchanged(String organizationName, String moduleName, String providerName, VersionRow row) {
         VersionRow current = loadVersion(organizationName, moduleName, providerName, row.version());
-        if (current == null || current.removed() || !current.archiveKey().equals(row.archiveKey())) {
+        if (current == null || current.removed() || !current.archiveKey().equals(row.archiveKey())
+                || !Objects.equals(current.status(), row.status())) {
             throw new VersionChangedException();
         }
     }
