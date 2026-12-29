@@ -46,6 +46,7 @@ class ProviderServiceImplQueryTest {
         });
         assertThat(request.getAllValues().subList(0, 2)).allSatisfy(sent -> {
             assertThat(sent.query()).contains("sort: \"id\"", "after: $after", "hasNextPage", "totalRecords", "missingKey:")
+                    .containsPattern("(?m)^\\s*implementation\\s*\\{")
                     .doesNotContain("keyId", "downloadUrl", "trustSignature")
                     .doesNotContainPattern("(?m)^\\s*asciiArmor\\s*$");
         });

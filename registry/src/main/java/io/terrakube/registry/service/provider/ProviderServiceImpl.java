@@ -347,6 +347,7 @@ public class ProviderServiceImpl implements ProviderService {
     private void forEachListed(String query, String organization, String provider,
             BiConsumer<Version, List<Implementation>> accept) {
         String after = "0";
+        Integer expectedTotal = null;
         Set<String> seen = new HashSet<>();
         while (true) {
             Provider match = search(query, Map.of(
@@ -360,6 +361,14 @@ public class ProviderServiceImpl implements ProviderService {
                 throw new IllegalStateException("The API returned an incomplete provider version page");
             }
             Connection<Version> page = match.version();
+            // Elide's cursor is an offset. A removal can shift a release behind it, even on the final page.
+            if (page.pageInfo() != null) {
+                if (expectedTotal == null) {
+                    expectedTotal = page.pageInfo().totalRecords();
+                } else if (page.pageInfo().totalRecords() != expectedTotal) {
+                    throw new IllegalStateException("The provider version count changed between pages");
+                }
+            }
             int previousCount = seen.size();
             nodes(page).forEach(version -> {
                 if (!seen.add(version.versionNumber())) {
@@ -372,7 +381,13 @@ public class ProviderServiceImpl implements ProviderService {
                     }
                 }
             });
-            if (page.pageInfo() == null || !page.pageInfo().hasNextPage()) {
+            if (page.pageInfo() == null) {
+                return;
+            }
+            if (!page.pageInfo().hasNextPage()) {
+                if (seen.size() != page.pageInfo().totalRecords()) {
+                    throw new IllegalStateException("The API returned an incomplete provider version page");
+                }
                 return;
             }
             String next = page.pageInfo().endCursor();

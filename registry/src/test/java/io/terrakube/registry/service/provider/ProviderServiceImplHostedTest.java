@@ -119,6 +119,40 @@ class ProviderServiceImplHostedTest {
     }
 
     @Test
+    void removingAnEarlierReleaseDoesNotCacheASkippedVersion() {
+        // Removing 1.0.0 shifts 1.2.0 before the second request's offset of 2.
+        when(client.search(any())).thenReturn(
+                page(new PageInfo(true, "2", 4), version("1.0.0", "active", false, null, linuxAmd64()),
+                        version("1.1.0", "active", false, null, linuxAmd64())),
+                page(new PageInfo(false, "3", 3), version("1.3.0", "active", false, null, linuxAmd64())));
+
+        assertThatThrownBy(() -> providerService.getAvailableVersions("simple", "random"))
+                .isInstanceOf(IllegalStateException.class);
+        verify(client, times(2)).search(any());
+    }
+
+    @Test
+    void aChangedTotalOnAnIntermediateWarningsPageStopsPagination() {
+        when(client.search(any())).thenReturn(
+                page(new PageInfo(true, "1", 3), version("1.0.0", "deprecated", false, null, linuxAmd64())),
+                page(new PageInfo(true, "2", 4), version("1.1.0", "deprecated", false, null, linuxAmd64())));
+
+        assertThatThrownBy(() -> providerService.getWarnings("simple", "random"))
+                .isInstanceOf(IllegalStateException.class);
+        verify(client, times(2)).search(any());
+    }
+
+    @Test
+    void aShortFinalPageDoesNotCacheAPartialList() {
+        when(client.search(any())).thenReturn(
+                page(new PageInfo(true, "1", 3), version("1.0.0", "active", false, null, linuxAmd64())),
+                page(new PageInfo(false, "2", 3), version("1.1.0", "active", false, null, linuxAmd64())));
+
+        assertThatThrownBy(() -> providerService.getAvailableVersions("simple", "random"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void repeatedPagesFailInsteadOfLoopingOrCachingAPartialList() {
         when(client.search(any())).thenReturn(page(new PageInfo(true, "1", 2),
                 version("1.0.0", "active", false, null, linuxAmd64())));
