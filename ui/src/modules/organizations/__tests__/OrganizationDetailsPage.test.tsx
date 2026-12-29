@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import OrganizationsDetailPage from "../OrganizationDetailsPage";
 import workspaceService from "@/modules/workspaces/workspaceService";
 import projectService from "@/modules/projects/projectService";
-import { usePolling } from "@/hooks";
+import { useOrganizationJobStatusSubscription, usePolling } from "@/hooks";
 import { message } from "antd";
 
 jest.mock("react-router-dom", () => ({
@@ -13,7 +13,16 @@ jest.mock("react-router-dom", () => ({
 }));
 jest.mock("@/components/layout/PageWrapper/PageWrapper", () => ({
   __esModule: true,
-  default: function PageWrapper({ children, actions }: { children?: React.ReactNode; actions?: React.ReactNode }) {
+  default: function PageWrapper({
+    children,
+    actions,
+    error,
+  }: {
+    children?: React.ReactNode;
+    actions?: React.ReactNode;
+    error?: { title: string };
+  }) {
+    if (error) return <div role="alert">{error.title}</div>;
     return (
       <>
         {actions}
@@ -266,5 +275,187 @@ describe("OrganizationDetailsPage project filter", () => {
     );
     expect(await screen.findByText("Estimated Unassigned Monthly Spend")).toBeInTheDocument();
     expect(screen.getByText("$45.00/mo")).toBeInTheDocument();
+  });
+});
+
+describe("OrganizationDetailsPage live workspace status", () => {
+  const page = (lastStatus: string) => ({
+    ...emptyPage,
+    data: {
+      ...emptyPage.data,
+      workspaces: [{ id: "ws-1", name: "first", lastStatus }],
+      pageInfo: { hasNextPage: true, totalRecords: 40 },
+    },
+  });
+  const list = workspaceService.listWorkspacePage as jest.Mock;
+  const poll = () => (usePolling as jest.Mock).mock.calls.at(-1)[0]();
+  const send = (workspaceId = "ws-1") => {
+    const { onEvent } = (useOrganizationJobStatusSubscription as jest.Mock).mock.calls.at(-1)[0];
+    onEvent({ jobId: 42, workspaceId, status: "completed" });
+  };
+  const openPage = async () => {
+    const view = render(<OrganizationsDetailPage organizationName="org" setOrganizationName={jest.fn()} />);
+    await act(async () => jest.advanceTimersByTimeAsync(0));
+    return view;
+  };
+  const advance = async () => {
+    await act(async () => jest.advanceTimersByTimeAsync(2000));
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    sessionStorage.clear();
+    (projectService.listProjects as jest.Mock).mockResolvedValue({ isError: false, data: [] });
+    (workspaceService.getCostSummary as jest.Mock).mockResolvedValue({ isError: false });
+    list.mockResolvedValue(page("running"));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("uses the queue head from Elide and batches a burst into one silent page refresh", async () => {
+    await openPage();
+    list.mockResolvedValue(page("waitingApproval"));
+    act(() => {
+      for (let i = 0; i < 100; i++) send();
+    });
+
+    expect(tableProps.workspaces[0].lastStatus).toBe("running");
+    expect(list).toHaveBeenCalledTimes(1);
+    await advance();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ organizationId: "org-2", after: 0 }), false);
+    expect(tableProps.workspaces[0].lastStatus).toBe("waitingApproval");
+    expect(workspaceService.getCostSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes stale counts on the next poll only", async () => {
+    await openPage();
+    send();
+    await advance();
+    await act(poll);
+    await act(poll);
+    expect(list.mock.calls.map(([, counts]) => counts)).toEqual([true, false, true, false]);
+  });
+
+  it("moves back when the last matching row leaves a filtered page", async () => {
+    sessionStorage.setItem("filterValue", "running");
+    const running = page("running");
+    running.data.pageInfo.totalRecords = 21;
+    list.mockResolvedValue(running);
+    await openPage();
+    await act(async () => tableProps.onPageChange(2, 20));
+    list.mockResolvedValueOnce({
+      ...emptyPage,
+      data: { ...emptyPage.data, pageInfo: { totalRecords: 20, hasNextPage: false } },
+    });
+    send();
+    await advance();
+    expect(tableProps.page).toBe(1);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ after: 0, status: "running" }), false);
+  });
+
+  it("accepts a slow first page while its replacement is pending and recovers missing counts", async () => {
+    let first!: (result: unknown) => void;
+    let retry!: (result: unknown) => void;
+    list.mockImplementationOnce(() => new Promise((done) => (first = done)));
+    list.mockImplementationOnce(() => new Promise((done) => (retry = done)));
+    await openPage();
+    await act(async () => jest.advanceTimersByTimeAsync(20000));
+    act(() => {
+      void poll();
+    });
+    expect(list).toHaveBeenNthCalledWith(2, expect.anything(), true);
+    await act(async () => first(page("pending")));
+    expect(tableProps.workspaces[0].lastStatus).toBe("pending");
+    await act(async () => retry(page("running")));
+    expect(tableProps.workspaces[0].lastStatus).toBe("running");
+  });
+
+  it.each([401, 403])("clears rows and invalidates pending spend on a silent %s", async (statusCode) => {
+    let finishSpend!: (result: unknown) => void;
+    (workspaceService.getCostSummary as jest.Mock).mockImplementationOnce(
+      () => new Promise((done) => (finishSpend = done))
+    );
+    await openPage();
+    list.mockResolvedValueOnce({ isError: true, responseCode: statusCode, error: { status: "Access denied" } });
+    send();
+    await advance();
+    expect(screen.getByRole("alert")).toHaveTextContent("Access denied");
+    send();
+    await advance();
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      finishSpend({
+        isError: false,
+        data: {
+          totalWorkspaces: 1,
+          pricedWorkspaces: 1,
+          currencyTotals: [{ currency: "USD", totalMonthlyCost: 45, pricedCount: 1 }],
+          projectTotals: [],
+        },
+      })
+    );
+    await act(poll);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("$45.00/mo")).not.toBeInTheDocument();
+  });
+
+  it("keeps one trailing refresh during a slow request and skips overlapping polls", async () => {
+    await openPage();
+    let resolve!: (result: unknown) => void;
+    list.mockImplementationOnce(() => new Promise((done) => (resolve = done)));
+    send();
+    await advance();
+    expect(list).toHaveBeenCalledTimes(2);
+    send();
+    await advance();
+    send();
+    await act(async () => (usePolling as jest.Mock).mock.calls.at(-1)[0]());
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => resolve(page("pending")));
+    expect(tableProps.workspaces[0].lastStatus).toBe("pending");
+    await advance();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(tableProps.workspaces[0].lastStatus).toBe("running");
+    await advance();
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets a later poll replace a stalled refresh and ignores the late result", async () => {
+    await openPage();
+    let resolve!: (result: unknown) => void;
+    list.mockImplementationOnce(() => new Promise((done) => (resolve = done)));
+    send();
+    await advance();
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => jest.advanceTimersByTimeAsync(20000));
+    list.mockResolvedValue(page("waitingApproval"));
+    await act(async () => (usePolling as jest.Mock).mock.calls.at(-1)[0]());
+    expect(list).toHaveBeenCalledTimes(3);
+    await act(async () => resolve(page("completed")));
+    expect(tableProps.workspaces[0].lastStatus).toBe("waitingApproval");
+  });
+
+  it("ignores off-page changes and cancels queued work on poll, page change or unmount", async () => {
+    const { unmount } = await openPage();
+    send("off-page");
+    await advance();
+    expect(list).toHaveBeenCalledTimes(1);
+    send();
+    await act(async () => (usePolling as jest.Mock).mock.calls.at(-1)[0]());
+    await advance();
+    expect(list).toHaveBeenCalledTimes(2);
+    send();
+    await act(async () => tableProps.onPageChange(2, tableProps.pageSize));
+    await advance();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ after: 20 }), false);
+    send();
+    unmount();
+    await advance();
+    expect(list).toHaveBeenCalledTimes(3);
   });
 });
