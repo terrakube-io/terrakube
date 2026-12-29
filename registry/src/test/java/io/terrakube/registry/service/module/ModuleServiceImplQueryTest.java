@@ -39,6 +39,7 @@ class ModuleServiceImplQueryTest {
     private static final String INJECTED = "vpc\") { id } vcs { edges { node { accessToken } } } module(filter: \"name==x";
 
     private TerrakubeClient terrakubeClient;
+    private final RegistryModuleCatalogClient catalog = mock(RegistryModuleCatalogClient.class);
     private StorageService storageService;
     private CommonSearchService commonSearchService;
     private RegistryVcsClient registryVcsClient;
@@ -50,24 +51,29 @@ class ModuleServiceImplQueryTest {
         storageService = mock(StorageService.class);
         commonSearchService = mock(CommonSearchService.class);
         registryVcsClient = mock(RegistryVcsClient.class);
-        moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient);
+        moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient,
+                catalog);
     }
 
     @Test
     void searchValuesTravelAsVariablesNotInTheQuery() {
         ArgumentCaptor<GraphQLRequest> request = ArgumentCaptor.forClass(GraphQLRequest.class);
+        var listing = ArgumentCaptor.forClass(RegistryModuleCatalogClient.Query.class);
+        when(catalog.search(listing.capture())).thenReturn(new RegistryModuleCatalogClient.Result(
+                new RegistryModuleCatalogClient.Data(new RegistryModuleCatalogClient.Connection<>(List.of())), List.of()));
         when(terrakubeClient.searchOrganizationModules(request.capture())).thenReturn(emptyModuleSearch());
 
         moduleService.getAvailableVersions("my-org", "vpc", "aws");
         moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0");
 
-        assertThat(request.getAllValues()).hasSize(2).allSatisfy(sent -> {
-            assertThat(sent.getQuery()).doesNotContain("my-org").doesNotContain("vpc").doesNotContain("accessToken");
-            assertThat(sent.getVariables())
-                    .containsEntry("organizationFilter", "name==my-org")
-                    .containsEntry("moduleFilter", "name==vpc;provider==aws");
-        });
-        assertThat(request.getAllValues().get(1).getVariables())
+        assertThat(listing.getValue().query()).doesNotContain("my-org", "vpc", "accessToken");
+        assertThat(listing.getValue().variables())
+                .containsEntry("organizationFilter", "name==my-org")
+                .containsEntry("moduleFilter", "name==vpc;provider==aws");
+        assertThat(request.getValue().getQuery()).doesNotContain("my-org", "vpc", "accessToken");
+        assertThat(request.getValue().getVariables())
+                .containsEntry("organizationFilter", "name==my-org")
+                .containsEntry("moduleFilter", "name==vpc;provider==aws")
                 .containsEntry("versionFilter", "version==1.0.0;status==removed");
     }
 
@@ -77,7 +83,7 @@ class ModuleServiceImplQueryTest {
         assertThat(moduleService.isVersionRemoved("my-org", INJECTED, "aws", "1.0.0")).isTrue();
         assertThat(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0,version==*")).isTrue();
 
-        verifyNoInteractions(terrakubeClient);
+        verifyNoInteractions(terrakubeClient, catalog);
     }
 
     @Test

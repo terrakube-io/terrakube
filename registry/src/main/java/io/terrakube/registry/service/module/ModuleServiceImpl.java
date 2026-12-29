@@ -43,14 +43,17 @@ public class ModuleServiceImpl implements ModuleService {
     StorageService storageService;
     CommonSearchService commonSearchService;
     RegistryVcsClient registryVcsClient;
+    private final RegistryModuleCatalogClient catalog;
 
     @Autowired
     public ModuleServiceImpl(TerrakubeClient terrakubeClient, StorageService storageService,
-            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
+            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
+            RegistryModuleCatalogClient catalog) {
         this.terrakubeClient = terrakubeClient;
         this.storageService = storageService;
         this.commonSearchService = commonSearchService;
         this.registryVcsClient = registryVcsClient;
+        this.catalog = catalog;
     }
 
     public static final String SEARCH_REMOVED_MODULE_VERSION = """
@@ -130,7 +133,7 @@ public class ModuleServiceImpl implements ModuleService {
         }
         log.info("Search Module versions {}/{} in Organization {}", moduleName, providerName, organizationName);
 
-        return ModuleVersions.list(terrakubeClient, organizationName, moduleName, providerName);
+        return ModuleVersions.list(catalog, organizationName, moduleName, providerName);
     }
 
     // sync = true coalesces concurrent cache misses for the same key into a single resolution -

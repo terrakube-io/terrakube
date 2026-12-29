@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.UUID;
 
 /**
@@ -47,7 +48,8 @@ public class ModuleArchiveHistory {
         marked.get(key(tag.publisherId(), tag.moduleId()), marker -> {
             if (!storage.objectExists(marker)) {
                 try {
-                    var file = Files.createTempFile("module-sharing-", ".marker");
+                    var file = Files.createTempFile("module-sharing-", ".marker",
+                            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
                     try {
                         Files.writeString(file, "archive-v1\n");
                         storage.writeObject(marker, file, "text/plain");

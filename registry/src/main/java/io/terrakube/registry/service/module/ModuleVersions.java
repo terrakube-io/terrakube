@@ -2,13 +2,15 @@ package io.terrakube.registry.service.module;
 
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.graphql.GraphQLRequest;
-import io.terrakube.client.model.graphql.queries.search.module.VersionEdge;
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Connection;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Query;
 
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /** Read a complete publisher listing, including previews. Only cache the result after the last page. */
 final class ModuleVersions {
@@ -22,6 +24,7 @@ final class ModuleVersions {
                 module(filter: $moduleFilter) { edges { node {
                   id name provider
                   version(filter: "status!=removed", sort: "id", first: 500, after: $after) {
+                    pageInfo { totalRecords }
                     edges { node { id version } }
                   }
                 } } }
@@ -41,32 +44,66 @@ final class ModuleVersions {
 
     private ModuleVersions() {}
 
-    private record Identity(String owner, String module) {}
+    private record Identity(UUID owner, UUID module) {}
 
-    static List<String> list(TerrakubeClient api, String organization, String module, String provider) {
-        var versions = new LinkedHashSet<String>();
-        var ids = new HashSet<String>();
-        Identity expected = null;
-        while (true) {
-            var request = new GraphQLRequest(SEARCH, Map.of(
-                    "organizationFilter", "name==" + organization,
-                    "moduleFilter", "name==" + module + ";provider==" + provider,
-                    "after", Integer.toString(versions.size())));
-            var result = api.searchOrganizationModules(request);
-            if (result == null || result.getData() == null || (result.getErrors() != null && !result.getErrors().isEmpty())) {
+    // Elide's cursor is an offset. An earlier removal can skip a row on the next page.
+    // Check the original total before accepting any page, including a short final one.
+    static final class Pages {
+        private int offset;
+        private int total;
+
+        int offset() {
+            return offset;
+        }
+
+        boolean advance(Connection<?> page) {
+            if (page == null || page.edges() == null) {
                 throw incomplete();
             }
-            var owners = result.getData().getOrganization().getEdges().stream()
-                    .filter(edge -> organization.equals(edge.getNode().getName())).toList();
+            int size = page.edges().size();
+            if (page.pageInfo() == null) {
+                if (offset == 0 && size < PAGE_SIZE) {
+                    return false;
+                }
+                throw incomplete();
+            }
+            int count = page.pageInfo().totalRecords();
+            int end = offset + size;
+            if (size > PAGE_SIZE || end > MAX_ROWS || end > count || (offset > 0 && count != total)
+                    || (size < PAGE_SIZE && end != count)) {
+                throw incomplete();
+            }
+            total = count;
+            offset = end;
+            return offset < total;
+        }
+    }
+
+    static List<String> list(RegistryModuleCatalogClient api, String organization, String module, String provider) {
+        var versions = new LinkedHashSet<String>();
+        var ids = new HashSet<UUID>();
+        var pages = new Pages();
+        Identity expected = null;
+        while (true) {
+            var request = new Query(SEARCH, Map.of(
+                    "organizationFilter", "name==" + organization,
+                    "moduleFilter", "name==" + module + ";provider==" + provider,
+                    "after", Integer.toString(pages.offset())));
+            var result = api.search(request);
+            if (result == null || result.data() == null || (result.errors() != null && !result.errors().isEmpty())) {
+                throw incomplete();
+            }
+            var owners = result.data().organization().edges().stream()
+                    .filter(edge -> organization.equals(edge.node().name())).toList();
             if (owners.isEmpty() && expected == null) {
                 return List.of();
             }
             if (owners.size() != 1) {
                 throw incomplete();
             }
-            var owner = owners.getFirst().getNode();
-            var modules = owner.getModule().getEdges().stream()
-                    .filter(edge -> module.equals(edge.getNode().getName()) && provider.equals(edge.getNode().getProvider()))
+            var owner = owners.getFirst().node();
+            var modules = owner.module().edges().stream()
+                    .filter(edge -> module.equals(edge.node().name()) && provider.equals(edge.node().provider()))
                     .toList();
             if (modules.isEmpty() && expected == null) {
                 return List.of();
@@ -74,21 +111,19 @@ final class ModuleVersions {
             if (modules.size() != 1) {
                 throw incomplete();
             }
-            var selected = modules.getFirst().getNode();
-            var row = new Identity(owner.getId(), selected.getId());
-            var page = selected.getVersion().getEdges();
-            if (expected != null && !expected.equals(row) || page.size() > PAGE_SIZE
-                    || versions.size() + page.size() > MAX_ROWS) {
+            var selected = modules.getFirst().node();
+            var row = new Identity(owner.id(), selected.id());
+            if (expected != null && !expected.equals(row)) {
                 throw incomplete();
             }
-            for (VersionEdge edge : page) {
-                var release = edge.getNode();
-                if (release.getVersion() == null || !versions.add(release.getVersion()) || !ids.add(release.getId())) {
+            boolean more = pages.advance(selected.version());
+            for (var edge : selected.version().edges()) {
+                var release = edge.node();
+                if (release.version() == null || !versions.add(release.version()) || !ids.add(release.id())) {
                     throw incomplete();
                 }
             }
-            // The client exposes edges only. An exact multiple needs one final empty page.
-            if (page.size() < PAGE_SIZE) {
+            if (!more) {
                 return List.copyOf(versions);
             }
             if (row.owner() == null || row.module() == null || ids.contains(null)) {

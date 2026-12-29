@@ -4,15 +4,16 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.graphql.GraphQLRequest;
-import io.terrakube.client.model.graphql.GraphQLResponse;
-import io.terrakube.client.model.graphql.queries.search.module.SearchOrganizationModuleResponse;
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Query;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Result;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,49 +27,58 @@ import static org.mockito.Mockito.when;
 
 class ModuleVersionsTest {
 
-    private final TerrakubeClient api = mock(TerrakubeClient.class);
+    private static final UUID MODULE = UUID.randomUUID();
+    private static final UUID OWNER = UUID.randomUUID();
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void ownerSeesEveryVersionIncludingPreviewsAndChecksForAnEmptyLastPage() {
-        var request = ArgumentCaptor.forClass(GraphQLRequest.class);
-        when(api.searchOrganizationModules(request.capture())).thenAnswer(call -> {
-            String after = call.<GraphQLRequest>getArgument(0).getVariables().get("after").toString();
-            return page("network-id", Integer.parseInt(after), after.equals("2000") ? 0 : 500);
+    void ownerSeesEveryVersionIncludingPreviewsWithoutRequestingAnEmptyLastPage() {
+        var api = mock(RegistryModuleCatalogClient.class);
+        var request = ArgumentCaptor.forClass(Query.class);
+        when(api.search(request.capture())).thenAnswer(call -> {
+            String after = call.<Query>getArgument(0).variables().get("after");
+            return page(MODULE, Integer.parseInt(after), 500, 2000);
         });
 
         assertThat(ModuleVersions.list(api, "publisher", "network", "aws"))
                 .hasSize(2000).doesNotHaveDuplicates().contains("2.0.0-preview.test.gabcdef123456", "1.0.1999");
-        assertThat(request.getAllValues()).extracting(q -> q.getVariables().get("after"))
-                .containsExactly("0", "500", "1000", "1500", "2000");
-        assertThat(request.getValue().getQuery()).contains("status!=removed", "sort: \"id\"", "after: $after")
+        assertThat(request.getAllValues()).extracting(q -> q.variables().get("after"))
+                .containsExactly("0", "500", "1000", "1500");
+        assertThat(request.getValue().query()).contains("status!=removed", "sort: \"id\"", "after: $after", "totalRecords")
                 .doesNotContain("gitTag", "commit", "accessToken");
     }
 
     @Test
-    void repeatedPagesAndAddressReuseCannotFillTheVersionCache() {
+    void repeatedPagesAddressReuseAndChangedTotalsCannotFillTheVersionCache() {
         try (var context = new AnnotationConfigApplicationContext(ModuleServiceImplCacheTest.TestConfig.class)) {
-            var client = context.getBean(TerrakubeClient.class);
+            var client = context.getBean(RegistryModuleCatalogClient.class);
             var service = context.getBean(ModuleService.class);
-            var first = page("network-id", 0, 500);
-            when(client.searchOrganizationModules(any())).thenReturn(first)
-                    .thenReturn(first)
-                    .thenReturn(first).thenReturn(page("replacement", 500, 2))
-                    .thenReturn(first).thenReturn(page("network-id", 500, 2));
-            for (int failure = 0; failure < 2; failure++) {
+            var repeated = page(MODULE, 0, 500, 1000);
+            var first = page(MODULE, 0, 500, 502);
+            when(client.search(any())).thenReturn(repeated, repeated,
+                    first, page(UUID.randomUUID(), 500, 2, 502),
+                    first, page(MODULE, 501, 1, 501), // An earlier removal shifted row 500 behind the cursor.
+                    first, page(MODULE, 500, 1, 502),
+                    first, page(MODULE, 500, 2, 502));
+            for (int failure = 0; failure < 4; failure++) {
                 assertThatThrownBy(() -> service.getAvailableVersions("publisher", "network", "aws"))
                         .isInstanceOf(StorageUnavailableException.class);
             }
             assertThat(service.getAvailableVersions("publisher", "network", "aws")).hasSize(502);
             assertThat(service.getAvailableVersions("publisher", "network", "aws")).hasSize(502);
-            verify(client, times(6)).searchOrganizationModules(any());
+            verify(client, times(10)).search(any());
         }
     }
 
     @Test
-    void legacyDownloadsAskOnlyForTheRequestedTagAtTheResolvedIds() {
+    void legacyDownloadsAskOnlyForTheRequestedTagAtTheResolvedIds() throws Exception {
+        var api = mock(TerrakubeClient.class);
         var request = ArgumentCaptor.forClass(GraphQLRequest.class);
-        when(api.searchOrganizationModules(request.capture())).thenReturn(page("network-id", 2004, 1));
+        when(api.searchOrganizationModules(request.capture())).thenReturn(mapper.readValue("""
+                {"data":{"organization":{"edges":[{"node":{"id":"owner-id","module":{"edges":[{"node":{
+                    "id":"network-id","version":{"edges":[{"node":{"version":"1.0.2004","gitTag":"v1.0.2004"}}]}
+                }}]}}}]}}}
+                """, new TypeReference<>() {}));
         assertThat(ModuleVersions.gitTag(api, "owner-id", "network-id", "1.0.2004")).isEqualTo("v1.0.2004");
         assertThat(request.getValue().getVariables()).containsEntry("organizationFilter", "id==owner-id")
                 .containsEntry("moduleFilter", "id==network-id").containsEntry("versionFilter", "version==1.0.2004");
@@ -77,14 +87,15 @@ class ModuleVersionsTest {
                 .isInstanceOf(StorageUnavailableException.class);
     }
 
-    private GraphQLResponse<SearchOrganizationModuleResponse> page(String moduleId, int start, int count) {
+    private Result page(UUID moduleId, int start, int count, int total) {
         var rows = IntStream.range(start, start + count).mapToObj(i -> {
             String name = i == 1500 ? "2.0.0-preview.test.gabcdef123456" : "1.0." + i;
-            return Map.of("node", Map.of("id", "release-" + i, "version", name, "gitTag", "v" + name));
+            return Map.of("node", Map.of("id", new UUID(0, i), "version", name));
         }).toList();
-        var module = Map.of("id", moduleId, "name", "network", "provider", "aws", "version", Map.of("edges", rows));
-        var publisher = Map.of("id", "owner-id", "name", "publisher", "module", Map.of("edges", List.of(Map.of("node", module))));
+        var module = Map.of("id", moduleId, "name", "network", "provider", "aws", "version",
+                Map.of("edges", rows, "pageInfo", Map.of("totalRecords", total)));
+        var publisher = Map.of("id", OWNER, "name", "publisher", "module", Map.of("edges", List.of(Map.of("node", module))));
         return mapper.convertValue(Map.of("data", Map.of("organization", Map.of("edges", List.of(Map.of("node", publisher))))),
-                new TypeReference<>() {});
+                Result.class);
     }
 }

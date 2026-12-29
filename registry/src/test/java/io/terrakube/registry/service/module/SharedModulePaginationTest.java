@@ -8,6 +8,7 @@ import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Connecti
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Data;
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Edge;
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Grant;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient.PageInfo;
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.PublishedModule;
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Publisher;
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Query;
@@ -62,19 +63,21 @@ class SharedModulePaginationTest {
             }
             var rows = IntStream.range(offset, Math.min(offset + 500, 2005)).mapToObj(i ->
                     release(i < 500 ? "1.0." + i + "-preview.test.gabcdef123456" : "1.0." + i)).toList();
-            return page(List.of(GRANT), rows);
+            return page(List.of(GRANT), 1, rows, 2005);
         });
         assertThat(access.versions(token, ADDRESS).orElseThrow())
                 .hasSize(1505).doesNotHaveDuplicates().startsWith("1.0.500").endsWith("1.0.2004");
         assertThat(calls.getAllValues()).extracting(q -> q.variables().get("after"))
                 .containsExactly("0", "500", "1000", "1500", "2000");
+        assertThat(calls.getAllValues().getFirst().query()).containsSubsequence("share(", "totalRecords", "version(", "totalRecords");
+        assertThat(calls.getValue().query()).containsOnlyOnce("totalRecords").containsSubsequence("version(", "totalRecords");
         verify(authorization).hasLiveMembership(caller, GRANT.consumerId().toString());
     }
 
     @Test
     void repeatedRowsLostGrantsAndPartialGraphQlResponsesCannotBecomeShortLists() {
         var rows = IntStream.range(0, 500).mapToObj(i -> release("1.0." + i)).toList();
-        var first = page(List.of(GRANT), rows);
+        var first = page(List.of(GRANT), 1, rows, 1000);
         var revoked = page(List.of(new Grant(UUID.randomUUID(), GRANT.consumerId())), List.of(FINAL));
         var partial = new Result(first.data(), List.of("Cannot paginate module_share"));
         when(api.search(any())).thenReturn(first, first, first, revoked, first, partial);
@@ -85,10 +88,40 @@ class SharedModulePaginationTest {
     }
 
     @Test
+    void sharedListingsRejectShiftedOrUncountedFinalPages() {
+        var rows = IntStream.range(0, 500).mapToObj(i -> release("1.0." + i)).toList();
+        var first = page(List.of(GRANT), 1, rows, 502);
+        // Removing a release before the offset moves release 500 onto the previous page.
+        var shifted = page(List.of(GRANT), 1, List.of(release("1.0.501")), 501);
+        var missingCount = page(List.of(GRANT), List.of(release("1.0.500"), release("1.0.501")));
+        when(api.search(any())).thenReturn(first, shifted, first, missingCount);
+
+        assertThat(access.versions(token, ADDRESS)).isEmpty();
+        assertThat(access.versions(token, ADDRESS)).isEmpty();
+        verify(api, times(4)).search(any());
+    }
+
+    @Test
+    void changedGrantTotalsAreCheckedBeforeAcceptingTheLastConsumer() {
+        var unrelated = IntStream.range(0, 500).mapToObj(i -> new Grant(UUID.randomUUID(), UUID.randomUUID())).toList();
+        var first = page(unrelated, 502, List.of(FINAL), 1);
+        var changed = page(List.of(GRANT), 501, List.of(FINAL), 1);
+        when(api.search(any())).thenReturn(page(List.of(GRANT), List.of(FINAL)),
+                first, changed, first, changed, first, changed);
+        var selected = access.resolve(token, ADDRESS, FINAL.version()).orElseThrow();
+
+        assertThat(access.versions(token, ADDRESS)).isEmpty();
+        assertThat(access.resolve(token, ADDRESS, FINAL.version())).isEmpty();
+        assertThat(access.redeem(ADDRESS, FINAL.version(), selected.binding())).isEmpty();
+        verify(authorization).hasLiveMembership(caller, GRANT.consumerId().toString());
+        verify(api, times(7)).search(any());
+    }
+
+    @Test
     void ticketAndHumanCanReachTheLastConsumerBeyondTheFirstPage() {
         var unrelated = IntStream.range(0, 500).mapToObj(i -> new Grant(UUID.randomUUID(), UUID.randomUUID())).toList();
-        var first = page(unrelated, List.of(FINAL));
-        var last = page(List.of(GRANT), List.of(FINAL));
+        var first = page(unrelated, 501, List.of(FINAL), 1);
+        var last = page(List.of(GRANT), 501, List.of(FINAL), 1);
         var calls = ArgumentCaptor.forClass(Query.class);
         when(api.search(calls.capture())).thenReturn(first, last, first, last, first, first);
         var selected = access.resolve(token, ADDRESS, FINAL.version()).orElseThrow();
@@ -96,8 +129,10 @@ class SharedModulePaginationTest {
         assertThat(access.redeem(ADDRESS, FINAL.version(), selected.binding())).isEmpty();
         assertThat(calls.getAllValues()).extracting(q -> q.variables().get("grantAfter"))
                 .containsExactly("0", "500", "0", "500", "0", "500");
-        assertThat(calls.getAllValues()).allSatisfy(q ->
-                assertThat(q.variables()).containsEntry("release", "version==1.0.2004;status!=removed"));
+        assertThat(calls.getAllValues()).allSatisfy(q -> {
+            assertThat(q.query()).containsOnlyOnce("totalRecords").containsSubsequence("share(", "totalRecords", "version(");
+            assertThat(q.variables()).containsEntry("release", "version==1.0.2004;status!=removed");
+        });
     }
 
     @Test
@@ -110,6 +145,7 @@ class SharedModulePaginationTest {
         assertThat(access.redeem(ADDRESS, FINAL.version(), selected.binding(), selected.grantId())).contains(selected);
         assertThat(calls.getAllValues().getFirst().variables()).containsEntry("grant", "consumerId==" + GRANT.consumerId());
         assertThat(calls.getAllValues().getLast().variables()).containsEntry("grant", "id==" + GRANT.id());
+        assertThat(calls.getAllValues()).allSatisfy(q -> assertThat(q.query()).doesNotContain("totalRecords"));
         verify(authorization).hasLiveMembership(caller, GRANT.consumerId().toString());
     }
 
@@ -120,6 +156,7 @@ class SharedModulePaginationTest {
         when(api.search(calls.capture())).thenReturn(current, new Result(current.data(), List.of("Cannot paginate module_share")));
         assertThat(access.publication("publisher", "network", "aws", FINAL.version()).orElseThrow().tag()).isNotNull();
         assertThat(calls.getValue().variables()).containsEntry("grantLimit", "1").containsEntry("release", "version==1.0.2004");
+        assertThat(calls.getValue().query()).doesNotContain("totalRecords");
         assertThatThrownBy(() -> access.publication("publisher", "network", "aws", FINAL.version()))
                 .isInstanceOf(StorageUnavailableException.class);
     }
@@ -129,7 +166,13 @@ class SharedModulePaginationTest {
     }
 
     private static Result page(List<Grant> grants, List<Release> versions) {
-        var module = new PublishedModule(MODULE, "network", "aws", null, null, edges(grants), edges(versions));
+        return page(grants, null, versions, null);
+    }
+
+    private static Result page(List<Grant> grants, Integer grantCount, List<Release> versions, Integer versionCount) {
+        var module = new PublishedModule(MODULE, "network", "aws", null, null,
+                new Connection<>(edges(grants).edges(), grantCount == null ? null : new PageInfo(grantCount)),
+                new Connection<>(edges(versions).edges(), versionCount == null ? null : new PageInfo(versionCount)));
         return new Result(new Data(edges(List.of(new Publisher(OWNER, "publisher", edges(List.of(module)))))), List.of());
     }
 

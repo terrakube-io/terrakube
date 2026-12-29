@@ -263,6 +263,7 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
                 module(filter: $moduleFilter) { edges { node {
                   id name provider
                   version(filter: "status!=removed", sort: "id", first: 500, after: $after) {
+                    pageInfo { totalRecords }
                     edges { node { id version } }
                   }
                 } } }
@@ -270,6 +271,7 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
             }
             """;
 
+    private static final String TOTAL = "pageInfo { totalRecords }";
     private static final String SHARED = """
             query ($owner: String, $module: String, $release: String, $grant: String,
                    $grantAfter: StringOrInt!, $grantLimit: StringOrInt!, $after: StringOrInt!) {
@@ -278,9 +280,11 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
                 module(filter: $module) { edges { node {
                   id name provider tagPrefix folder
                   share(filter: $grant, sort: "id", first: $grantLimit, after: $grantAfter) {
+                    %s
                     edges { node { id consumerId } }
                   }
                   version(filter: $release, sort: "id", first: 500, after: $after) {
+                    %s
                     edges { node { id version status gitTag commit } }
                   }
                 } } }
@@ -322,7 +326,12 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
                     shared.put("grantLimit", "1");
                 }
                 shared.put("after", after);
-                var granted = modulePage(SHARED, shared);
+                var granted = modulePage(SHARED.formatted(offset == 0 ? TOTAL : "", TOTAL), shared);
+                assertEquals(2005, page.at("/version/pageInfo/totalRecords").asInt());
+                assertEquals(2005, granted.at("/version/pageInfo/totalRecords").asInt());
+                if (offset == 0) {
+                    assertEquals(1, granted.at("/share/pageInfo/totalRecords").asInt());
+                }
                 assertEquals(grant, granted.at("/share/edges/0/node/id").asText());
                 var versions = page.at("/version/edges");
                 assertEquals(Math.min(500, 2005 - offset), versions.size());
@@ -338,7 +347,7 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
             shared.put("grant", "consumerId==" + consumer.getId());
             shared.put("after", "0");
             shared.put("release", "version==1.0.2004;status!=removed");
-            var exact = modulePage(SHARED, shared);
+            var exact = modulePage(SHARED.formatted("", ""), shared);
             assertEquals(1, exact.at("/version/edges").size());
             assertEquals(grant, exact.at("/share/edges/0/node/id").asText());
             var tag = modulePage(TAG, Map.of("organizationFilter", "id==" + ORGANIZATION_ID,

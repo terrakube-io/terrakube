@@ -1,10 +1,6 @@
 package io.terrakube.registry.service.module;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.terrakube.client.TerrakubeClient;
-import io.terrakube.client.model.graphql.GraphQLResponse;
-import io.terrakube.client.model.graphql.queries.search.module.SearchOrganizationModuleResponse;
 import io.terrakube.registry.service.cache.RegistryCacheKeys;
 import io.terrakube.registry.service.cache.RegistryChangeClient;
 import io.terrakube.registry.service.cache.RegistryChangeClient.Change;
@@ -83,12 +79,12 @@ class RegistryOwnershipCacheTest {
 
     private static void serve(AnnotationConfigApplicationContext replica, String owner) throws Exception {
         var mapper = new ObjectMapper();
-        GraphQLResponse<SearchOrganizationModuleResponse> modules = mapper.readValue("""
+        var modules = mapper.readValue("""
                 {"data":{"organization":{"edges":[{"node":{"name":"%s","module":{"edges":[{"node":{
                     "name":"network","provider":"aws","version":{"edges":[{"node":{"version":"1.0.0"}}]}
                 }}]}}}]}}}
-                """.formatted(owner), new TypeReference<>() {});
-        when(replica.getBean(TerrakubeClient.class).searchOrganizationModules(any())).thenReturn(modules);
+                """.formatted(owner), RegistryModuleCatalogClient.Result.class);
+        when(replica.getBean(RegistryModuleCatalogClient.class).search(any())).thenReturn(modules);
 
         var providers = mapper.readValue("""
                 {"data":{"organization":{"edges":[{"node":{"name":"%s","provider":{"edges":[{"node":{

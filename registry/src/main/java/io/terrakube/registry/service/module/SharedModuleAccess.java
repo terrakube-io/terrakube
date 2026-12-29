@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -40,6 +41,8 @@ import java.util.regex.Pattern;
 @Slf4j
 public class SharedModuleAccess {
 
+    private static final String LIST_RELEASES = "status!=removed";
+    private static final String TOTAL = "pageInfo { totalRecords }";
     private static final String SEARCH = """
             query ($owner: String, $module: String, $release: String, $grant: String,
                    $grantAfter: StringOrInt!, $grantLimit: StringOrInt!, $after: StringOrInt!) {
@@ -48,9 +51,11 @@ public class SharedModuleAccess {
                 module(filter: $module) { edges { node {
                   id name provider tagPrefix folder
                   share(filter: $grant, sort: "id", first: $grantLimit, after: $grantAfter) {
+                    %s
                     edges { node { id consumerId } }
                   }
                   version(filter: $release, sort: "id", first: 500, after: $after) {
+                    %s
                     edges { node { id version status gitTag commit } }
                   }
                 } } }
@@ -59,9 +64,9 @@ public class SharedModuleAccess {
             """;
 
     // No prerelease suffix. A hyphen in build metadata does not make a version a prerelease.
-    private static final String PART = "(0|[1-9][0-9]*)";
-    private static final Pattern STABLE = Pattern.compile(PART + "\\." + PART + "\\." + PART
-            + "(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?");
+    private static final String PART = "(?:0|[1-9]\\d*)";
+    private static final Pattern STABLE = Pattern.compile(PART + "\\." + PART + "\\." + PART);
+    private static final Pattern BUILD_IDENTIFIER = Pattern.compile("[0-9A-Za-z-]+");
     private static final Pattern OBJECT_ID = Pattern.compile("[0-9a-f]{40}");
 
     private final RegistryModuleCatalogClient client;
@@ -141,7 +146,7 @@ public class SharedModuleAccess {
             return Optional.empty();
         }
         try {
-            String filter = version == null ? "status!=removed" : "version==" + version + ";status!=removed";
+            String filter = version == null ? LIST_RELEASES : "version==" + version + ";status!=removed";
             return authorization.moduleReader(authentication).flatMap(caller -> {
                 // A runner already names its consuming organisation. Never probe unrelated grants.
                 String consumer = caller.getCallerType() == CallerType.WORKSPACE_EXECUTOR
@@ -162,9 +167,11 @@ public class SharedModuleAccess {
     private Optional<Selection> select(Address address, String filter, String grantFilter,
                                        BiPredicate<Catalog, Grant> eligible) {
         var seen = new HashSet<UUID>();
+        var grants = new ModuleVersions.Pages();
         Catalog first = null;
-        for (int offset = 0; offset < ModuleVersions.MAX_ROWS; offset += ModuleVersions.PAGE_SIZE) {
-            var page = read(address, filter, grantFilter, offset, ModuleVersions.PAGE_SIZE, 0);
+        while (true) {
+            int limit = grantFilter == null ? ModuleVersions.PAGE_SIZE : 1;
+            var page = read(address, filter, grantFilter, grants.offset(), limit, 0);
             if (page.isEmpty()) {
                 return Optional.empty();
             }
@@ -174,6 +181,7 @@ public class SharedModuleAccess {
             } else if (!first.sameSource(catalog)) {
                 throw ModuleVersions.incomplete();
             }
+            boolean more = grantFilter == null && grants.advance(catalog.module().share());
             for (var grant : catalog.grants()) {
                 if (!seen.add(grant.id())) {
                     throw ModuleVersions.incomplete();
@@ -182,11 +190,10 @@ public class SharedModuleAccess {
                     return Optional.of(new Selection(catalog, grant));
                 }
             }
-            if (catalog.module().share().edges().size() < ModuleVersions.PAGE_SIZE) {
+            if (!more) {
                 return Optional.empty();
             }
         }
-        throw ModuleVersions.incomplete();
     }
 
     private List<Release> releases(Selection selection, String version) {
@@ -194,14 +201,13 @@ public class SharedModuleAccess {
         var first = selection.catalog();
         var page = first;
         var releases = new ArrayList<Release>();
+        var pages = new ModuleVersions.Pages();
         var ids = new HashSet<UUID>();
         var names = new HashSet<String>();
         while (true) {
             // Count raw rows. A whole page can be previews, removed tags or malformed imports.
             var rows = nodes(page.module().version());
-            if (rows.size() > ModuleVersions.PAGE_SIZE || ids.size() + rows.size() > ModuleVersions.MAX_ROWS) {
-                throw ModuleVersions.incomplete();
-            }
+            boolean more = version == null && pages.advance(page.module().version());
             for (var row : rows) {
                 if (row.id() == null || !ids.add(row.id()) || !names.add(row.version())) {
                     throw ModuleVersions.incomplete();
@@ -210,11 +216,11 @@ public class SharedModuleAccess {
             for (var row : page.releases(version)) {
                 releases.add(page.bind(grant, row));
             }
-            if (version != null || rows.size() < ModuleVersions.PAGE_SIZE) {
+            if (!more) {
                 return releases;
             }
             // Recheck only the selected grant on later pages. A revoke/regrant changes its ID.
-            page = read(first.address(), "status!=removed", "id==" + grant.id(), 0, 1, ids.size())
+            page = read(first.address(), LIST_RELEASES, "id==" + grant.id(), 0, 1, pages.offset())
                     .orElseThrow(ModuleVersions::incomplete);
             if (!first.sameSource(page) || !page.grants().equals(List.of(grant))) {
                 throw ModuleVersions.incomplete();
@@ -245,8 +251,11 @@ public class SharedModuleAccess {
 
     private Optional<Catalog> read(Address address, String filter, String grantFilter, int grantAfter,
                                    int grantLimit, int after) {
+        // Count only the relationships being paged. Exact lookups and grant presence checks need no count.
+        String query = SEARCH.formatted(grantFilter == null && grantLimit > 1 ? TOTAL : "",
+                LIST_RELEASES.equals(filter) ? TOTAL : "");
         // Elide rejects an omitted filter variable even when GraphQL declares it nullable.
-        var response = client.search(new Query(SEARCH, Map.of(
+        var response = client.search(new Query(query, Map.of(
                 "owner", "name==" + address.organization(),
                 "module", "name==" + address.module() + ";provider==" + address.provider(),
                 "release", filter,
@@ -262,6 +271,7 @@ public class SharedModuleAccess {
                 .flatMap(owner -> only(nodes(owner.module()))
                         .filter(m -> m.id() != null && m.share() != null && m.share().edges() != null
                                 && m.version() != null && m.version().edges() != null
+                                && m.share().edges().size() <= grantLimit && m.version().edges().size() <= ModuleVersions.PAGE_SIZE
                                 && address.module().equals(m.name()) && address.provider().equals(m.provider()))
                         .map(m -> new Catalog(address, owner, m)));
     }
@@ -320,7 +330,16 @@ public class SharedModuleAccess {
     }
 
     private static boolean stable(String version) {
-        return RegistryPathValidator.isValidVersion(version) && STABLE.matcher(version).matches();
+        if (!RegistryPathValidator.isValidVersion(version)) {
+            return false;
+        }
+        int build = version.indexOf('+');
+        if (build < 0) {
+            return STABLE.matcher(version).matches();
+        }
+        return STABLE.matcher(version.substring(0, build)).matches()
+                && Arrays.stream(version.substring(build + 1).split("\\.", -1))
+                        .allMatch(identifier -> BUILD_IDENTIFIER.matcher(identifier).matches());
     }
 
     private static <T> Optional<T> only(List<T> items) {

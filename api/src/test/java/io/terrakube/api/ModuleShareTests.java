@@ -57,7 +57,7 @@ class ModuleShareTests extends ServerApplicationTests {
                 id name
                 module(filter: $module) { edges { node {
                   id name provider tagPrefix
-                  share { edges { node { id consumerId } } }
+                  share { pageInfo { totalRecords } edges { node { id consumerId } } }
                   version(filter: $release) { edges { node { id version status gitTag commit } } }
                 } } }
               } } }
@@ -217,6 +217,10 @@ class ModuleShareTests extends ServerApplicationTests {
             assertThat(grantPage(1, registry)).containsExactlyElementsOf(ids.subList(1, 501));
             assertThat(grantPage(2, registry)).containsExactlyElementsOf(ids.subList(501, 506));
             assertThat(grantPage(3, registry)).isEmpty();
+            var grants = mapper.readTree(queryRegistry("status!=removed"))
+                    .at("/data/organization/edges/0/node/module/edges/0/node/share");
+            assertThat(grants.at("/pageInfo/totalRecords").asInt()).isEqualTo(505);
+            assertThat(grants.at("/edges").size()).isEqualTo(500);
             request(get(path + "/share").with(member(READERS)).param("page[size]", "500").param("sort", "id"))
                     .andExpect(status().is4xxClientError());
         } finally {

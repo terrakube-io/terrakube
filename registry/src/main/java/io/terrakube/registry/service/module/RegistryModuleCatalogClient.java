@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** The external Terrakube client has no module grant fields. Keep these reads on Elide. */
+/** The external Terrakube client omits module grants and version page totals. Keep these reads on Elide. */
 public interface RegistryModuleCatalogClient {
 
     @RequestLine("POST /graphql/api/v1")
@@ -24,7 +24,12 @@ public interface RegistryModuleCatalogClient {
     record Query(String query, Map<String, String> variables) {}
     record Result(Data data, List<?> errors) {}
     record Data(Connection<Publisher> organization) {}
-    record Connection<T>(List<Edge<T>> edges) {}
+    record PageInfo(int totalRecords) {}
+    record Connection<T>(List<Edge<T>> edges, PageInfo pageInfo) {
+        public Connection(List<Edge<T>> edges) {
+            this(edges, null);
+        }
+    }
     record Edge<T>(T node) {}
     record Publisher(UUID id, String name, Connection<PublishedModule> module) {}
     record PublishedModule(UUID id, String name, String provider, String tagPrefix, String folder,

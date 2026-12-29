@@ -13,6 +13,7 @@ import io.terrakube.common.vcs.VcsGitSourceValidator;
 import lombok.RequiredArgsConstructor;
 import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.SubmoduleConfig.FetchRecurseSubmodulesMode;
@@ -28,9 +29,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 
 @Component
@@ -43,7 +46,7 @@ class ModulePreviewCheckout {
     private final ServerKeyDatabase hostKeys;
 
     /** Only the module's saved origin can be contacted. The request never contains a URL or credentials. */
-    String snapshot(Source source, String branch, String commit, Path work, Path archive) throws Exception {
+    String snapshot(Source source, String branch, String commit, Path work, Path archive) throws IOException, GitAPIException {
         URIish origin = origin(source.source(), source.vcs(), source.ssh());
         try (Git git = Git.init().setBare(true).setDirectory(work.resolve("git").toFile()).call()) {
             // No work tree, submodule recursion, hook execution or redirection of a credentialed request.
@@ -76,7 +79,7 @@ class ModulePreviewCheckout {
         }
     }
 
-    static ObjectId fetch(Git git, FetchCommand command, String branch, String commit) throws Exception {
+    static ObjectId fetch(Git git, FetchCommand command, String branch, String commit) throws IOException, GitAPIException {
         String ref = "refs/heads/" + branch;
         if (!Repository.isValidRefName(ref)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid branch name.");
@@ -121,7 +124,7 @@ class ModulePreviewCheckout {
                     && remote.getUser() != null && !remote.getUser().isBlank()) {
                 return remote;
             }
-        } catch (java.net.URISyntaxException | IllegalArgumentException | NullPointerException ex) {
+        } catch (java.net.URISyntaxException | IllegalArgumentException | NullPointerException _) {
             throw invalidOrigin();
         }
         throw invalidOrigin();
@@ -139,7 +142,7 @@ class ModulePreviewCheckout {
                 case AZURE_SP_MI -> azure.getAzureDefaultToken();
                 default -> null;
             };
-        } catch (Exception ex) {
+        } catch (Exception _) {
             // Upstream response bodies can contain credentials. Never propagate them to the caller.
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Repository credentials are unavailable.");
         }
@@ -159,12 +162,13 @@ class ModulePreviewCheckout {
     }
 
     private ObjectId fetchSsh(Git git, FetchCommand command, URIish origin, Ssh ssh, Path work,
-                              String branch, String commit) throws Exception {
+                              String branch, String commit) throws IOException, GitAPIException {
         if (hostKeys == null || ssh.getSshType() == null || ssh.getPrivateKey() == null || ssh.getPrivateKey().isBlank()) {
             throw invalidOrigin();
         }
         Path directory = Files.createDirectory(work.resolve("ssh"));
-        Path identity = Files.createTempFile(directory, "identity-", ".key");
+        Path identity = Files.createTempFile(directory, "identity-", ".key",
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         try {
             Files.writeString(identity, ssh.getPrivateKey());
             try (SshdSessionFactory session = JGitSshDefaults.builder(hostKeys)

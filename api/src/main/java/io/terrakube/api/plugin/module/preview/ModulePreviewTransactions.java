@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class ModulePreviewTransactions {
-    private static final String NUMBER = "(?:0|[1-9][0-9]{0,8})";
+    private static final String NUMBER = "(?:0|[1-9]\\d{0,8})";
     private static final Pattern PREVIEW = Pattern.compile(NUMBER + "\\." + NUMBER + "\\." + NUMBER
             + "-preview\\.[a-z](?:[a-z0-9-]{0,22}[a-z0-9])?\\.g[0-9a-f]{12}");
     private static final Pattern BRANCH = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_./-]{0,127}");
@@ -144,7 +144,7 @@ public class ModulePreviewTransactions {
         row.setStatus(VersionStatus.active);
         try {
             versions.saveAndFlush(row);
-        } catch (DataIntegrityViolationException collision) {
+        } catch (DataIntegrityViolationException _) {
             // The existing unique key also covers writes made outside the poller and publisher.
             throw conflict();
         }

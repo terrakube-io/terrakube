@@ -193,13 +193,13 @@ class SharedModuleProtocolTest {
     void consumerSeesOnlyStableTaggedVersionsOfTheNamedModule() {
         serve(List.of(GRANT), STABLE, release("1.1.0", "deprecated"), release("1.2.0", "removed"),
                 release("2.0.0-rc.1", "active"), release("2.0.0-preview.pr1.g777", "active"),
-                release("1.0.1", null), release("branch", "active"),
+                release("1.0.1", null), release("branch", "active"), release("1.9.0+ci.007.eu-west", "active"),
                 new Release(UUID.randomUUID(), "1.3.0", "active", "wrong/v1.3.0", STABLE.commit(), null, null),
                 new Release(UUID.randomUUID(), "1.4.0", "active", "net/v1.4.0", null, null, null));
         var response = controller.searchModuleVersions("publisher", "network", "aws", consumer);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().getModules().getFirst().getVersions())
-                .extracting(v -> v.getVersion()).containsExactly("1.0.0", "1.1.0");
+                .extracting(v -> v.getVersion()).containsExactly("1.0.0", "1.1.0", "1.9.0+ci.007.eu-west");
         assertThat(controller.searchModuleVersions("publisher", "other", "aws", consumer).getStatusCode().value())
                 .isEqualTo(403);
         assertThat(controller.searchModuleVersions("publisher", "network", "gcp", consumer).getStatusCode().value())
@@ -210,7 +210,8 @@ class SharedModuleProtocolTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"2.0.0-preview.1", "1.0.0-rc.1", "not-a-version", "1.2", "01.0.0"})
+    @ValueSource(strings = {"2.0.0-preview.1", "1.0.0-rc.1", "not-a-version", "1.2", "01.0.0",
+            "1.0.0+", "1.0.0+.ci", "1.0.0+x..y", "1.0.0+ci.", "1.0.0+a+b", "1.0.0+bad_meta", "1.0.0-rc+build"})
     void previewAndInvalidVersionsAreNeverServedThroughAGrant(String version) {
         var path = controller.getModuleVersionPath("publisher", "network", "aws", version, consumer);
         assertThat(path.getStatusCode().value()).isEqualTo(403);
