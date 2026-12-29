@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { copyValue } from "@/modules/utils/clipboard";
 import { ModuleDetails } from "../Details";
 
@@ -15,9 +16,55 @@ const preview = {
     commit: "7a153feccad51b5bac133b354046959aa0644d98",
   },
 };
-let mockIncluded: (typeof stable & { attributes: { status?: string } })[] = [stable];
+let mockIncluded: {
+  id: string;
+  type: string;
+  attributes: { version: string; gitTag?: string; commit?: string; status?: string };
+}[] = [stable];
+const mockPost = jest.fn();
+const mockStatus = jest.fn();
+const mockGet = jest.fn();
 const mockDetails = jest.fn();
-const mockPost = jest.fn(() => Promise.resolve({}));
+
+const initial = "2026-12-27T20:00:00Z";
+const completed = "2026-12-27T20:01:00Z";
+
+function moduleResponse(moduleId: string) {
+  return {
+    data: {
+      data: {
+        id: moduleId,
+        type: "module",
+        attributes: {
+          name: moduleId === "m1" ? "network" : "cluster",
+          provider: "aws",
+          registryPath: moduleId === "m1" ? "acme/network/aws" : "acme/cluster/aws",
+          latestVersion: "1.0.0",
+          ...mockModuleAttributes,
+        },
+      },
+      included: mockIncluded,
+    },
+  };
+}
+
+const status = (lastRefresh: string | null) => ({ data: { data: { id: "m1", attributes: { lastRefresh } } } });
+const emptyDetails = { submodules: [], variables: [], outputs: [], resources: [], readme: null };
+const mockRequest = (url: string, config: unknown) => {
+  if (url.includes("/details")) return mockDetails(url, config);
+  if (url.includes("fields[module]")) return mockStatus(url, config);
+  return mockGet(url, config);
+};
+
+beforeEach(() => {
+  permissions.manageModule = true;
+  mockGet
+    .mockReset()
+    .mockImplementation((url: string) => Promise.resolve(moduleResponse(url.includes("/m2?") ? "m2" : "m1")));
+  mockDetails.mockReset().mockResolvedValue({ data: emptyDetails });
+  mockStatus.mockReset().mockResolvedValue(status(initial));
+  mockPost.mockReset().mockResolvedValue({ status: 202 });
+});
 
 jest.mock("@/modules/utils/clipboard", () => ({ copyValue: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/modules/permissions/useOrgPermissions", () => ({
@@ -26,29 +73,13 @@ jest.mock("@/modules/permissions/useOrgPermissions", () => ({
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
   default: {
-    get: (url: string) =>
-      (url.includes("/details") && mockDetails(url)) ||
-      Promise.resolve({
-        data: url.includes("/details")
-          ? { submodules: [], variables: [], outputs: [], resources: [], readme: null }
-          : {
-              data: {
-                id: "m1",
-                type: "module",
-                attributes: {
-                  name: "network",
-                  provider: "aws",
-                  registryPath: "acme/network/aws",
-                  latestVersion: "1.0.0",
-                  ...mockModuleAttributes,
-                },
-              },
-              included: mockIncluded,
-            },
-      }),
+    get: (...args: [string, unknown]) => mockGet(...args),
     delete: jest.fn(),
     patch: jest.fn(),
-    post: (...args: unknown[]) => mockPost(...(args as [])),
+  },
+  axiosAuxiliary: {
+    get: (...args: [string, unknown]) => mockRequest(...args),
+    post: (...args: unknown[]) => mockPost(...args),
   },
   getErrorMessage: (error: Error) => error.message,
 }));
@@ -56,6 +87,7 @@ jest.mock("../../../config/axiosConfig", () => ({
 const renderPage = () =>
   render(
     <MemoryRouter initialEntries={["/organizations/org-1/registry/m1"]}>
+      <Link to="/organizations/org-1/registry/m2">Other module</Link>
       <Routes>
         <Route path="/organizations/:orgid/registry/:id" element={<ModuleDetails organizationName="acme" />} />
       </Routes>
@@ -85,8 +117,7 @@ describe("ModuleDetails version refresh", () => {
     window._env_ = previous;
     Object.keys(mockModuleAttributes).forEach((key) => delete mockModuleAttributes[key]);
     mockIncluded = [stable];
-    mockPost.mockClear();
-    mockDetails.mockReset();
+    jest.useRealTimers();
   });
 
   it("uses a stable version even when an earlier API selected the preview", async () => {
@@ -182,15 +213,306 @@ describe("ModuleDetails version refresh", () => {
     expect(screen.queryByText("Could not read versions from the repository")).not.toBeInTheDocument();
   });
 
-  it("queues a version check through the sync endpoint", async () => {
-    permissions.manageModule = true;
+  it("queues a version check from the keyboard through the sync endpoint", async () => {
     renderPage();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Check for new versions" }));
+    const button = await screen.findByRole("button", { name: "Check for new versions" });
+    button.focus();
+    await userEvent.keyboard("{Enter}");
 
     await waitFor(() =>
-      expect(mockPost).toHaveBeenCalledWith("https://terrakube-api.test/module/v1/organization/org-1/module/m1/sync")
+      expect(mockPost).toHaveBeenCalledWith(
+        "https://terrakube-api.test/module/v1/organization/org-1/module/m1/sync",
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
     );
+  });
+
+  async function click(element: HTMLElement) {
+    await act(async () => {
+      fireEvent.click(element);
+    });
+  }
+
+  async function check() {
+    jest.useFakeTimers();
+    const view = renderPage();
+    const button = await screen.findByRole("button", { name: "Check for new versions" });
+    await click(button);
+    return view;
+  }
+
+  function advance(ms: number) {
+    return act(async () => jest.advanceTimersByTimeAsync(ms));
+  }
+
+  async function complete(delay = 2_000, stamp = completed) {
+    mockModuleAttributes.lastRefresh = stamp;
+    mockStatus.mockResolvedValue(status(stamp));
+    await advance(delay);
+  }
+
+  it("keeps a removed version unavailable if an older version list arrives after the status change", async () => {
+    await check();
+    let finish!: (response: unknown) => void;
+    mockGet.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    await complete();
+    const stale = moduleResponse("m1");
+    await click(screen.getByRole("button", { name: "Manage module" }));
+    await click(screen.getByRole("menuitem", { name: /Change status/ }));
+    await click(screen.getByRole("radio", { name: "Removed" }));
+    await click(await screen.findByRole("button", { name: "Remove version 1.0.0" }));
+    await advance(100);
+    const usage = screen.getByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("no longer served by the registry");
+    await act(async () => finish(stale));
+    expect(usage).toHaveTextContent("no longer served by the registry");
+    expect(screen.getByText("Not available because this version was removed from the registry.")).toBeInTheDocument();
+  });
+
+  it("waits for a new check and reloads once, then offers a new preview without switching versions", async () => {
+    mockModuleAttributes.lastRefresh = "2026-12-26T12:00:00Z";
+    await check();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(mockStatus.mock.calls[0][0]).toBe("organization/org-1/module/m1?fields[module]=lastRefresh");
+    const busy = screen.getByRole("button", { name: "Checking versions…" });
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    await advance(2_000);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    mockIncluded = [stable, preview];
+    await complete(4_000);
+    expect(screen.getByRole("status")).toHaveTextContent("Found 1 new version.");
+    expect(screen.getByRole("status")).toHaveTextContent("registry");
+    const usage = screen.getByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent('version = "1.0.0"');
+    expect(mockDetails).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    await click(screen.getByRole("button", { name: "View " + preview.attributes.version }));
+    expect(usage).toHaveTextContent(preview.attributes.version);
+    await advance(100_000);
+    expect(mockStatus).toHaveBeenCalledTimes(3);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenLastCalledWith(
+      "organization/org-1/module/m1?include=vcs,version",
+      expect.objectContaining({ auxClass: "module-refresh" })
+    );
+  });
+
+  it("lets a user retry the archive separately when the registry is still catching up", async () => {
+    await check();
+    mockIncluded = [stable, preview];
+    await complete();
+    mockDetails.mockRejectedValueOnce(new Error("Registry unavailable"));
+    await click(screen.getByRole("button", { name: "View " + preview.attributes.version }));
+    expect(screen.getByText("The module details could not be loaded.")).toBeInTheDocument();
+    await click(screen.getByRole("button", { name: "Retry module details" }));
+    expect(screen.getByText("This module has no README.")).toBeInTheDocument();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockDetails).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the first version when a previously pending module refreshes", async () => {
+    mockIncluded = [];
+    mockStatus.mockResolvedValueOnce(status(null));
+    await check();
+    expect(mockDetails).not.toHaveBeenCalled();
+    mockIncluded = [preview, stable];
+    await complete();
+    expect(screen.getByRole("status")).toHaveTextContent("Found 2 new versions.");
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent('version = "1.0.0"');
+    expect(mockDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a preview chosen while the check is in flight, even after finding a newer stable release", async () => {
+    mockIncluded = [stable, preview];
+    await check();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    await click(screen.getByText(preview.attributes.version + " (prerelease)"));
+    mockIncluded = [...mockIncluded, { ...stable, id: "v3", attributes: { version: "2.0.0" } }];
+    await complete();
+    expect(screen.getByRole("button", { name: "View 2.0.0" })).toBeEnabled();
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent(preview.attributes.version);
+    expect(mockDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { description: "unchanged", status: undefined, message: "No version changes." },
+    { description: "deprecated", status: "deprecated", message: "Version list updated." },
+  ])(
+    "keeps a selected submodule and a loaded archive when the version is $description",
+    async ({ status, message }) => {
+      mockDetails.mockResolvedValue({ data: { ...emptyDetails, submodules: ["private"] } });
+      await check();
+      const selector = screen.getByRole("combobox", { name: "Submodule" });
+      fireEvent.mouseDown(selector);
+      await click(screen.getByText("modules/private"));
+      expect(mockDetails).toHaveBeenCalledTimes(2);
+      mockIncluded = [{ ...stable, attributes: { ...stable.attributes, status } }];
+      await complete();
+      expect(screen.getByRole("status")).toHaveTextContent(message);
+      expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("acme/network/aws//modules/private");
+      expect(mockDetails).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it("removes a disappeared version and ignores its late details", async () => {
+    let resolveDetails!: (value: unknown) => void;
+    mockDetails.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDetails = resolve;
+        })
+    );
+    await check();
+    mockIncluded = [];
+    await complete();
+    expect(mockDetails.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => resolveDetails({ data: { ...emptyDetails, submodules: ["obsolete"] } }));
+    expect(screen.getByRole("status")).toHaveTextContent("Version list updated.");
+    expect(screen.queryByRole("combobox", { name: "Submodule" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("No versions published");
+  });
+
+  it("stops serving the selected version when it has been removed", async () => {
+    await check();
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, status: "removed" } }, preview];
+    await complete();
+    const usage = screen.getByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("Version 1.0.0 is no longer served by the registry.");
+    expect(usage).not.toHaveTextContent("Copy configuration");
+    expect(mockDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it("identifies a moved tag even when the number of versions is unchanged", async () => {
+    await check();
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, commit: "updated" } }];
+    await complete();
+    expect(screen.getByRole("status")).toHaveTextContent("Version list updated.");
+    expect(mockDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the submodule only if the updated archive still contains it", async () => {
+    mockDetails.mockResolvedValue({ data: { ...emptyDetails, submodules: ["private"] } });
+    await check();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Submodule" }));
+    await click(screen.getByText("modules/private"));
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, commit: "updated" } }];
+    await complete();
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("acme/network/aws//modules/private");
+    expect(mockDetails).toHaveBeenCalledTimes(4);
+    await click(screen.getByRole("button", { name: "Check for new versions" }));
+    mockIncluded = [stable];
+    mockDetails.mockResolvedValue({ data: emptyDetails });
+    await complete(2_000, "2026-12-27T20:02:00Z");
+    expect(screen.getByRole("region", { name: "Usage" })).not.toHaveTextContent("//modules/private");
+    expect(screen.queryByRole("combobox", { name: "Submodule" })).not.toBeInTheDocument();
+  });
+
+  it("shows a repository error and clears it after a successful retry", async () => {
+    await check();
+    mockModuleAttributes.lastRefreshError = "Repository unavailable";
+    await complete();
+    expect(screen.getByText("Repository unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Could not read versions");
+    await click(screen.getByRole("button", { name: "Check for new versions" }));
+    mockModuleAttributes.lastRefreshError = null;
+    await complete(2_000, "2026-12-27T20:02:00Z");
+    expect(screen.queryByText("Repository unavailable")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("No version changes.");
+  });
+
+  it("reports a queue failure locally and allows retry", async () => {
+    mockPost.mockRejectedValueOnce(new Error("Access denied"));
+    await check();
+    expect(screen.getByRole("status")).toHaveTextContent("Access denied");
+    expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
+    await advance(60_000);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current snapshot when the completed check returns stale data", async () => {
+    await check();
+    mockStatus.mockResolvedValue(status(completed));
+    mockIncluded = [];
+    mockModuleAttributes.lastRefresh = initial;
+    await advance(2_000);
+    expect(screen.getByRole("status")).toHaveTextContent("out of date");
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent('version = "1.0.0"');
+    expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
+  });
+
+  it("reports a failed poll locally, without repeating the POST or replacing the version list", async () => {
+    await check();
+    mockStatus.mockRejectedValueOnce(new Error("Checks unavailable"));
+    await advance(120_000);
+    expect(screen.getByRole("status")).toHaveTextContent("Checks unavailable");
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the newer time if the page is ahead of the first status read", async () => {
+    mockModuleAttributes.lastRefresh = completed;
+    await check();
+    mockStatus.mockResolvedValue(status(completed));
+    await advance(2_000);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Checking versions…" })).toBeDisabled();
+  });
+
+  it("times out on unchanged timestamps instead of claiming a completed refresh", async () => {
+    await check();
+    await advance(91_000);
+    expect(screen.getByRole("status")).toHaveTextContent("still be running");
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockStatus.mock.calls.length).toBeLessThanOrEqual(12);
+    const requests = mockStatus.mock.calls.length;
+    await advance(60_000);
+    expect(mockStatus).toHaveBeenCalledTimes(requests);
+    await click(screen.getByRole("button", { name: "Check for new versions" }));
+    await complete();
+    expect(screen.getByRole("status")).toHaveTextContent("No version changes.");
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
+  it("never overlaps polls and aborts a stalled request on unmount", async () => {
+    mockStatus.mockResolvedValueOnce(status(initial)).mockImplementationOnce(() => new Promise(() => {}));
+    const view = await check();
+    await advance(30_000);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+    const signal = mockStatus.mock.calls[1][1].signal;
+    expect(signal.aborted).toBe(false);
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("ignores a previous module's in-flight check after navigation", async () => {
+    let resolveStatus!: (value: unknown) => void;
+    mockStatus.mockResolvedValueOnce(status(initial)).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        })
+    );
+    await check();
+    await advance(2_000);
+    await click(screen.getByRole("link", { name: "Other module" }));
+    expect(mockStatus.mock.calls[1][1].signal.aborted).toBe(true);
+    await act(async () => resolveStatus(status(completed)));
+    await advance(60_000);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("acme/cluster/aws");
   });
 
   it("offers the version check only with manageModule", async () => {
@@ -199,5 +521,7 @@ describe("ModuleDetails version refresh", () => {
 
     expect(await screen.findByText("Last checked")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check for new versions" })).not.toBeInTheDocument();
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
   });
 });
