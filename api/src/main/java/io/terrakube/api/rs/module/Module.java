@@ -104,7 +104,7 @@ public class Module extends GenericAuditFields {
         return organization.getName() + "/" + name + "/" + provider;
     }
 
-    @Column(name = "latest_version")
+    @Column(name = "latest_version", length = 256)
     private String latestVersion;
 
     // Refresh state, written by the module refresh poller only. NULL next_refresh means due now; while a
