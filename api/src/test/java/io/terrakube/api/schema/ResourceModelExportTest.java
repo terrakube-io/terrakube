@@ -70,6 +70,14 @@ class ResourceModelExportTest extends PostgresServerApplicationTests {
     }
 
     @Test
+    void moduleLookupKeyStaysOutOfElide() {
+        var module = model.types().stream().filter(type -> type.name().equals("module")).findFirst().orElseThrow();
+        assertThat(module.attributes()).extracting(ResourceModel.AttributeModel::name)
+                .contains("source", "tagPrefix")
+                .doesNotContain("normalizedSource");
+    }
+
+    @Test
     void vcsOAuthRecoveryFieldsStayOutOfElide() {
         var vcs = model.types().stream().filter(type -> type.name().equals("vcs")).findFirst().orElseThrow();
         assertThat(vcs.attributes()).extracting(ResourceModel.AttributeModel::name)

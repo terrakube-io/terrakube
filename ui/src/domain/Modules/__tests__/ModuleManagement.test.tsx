@@ -64,8 +64,8 @@ beforeEach(() => {
     if (url.includes("/details"))
       return Promise.resolve({ data: { submodules: [], readme: null, resources: [], variables: [], outputs: [] } });
     if (url.includes("fields[module]"))
-      return Promise.resolve({ data: { data: { attributes: { lastRefresh: null } } } });
-    return Promise.resolve({ data: { data: [] } });
+      return Promise.resolve({ data: { data: { attributes: { refreshRevision: 0 } } } });
+    return Promise.resolve({ data: { data: [], meta: { page: { totalRecords: 0 } } } });
   });
 });
 

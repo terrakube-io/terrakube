@@ -52,8 +52,11 @@ const excluded: ModuleVersionAttributes[] = [
   { ...stable, gitTag: "other/v1.2.3" },
   { ...stable, version: "1.2", gitTag: "net/1.2" },
 ];
-const empty = { data: { data: [] } };
-const shared = { data: { data: [grant] } };
+const page = <T,>(rows: T[], totalRecords = rows.length) => ({
+  data: { data: rows, meta: { page: { totalRecords } } },
+});
+const empty = page([]);
+const shared = page([grant]);
 const onCopy = jest.fn();
 const props = { organizationId, module: publisher, versions: [stable], onCopy, onClose: jest.fn() };
 
@@ -155,24 +158,54 @@ it("does not submit after cancelling a share", async () => {
   expect(client.post).not.toHaveBeenCalled();
 });
 
-const fullPage = {
-  data: {
-    data: Array.from({ length: 500 }, (_, index) => ({
-      ...grant,
-      id: `de610900-3511-456b-9dda-${String(index).padStart(12, "0")}`,
-      attributes: { consumerId: `bc142dcd-b160-4620-aacf-${String(index).padStart(12, "0")}` },
-    })),
-  },
-};
+const fullPage = page(
+  Array.from({ length: 500 }, (_, index) => ({
+    ...grant,
+    id: `de610900-3511-456b-9dda-${String(index).padStart(12, "0")}`,
+    attributes: { consumerId: `bc142dcd-b160-4620-aacf-${String(index).padStart(12, "0")}` },
+  })),
+  501
+);
+
+it("holds access changes if a grant disappears between pages, then accepts a clean retry", async () => {
+  client.get
+    .mockResolvedValueOnce(page(fullPage.data.data, 502))
+    .mockResolvedValueOnce(page([grant], 501))
+    .mockResolvedValueOnce(fullPage)
+    .mockResolvedValueOnce(page([grant], 501));
+  render(<ShareModuleDrawer {...props} />);
+  const retry = await screen.findByRole("button", { name: "Reload access" });
+  expect(screen.queryByLabelText("Organization ID")).not.toBeInTheDocument();
+  expect(screen.queryByText(/private to the publisher/)).not.toBeInTheDocument();
+  fireEvent.click(retry);
+  expect(await screen.findByText(/Organizations with access \(501\)/)).toBeVisible();
+});
+
+it("does not request an empty page when the total is an exact multiple", async () => {
+  client.get.mockResolvedValueOnce(page(fullPage.data.data));
+  render(<ShareModuleDrawer {...props} />);
+  expect(await screen.findByText(/Organizations with access \(500\)/)).toBeVisible();
+  expect(client.get).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ data: { data: [] } }, page([], 1), page([], -1), page([grant], 0)])(
+  "rejects a missing or inconsistent count %#",
+  async (response) => {
+    client.get.mockResolvedValueOnce(response);
+    render(<ShareModuleDrawer {...props} />);
+    expect(await screen.findByRole("button", { name: "Reload access" })).toBeVisible();
+    expect(screen.queryByLabelText("Organization ID")).not.toBeInTheDocument();
+  }
+);
 
 it("filters and revokes a grant beyond the first 500 without looking up recipients", async () => {
-  client.get.mockResolvedValueOnce(fullPage).mockResolvedValueOnce(shared);
+  client.get.mockResolvedValueOnce(fullPage).mockResolvedValueOnce(page([grant], 501));
   render(<ShareModuleDrawer {...props} />);
   const filter = await screen.findByRole("textbox", { name: "Filter by organization ID" });
   expect(client.get).toHaveBeenNthCalledWith(
     2,
     path,
-    expect.objectContaining({ params: { "page[size]": 500, "page[number]": 2, sort: "id" } })
+    expect.objectContaining({ params: { "page[size]": 500, "page[number]": 2, "page[totals]": true, sort: "id" } })
   );
   expect(screen.getByText(/Organizations with access \(501\)/)).toBeInTheDocument();
   review(consumerId);
@@ -192,7 +225,7 @@ it("rejects partial and repeated pages before offering changes", async () => {
     .mockResolvedValueOnce(fullPage)
     .mockRejectedValueOnce(new Error("timeout"))
     .mockResolvedValueOnce(fullPage)
-    .mockResolvedValueOnce(fullPage);
+    .mockResolvedValueOnce(page([fullPage.data.data[0]], 501));
   render(<ShareModuleDrawer {...props} />);
   fireEvent.click(await screen.findByRole("button", { name: "Reload access" }));
   expect(await screen.findByRole("button", { name: "Reload access" })).toBeVisible();
@@ -256,9 +289,9 @@ it("does not recommend previews, deprecated, removed, invalid or unbound version
 it("disables mutations until the access list loads, with a local retry after errors or malformed results", async () => {
   client.get
     .mockRejectedValueOnce(new Error("internal error"))
-    .mockResolvedValueOnce({ data: { data: [{ ...grant, id: "../" }] } })
-    .mockResolvedValueOnce({ data: { data: [{ ...grant, type: "module" }] } })
-    .mockResolvedValueOnce({ data: { data: [{ ...grant, attributes: { consumerId: [consumerId] } }] } });
+    .mockResolvedValueOnce(page([{ ...grant, id: "../" }]))
+    .mockResolvedValueOnce(page([{ ...grant, type: "module" }]))
+    .mockResolvedValueOnce(page([{ ...grant, attributes: { consumerId: [consumerId] } }]));
   render(<ShareModuleDrawer {...props} />);
   for (let i = 0; i < 4; i++) {
     const retry = await screen.findByRole("button", { name: "Reload access" });
