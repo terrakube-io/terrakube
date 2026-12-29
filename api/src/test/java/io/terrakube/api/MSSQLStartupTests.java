@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Timestamp;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
@@ -15,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -33,6 +35,7 @@ import io.terrakube.api.repository.HistoryRepository;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.ProjectRepository;
+import io.terrakube.api.repository.ProviderVersionRepository;
 import io.terrakube.api.repository.RunTriggerEventRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -164,9 +167,27 @@ class MSSQLStartupTests {
     }
 
     @Test
-    void importedPlatformKeyCheckRunsOnSqlServer(
-            @Autowired io.terrakube.api.repository.ProviderVersionRepository versions) {
-        assertTrue(versions.importedPlatforms(UUID.randomUUID()).isEmpty());
+    void importedPlatformKeyCheckRunsOnSqlServer(@Autowired ProviderVersionRepository versions,
+                                                @Autowired JdbcTemplate jdbc) {
+        var organization = UUID.randomUUID().toString();
+        var provider = UUID.randomUUID();
+        var version = UUID.randomUUID().toString();
+        jdbc.update("insert into organization(id, name) values (?, ?)", organization, "keys-" + organization.substring(0, 8));
+        jdbc.update("""
+                insert into provider(id, organization_id, name, registry_namespace, imported)
+                values (?, ?, 'example', 'sample', ?)
+                """, provider.toString(), organization, true);
+        jdbc.update("insert into version(id, version_number, protocols, provider_id) values (?, '1.0.0', '5.0', ?)",
+                version, provider.toString());
+        Map.of("amd64", "\f", "386", "\u000b", "arm64", "\t public-key").forEach((arch, key) ->
+                jdbc.update("""
+                        insert into implementation(id, os, arch, filename, download_url, shasums_url, shasums_signature_url,
+                            shasum, key_id, trust_signature, source, source_url, ascii_armor, version_id)
+                        values (?, 'linux', ?, ?, 'd', 'u', 's', ?, 'k', 't', 's', 'u', ?, ?)
+                        """, UUID.randomUUID().toString(), arch, arch + ".zip", "a".repeat(64), key, version));
+
+        assertThat(versions.importedPlatforms(provider)).extracting(ProviderVersionRepository.ImportedPlatform::arch)
+                .containsExactly("arm64");
     }
 
     @Test

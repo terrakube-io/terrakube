@@ -63,8 +63,12 @@ class ProviderRefreshJobTest {
             writes.addAll(batch);
             return batch.size();
         });
-        ReflectionTestUtils.setField(job, "objectMapper", new ObjectMapper());
-        ReflectionTestUtils.setField(job, "transactions", transactions);
+        configure(job);
+    }
+
+    private void configure(ProviderRefreshJob target) {
+        ReflectionTestUtils.setField(target, "objectMapper", new ObjectMapper());
+        ReflectionTestUtils.setField(target, "transactions", transactions);
     }
 
     private void registry(String versions, Function<String, String> download) {
@@ -179,8 +183,11 @@ class ProviderRefreshJobTest {
             started.countDown();
             return Mono.fromFuture(response);
         }).build();
-        ReflectionTestUtils.setField(job, "webClient", client);
-        var run = CompletableFuture.runAsync(() -> job.execute(context));
+        // Hold the first four requests for the assertions without racing the short timeout fixture.
+        var concurrentJob = new ProviderRefreshJob();
+        configure(concurrentJob);
+        ReflectionTestUtils.setField(concurrentJob, "webClient", client);
+        var run = CompletableFuture.runAsync(() -> concurrentJob.execute(context));
         try {
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
             responses.getFirst().complete(ClientResponse.create(HttpStatus.TOO_MANY_REQUESTS).build());
