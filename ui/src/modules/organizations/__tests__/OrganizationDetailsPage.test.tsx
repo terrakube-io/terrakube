@@ -340,6 +340,26 @@ describe("OrganizationDetailsPage live workspace status", () => {
     expect(list.mock.calls.map(([, counts]) => counts)).toEqual([true, false, true, false]);
   });
 
+  it("carries a missed poll into the next scheduled read without adding requests", async () => {
+    await openPage();
+    list.mockImplementation(
+      (_request, counts) =>
+        new Promise((done) => window.setTimeout(() => done(page("waitingApproval")), counts ? 600 : 350))
+    );
+
+    for (let i = 0; i < 3; i++) {
+      // Start a page refresh at 9.85s, just before each 10s poll.
+      await act(async () => jest.advanceTimersByTimeAsync(7850));
+      send();
+      await act(async () => jest.advanceTimersByTimeAsync(2150));
+      await act(poll);
+    }
+    await act(async () => jest.advanceTimersByTimeAsync(600));
+
+    expect(list.mock.calls.map(([, counts]) => counts)).toEqual([true, false, true, true]);
+    expect(workspaceService.getCostSummary).toHaveBeenCalledTimes(4);
+  });
+
   it("moves back when the last matching row leaves a filtered page", async () => {
     sessionStorage.setItem("filterValue", "running");
     const running = page("running");

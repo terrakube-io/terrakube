@@ -69,6 +69,7 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const requestSequence = useRef(0);
   const lastAppliedSequence = useRef(0);
   const pageBusyUntil = useRef(0);
+  const pollDeferred = useRef(false);
   const statusRefresh = useRef<number | undefined>(undefined);
   const loadedOnce = useRef(false);
   const statusRevision = useRef(0);
@@ -137,7 +138,12 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
   const fetchPage = useCallback(
     async (source: "navigation" | "poll" | "event" = "navigation") => {
       const silent = source !== "navigation";
-      if (!request || (silent && performance.now() < pageBusyUntil.current)) return;
+      if (!request) return;
+      if (silent && performance.now() < pageBusyUntil.current) {
+        if (source === "poll") pollDeferred.current = true;
+        return;
+      }
+      pollDeferred.current = false;
       cancelStatusRefresh();
       // Keep event reads cheap. The next poll picks up changed facets, including events during a count.
       const revision = statusRevision.current;
@@ -287,7 +293,8 @@ export default function OrganizationsDetailPage({ organizationName, setOrganizat
         if (pageBusyUntil.current) {
           statusRefresh.current = window.setTimeout(refresh, STATUS_REFRESH_MS);
         } else {
-          void fetchPage("event");
+          // A busy page can miss every poll. Let the next scheduled read take its place.
+          void fetchPage(pollDeferred.current ? "poll" : "event");
         }
       };
       statusRefresh.current = window.setTimeout(refresh, STATUS_REFRESH_MS);
