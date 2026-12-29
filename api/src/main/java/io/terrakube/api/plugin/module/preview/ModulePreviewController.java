@@ -7,6 +7,7 @@ import io.terrakube.common.storage.ModulePreviewObject;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -23,6 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 
@@ -74,34 +76,45 @@ public class ModulePreviewController {
     private String store(Authentication authentication, Source source, Request request, String version) {
         Path work = null;
         try {
-            work = Files.createTempDirectory("terrakube-preview-");
+            // The checkout may contain a private deploy key. Set permissions on creation.
+            work = Files.createTempDirectory("terrakube-preview-",
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
             Path zip = work.resolve("module.zip");
             String digest = checkout.snapshot(source, request.branch(), request.commit(), work, zip);
             transactions.checkUpload(authentication, source, request.branch(), version, request.commit(), digest);
             String key = ModulePreviewObject.key(source.organizationId(), source.moduleId(), digest);
-            // Retries reuse the content-addressed object. Concurrent writers can only supply identical
-            // bytes. Never delete it on a late conflict as another version may already reference it.
-            try {
-                if (!storage.registryObjectExists(key)) {
-                    storage.writeRegistryObject(key, zip, "application/zip");
-                }
-            } catch (RuntimeException ex) {
-                // A backend may itself throw a ResponseStatusException containing upstream details.
-                throw unavailable(source, ex);
-            }
+            storeIfMissing(source, key, zip);
             return digest;
         } catch (ResponseStatusException ex) {
             throw ex;
-        } catch (Exception ex) {
+        } catch (IOException | GitAPIException | RuntimeException ex) {
             throw unavailable(source, ex);
         } finally {
-            if (work != null) {
-                try {
-                    FileUtils.deleteDirectory(work.toFile());
-                } catch (IOException ex) {
-                    log.error("Could not clean up temporary preview data for module {}", source.moduleId());
-                }
+            cleanUp(work, source);
+        }
+    }
+
+    private void storeIfMissing(Source source, String key, Path zip) {
+        // Retries reuse the content-addressed object. Concurrent writers can only supply identical
+        // bytes. Never delete it on a late conflict as another version may already reference it.
+        try {
+            if (!storage.registryObjectExists(key)) {
+                storage.writeRegistryObject(key, zip, "application/zip");
             }
+        } catch (RuntimeException ex) {
+            // A backend may itself throw a ResponseStatusException containing upstream details.
+            throw unavailable(source, ex);
+        }
+    }
+
+    private static void cleanUp(Path work, Source source) {
+        if (work == null) {
+            return;
+        }
+        try {
+            FileUtils.deleteDirectory(work.toFile());
+        } catch (IOException _) {
+            log.error("Could not clean up temporary preview data for module {}", source.moduleId());
         }
     }
 

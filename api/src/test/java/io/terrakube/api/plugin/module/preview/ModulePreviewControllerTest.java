@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -50,6 +51,9 @@ class ModulePreviewControllerTest {
         when(transactions.open(authentication, OWNER, MODULE)).thenReturn(SOURCE);
         when(checkout.snapshot(eq(SOURCE), eq(REQUEST.branch()), eq(COMMIT), any(), any()))
                 .thenAnswer(call -> {
+                    Path work = call.getArgument(3, Path.class);
+                    assertThat(Files.getPosixFilePermissions(work))
+                            .isEqualTo(PosixFilePermissions.fromString("rwx------"));
                     Files.writeString(call.getArgument(4, Path.class), "archive");
                     return DIGEST;
                 });
