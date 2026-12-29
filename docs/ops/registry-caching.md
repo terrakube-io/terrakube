@@ -24,7 +24,9 @@ A missing organization is never cached, so it is looked up again on the next req
 After a module or provider changes, the API records its address in a short-lived
 Redis list. Each registry replica with cached entries checks the API every three
 seconds. A matching entry gets a new cache key, so even an older request still
-in flight cannot refill the current cache with a stale result.
+in flight cannot refill the current cache with a stale result. Moving a module
+or provider between organisations refreshes both addresses after commit, even
+if its name also changes.
 
 This is best effort. If Redis or the API is unavailable, publication can still
 complete and the normal cache lifetimes apply. A replica that misses the retained
@@ -36,6 +38,17 @@ lifetime after publishing. To adjust polling, set
 `io.terrakube.registry.change-feed.interval-seconds` on the registry to a positive
 number of seconds. Set `io.terrakube.registry.change-feed.enabled=false` to use
 expiry alone. These settings do not affect authorization or client-side caches.
+
+## Moving a Git tag
+
+Treat a published version as immutable. If a tag moves, the next successful
+module refresh can record the new commit and notify the registry. The three-second
+poll updates in-memory lookups only. It does not replace a ZIP already stored
+under the organisation, module, provider and version. A fresh download or a
+newly parsed README can still come from that ZIP, even after the cache expires.
+
+Publish a new version and update the version constraint to distribute a fix.
+For example, publish `1.0.1` instead of moving `v1.0.0`.
 
 ## HTTP revalidation
 

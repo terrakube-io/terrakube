@@ -21,6 +21,7 @@ import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,7 +31,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -49,7 +49,7 @@ class ProviderRefreshJobTest {
     private final ProviderRefreshTransactions transactions = mock(ProviderRefreshTransactions.class);
     private final Source source = new Source(UUID.randomUUID(), UUID.randomUUID(), "coder", "coderd");
     private final JobExecutionContext context = mock(JobExecutionContext.class);
-    private final ProviderRefreshJob job = new ProviderRefreshJob();
+    private final ProviderRefreshJob job = new ProviderRefreshJob(Duration.ofMillis(500));
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private final List<DownloadedPlatform> writes = new CopyOnWriteArrayList<>();
 
@@ -219,6 +219,23 @@ class ProviderRefreshJobTest {
     }
 
     @Test
+    void consecutiveImmediateRateLimitsResumeAtDifferentPackages() {
+        var releases = IntStream.range(0, 12).mapToObj(this::release).collect(Collectors.joining(","));
+        var client = WebClient.builder().exchangeFunction(request -> {
+            String path = request.url().getPath();
+            if (path.endsWith("/versions")) {
+                return Mono.just(ClientResponse.create(HttpStatus.OK).body("{\"versions\":[" + releases + "]}").build());
+            }
+            requests.add(path);
+            return Mono.just(ClientResponse.create(HttpStatus.TOO_MANY_REQUESTS).build());
+        }).build();
+        ReflectionTestUtils.setField(job, "webClient", client);
+        for (int i = 0; i < 3; i++) job.execute(context);
+        assertThat(requests).hasSize(3).doesNotHaveDuplicates();
+        assertThat(writes).isEmpty();
+    }
+
+    @Test
     void aCheckedTimeoutDoesNotDiscardOtherPackages() {
         var client = WebClient.builder().exchangeFunction(request -> {
             String path = request.url().getPath();
@@ -226,15 +243,20 @@ class ProviderRefreshJobTest {
                 return Mono.just(ClientResponse.create(HttpStatus.OK)
                         .body("{\"versions\":[" + release(1) + "," + release(2) + "]}").build());
             }
-            if (path.contains("/0.0.1/")) {
-                return Mono.just(ClientResponse.create(HttpStatus.OK)
-                        .body(reactor.core.publisher.Flux.error(new TimeoutException())).build());
-            }
+            requests.add(path);
+            if (path.contains("/0.0.1/") && requests.size() == 2) return Mono.never();
             return Mono.just(ClientResponse.create(HttpStatus.OK).body(metadata("amd64")).build());
         }).build();
         ReflectionTestUtils.setField(job, "webClient", client);
         job.execute(context);
         assertThat(writes).singleElement().extracting(DownloadedPlatform::version).isEqualTo("0.0.2");
+
+        when(transactions.load(source.id())).thenReturn(Optional.of(new Inventory(source, Set.of(),
+                Map.of("0.0.2", Set.of(new Platform("linux", "amd64"))))));
+        job.execute(context);
+        assertThat(requests).hasSize(3);
+        assertThat(requests.getLast()).contains("/0.0.1/");
+        assertThat(writes).extracting(DownloadedPlatform::version).containsExactly("0.0.2", "0.0.1");
     }
 
     @Test

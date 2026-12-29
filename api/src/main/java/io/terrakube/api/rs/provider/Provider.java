@@ -36,6 +36,7 @@ public class Provider extends GenericAuditFields {
     private UUID id;
 
     @UpdatePermission(expression = "team manage provider AND NOT provider is hosted")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @Column(name = "name")
     private String name;
@@ -56,6 +57,8 @@ public class Provider extends GenericAuditFields {
     @Column(name = "hosted")
     private boolean hosted = false;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @ManyToOne
     private Organization organization;
 
