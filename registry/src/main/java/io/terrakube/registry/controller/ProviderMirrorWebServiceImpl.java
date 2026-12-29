@@ -68,8 +68,12 @@ public class ProviderMirrorWebServiceImpl {
             log.warn("Unauthorized provider mirror version request for {}/{}/{}/{}", organization, hostname, namespace, type);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-        // no-store: the archive URLs carry short-lived tickets.
-        return json(mirrorService.version(organization, hostname, namespace, type, version), CacheControl.noStore());
+        // The CLI considers versions from all installation methods. A 404 here aborts init
+        // even if direct reported the version. An empty platform map lets it try the next
+        // configured method. Never cache archive URLs carrying short-lived tickets.
+        String body = mirrorService.version(organization, hostname, namespace, type, version)
+                .orElse("{\"archives\":{}}");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
     /** Public in the security chain because clients send no credentials here; needs a ticket or an authorized token. */

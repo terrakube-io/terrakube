@@ -22,6 +22,20 @@ A new version is in the API as soon as its refresh finishes, but the registry ca
 version list for `ModuleVersionsCacheTtlSeconds` (600 s by default). That cache still bounds how soon a
 refreshed or synced version reaches `terraform init`.
 
+## Which version is latest
+
+The registry prefers the highest stable version it still serves. For example,
+`1.9.0` stays the default when you tag `2.0.0-rc.1`. A module with only
+prereleases shows its most recent prerelease. Pin that exact version to try it.
+If versions have equal precedence, the first spelling in case-sensitive lexical
+order wins. For example, `1.0.0+build-a` wins over `1.0.0+build-b` regardless of
+tag order. Removed versions never count. If there are no valid versions, the
+module shows `Version pending`.
+
+On upgrade to 2.35 the API recalculates this value from the stored versions,
+including for modules with polling disabled. It does not fetch tags, change
+version history or rewrite the versions pinned in workspaces.
+
 ## When a module is read next
 
 After a successful read, the interval depends on when a new tag was last found
@@ -62,6 +76,11 @@ POST /module/v1/organization/{organizationId}/module/{moduleId}/sync
 
 The API answers `202 Accepted` and marks the module due for the next poll. The caller needs
 permission to manage modules in the publishing organisation. Internal tokens are refused.
+
+The response includes `lastRefreshEpochMillis`, the last completed check at the time the API
+queued this one, or zero for a new module. The page waits for a later completion before
+loading the version list. If an older API returns an empty response, reload the page to
+check the result.
 
 ## Tag webhooks
 
@@ -150,10 +169,29 @@ threads or replicas; every replica claims modules.
 
 ## Upgrading
 
+- **Stop all old API replicas before the first upgraded API starts.** The migration backfills
+  a fixed-length lookup key in `module.normalized_source` and indexes it for tag webhooks.
+  Existing webhook URLs stay in place. An older API can
+  change a module source without updating the index. Allow time and disk space for the index
+  build. Once the new replicas are ready, push a matching tag to a test repository and check
+  that the module refreshes. For modules with a tag prefix, include it in the test tag.
+- **If you rolled back only the API images**, an older replica may have added a module or
+  changed its source after the migration. A second upgrade skips the recorded backfill.
+  Once all replicas are upgraded, check the modules created or edited during the rollback.
+  For each one, save a temporary change to its description, then restore the original
+  description and save again. A real edit recalculates the lookup key. Saving an unchanged
+  source can skip that step. Verify with a matching tag push. If the affected modules are
+  unknown, repeat the repair for all modules.
 - **The fixed interval is gone.** `io.terrakube.api.module.refresh.interval` (`ModuleRefreshInterval`)
   is replaced by the activity-based intervals above. If it is still set, the API logs a deprecation
   warning at startup and keeps using it as the interval after a successful read (failures still use
   `error-interval-minutes`). Remove it to use the new intervals.
+- **Recalculating defaults on 2.35.** Pause module and version changes and drain older API replicas
+  before starting the first 2.35 replica. Wait for Liquibase to finish before resuming writes.
+  If a concurrent edit caused a module to be skipped, make sure at least one upgraded API replica
+  runs the poller (`io.terrakube.api.module.refresh.poller-enabled` defaults to `true`). Choose
+  **Check for new versions** on the module. This only queues the check. Wait for a successful Git
+  read and verify the default before disabling the poller again.
 - **Existing modules start on the active interval.** The `2.35.0` database migration sets
   `last_tag_detected_at` to the upgrade time for every existing module, so they are read every 15
   minutes for the first 30 days, then fall back to 60 and 360 minutes unless a new tag shows up.
@@ -166,6 +204,3 @@ threads or replicas; every replica claims modules.
   refresh their modules on tag pushes right after the upgrade, without any change on the provider. To
   register webhooks for modules, set `ModuleRefreshWebhookEnabled=true`; existing modules join on their
   next **Check for new versions** or source/connection change.
-- **Rolling deploys.** Old and new replicas can run side by side. New replicas poll on their own, so old
-  ones do not slow them down. Old replicas keep refreshing through their per-module jobs until the new
-  ones delete those jobs; a per-module job that fires on a new replica deletes itself.

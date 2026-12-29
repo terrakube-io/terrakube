@@ -8,6 +8,7 @@ import java.util.UUID;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.vcs.VcsType;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -74,8 +75,11 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     // Manual sync. A refresh still running under the old lease then writes nothing, and the module is
     // claimed again on the next tick.
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id = :id")
-    int markDue(@Param("id") UUID id);
+    @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id = :id AND m.organization.id = :organizationId")
+    int markDue(@Param("id") UUID id, @Param("organizationId") UUID organizationId);
+
+    @Query("SELECT m.lastRefresh FROM module m WHERE m.id = :id")
+    Date lastRefreshAtSync(@Param("id") UUID id);
 
     // Webhook-triggered refresh (RepoWebhookService). No clearing: it runs inside webhook transactions that keep
     // using the entities they loaded, and no module entity is saved there.
@@ -83,11 +87,15 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id IN :ids")
     int markDueIds(@Param("ids") List<UUID> ids);
 
-    @Query("SELECT m.id, m.source, m.tagPrefix FROM module m WHERE m.organization.disabled = false")
-    List<Object[]> findIdSourceAndTagPrefix();
+    @Query("SELECT m.id, m.source, m.tagPrefix FROM module m "
+            + "WHERE m.normalizedSource = :source AND m.organization.disabled = false")
+    List<Object[]> findTagTargets(@Param("source") String source);
 
-    @Query("SELECT m FROM module m WHERE m.organization.disabled = false AND m.vcs.vcsType IN :types")
-    List<Module> findAllWithVcsTypeIn(@Param("types") Set<VcsType> types);
+    @EntityGraph(attributePaths = {"organization", "vcs", "vcs.organization"})
+    @Query("SELECT m FROM module m WHERE m.normalizedSource = :source "
+            + "AND m.organization.disabled = false AND m.vcs.vcsType IN :types "
+            + "AND m.vcs.organization.id = m.organization.id")
+    List<Module> findByNormalizedSourceAndVcsTypes(@Param("source") String source, @Param("types") Set<VcsType> types);
 
     @Query("SELECT DISTINCT m.source FROM module m WHERE m.organization.disabled = false AND m.vcs.vcsType IN :types")
     List<String> findSourcesWithVcsTypeIn(@Param("types") Set<VcsType> types);

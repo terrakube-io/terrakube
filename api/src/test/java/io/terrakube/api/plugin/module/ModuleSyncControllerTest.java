@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import io.terrakube.api.rs.vcs.VcsType;
 class ModuleSyncControllerTest {
 
     private final UUID moduleId = UUID.randomUUID();
+    private final UUID organizationId = UUID.randomUUID();
     private ModuleRefreshTransactions transactions;
     private ModuleRefreshProperties properties;
     private ModuleRepository moduleRepository;
@@ -39,7 +41,8 @@ class ModuleSyncControllerTest {
         controller = new ModuleSyncController(transactions, properties, moduleRepository, repoWebhookSyncScheduler);
 
         Organization organization = new Organization();
-        organization.setId(UUID.randomUUID());
+        organization.setId(organizationId);
+        when(transactions.markDue(moduleId, organizationId)).thenReturn(OptionalLong.of(0));
 
         Module module = new Module();
         module.setSource("https://github.com/acme/network.git");
@@ -53,9 +56,9 @@ class ModuleSyncControllerTest {
 
     @Test
     void syncOnlyMarksTheModuleDueWhenWebhooksAreDisabled() {
-        controller.sync("org", moduleId.toString());
+        controller.sync(organizationId.toString(), moduleId.toString());
 
-        verify(transactions).markDue(moduleId);
+        verify(transactions).markDue(moduleId, organizationId);
         verify(repoWebhookSyncScheduler, never()).scheduleSync(any(), any());
     }
 
@@ -63,9 +66,9 @@ class ModuleSyncControllerTest {
     void syncRegistersTheRepositoryWebhookWhenEnabled() {
         properties.getWebhook().setEnabled(true);
 
-        controller.sync("org", moduleId.toString());
+        controller.sync(organizationId.toString(), moduleId.toString());
 
-        verify(transactions).markDue(moduleId);
+        verify(transactions).markDue(moduleId, organizationId);
         verify(repoWebhookSyncScheduler).scheduleSync("https://github.com/acme/network", null);
     }
 
@@ -73,7 +76,7 @@ class ModuleSyncControllerTest {
     void syncDoesNotRegisterWebhookWhenVcsBelongsToAnotherOrganization() {
         properties.getWebhook().setEnabled(true);
         Organization orgA = new Organization();
-        orgA.setId(UUID.randomUUID());
+        orgA.setId(organizationId);
         Organization orgB = new Organization();
         orgB.setId(UUID.randomUUID());
 
@@ -86,9 +89,9 @@ class ModuleSyncControllerTest {
         module.setVcs(foreignVcs);
         when(moduleRepository.findById(moduleId)).thenReturn(Optional.of(module));
 
-        controller.sync("org", moduleId.toString());
+        controller.sync(organizationId.toString(), moduleId.toString());
 
-        verify(transactions).markDue(moduleId);
+        verify(transactions).markDue(moduleId, organizationId);
         verify(repoWebhookSyncScheduler, never()).scheduleSync(any(), any());
     }
 }

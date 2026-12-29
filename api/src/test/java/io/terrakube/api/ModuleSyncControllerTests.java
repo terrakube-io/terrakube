@@ -55,6 +55,21 @@ class ModuleSyncControllerTests extends ServerApplicationTests {
     }
 
     @Test
+    void queuedResponseReportsTheCompletionThatPrecededTheRequest() {
+        Module module = moduleRepository.findById(moduleId).orElseThrow();
+        long lastRefresh = 1_789_012_345_000L;
+        module.setLastRefresh(new Date(lastRefresh));
+        moduleRepository.saveAndFlush(module);
+
+        long baseline = given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                .when().post("/module/v1/organization/" + ORGANIZATION_ID + "/module/" + moduleId + "/sync")
+                .then().statusCode(202).header("Cache-Control", "no-store")
+                .extract().jsonPath().getLong("lastRefreshEpochMillis");
+        assertThat(baseline).isEqualTo(lastRefresh);
+        assertThat(nextRefresh()).isNull();
+    }
+
+    @Test
     void groupWithoutATeamIsForbidden() {
         assertThat(sync(generatePAT("FAKE_DEVELOPERS"), ORGANIZATION_ID)).isEqualTo(HttpStatus.FORBIDDEN.value());
         assertThat(nextRefresh()).isNotNull();

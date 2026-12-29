@@ -67,11 +67,20 @@ export default function ModuleVersionCheck({ path, selected, lastChecked, onView
     };
 
     async function check() {
-      // A sync queues work without a job ID. The page may predate a scheduled check, so
-      // compare against a fresh reading and never treat an equal (whole-second) stamp as success.
-      const before = Math.max(checkedAt(lastChecked), await lastRefresh());
+      const queued = await axiosAuxiliary.post<{ lastRefreshEpochMillis: number }>(
+        apiUrl(`/module/v1/${path}/sync`),
+        undefined,
+        config
+      );
       if (signal.aborted) return;
-      await axiosAuxiliary.post(apiUrl(`/module/v1/${path}/sync`), undefined, config);
+      // Only the API can read the baseline while invalidating the preceding lease. An
+      // older replica can still accept the request without returning a completion time.
+      const baseline = queued.data?.lastRefreshEpochMillis;
+      if (!Number.isSafeInteger(baseline) || baseline < 0) {
+        finish({ message: "Version check queued. Reload the page in a moment to see the result." });
+        return;
+      }
+      const before = Math.max(checkedAt(lastChecked), baseline);
       for (let delay = 2_000; !signal.aborted; delay = Math.min(delay * 2, 10_000)) {
         await new Promise<void>((resolve) => {
           timer = window.setTimeout(resolve, delay);
