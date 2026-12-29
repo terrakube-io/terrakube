@@ -26,7 +26,7 @@
         <wiremock.version>4.4.5</wiremock.version>
         <jgit.version>8.0.0.202612020050-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
-        <rest-assured.version>6.3.0</rest-assured.version>
+        <rest-assured.version>7.0.1</rest-assured.version>
         <postgresql.version>42.7.15</postgresql.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <quartz.version>2.5.2</quartz.version>
