@@ -22,7 +22,7 @@
     "graphql": "^17.1.0",
     "graphql-ws": "^6.5.0",
     "html-react-parser": "^6.1.12",
-    "html-to-image": "^1.11.13",
+    "html-to-image": "^2.2.5",
     "luxon": "^3.7.2",
     "match-sorter": "^8.3.3",
     "monaco-editor": "^0.58.0",
