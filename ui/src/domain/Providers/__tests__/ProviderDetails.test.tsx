@@ -254,6 +254,29 @@ describe("ProviderDetails for a hosted provider", () => {
     }
   });
 
+  it.each([true, false])("keeps invalid legacy rows manageable without a snippet (valid release %s)", async (mixed) => {
+    const versions = (mixed ? ["main", "1.2.3"] : ["main"]).map((versionNumber) => ({
+      id: versionNumber,
+      type: "version",
+      attributes: { versionNumber, protocols: "5.0" },
+      relationships: { implementation: { data: [{ id: "i1" }] } },
+    }));
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...importedProvider,
+      included: [...versions, { id: "i1", type: "implementation", attributes: { os: "linux", arch: "amd64" } }],
+    });
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    if (mixed) {
+      expect(usage).toHaveTextContent('version = "1.2.3"');
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+      fireEvent.click(await screen.findByText("main", { selector: ".ant-select-item-option-content" }));
+    }
+    expect(usage).toHaveTextContent("not a valid provider release");
+    expect(usage).not.toHaveTextContent('version = "main"');
+    expect(within(usage).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+  });
+
   it("does not offer install instructions for an unpublished version", async () => {
     (getProvider as jest.Mock).mockResolvedValue({
       ...hostedProvider,

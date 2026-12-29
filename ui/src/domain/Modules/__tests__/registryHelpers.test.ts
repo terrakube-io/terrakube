@@ -46,6 +46,19 @@ describe("parseProviderDescription", () => {
 });
 
 describe("isModuleVersion", () => {
+  it("applies the API's integer bounds to each component", () => {
+    expect(isModuleVersion("2147483647.2147483647.2147483647")).toBe(true);
+    expect(isModuleVersion("2147483648.1.1")).toBe(false);
+    expect(isModuleVersion("1.2147483648.1")).toBe(false);
+    expect(isModuleVersion("1.1.2147483648")).toBe(false);
+  });
+
+  it("breaks precedence ties by spelling in either input order", () => {
+    const releases = ["1.0.0", "1.0.0+build-a", "1.0.0+build-b", "v1.0.0"];
+    expect([...releases].sort(compareDefaultVersions)).toEqual(releases);
+    expect([...releases].reverse().sort(compareDefaultVersions)).toEqual(releases);
+  });
+
   it.each([null, "", "Version pending", "branch/x", "v1.02.0", "1.2.0-rc..1", "1.0.0-rc.01", "1.0.0+"])(
     "rejects an unusable version %s",
     (value) => {
