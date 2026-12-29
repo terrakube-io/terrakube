@@ -214,7 +214,6 @@ public class RemoteTfeController {
     public ResponseEntity<StateData> createWorkspaceState(@PathVariable("workspaceId") String workspaceId,
             @RequestBody StateData stateData, Principal principal) {
         log.info("Create State /remote/tfe/v2/ {}", workspaceId);
-        log.info("Body: {}", stateData.toString());
         return ResponseEntity.of(Optional.of(remoteTfeService.createWorkspaceState(workspaceId, stateData, (JwtAuthenticationToken) principal)));
     }
 

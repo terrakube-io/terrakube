@@ -206,13 +206,11 @@ public class TerraformStateController {
     @PutMapping(value = "/archive/{archiveId}/terraform.tfstate", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> uploadHostedState(HttpServletRequest httpServletRequest,
             @PathVariable("archiveId") String archiveId) throws IOException {
-        log.info("uploadHostedState for: {}", archiveId);
         Optional<Archive> archive = archiveRepository.findById(UUID.fromString(archiveId));
         if (archive.isPresent()) {
             Archive archiveData = archive.get();
             String terraformState = IOUtils.toString(httpServletRequest.getInputStream(),
                     StandardCharsets.UTF_8.name());
-            log.debug(terraformState);
             storageTypeService.uploadState(
                     archiveData.getHistory().getWorkspace().getOrganization().getId().toString(),
                     archiveData.getHistory().getWorkspace().getId().toString(),
@@ -228,13 +226,11 @@ public class TerraformStateController {
     @PutMapping(value = "/archive/{archiveId}/terraform.json.tfstate", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> uploadJsonHostedState(HttpServletRequest httpServletRequest,
             @PathVariable("archiveId") String archiveId) throws IOException {
-        log.info("uploadJsonHostedState for: {}", archiveId);
         Optional<Archive> archive = archiveRepository.findById(UUID.fromString(archiveId));
         if (archive.isPresent()) {
             Archive archiveData = archive.get();
             String terraformJsonState = IOUtils.toString(httpServletRequest.getInputStream(),
                     StandardCharsets.UTF_8.name());
-            log.debug(terraformJsonState);
             storageTypeService.uploadTerraformStateJson(
                     archiveData.getHistory().getWorkspace().getOrganization().getId().toString(),
                     archiveData.getHistory().getWorkspace().getId().toString(),
