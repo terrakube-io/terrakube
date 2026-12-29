@@ -10,9 +10,10 @@ import feign.jackson.JacksonDecoder;
 import feign.jackson.JacksonEncoder;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
+import io.terrakube.registry.service.cache.RegistryChangeClient;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient;
 import io.terrakube.registry.service.module.RegistryVcsClient;
 import io.terrakube.registry.service.provider.RegistryProviderClient;
-import io.terrakube.registry.service.cache.RegistryChangeClient;
 import io.terrakube.registry.service.ssh.SshHostKeyPinClient;
 import io.terrakube.registry.service.token.RegistryTokenService;
 import io.terrakube.registry.service.token.TokenStatusClient;
@@ -60,6 +61,14 @@ public class TerrakubeClientConfiguration {
         return buildFeignBuilder(restClientProperties, registryTokenService)
                 .options(new Request.Options(5, TimeUnit.SECONDS, 5, TimeUnit.SECONDS, true))
                 .target(SshHostKeyPinClient.class, restClientProperties.getUrl());
+    }
+
+    @Bean
+    public RegistryModuleCatalogClient registryModuleCatalogClient(
+            RestClientProperties properties, RegistryTokenService tokens) {
+        return buildFeignBuilder(properties, tokens)
+                .options(new Request.Options(5, TimeUnit.SECONDS, 5, TimeUnit.SECONDS, false))
+                .target(RegistryModuleCatalogClient.class, properties.getUrl());
     }
 
     @Bean

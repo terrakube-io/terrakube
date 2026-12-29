@@ -123,6 +123,33 @@ public class ModuleAuthorizationService {
                 caller, targetOrgId, instanceOwner, cachedLookupClient);
     }
 
+    /**
+     * A grant names a consumer, never membership of the publisher. Resolve the caller and membership
+     * afresh, bypassing the registry's team and workspace caches. Only module reads use this path.
+     */
+    Optional<CallerClassification> moduleReader(Authentication authentication) {
+        if ("LOCAL".equalsIgnoreCase(authType) || !(authentication instanceof JwtAuthenticationToken token)
+                || !token.isAuthenticated() || terrakubeClient == null) {
+            return Optional.empty();
+        }
+        CallerClassification caller = TerrakubeCallerClassifier.classify(
+                token.getTokenAttributes(), issuerUri, terrakubeClient);
+        return switch (caller.getCallerType()) {
+            case OIDC_USER, PAT_OR_TEAM_TOKEN, WORKSPACE_EXECUTOR -> Optional.of(caller);
+            case FEDERATED -> caller.isFederatedClaimsVerified() ? Optional.of(caller) : Optional.empty();
+            default -> Optional.empty();
+        };
+    }
+
+    boolean hasLiveMembership(CallerClassification caller, String consumerId) {
+        if (caller.getCallerType() == CallerType.WORKSPACE_EXECUTOR
+                && !consumerId.equals(caller.getOrganizationId())) {
+            return false;
+        }
+        return TerrakubeCallerClassifier.isAuthorizedForOrganization(
+                caller, consumerId, instanceOwner, terrakubeClient);
+    }
+
     private String resolveOrganizationId(String organizationName) {
         if (commonSearchService == null || !RegistryPathValidator.isValidIdentifier(organizationName)) {
             return null;

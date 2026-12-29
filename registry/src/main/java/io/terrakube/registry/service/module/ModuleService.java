@@ -1,5 +1,7 @@
 package io.terrakube.registry.service.module;
 
+import io.terrakube.registry.service.git.ModuleVersionDownload;
+
 import java.util.List;
 
 public interface ModuleService {
@@ -13,6 +15,9 @@ public interface ModuleService {
     void evictAvailableVersions(String organizationName, String moduleName, String providerName);
 
     String getModuleVersionPath(String organizationName, String moduleName, String providerName, String version);
+
+    /** Resolve credentials for one exact module ID, folder and published Git object. */
+    ModuleVersionDownload sharedSource(SharedModuleAccess.Tag release);
 
     void updateModuleDownloadCount(String organizationName, String moduleName, String providerName);
 }

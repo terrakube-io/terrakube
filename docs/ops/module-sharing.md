@@ -55,9 +55,36 @@ A grant cannot be edited or moved to another module.
 Revoke existing grants before changing the module's owner, source, folder or
 tag prefix. Review the new contents before sharing again.
 
+## Install from the receiving organisation
+
+Use the publishing organisation in the source address. Sign in to the registry
+with an identity that can read the receiving organisation's modules. Choose a
+stable release and supply the inputs the module requires.
+
+```hcl
+module "network" {
+  source  = "registry.example.org/platform/network/aws"
+  version = "= 1.3.2"
+}
+```
+
+Run `terraform init` or `tofu init` in a new working directory. Try the same
+configuration with an identity outside both organisations to confirm that the
+module stays private. Sharing does not add a copy to the recipient's catalogue.
+
 ## Revoke access
 
 Send a `DELETE` to the collection path followed by `/{grantId}` and check for
 `204 No Content`. A new grant has its own identity. Removing a grant cannot
 recall source files that were already downloaded. If a user has access through
 another organisation or is a member of the publisher, that access still applies.
+Each download ticket is tied to the grant that issued it. Revoking and then
+recreating a grant does not reactivate tickets from the old grant.
+
+## Storage
+
+Keep registry storage private and back it up with the database. Shared archives
+use `shared-modules/` and are bound to the publishing module, release, Git
+commit and folder. Preserve the format markers under `module-sharing/` even
+after revocation. Removing a marker can let the publisher fall back to a ZIP
+cached under an older name. Exclude both prefixes from legacy ZIP cleanup.

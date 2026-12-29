@@ -26,6 +26,12 @@ public class CacheConfig {
      */
     public static final String MODULE_VERSION_REMOVED_CACHE = "isModuleVersionRemoved";
 
+    /** For stable versions, the publisher's archive identity and removal state. Never contains grants. */
+    public static final String MODULE_PUBLICATION_CACHE = "getModulePublication";
+
+    /** Presence of the per-module archive marker, independently of a single version lookup. */
+    public static final String MODULE_ARCHIVE_HISTORY_CACHE = "moduleArchiveHistory";
+
     /** The deprecation warning of one provider, sent with every /versions response. */
     public static final String PROVIDER_WARNINGS_CACHE = "getProviderWarnings";
 
@@ -48,7 +54,8 @@ public class CacheConfig {
 
         // Naming the caches keeps the manager static: an unknown @Cacheable name then fails loudly.
         CaffeineCacheManager cacheManager = new CaffeineCacheManager(MODULE_VERSIONS_CACHE,
-                MODULE_VERSION_PATH_CACHE, MODULE_VERSION_REMOVED_CACHE, PROVIDER_WARNINGS_CACHE, MODULE_DETAILS_CACHE,
+                MODULE_VERSION_PATH_CACHE, MODULE_VERSION_REMOVED_CACHE, MODULE_PUBLICATION_CACHE,
+                MODULE_ARCHIVE_HISTORY_CACHE, PROVIDER_WARNINGS_CACHE, MODULE_DETAILS_CACHE,
                 PROVIDER_VERSIONS_CACHE, PROVIDER_FILE_CACHE, ORGANIZATION_ID_CACHE);
         cacheManager.setCaffeine(Caffeine.newBuilder().recordStats()
                 .expireAfterWrite(10, TimeUnit.MINUTES)
@@ -59,10 +66,13 @@ public class CacheConfig {
                 .expireAfterWrite(versionsTtl)
                 .maximumSize(1000)
                 .build());
-        cacheManager.registerCustomCache(MODULE_VERSION_REMOVED_CACHE, Caffeine.newBuilder().recordStats()
-                .expireAfterWrite(30, TimeUnit.SECONDS)
-                .maximumSize(10000)
-                .build());
+        for (String name : new String[]{MODULE_VERSION_REMOVED_CACHE, MODULE_PUBLICATION_CACHE,
+                MODULE_ARCHIVE_HISTORY_CACHE}) {
+            cacheManager.registerCustomCache(name, Caffeine.newBuilder().recordStats()
+                    .expireAfterWrite(30, TimeUnit.SECONDS)
+                    .maximumSize(10000)
+                    .build());
+        }
         Duration providerTtl = Duration.ofSeconds(openRegistryProperties.getProviderCacheTtlSeconds());
         // Warnings follow the versions they describe: a deprecation shows up as soon as the version list changes.
         for (String name : new String[]{PROVIDER_VERSIONS_CACHE, PROVIDER_FILE_CACHE, PROVIDER_WARNINGS_CACHE}) {

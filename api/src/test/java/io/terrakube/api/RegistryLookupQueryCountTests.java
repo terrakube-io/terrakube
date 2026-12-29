@@ -1,5 +1,7 @@
 package io.terrakube.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.announcement.PublicAnnouncementCacheService;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshPoller;
 import io.terrakube.api.plugin.token.login.CliAuthSessionCleanupTask;
@@ -27,11 +29,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -70,7 +75,7 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
     @MockitoBean
     private AzDevOpsPollingService azDevOpsPollingService;
 
-    // Same shape as the registry's SEARCH_PROVIDER_VERSIONS and SEARCH_ORGANIZATION_MODULE_VERSION queries.
+    // Same shape as the registry version queries.
     private static final String PROVIDER_VERSIONS = """
             { organization(filter: "name==%s") { edges { node { id name
               provider(filter: "name==%s") { edges { node { id name
@@ -83,6 +88,8 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+    @Autowired
+    private JdbcTemplate jdbc;
     @Autowired
     ProviderRepository providerRepository;
     @Autowired
@@ -165,13 +172,16 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
         module.setNextRefresh(new Date(System.currentTimeMillis() + 86_400_000L));
         module = moduleRepository.save(module);
         modules.add(module);
+        var rows = new ArrayList<ModuleVersion>();
         for (int v = 0; v < versions; v++) {
             ModuleVersion version = new ModuleVersion();
             version.setModule(module);
             version.setVersion("1.0." + v);
-            version.setCommit("0000000");
-            moduleVersionRepository.save(version);
+            version.setCommit("a".repeat(40));
+            version.setGitTag("v1.0." + v);
+            rows.add(version);
         }
+        moduleVersionRepository.saveAllAndFlush(rows);
         return module.getName();
     }
 
@@ -244,5 +254,118 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
 
         assertTrue(twenty.statements() - five.statements() <= 2,
                 "5 versions ran " + five.statements() + " statements, 20 versions ran " + twenty.statements());
+    }
+
+    private static final String PUBLISHER = """
+            query ($organizationFilter: String, $moduleFilter: String, $after: StringOrInt!) {
+              organization(filter: $organizationFilter) { edges { node {
+                id name
+                module(filter: $moduleFilter) { edges { node {
+                  id name provider
+                  version(filter: "status!=removed", sort: "id", first: 500, after: $after) {
+                    edges { node { id version } }
+                  }
+                } } }
+              } } }
+            }
+            """;
+
+    private static final String SHARED = """
+            query ($owner: String, $module: String, $release: String, $grant: String,
+                   $grantAfter: StringOrInt!, $grantLimit: StringOrInt!, $after: StringOrInt!) {
+              organization(filter: $owner) { edges { node {
+                id name
+                module(filter: $module) { edges { node {
+                  id name provider tagPrefix folder
+                  share(filter: $grant, sort: "id", first: $grantLimit, after: $grantAfter) {
+                    edges { node { id consumerId } }
+                  }
+                  version(filter: $release, sort: "id", first: 500, after: $after) {
+                    edges { node { id version status gitTag commit } }
+                  }
+                } } }
+              } } }
+            }
+            """;
+
+    private static final String TAG = """
+            query ($organizationFilter: String, $moduleFilter: String, $versionFilter: String) {
+              organization(filter: $organizationFilter) { edges { node {
+                id module(filter: $moduleFilter) { edges { node {
+                  id version(filter: $versionFilter) { edges { node { id version gitTag } } }
+                } } }
+              } } }
+            }
+            """;
+
+    @Test
+    void pagesAreCompleteAndUseBoundedSqlEvenWhenTheModuleHasThousandsOfVersions() throws Exception {
+        String name = seedModule(2005);
+        UUID id = modules.getLast().getId();
+        var consumer = new Organization();
+        consumer.setName("batch-" + UUID.randomUUID().toString().substring(0, 8));
+        consumer = organizationRepository.save(consumer);
+        String grant = UUID.randomUUID().toString();
+        try {
+            jdbc.update("insert into module_share (id, module_id, consumer_id) values (?, ?, ?)",
+                    grant, id.toString(), consumer.getId().toString());
+            String owner = "name==" + ORGANIZATION_NAME;
+            String module = "name==" + name + ";provider==aws";
+            var seen = new HashSet<String>();
+            var shared = new HashMap<>(Map.of("owner", owner, "module", module, "release", "status!=removed",
+                    "grant", "id=isnull=false", "grantAfter", "0", "grantLimit", "500"));
+            for (int offset = 0; offset <= 2000; offset += 500) {
+                String after = Integer.toString(offset);
+                var page = modulePage(PUBLISHER, Map.of("organizationFilter", owner, "moduleFilter", module, "after", after));
+                if (offset != 0) {
+                    shared.put("grant", "id==" + grant);
+                    shared.put("grantLimit", "1");
+                }
+                shared.put("after", after);
+                var granted = modulePage(SHARED, shared);
+                assertEquals(grant, granted.at("/share/edges/0/node/id").asText());
+                var versions = page.at("/version/edges");
+                assertEquals(Math.min(500, 2005 - offset), versions.size());
+                assertEquals(versions.size(), granted.at("/version/edges").size());
+                for (int i = 0; i < versions.size(); i++) {
+                    String version = versions.get(i).at("/node/version").asText();
+                    assertTrue(seen.add(version), "Duplicate module version " + version);
+                    assertEquals(version, granted.at("/version/edges/" + i + "/node/version").asText());
+                }
+            }
+            assertEquals(2005, seen.size());
+
+            shared.put("grant", "consumerId==" + consumer.getId());
+            shared.put("after", "0");
+            shared.put("release", "version==1.0.2004;status!=removed");
+            var exact = modulePage(SHARED, shared);
+            assertEquals(1, exact.at("/version/edges").size());
+            assertEquals(grant, exact.at("/share/edges/0/node/id").asText());
+            var tag = modulePage(TAG, Map.of("organizationFilter", "id==" + ORGANIZATION_ID,
+                    "moduleFilter", "id==" + id, "versionFilter", "version==1.0.2004"));
+            assertEquals(1, tag.at("/version/edges").size());
+            assertEquals("v1.0.2004", tag.at("/version/edges/0/node/gitTag").asText());
+        } finally {
+            organizationRepository.delete(consumer);
+        }
+    }
+
+    private JsonNode modulePage(String query, Map<String, String> variables) throws Exception {
+        String token = generateRegistryToken();
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        try {
+            var response = given().headers("Authorization", "Bearer " + token).contentType("application/json")
+                    .body(Map.of("query", query, "variables", variables)).post("/graphql/api/v1");
+            assertEquals(200, response.statusCode());
+            var body = new ObjectMapper().readTree(response.asByteArray());
+            assertTrue(!body.has("errors"), () -> body.path("errors").toString());
+            long statements = statistics.getPrepareStatementCount();
+            assertTrue(statements <= 7, "A single registry page ran " + statements + " SQL statements");
+            return body.at("/data/organization/edges/0/node/module/edges/0/node");
+        } finally {
+            statistics.setStatisticsEnabled(false);
+        }
     }
 }

@@ -23,6 +23,8 @@ class CacheConfigTest {
                 CacheConfig.MODULE_VERSIONS_CACHE,
                 CacheConfig.MODULE_VERSION_PATH_CACHE,
                 CacheConfig.MODULE_VERSION_REMOVED_CACHE,
+                CacheConfig.MODULE_PUBLICATION_CACHE,
+                CacheConfig.MODULE_ARCHIVE_HISTORY_CACHE,
                 CacheConfig.PROVIDER_WARNINGS_CACHE,
                 CacheConfig.MODULE_DETAILS_CACHE,
                 CacheConfig.PROVIDER_VERSIONS_CACHE,

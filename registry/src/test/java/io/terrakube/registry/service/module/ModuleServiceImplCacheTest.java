@@ -10,8 +10,6 @@ import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.Relationships;
 import io.terrakube.client.model.organization.module.SshData;
-import io.terrakube.client.model.organization.module.version.ModuleVersion;
-import io.terrakube.client.model.organization.module.version.ModuleVersionAttributes;
 import io.terrakube.client.model.organization.vcs.Vcs;
 import io.terrakube.client.model.organization.vcs.VcsAttributes;
 import io.terrakube.client.model.organization.workspace.VcsData;
@@ -128,6 +126,14 @@ class ModuleServiceImplCacheTest {
         }
     }
 
+    private static GraphQLResponse<SearchOrganizationModuleResponse> tagged(String tag) throws Exception {
+        return new ObjectMapper().readValue("""
+                {"data":{"organization":{"edges":[{"node":{"id":"org-id","module":{"edges":[{"node":{
+                    "id":"module-id","version":{"edges":[{"node":{"version":"1.0.0","gitTag":%s}}]}
+                }}]}}}]}}}
+                """.formatted(new ObjectMapper().writeValueAsString(tag)), new TypeReference<>() {});
+    }
+
     @Test
     void concurrentCacheMissesResolveOnce() throws Exception {
         context = new AnnotationConfigApplicationContext(TestConfig.class);
@@ -158,16 +164,7 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        ModuleVersion moduleVersion = new ModuleVersion();
-        ModuleVersionAttributes versionAttributes = new ModuleVersionAttributes();
-        versionAttributes.setVersion("1.0.0");
-        versionAttributes.setGitTag("v1.0.0");
-        moduleVersion.setAttributes(versionAttributes);
-
-        Response<List<ModuleVersion>> versionResponse = new Response<>();
-        versionResponse.setData(List.of(moduleVersion));
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(versionResponse);
+        when(terrakubeClient.searchOrganizationModules(any())).thenReturn(tagged("v1.0.0"));
 
         when(storageService.searchModule(anyString(), anyString(), anyString(), any()))
                 .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
@@ -226,16 +223,7 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        ModuleVersion moduleVersion = new ModuleVersion();
-        ModuleVersionAttributes versionAttributes = new ModuleVersionAttributes();
-        versionAttributes.setVersion("1.0.0");
-        versionAttributes.setGitTag("v1.0.0");
-        moduleVersion.setAttributes(versionAttributes);
-
-        Response<List<ModuleVersion>> versionResponse = new Response<>();
-        versionResponse.setData(List.of(moduleVersion));
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(versionResponse);
+        when(terrakubeClient.searchOrganizationModules(any())).thenReturn(tagged("v1.0.0"));
 
         when(storageService.searchModule(anyString(), anyString(), anyString(), any()))
                 .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
@@ -295,7 +283,7 @@ class ModuleServiceImplCacheTest {
     }
 
     @Test
-    void getModuleVersionPathWithNullGitTagDoesNotThrowException() {
+    void getModuleVersionPathWithNullGitTagDoesNotThrowException() throws Exception {
         context = new AnnotationConfigApplicationContext(TestConfig.class);
         TerrakubeClient terrakubeClient = context.getBean(TerrakubeClient.class);
         CommonSearchService commonSearchService = context.getBean(CommonSearchService.class);
@@ -318,16 +306,7 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        ModuleVersion moduleVersion = new ModuleVersion();
-        ModuleVersionAttributes versionAttributes = new ModuleVersionAttributes();
-        versionAttributes.setVersion("1.0.0");
-        versionAttributes.setGitTag(null);
-        moduleVersion.setAttributes(versionAttributes);
-
-        Response<List<ModuleVersion>> versionResponse = new Response<>();
-        versionResponse.setData(List.of(moduleVersion));
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(versionResponse);
+        when(terrakubeClient.searchOrganizationModules(any())).thenReturn(tagged(null));
 
         org.mockito.ArgumentCaptor<io.terrakube.registry.service.git.ModuleVersionDownload> captor =
                 org.mockito.ArgumentCaptor.forClass(io.terrakube.registry.service.git.ModuleVersionDownload.class);
@@ -364,7 +343,7 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
+        when(terrakubeClient.searchOrganizationModules(any()))
                 .thenReturn(null);
 
         org.mockito.ArgumentCaptor<io.terrakube.registry.service.git.ModuleVersionDownload> captor =
