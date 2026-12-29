@@ -1711,6 +1711,12 @@
           "required": true
         },
         {
+          "name": "share",
+          "target": "module_share",
+          "many": true,
+          "required": false
+        },
+        {
           "name": "ssh",
           "target": "ssh",
           "many": false,
@@ -1727,6 +1733,66 @@
           "target": "module_version",
           "many": true,
           "required": false
+        }
+      ]
+    },
+    {
+      "name": "module_share",
+      "root": false,
+      "idType": {
+        "kind": "string",
+        "format": "uuid"
+      },
+      "attributes": [
+        {
+          "name": "consumerId",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "createdBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "createdDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedBy",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
+          "name": "updatedDate",
+          "type": {
+            "kind": "datetime",
+            "format": "rfc3339-seconds-utc"
+          },
+          "nullable": true,
+          "optional": false
+        }
+      ],
+      "relationships": [
+        {
+          "name": "module",
+          "target": "module",
+          "many": false,
+          "required": true
         }
       ]
     },

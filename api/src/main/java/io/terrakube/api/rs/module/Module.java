@@ -5,6 +5,7 @@ import com.yahoo.elide.core.RequestScope;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.module.ModuleManageHook;
+import io.terrakube.api.rs.hooks.module.ModuleShareSourceHook;
 import io.terrakube.api.rs.hooks.registry.RegistryChangeHook;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
@@ -62,19 +63,23 @@ public class Module extends GenericAuditFields {
     // webhooks are enabled.
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleManageHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ModuleManageHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleShareSourceHook.class)
     @Column(name = "source")
     private String source;
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleManageHook.class)
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleShareSourceHook.class)
     @Column(name = "tag_prefix")
     private String tagPrefix;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleShareSourceHook.class)
     @Column(name = "folder")
     private String folder;
 
     @Column(name = "download_quantity")
     private int downloadQuantity = 0;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleShareSourceHook.class)
     @UpdatePermission(expression = "user is a superuser")
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = RegistryChangeHook.class)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
@@ -92,6 +97,12 @@ public class Module extends GenericAuditFields {
 
     @OneToMany(cascade = {CascadeType.REMOVE}, mappedBy = "module")
     private List<ModuleVersion> version;
+
+    @ReadPermission(expression = "team manage module share OR user is a registry service")
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "team manage module share")
+    @OneToMany(mappedBy = "module")
+    private List<ModuleShare> share;
 
     @Transient
     @ComputedAttribute
