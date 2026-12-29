@@ -6,25 +6,34 @@ import io.terrakube.api.plugin.scheduler.provider.ProviderRefreshService;
 import io.terrakube.api.plugin.scheduler.provider.ProviderRefreshTransactions;
 import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.provider.Provider;
+import io.terrakube.api.rs.provider.implementation.Implementation;
+import io.terrakube.api.rs.provider.implementation.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.quartz.JobBuilder;
 import org.quartz.JobExecutionContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
+import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.equalTo;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -117,6 +126,12 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
         return providerRepository.saveAndFlush(provider);
     }
 
+    private Implementation importedPlatform(Version version, String os, String arch) {
+        var stored = platform(version, os, arch);
+        stored.setAsciiArmor("existing-public-key");
+        return implementationRepository.saveAndFlush(stored);
+    }
+
     @Test
     void refreshFillsPartialAndEmptyVersionsButLeavesRemovedOnesAlone() {
         Provider provider = importedProvider();
@@ -125,7 +140,7 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
         removed.setStatus(VersionStatus.removed);
         versionRepository.saveAndFlush(removed);
         var partial = version(provider, "1.1.0");
-        platform(partial, "linux", "amd64");
+        importedPlatform(partial, "linux", "amd64");
         var empty = version(provider, "1.2.0");
 
         var downloads = new CopyOnWriteArrayList<String>();
@@ -181,7 +196,7 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
     void preservesCommittedVersionsWhenANewerReleaseHasNoUsablePackages() {
         var provider = importedProvider();
         var prior = version(provider, "1.0.0");
-        var kept = platform(prior, "linux", "amd64");
+        var kept = importedPlatform(prior, "linux", "amd64");
         var downloads = new CopyOnWriteArrayList<String>();
         WebClient client = WebClient.builder().exchangeFunction(request -> {
             if (request.url().getPath().endsWith("/versions")) {
@@ -252,7 +267,7 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
                 provider.setRegistryNamespace("replacement");
                 providerRepository.saveAndFlush(provider);
             } else {
-                platform(existing, "linux", "amd64");
+                importedPlatform(existing, "linux", "amd64");
             }
             return response("""
                     {"os":"linux","arch":"amd64","filename":"stale.zip","shasum":"%s",
@@ -292,6 +307,76 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
         }).build();
         refreshWith(provider, client).run();
         assertThat(versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.0.0")).isEmpty();
+    }
+
+    @Test
+    void locksOnlyTheVersionsBeingWrittenUntilTheRefreshCommits(
+            @Autowired PlatformTransactionManager manager, @Autowired JdbcTemplate jdbc) {
+        var provider = importedProvider();
+        var target = version(provider, "1.0.0");
+        var other = version(provider, "2.0.0");
+        var writer = new TransactionTemplate(manager);
+        writer.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        String lock = "select id from version where id = ? for update nowait";
+
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            assertThat(versionRepository.findImportTargets(provider.getId(), List.of("1.0.0")))
+                    .extracting(Version::getId).containsExactly(target.getId());
+            writer.executeWithoutResult(tx -> jdbc.queryForObject(lock, String.class, other.getId().toString()));
+            assertThatThrownBy(() -> writer.executeWithoutResult(
+                    tx -> jdbc.queryForObject(lock, String.class, target.getId().toString())))
+                    // H2 reports a lock timeout. PostgreSQL reports lock_not_available.
+                    .cause().isInstanceOfSatisfying(SQLException.class,
+                            cause -> assertThat(cause.getSQLState()).isIn("HYT00", "55P03"));
+        });
+        writer.executeWithoutResult(tx -> jdbc.queryForObject(lock, String.class, target.getId().toString()));
+    }
+
+    @Test
+    void repairsOnlyTheMissingKeyOfTheSamePackageAndDoesNotKeepDownloadingIt() {
+        var provider = importedProvider();
+        var version = version(provider, "1.0.0");
+        var stored = platform(version, "linux", "amd64");
+        stored.setAsciiArmor("  \t\r\n ");
+        implementationRepository.saveAndFlush(stored);
+        var calls = new CopyOnWriteArrayList<String>();
+        WebClient client = WebClient.builder().exchangeFunction(request -> {
+            if (request.url().getPath().endsWith("/versions")) {
+                return response("""
+                        {"versions":[{"version":"1.0.0","platforms":[{"os":"linux","arch":"amd64"}]}]}
+                        """);
+            }
+            calls.add(request.url().getPath());
+            String data = """
+                    {"os":"linux","arch":"amd64","filename":"%s","shasum":"%s",
+                     "download_url":"https://example.com/p.zip","shasums_url":"https://example.com/SHA256SUMS",
+                     "shasums_signature_url":"https://example.com/SHA256SUMS.sig",
+                     "signing_keys":{"gpg_public_keys":[{"key_id":"ABCDEF0123456789","ascii_armor":"public-key"}]}}
+                    """.formatted(stored.getFilename(), stored.getShasum());
+            return response(switch (calls.size()) {
+                case 1 -> data.replace("public-key", "");
+                case 2 -> data.replace(stored.getShasum(), "2".repeat(64));
+                case 3 -> data.replace(stored.getKeyId(), "1111111111111111");
+                case 4 -> data.replace("/p.zip", "/other.zip");
+                default -> data;
+            });
+        }).build();
+        var refreshProvider = refreshWith(provider, client);
+        for (int i = 1; i <= 4; i++) {
+            refreshProvider.run();
+            assertThat(calls).hasSize(i);
+            assertThat(implementationRepository.findById(stored.getId()).orElseThrow().getAsciiArmor()).isBlank();
+        }
+        refreshProvider.run();
+        refreshProvider.run();
+        assertThat(calls).hasSize(5);
+        assertThat(implementationRepository.findAllByVersionId(version.getId())).singleElement().satisfies(item -> {
+            assertThat(item.getId()).isEqualTo(stored.getId());
+            assertThat(item.getAsciiArmor()).isEqualTo("public-key");
+            assertThat(item.getKeyId()).isEqualTo(stored.getKeyId());
+            assertThat(item.getShasum()).isEqualTo(stored.getShasum());
+            assertThat(item.getDownloadUrl()).isEqualTo(stored.getDownloadUrl());
+        });
     }
 
     private Runnable refreshWith(Provider provider, WebClient client) {

@@ -17,22 +17,43 @@ public interface ProviderVersionRepository extends JpaRepository<Version, UUID> 
     List<Version> findAllByProviderId(UUID providerId);
     long deleteByProviderId(UUID providerId);
 
-    // A refresh needs identity only. Keep signing keys, documentation and large URL fields out of this scan.
+    // A platform with no public key is still missing. Project identities only, even for large keys.
+    // Read the first character on the usual path. Only old keys with leading whitespace need
+    // scanning for all-blank multiline values. Never send the key contents back in this projection.
     record ImportedPlatform(String version, VersionStatus status, String os, String arch) {}
 
     @Query("""
             select v.versionNumber, v.status, i.os, i.arch
             from version v left join v.implementation i
+                on i.asciiArmor is not null
+                and case when substring(i.asciiArmor, 1, 1) not in ('', ' ', :cr, :lf, :tab) then 1
+                         else length(trim(replace(replace(replace(i.asciiArmor, :cr, ''), :lf, ''), :tab, '')))
+                    end > 0
             where v.provider.id = :providerId
             """)
-    List<ImportedPlatform> importedPlatforms(@Param("providerId") UUID providerId);
+    List<ImportedPlatform> importedPlatformsWithKeys(@Param("providerId") UUID providerId,
+            @Param("cr") String cr, @Param("lf") String lf, @Param("tab") String tab);
 
-    // Recheck only the versions being written, after network calls complete and the provider is locked.
+    default List<ImportedPlatform> importedPlatforms(UUID providerId) {
+        return importedPlatformsWithKeys(providerId, "\r", "\n", "\t");
+    }
+
+    // The provider lock alone cannot prevent deletion of one version. Lock just the target rows
+    // in a consistent order, then fetch their platforms. PostgreSQL cannot lock the outer join.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
-            select v from version v left join fetch v.implementation
-            where v.provider.id = :providerId and v.versionNumber in :numbers
+            select v.id from version v
+            where v.provider.id = :providerId and v.versionNumber in :numbers order by v.id
             """)
-    List<Version> findImportTargets(@Param("providerId") UUID providerId, @Param("numbers") List<String> numbers);
+    List<UUID> lockImportTargets(@Param("providerId") UUID providerId, @Param("numbers") List<String> numbers);
+
+    @Query("select v from version v left join fetch v.implementation where v.id in :ids")
+    List<Version> findWithPlatforms(@Param("ids") List<UUID> ids);
+
+    default List<Version> findImportTargets(UUID providerId, List<String> numbers) {
+        var ids = lockImportTargets(providerId, numbers);
+        return ids.isEmpty() ? List.of() : findWithPlatforms(ids);
+    }
 
     List<Version> findAllBySigningKeyId(UUID signingKeyId);
 

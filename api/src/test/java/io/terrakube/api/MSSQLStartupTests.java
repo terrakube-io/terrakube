@@ -164,6 +164,12 @@ class MSSQLStartupTests {
     }
 
     @Test
+    void importedPlatformKeyCheckRunsOnSqlServer(
+            @Autowired io.terrakube.api.repository.ProviderVersionRepository versions) {
+        assertTrue(versions.importedPlatforms(UUID.randomUUID()).isEmpty());
+    }
+
+    @Test
     void fifoDispatchQueriesExecuteSuccessfullyOnSqlServer() {
         Organization organization = new Organization();
         organization.setName("org-" + UUID.randomUUID().toString().substring(0, 8));
