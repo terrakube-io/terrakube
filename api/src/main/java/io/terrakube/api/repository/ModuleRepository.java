@@ -8,6 +8,7 @@ import java.util.UUID;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.vcs.VcsType;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -83,11 +84,15 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id IN :ids")
     int markDueIds(@Param("ids") List<UUID> ids);
 
-    @Query("SELECT m.id, m.source, m.tagPrefix FROM module m WHERE m.organization.disabled = false")
-    List<Object[]> findIdSourceAndTagPrefix();
+    @Query("SELECT m.id, m.source, m.tagPrefix FROM module m "
+            + "WHERE m.normalizedSource = :source AND m.organization.disabled = false")
+    List<Object[]> findTagTargets(@Param("source") String source);
 
-    @Query("SELECT m FROM module m WHERE m.organization.disabled = false AND m.vcs.vcsType IN :types")
-    List<Module> findAllWithVcsTypeIn(@Param("types") Set<VcsType> types);
+    @EntityGraph(attributePaths = {"organization", "vcs", "vcs.organization"})
+    @Query("SELECT m FROM module m WHERE m.normalizedSource = :source "
+            + "AND m.organization.disabled = false AND m.vcs.vcsType IN :types "
+            + "AND m.vcs.organization.id = m.organization.id")
+    List<Module> findByNormalizedSourceAndVcsTypes(@Param("source") String source, @Param("types") Set<VcsType> types);
 
     @Query("SELECT DISTINCT m.source FROM module m WHERE m.organization.disabled = false AND m.vcs.vcsType IN :types")
     List<String> findSourcesWithVcsTypeIn(@Param("types") Set<VcsType> types);

@@ -65,8 +65,15 @@ for review. Drafts skip automatic review. On maintenance branches such as
 `release/2.34.X`, automatic review depends on which configuration CodeRabbit
 loads for the pull request. Coverage can vary, especially for forks.
 
-Maintainers make the final decision. If a suggestion doesn't fit your
-change, reply in the thread and explain why.
+**Keep security concerns private.** CodeRabbit comments and replies are public.
+If you suspect a vulnerability, including one in existing code, follow
+[SECURITY.md](SECURITY.md) to report it privately. If a bot posts sensitive
+details, alert maintainers privately with a link. Avoid quoting the finding
+or asking the bot to elaborate. Do not assume it filed a report.
+
+Maintainers make the final decision. For other feedback, feel free to explain
+in the thread why a suggestion doesn't fit your change. Mention
+`@coderabbitai` if you want the bot to reply.
 
 To control reviews, post one of these commands as a pull request comment.
 

@@ -1831,20 +1831,7 @@ public class RemoteTfeService {
 
             response.getData().setAttributes(responseAttributes);
 
-            log.info("Download State URL: {}", String
-                    .format("%s/tfstate/v1/organization/%s/workspace/%s/state/terraform.tfstate",
-                            apiBaseUrl,
-                            history.getWorkspace().getOrganization().getId().toString(),
-                            history.getWorkspace().getId()));
-
-            log.info("Download State JSON URL: {}", String
-                    .format("%s/tfstate/v1/organization/%s/workspace/%s/state/%s.json",
-                            apiBaseUrl,
-                            history.getWorkspace().getOrganization().getId().toString(),
-                            history.getWorkspace().getId(),
-                            history.getId().toString()));
-
-            log.info(response.toString());
+            log.info("Prepared state version {} for workspace {}", historyId, history.getWorkspace().getId());
             return response;
         } else
             return null;
@@ -1903,7 +1890,7 @@ public class RemoteTfeService {
             responseAttributes.put("status", "finalized");
             currentStateData.getData().setAttributes(responseAttributes);
 
-            log.info(currentStateData.toString());
+            log.info("Prepared current state metadata for workspace {}", workspace.getId());
             return currentStateData;
         } else
             return null;

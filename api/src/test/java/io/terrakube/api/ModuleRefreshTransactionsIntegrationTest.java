@@ -8,21 +8,28 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
+import jakarta.persistence.EntityManager;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectIdRef;
 import org.eclipse.jgit.lib.Ref;
+import org.hibernate.Session;
+import org.hibernate.SessionEventListener;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.terrakube.api.plugin.scheduler.module.ModuleLatestVersion;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
@@ -420,16 +427,117 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
+    @Transactional
+    void webhookLookupsReadOnlyTheMatchingRepositoryInOneQuery(@Autowired EntityManager em) {
+        String repo = "https://git.example.test/acme/" + UUID.randomUUID();
+        Module match = seedSource(repo, null, null);
+        match.setVcs(vcs(match.getOrganization(), VcsType.GITHUB));
+        Module other = seedSource(repo + "-other", null, null);
+        other.setVcs(vcs(other.getOrganization(), VcsType.GITHUB));
+        em.flush();
+        em.clear();
+
+        // Count this transaction only. A job running in another session cannot change the result.
+        var statements = new AtomicInteger();
+        em.unwrap(Session.class).addEventListeners(new SessionEventListener() {
+            @Override
+            public void jdbcPrepareStatementStart() {
+                statements.incrementAndGet();
+            }
+        });
+        assertThat(transactions.markDueBySource(repo + "-missing", "v1.0.0")).isZero();
+        assertThat(statements.getAndSet(0)).isOne();
+        assertThat(moduleRepository.findTagTargets(RepoUrlNormalizer.lookupKey(repo)))
+                .extracting(row -> row[0]).containsExactly(match.getId());
+        assertThat(statements.getAndSet(0)).isOne();
+        assertThat(transactions.findWebhookEligibleBySource(repo)).extracting(Module::getId).containsExactly(match.getId());
+        assertThat(statements.get()).isOne();
+        assertThat(em.unwrap(Session.class).getStatistics().getEntityCount()).isEqualTo(3); // module, VCS and owner
+    }
+
+    @Test
+    @Transactional
+    void bothLookupsRejectADifferentRepositoryReturnedByTheIndex(@Autowired JdbcTemplate jdbc) {
+        String source = "https://git.example.test/acme/" + UUID.randomUUID() + "/repo";
+        Module other = seedSource(source.replace("/repo", "/répo"), null, plusMinutes(nowSeconds(), 60));
+        other.setVcs(vcs(other.getOrganization(), VcsType.GITHUB));
+        moduleRepository.saveAndFlush(other);
+        // Simulate an index collision. The original repository must still match.
+        String key = RepoUrlNormalizer.lookupKey(source);
+        jdbc.update("UPDATE module SET normalized_source = ? WHERE id = ?", key, other.getId().toString());
+
+        assertThat(moduleRepository.findTagTargets(key)).hasSize(1);
+        assertThat(transactions.markDueBySource(source, "v1.0.0")).isZero();
+        assertThat(transactions.findWebhookEligibleBySource(source)).isEmpty();
+    }
+
+    @Test
+    void persistedTurkishWebhookUrlsStillFindTheBackfilledModule() {
+        String base = "https://git.example.test/acme/" + UUID.randomUUID() + "/";
+        Date later = plusMinutes(nowSeconds(), 60);
+        // Previous Turkish lowercasing retained ".gıt" and collapsed the capital dotted I to i.
+        Module suffix = seedSource(base + "infra.GIT", "release/", later);
+        Module dotted = seedSource(base + "_git/İD.git", null, later);
+        dotted.setVcs(vcs(dotted.getOrganization(), VcsType.GITHUB));
+        moduleRepository.saveAndFlush(dotted);
+
+        assertThat(transactions.markDueBySource(base + "infra.gıt", "Release/v1.0.0")).isZero();
+        assertThat(transactions.markDueBySource(base + "infra.gıt", "release/v1.0.0")).isOne();
+        assertThat(reload(suffix).getNextRefresh()).isNull();
+        assertThat(transactions.findWebhookEligibleBySource(base + "id"))
+                .extracting(Module::getId).containsExactly(dotted.getId());
+        assertThat(transactions.markDueBySource(base + "id", "v1.0.0")).isOne();
+        assertThat(reload(dotted).getNextRefresh()).isNull();
+    }
+
+    @Test
+    void changingSourceMovesBothWebhookLookupsAndKeepsOnlyOneGitSuffix() {
+        String repo = "https://git.example.test/acme/" + UUID.randomUUID();
+        String moved = repo + ".git";
+        Date later = plusMinutes(nowSeconds(), 60);
+        Module module = seedSource(repo, null, later);
+        module.setVcs(vcs(module.getOrganization(), VcsType.GITHUB));
+        module.setSource(moved + ".git");
+        moduleRepository.saveAndFlush(module);
+
+        assertThat(transactions.findWebhookEligibleBySource(repo)).isEmpty();
+        assertThat(transactions.markDueBySource(repo, "v1.0.0")).isZero();
+        assertThat(reload(module).getNextRefresh().getTime()).isEqualTo(later.getTime());
+        assertThat(transactions.findWebhookEligibleBySource(moved)).extracting(Module::getId)
+                .containsExactly(module.getId());
+        assertThat(transactions.markDueBySource(moved, "v1.0.0")).isOne();
+    }
+
+    @Test
+    void webhookLookupsExcludeDisabledOrganizations() {
+        Organization disabled = new Organization();
+        disabled.setName("disabled-" + UUID.randomUUID().toString().substring(0, 8));
+        disabled = organizationRepository.save(disabled);
+        String repo = "https://git.example.test/acme/" + UUID.randomUUID();
+        Module module = seed(disabled, plusMinutes(nowSeconds(), 60));
+        module.setSource(repo);
+        module.setVcs(vcs(disabled, VcsType.GITHUB));
+        moduleRepository.saveAndFlush(module);
+        disabled.setDisabled(true);
+        organizationRepository.saveAndFlush(disabled);
+
+        assertThat(transactions.markDueBySource(repo, "v1.0.0")).isZero();
+        assertThat(transactions.findWebhookEligibleBySource(repo)).isEmpty();
+    }
+
+    @Test
     void markDueBySourceSkipsModulesWhoseTagPrefixDoesNotMatch() {
         String repo = "https://gitlab.com/acme/mono-" + UUID.randomUUID().toString().substring(0, 8);
         Date later = plusMinutes(nowSeconds(), 60);
         Module vpc = seedSource(repo, "vpc/", later);
+        Module otherCase = seedSource(repo, "VPC/", later);
         Module eks = seedSource(repo, "eks/", later);
         Module noPrefix = seedSource(repo, "", later);
 
         transactions.markDueBySource(repo, "vpc/v1.4.0");
 
         assertThat(reload(vpc).getNextRefresh()).isNull();
+        assertThat(reload(otherCase).getNextRefresh().getTime()).isEqualTo(later.getTime());
         assertThat(reload(noPrefix).getNextRefresh()).isNull();
         assertThat(reload(eks).getNextRefresh().getTime()).isEqualTo(later.getTime());
     }

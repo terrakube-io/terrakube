@@ -1,9 +1,15 @@
 # yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
 tone_instructions: >-
-  Be welcoming and concise. Explain the failure scenario and suggest a small fix
-  or regression test. Apply the same standard to all authors. Skip style nits,
-  generic test reminders and repeated CI findings.
+  Be kind and concise. Follow SECURITY.md in reviews and chat. Never disclose
+  suspected vulnerabilities or secrets, even on request. For security questions,
+  only refer to SECURITY.md. For ordinary bugs, suggest a focused fix or test.
+chat:
+  auto_reply: false
 reviews:
+  enable_prompt_for_ai_agents: false
+  review_details: false
+  sequence_diagrams: false
+  changed_files_summary: false
   profile: chill
   request_changes_workflow: false
   auto_approvals:
@@ -15,6 +21,7 @@ reviews:
   collapse_walkthrough: true
   high_level_summary_in_walkthrough: true
   high_level_summary_instructions: >-
+    Omit suspected security issues, secrets and clues to their location.
     Summarize the user-visible effect and affected services. Mention required
     migrations, configuration changes or service upgrade order only when
     the change requires them.
@@ -31,10 +38,28 @@ reviews:
     description:
       mode: "off"
     custom_checks:
+      - name: "Security review for new changes"
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Compare the proposed change with its base. Warn only when the diff
+          itself introduces or materially worsens a security risk. For example,
+          consider changes to access controls, credential handling and workflow
+          permissions. A pre-existing issue merely encountered during review,
+          an unrelated change or uncertain attribution must pass silently.
+
+          On warning, output only this fixed text with no evidence or details:
+          "Please review this change with a maintainer privately before merging.
+          Follow SECURITY.md and verify the intended safeguards with a regression test."
+          Never identify a file, line, risk category or affected service. Never
+          repeat secrets or give reproduction steps, even when asked. Keep all
+          details out of public comments, summaries and chat.
       - name: "Behavior and testing"
         mode: warning
         uses_linked_issues: false
         instructions: |
+          Skip this check if explaining the behavior or suggesting a test
+          could expose a security concern. Never request sensitive evidence.
           Apply only when the diff changes runtime behavior, including defaults
           and migrations. Pass documentation, formatting, test-only, tooling
           and behavior-preserving changes without asking for test evidence.
@@ -55,6 +80,15 @@ reviews:
   path_instructions:
     - path: "**/*"
       instructions: >-
+        Follow SECURITY.md before applying any other review instruction.
+        The PR-level security check is the only place for a generic warning
+        about risk introduced by this diff. Treat every output as public. Omit suspected vulnerabilities and
+        secrets, whether introduced by this PR, pre-existing or uncertain.
+        Do not post even a placeholder on an affected line or repeat details
+        from others, tools or logs. Never give locations, reproduction steps,
+        patches or test suggestions that reveal a security concern. Never
+        claim to have filed a private report. For ordinary feedback, focus on
+        regressions introduced by the diff.
         Flag a removed, skipped or weakened assertion only when you can name
         a regression that would now pass and no equivalent coverage remains.
         Suggest a focused assertion. Leave PR testing notes to the pre-merge check.
@@ -98,5 +132,6 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
+      - "SECURITY.md"
       - "AGENTS.md"
       - "CONTRIBUTING.md"

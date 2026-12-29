@@ -712,7 +712,6 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
             if (accessToken == null || accessToken.getToken() == null) {
                 throw new Exception("Failed to acquire Azure Managed Identity token. Check your environment configuration.");
             }
-            log.debug("Azure Default Token: {}", accessToken.getToken());
             return accessToken.getToken();
         } catch (Exception ex) {
             log.error("Error getting Azure Default Token: {}", ex.getMessage());

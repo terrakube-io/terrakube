@@ -53,6 +53,11 @@
   font-size: 10px;
 }
 
+.hosted-upload-drawer .ant-drawer-title,
+.hosted-upload-drawer .ant-drawer-body {
+  overflow-wrap: anywhere;
+}
+
 .hosted-upload-alert {
   margin-top: 16px;
 }
@@ -78,8 +83,15 @@
 }
 
 .hosted-upload-name {
+  flex: 1 1 260px;
   min-width: 0;
+  font: 12px/1.5 var(--ant-font-family-code, monospace);
   overflow-wrap: anywhere;
+}
+
+.hosted-upload-status {
+  flex: none;
+  white-space: nowrap;
 }
 
 .hosted-upload-progress {
@@ -114,4 +126,40 @@
 
 .hosted-activity-more {
   padding-left: 0;
+}
+
+.hosted-preview-toggle.ant-btn {
+  margin-bottom: 12px;
+  padding-inline: 0;
+}
+
+.hosted-preview {
+  margin-bottom: 16px;
+}
+
+.hosted-preview-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+}
+
+.hosted-preview-fields > :last-child {
+  grid-column: 1 / -1;
+}
+
+.hosted-preview-fields label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.hosted-preview summary {
+  width: fit-content;
+  color: var(--tk-link);
+  cursor: pointer;
+}
+
+.hosted-preview pre {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  font-size: 12px;
 }
