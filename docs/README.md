@@ -21,6 +21,7 @@ The full user and administrator documentation is at [docs.terrakube.io](https://
 | [API response compression](ops/api-response-compression.md) | A plan or apply's structured output or a large JSON:API response is slow to load, or you want to know what compresses and what deliberately does not. |
 | [Single-domain route table](single-domain/README.md) | You add an endpoint under a new root path, or change single-domain routing. |
 | [Module version refresh](ops/module-version-refresh.md) | A new module tag does not show up as a version, a module page shows a refresh error, or you are upgrading from the fixed refresh interval. |
+| [Choosing a registry version](ops/registry-versions.md) | You want to install a stable module or provider, try a prerelease or check why a package is missing. |
 | [Registry caching and revalidation](ops/registry-caching.md) | You want to know how long the registry caches module and provider lookups, how `ETag` and `Cache-Control` behave, or why a module's download count lags. |
 | [Registry direct storage download](ops/registry-direct-storage-download.md) | You want module downloads to go straight to object storage instead of through the registry. |
 | [Publishing custom providers](ops/registry-provider-publishing.md) | You want to publish a provider your organization built, sign it, install it, or size the API and its storage for it. |
