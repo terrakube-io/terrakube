@@ -1,0 +1,112 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { message } from "antd";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { PublicProviderDetails } from "../PublicProviderDetails";
+import { getProviderVersions, getPublicProvider, importProvider, listProviders } from "../providerService";
+
+jest.mock("@/modules/permissions/useOrgPermissions", () => ({
+  useOrgPermissions: () => ({ permissions: { manageProvider: true } }),
+}));
+
+jest.mock("../providerService", () => ({
+  ...jest.requireActual("../providerService"),
+  getProviderVersions: jest.fn(),
+  getPublicProvider: jest.fn(),
+  importProvider: jest.fn(),
+  listProviders: jest.fn(),
+}));
+
+const add = importProvider as jest.Mock;
+const list = listProviders as jest.Mock;
+const versions = getProviderVersions as jest.Mock;
+const linux = [{ os: "linux", arch: "amd64" }];
+const originalEnv = window._env_;
+
+beforeEach(() => {
+  window._env_ = { ...originalEnv, REACT_APP_REGISTRY_URI: "https://registry.example.test:8443" };
+  jest.resetAllMocks();
+  jest.spyOn(message, "warning").mockImplementation(jest.fn());
+  jest.spyOn(message, "success").mockImplementation(jest.fn());
+  (getPublicProvider as jest.Mock).mockResolvedValue({ name: "example", namespace: "vendor", version: "3.0.0" });
+  list.mockResolvedValue({ data: [] });
+  versions.mockResolvedValue({
+    versions: [
+      { version: "4.0.0-beta.1", platforms: linux },
+      { version: "3.0.0", platforms: [] },
+      { version: "2.0.0", platforms: linux },
+    ],
+  });
+});
+
+afterEach(() => {
+  window._env_ = originalEnv;
+  jest.restoreAllMocks();
+});
+
+function openProvider() {
+  render(
+    <MemoryRouter initialEntries={["/acme/vendor/example"]}>
+      <Routes>
+        <Route path="/:orgid/:namespace/:name" element={<PublicProviderDetails organizationName="Acme" />} />
+        <Route path="/organizations/acme/registry/providers/saved" element={<div>Imported provider</div>} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+async function confirmImport() {
+  fireEvent.click(await screen.findByRole("button", { name: "Add to Terrakube" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/vendor \/ example · 2.0.0/)).toBeInTheDocument();
+  expect(within(dialog).getByText("linux/amd64")).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+}
+
+it("defaults to the newest supported stable release and names the packages still missing", async () => {
+  add.mockResolvedValue({ provider: { id: "saved" }, missingPlatforms: ["darwin/arm64"] });
+  openProvider();
+  await confirmImport();
+  expect(await screen.findByText("Imported provider")).toBeInTheDocument();
+  expect(message.warning).toHaveBeenCalledWith(expect.stringContaining("darwin/arm64"), 8);
+  expect(message.success).not.toHaveBeenCalled();
+});
+
+it("keeps the dialog open for a retry when no platform could be saved", async () => {
+  add.mockRejectedValue(new Error("No platform metadata could be downloaded. Try again."));
+  openProvider();
+  await confirmImport();
+  expect(await screen.findByText("No platform metadata could be downloaded. Try again.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+  expect(message.success).not.toHaveBeenCalled();
+});
+
+it("labels a prerelease explicitly and retains the registry port in its exact version snippet", async () => {
+  versions.mockResolvedValue({ versions: [{ version: "4.0.0-beta.1", platforms: linux }] });
+  (getPublicProvider as jest.Mock).mockResolvedValue({ version: "4.0.0-beta.1" });
+  openProvider();
+  expect(await screen.findByText("4.0.0-beta.1 (prerelease)")).toBeInTheDocument();
+  expect(screen.getByText(/registry.example.test:8443\/acme\/example/)).toHaveTextContent('version = "4.0.0-beta.1"');
+  expect(screen.queryByText(/\(latest\)/)).not.toBeInTheDocument();
+});
+
+it("links to a saved provider when a timeout hides the commit", async () => {
+  list
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: [{ id: "saved", attributes: { name: "example" } }] });
+  add.mockRejectedValue(new Error("Timeout"));
+  openProvider();
+  await confirmImport();
+  expect(await screen.findByText("In your registry")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add to Terrakube" })).not.toBeInTheDocument();
+  expect(add).toHaveBeenCalledTimes(1);
+});
+
+it("disables import and hides the snippet if no platform is supported", async () => {
+  versions.mockResolvedValue({ versions: [{ version: "1.0.0", platforms: [{ os: "other", arch: "arm" }] }] });
+  openProvider();
+  expect(
+    await screen.findByText("No supported platform packages are available for this provider.")
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add to Terrakube" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+});

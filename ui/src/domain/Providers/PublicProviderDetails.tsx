@@ -1,6 +1,6 @@
 import { CheckCircleOutlined, CloudOutlined, CopyOutlined, ExportOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Modal, Select, Tag, Tooltip, Typography, message } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import { LinkButton } from "@/components/navigation/LinkButton";
@@ -8,8 +8,20 @@ import { copyValue } from "@/modules/utils/clipboard";
 import { relativeTime } from "@/modules/utils/dates";
 import { formatCount } from "@/modules/utils/formatCount";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
-import { compareVersions } from "../Workspaces/Workspaces";
-import { getProviderVersions, getPublicProvider, importProvider, listProviders } from "./providerService";
+import {
+  compareDefaultVersions,
+  isPrerelease,
+  registryHostname,
+  versionLabel,
+  versionSelectProps,
+} from "../Modules/registryHelpers";
+import {
+  getProviderVersions,
+  getPublicProvider,
+  importPlatforms,
+  importProvider,
+  listProviders,
+} from "./providerService";
 import { ProviderModel, TerraformRegistryProviderDetails, TerraformRegistryProviderVersions } from "./types";
 import "./PublicProviderDetails.css";
 
@@ -38,12 +50,17 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
   const [error, setError] = useState<string>();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [importFailed, setImportFailed] = useState(false);
+  const [importError, setImportError] = useState<string>();
+  const pending = useRef<symbol | null>(null);
 
   useEffect(() => {
     if (!orgid || !namespace || !name) return;
     let stale = false;
     setLoading(true);
+    setError(undefined);
+    setConfirmOpen(false);
+    setImporting(false);
+    setImportError(undefined);
     Promise.all([
       getPublicProvider(namespace, name),
       getProviderVersions(namespace, name),
@@ -54,16 +71,18 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
         if (stale) return;
         setLatest(provider);
         setDetails(provider);
-        setVersions(versionData);
-        // The registry reports its latest stable release; fall back to the highest listed version.
-        const sorted = (versionData.versions ?? []).map((v) => v.version).sort((a, b) => compareVersions(b, a));
-        setSelectedVersion(provider.version || sorted[0]);
+        const releases = (versionData.versions ?? [])
+          .filter((v) => typeof v?.version === "string")
+          .sort((a, b) => compareDefaultVersions(a.version, b.version));
+        setVersions({ versions: releases });
+        setSelectedVersion(releases.find((v) => importPlatforms(v).length > 0)?.version);
         setExistingProviderId(existing.data.find((p) => p.attributes.name.toLowerCase() === name.toLowerCase())?.id);
       })
       .catch(() => !stale && setError(`Could not load ${namespace}/${name} from the public registry.`))
       .finally(() => !stale && setLoading(false));
     return () => {
       stale = true;
+      pending.current = null;
     };
   }, [orgid, namespace, name]);
 
@@ -76,6 +95,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
     }
     // Ignore responses for a version the user has already switched away from.
     let stale = false;
+    setDetails(undefined);
     getPublicProvider(namespace, name, selectedVersion)
       .then((d) => !stale && setDetails(d))
       .catch(() => !stale && setDetails(undefined));
@@ -86,46 +106,79 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
 
   const versionOptions = useMemo(
     () =>
-      (versions?.versions ?? [])
-        .map((v) => v.version)
-        .sort((a, b) => compareVersions(b, a))
-        .map((v) => ({ value: v, label: v === latest?.version ? `${v} (latest)` : v })),
+      (versions?.versions ?? []).map((v) => {
+        const disabled = !importPlatforms(v).length;
+        const suffix = disabled
+          ? " (no supported platforms)"
+          : v.version === latest?.version && !isPrerelease(v.version)
+            ? " (latest)"
+            : "";
+        return { value: v.version, label: versionLabel(v.version) + suffix, disabled };
+      }),
     [versions, latest]
   );
 
-  const registryHostname = useMemo(() => {
-    try {
-      return new URL(window._env_.REACT_APP_REGISTRY_URI).hostname;
-    } catch {
-      return "registry.example.com";
-    }
-  }, []);
-
+  const selected = versions?.versions.find((v) => v.version === selectedVersion);
   const snippet = `terraform {
   required_providers {
     ${name} = {
-      source  = "${registryHostname}/${organizationName.toLowerCase()}/${name}"
+      source  = "${registryHostname()}/${organizationName.toLowerCase()}/${name}"
       version = "${selectedVersion ?? ""}"
     }
   }
 }`;
 
   const handleImport = async () => {
-    if (!orgid || !namespace || !name || !selectedVersion || !versions) return;
+    if (
+      !orgid ||
+      !namespace ||
+      !name ||
+      !selectedVersion ||
+      !versions ||
+      !permissions.manageProvider ||
+      existingProviderId ||
+      pending.current
+    )
+      return;
+    const request = Symbol();
+    pending.current = request;
     setImporting(true);
-    setImportFailed(false);
+    setImportError(undefined);
     try {
       const description = latest?.description || (latest?.source ? `Source: ${latest.source}` : `${namespace}/${name}`);
-      const { provider } = await importProvider(orgid, namespace, name, selectedVersion, description, versions);
-      message.success(`Provider ${namespace}/${name} ${selectedVersion} added to ${organizationName}`);
+      const { provider, missingPlatforms } = await importProvider(
+        orgid,
+        namespace,
+        name,
+        selectedVersion,
+        description,
+        versions
+      );
+      if (pending.current !== request) return;
+      const added = `Provider ${namespace}/${name} ${selectedVersion} added to ${organizationName}`;
+      if (missingPlatforms.length > 0) {
+        message.warning(`${added}. Terrakube will retry ${missingPlatforms.join(", ")}.`, 8);
+      } else {
+        message.success(added);
+      }
       navigate(`/organizations/${orgid}/registry/providers/${provider.id}`);
     } catch (e) {
-      setImportFailed(true);
-      message.error(e instanceof Error ? e.message : "Failed to add provider");
-      // A partial import may have created the provider; offer it instead of a duplicate Add.
+      if (pending.current !== request) return;
+      setImportError(e instanceof Error ? e.message : "Failed to add provider");
+      // A timeout can hide a successful commit. Offer the saved provider instead of adding it twice.
       const existing = await listProviders(orgid).catch(() => ({ data: [] as ProviderModel[] }));
-      setExistingProviderId(existing.data.find((p) => p.attributes.name.toLowerCase() === name.toLowerCase())?.id);
-      setImporting(false);
+      if (pending.current !== request) return;
+      const saved = existing.data.find((p) => p.attributes.name.toLowerCase() === name.toLowerCase());
+      if (saved) {
+        setExistingProviderId(saved.id);
+        setConfirmOpen(false);
+        message.warning("This provider is already in your registry. Check its versions before trying again.");
+      }
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        setImporting(false);
+      }
     }
   };
 
@@ -176,9 +229,12 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
               >
                 <Button
                   type="primary"
-                  icon={<PlusOutlined />}
+                  icon={<PlusOutlined aria-hidden="true" />}
                   disabled={!selectedVersion || !permissions.manageProvider}
-                  onClick={() => setConfirmOpen(true)}
+                  onClick={() => {
+                    setImportError(undefined);
+                    setConfirmOpen(true);
+                  }}
                 >
                   Add to Terrakube
                 </Button>
@@ -197,12 +253,12 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
               Select version
             </label>
             <Select
+              {...versionSelectProps}
               id="public-provider-version"
               className="public-provider-version"
               value={selectedVersion}
               onChange={setSelectedVersion}
               options={versionOptions}
-              showSearch
             />
 
             <dl className="public-provider-facts">
@@ -231,34 +287,38 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
             </dl>
           </section>
 
-          <section className="public-provider-section">
-            <Typography.Title level={4}>Usage instructions</Typography.Title>
-            <Typography.Paragraph type="secondary">
-              After you add the provider, use this snippet in your Terraform configuration and run{" "}
-              <Typography.Text code>terraform init</Typography.Text>.
-            </Typography.Paragraph>
-            <pre className="public-provider-snippet">{snippet}</pre>
-            <Button
-              icon={<CopyOutlined />}
-              onClick={() =>
-                copyValue(snippet).then(
-                  () => message.success("Configuration copied"),
-                  () => message.error("Could not copy the configuration")
-                )
-              }
-            >
-              Copy configuration
-            </Button>
-          </section>
+          {!selectedVersion ? (
+            <Alert type="info" showIcon title="No supported platform packages are available for this provider." />
+          ) : (
+            <section className="public-provider-section">
+              <Typography.Title level={4}>Usage instructions</Typography.Title>
+              <Typography.Paragraph type="secondary">
+                After you add the provider, use this snippet in your Terraform configuration and run{" "}
+                <Typography.Text code>terraform init</Typography.Text>.
+              </Typography.Paragraph>
+              <pre className="public-provider-snippet">{snippet}</pre>
+              <Button
+                icon={<CopyOutlined aria-hidden="true" />}
+                onClick={() =>
+                  copyValue(snippet).then(
+                    () => message.success("Configuration copied"),
+                    () => message.error("Could not copy the configuration")
+                  )
+                }
+              >
+                Copy configuration
+              </Button>
+            </section>
+          )}
         </div>
       )}
 
       <Modal
-        title="Add public provider to organization"
+        title={`Add provider to ${organizationName}`}
         open={confirmOpen}
         onCancel={importing ? undefined : () => setConfirmOpen(false)}
         closable={!importing}
-        maskClosable={!importing}
+        mask={{ closable: !importing }}
         footer={[
           <Button key="add" type="primary" loading={importing} onClick={handleImport}>
             Add
@@ -268,15 +328,21 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
           </Button>,
         ]}
       >
-        <Typography.Paragraph>
-          You are adding a provider from the public registry to your private registry in the{" "}
-          <strong>{organizationName}</strong> organization.
-        </Typography.Paragraph>
-        <Typography.Text type="secondary">Provider to add:</Typography.Text>
         <Typography.Paragraph strong>
-          {namespace} / {name} · {selectedVersion}
+          {namespace} / {name} · {selectedVersion && versionLabel(selectedVersion)}
         </Typography.Paragraph>
-        {importFailed && <Alert type="error" showIcon title="The provider could not be added." />}
+        <Typography.Paragraph>
+          Terrakube will import the available platforms from the public registry and retry any missing ones on refresh.
+        </Typography.Paragraph>
+        <Typography.Paragraph className="public-provider-packages">
+          {selected &&
+            importPlatforms(selected).map(({ os, arch }) => (
+              <Tag key={os + arch}>
+                {os}/{arch}
+              </Tag>
+            ))}
+        </Typography.Paragraph>
+        {importError && <Alert type="error" showIcon title={importError} />}
       </Modal>
     </PageWrapper>
   );

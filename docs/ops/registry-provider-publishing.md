@@ -245,3 +245,9 @@ The registry's download links use `io.terrakube.registry.ticket-ttl-seconds` (30
 ### Network mirror
 
 The provider network mirror does not serve custom providers. With `TerrakubeProviderMirrorOnly=true` on the executors, runs cannot install them; see [Registry provider network mirror](registry-provider-mirror.md#providers-in-terrakubes-private-provider-registry).
+
+## Importing a public provider
+
+In **Public Registry Search**, open the provider and choose a version. Terrakube selects the newest stable release with a supported platform when one is available. Choose **Add to Terrakube** to [review the platforms](../images/registry/provider-import.png), then **Add** to save the provider, version and available platform metadata together.
+
+If every platform fails, [retry in the open dialog](../images/registry/provider-import-retry.png). No provider was created. If only some fail, Terrakube lists the missing platforms and retries them during refresh. After a timeout, check the existing provider before trying again.
