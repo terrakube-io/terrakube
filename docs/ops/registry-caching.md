@@ -19,6 +19,24 @@ Each registry replica keeps its own in-memory caches.
 
 A missing organization is never cached, so it is looked up again on the next request. Each cache holds at most 1000 entries (10000 for removed versions).
 
+## Picking up new releases
+
+After a module or provider changes, the API records its address in a short-lived
+Redis list. Each registry replica with cached entries checks the API every three
+seconds. A matching entry gets a new cache key, so even an older request still
+in flight cannot refill the current cache with a stale result.
+
+This is best effort. If Redis or the API is unavailable, publication can still
+complete and the normal cache lifetimes apply. A replica that misses the retained
+history (256 changes, expiring after 15 idle minutes) discards its previous lookup
+keys. No registry replica needs direct Redis access or new credentials.
+
+Upgrade the API first. Until both services are upgraded, allow the full cache
+lifetime after publishing. To adjust polling, set
+`io.terrakube.registry.change-feed.interval-seconds` on the registry to a positive
+number of seconds. Set `io.terrakube.registry.change-feed.enabled=false` to use
+expiry alone. These settings do not affect authorization or client-side caches.
+
 ## HTTP revalidation
 
 The registry sends an `ETag` on successful `GET` responses of the discovery, module, provider and readme endpoints. A request with a matching `If-None-Match` gets `304 Not Modified` without a body. Terraform and OpenTofu do not send `If-None-Match`, so their behavior is unchanged; the headers help browsers, proxies and other clients.

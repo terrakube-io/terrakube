@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
@@ -32,6 +33,7 @@ class ModuleRefreshTransactionsTest {
     void findWebhookEligibleBySourceExcludesModulesWithForeignOrMissingVcsOrganization() {
         ModuleRepository moduleRepository = mock(ModuleRepository.class);
         ModuleRefreshTransactions transactions = new ModuleRefreshTransactions(
+                mock(RegistryChangeFeed.class),
                 moduleRepository,
                 mock(ModuleVersionRepository.class),
                 mock(ModuleLatestVersion.class),

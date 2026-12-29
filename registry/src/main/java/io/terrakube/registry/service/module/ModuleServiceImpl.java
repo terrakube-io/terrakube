@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 
 @Slf4j
 @Service
+@org.springframework.cache.annotation.CacheConfig(keyGenerator = "moduleRegistryKeys")
 public class ModuleServiceImpl implements ModuleService {
 
     private static final Pattern GITHUB_OWNER_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,100}$");

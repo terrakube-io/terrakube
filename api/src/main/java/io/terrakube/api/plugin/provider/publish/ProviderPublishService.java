@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.provider.publish;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.state.SizeLimitedInputStream;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.ProviderImplementationRepository;
@@ -94,6 +95,7 @@ public class ProviderPublishService {
     private final SignatureVerifier signatureVerifier;
     private final PackageInspector packageInspector;
     private final ProviderPublishEventRecorder eventRecorder;
+    private final RegistryChangeFeed registryChanges;
     private final ProviderPublishProperties properties;
     private final TransactionTemplate transaction;
     private final Semaphore packageUploads;
@@ -106,6 +108,7 @@ public class ProviderPublishService {
                                   SignatureVerifier signatureVerifier,
                                   PackageInspector packageInspector,
                                   ProviderPublishEventRecorder eventRecorder,
+                                  RegistryChangeFeed registryChanges,
                                   ProviderPublishProperties properties,
                                   PlatformTransactionManager transactionManager,
                                   ObjectMapper objectMapper) {
@@ -116,6 +119,7 @@ public class ProviderPublishService {
         this.signatureVerifier = signatureVerifier;
         this.packageInspector = packageInspector;
         this.eventRecorder = eventRecorder;
+        this.registryChanges = registryChanges;
         this.properties = properties;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -134,12 +138,19 @@ public class ProviderPublishService {
     }
 
     public Outcome publish(Provider provider, String versionNumber, ReleaseFileName file, InputStream body) {
-        return switch (file.role()) {
+        Outcome outcome = switch (file.role()) {
             case CHECKSUMS -> publishChecksums(provider, versionNumber, file, body);
             case SIGNATURE -> publishSignature(provider, versionNumber, file, body);
             case MANIFEST -> publishManifest(provider, versionNumber, file, body);
             case PACKAGE -> publishPackage(provider, versionNumber, file, body);
         };
+        // Storage and the release transaction have both succeeded. A draft or an identical retry
+        // changes nothing in the CLI's version list.
+        if (outcome.result() == Result.published && outcome.versionState() == VersionState.published
+                && provider.getOrganization() != null) {
+            registryChanges.provider(provider.getOrganization().getName(), provider.getName());
+        }
+        return outcome;
     }
 
     // --- checksums file -------------------------------------------------------------------------------------------

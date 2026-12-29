@@ -16,6 +16,7 @@ import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
@@ -43,13 +44,16 @@ public class ModuleRefreshTransactions {
     // scheme://user:secret@host: JGit messages quote the remote URL, which can carry credentials.
     private static final Pattern URL_USER_INFO = Pattern.compile("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\\s]+@");
 
+    private final RegistryChangeFeed registryChanges;
     private final ModuleRepository moduleRepository;
     private final ModuleVersionRepository moduleVersionRepository;
     private final ModuleLatestVersion moduleLatestVersion;
     private final ModuleRefreshProperties moduleRefreshProperties;
 
-    ModuleRefreshTransactions(ModuleRepository moduleRepository, ModuleVersionRepository moduleVersionRepository,
+    ModuleRefreshTransactions(RegistryChangeFeed registryChanges, ModuleRepository moduleRepository,
+            ModuleVersionRepository moduleVersionRepository,
             ModuleLatestVersion moduleLatestVersion, ModuleRefreshProperties moduleRefreshProperties) {
+        this.registryChanges = registryChanges;
         this.moduleRepository = moduleRepository;
         this.moduleVersionRepository = moduleVersionRepository;
         this.moduleLatestVersion = moduleLatestVersion;
@@ -245,6 +249,9 @@ public class ModuleRefreshTransactions {
         }
         if (newVersions.isEmpty() && staleVersions.isEmpty() && retaggedVersions.isEmpty()) {
             log.info("No version changes found for module {}", module.getName());
+        } else if (module.getOrganization() != null) {
+            // One hint for this module, even when a refresh imported a large tag history.
+            registryChanges.module(module.getOrganization().getName(), module.getName(), module.getProvider());
         }
 
         Date lastTagDetectedAt = newVersions.isEmpty() ? module.getLastTagDetectedAt() : now;
