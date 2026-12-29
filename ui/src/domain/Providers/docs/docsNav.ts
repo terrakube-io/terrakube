@@ -1,5 +1,3 @@
-import type { VersionStatusValue } from "@/components/modals/VersionStatusModal";
-import { compareVersionsDesc } from "../../Modules/registryHelpers";
 import { DocsKind, DocsNavEntry } from "../types";
 
 // Navigation order, as public registries show provider documentation.
@@ -175,18 +173,4 @@ export function resolveDocsLink(
   const elsewhere = entries.filter((e) => slugs.includes(e.slug));
   if (elsewhere.length === 1) return withHash({ kind: elsewhere[0].kind, slug: elsewhere[0].slug, found: true });
   return withHash({ kind: currentKind ?? "resource", slug: file, found: false });
-}
-
-type PublishedCandidate = {
-  versionNumber: string;
-  verified?: boolean;
-  status?: VersionStatusValue;
-  platforms: unknown[];
-};
-
-/** The version the reader opens by default: the newest one that is verified, has a platform, and is not removed. */
-export function latestPublishedVersion<T extends PublishedCandidate>(versions: T[]): T | undefined {
-  return versions
-    .filter((v) => v.verified && v.platforms.length > 0 && v.status !== "removed")
-    .sort((a, b) => compareVersionsDesc(a.versionNumber, b.versionNumber))[0];
 }

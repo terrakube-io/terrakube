@@ -87,7 +87,20 @@ The name is the provider's address in the registry. It must be unique in the org
 
 ### From the UI
 
-Open the provider, choose **Publish version**, and select the files from `dist/`. The UI uploads them in the right order and shows the result of each file. Use **Add platform** on a version to upload more packages later.
+Open the provider, choose **Publish version**, and select the files from `dist/`. If you omit the manifest, enter the plugin protocols the provider supports. The UI sends the checksums and signature first, confirms the protocols, then uploads up to two packages at a time. The version becomes installable on each platform as its package is accepted.
+
+**Checking** means the browser has sent the file and is waiting for a response. If a file fails, keep the drawer open. You can replace a refused file with the correct signed artifact and retry just the failed and skipped files. A busy server may ask you to wait before retrying. Use **Add platform** later for other packages listed in the same signed checksums.
+
+### Test a pull request with a signed preview
+
+1. Choose **Publish version → Prepare a preview**. Enter a base version such as `1.5.0`, a label such as `pr42` and the full 40-character commit SHA from the review. **Copy version** gives you a prerelease such as `1.5.0-preview.pr42.g7a153feccad5`.
+2. Have your pipeline verify the checkout against the full SHA and build with that exact version. Keep signing keys in a trusted release step. Terrakube verifies the signature and file hashes. The commit prefix in the version is a label and provides no proof of the source.
+3. Upload the resulting release files with their original names. Ask reviewers to pin `version = "1.5.0-preview.pr42.g7a153feccad5"` in the provider requirement for their test workspace. The preview has the same access rules as other versions of this provider.
+4. Use a fresh version for each new build. For a stable release, build and sign the stable version separately.
+
+| Preparing a preview | Retrying a single platform |
+| --- | --- |
+| ![Preview version and expected release filenames](../images/registry/provider-preview.png) | <img src="../images/registry/provider-retry.png" alt="Retry the refused Linux package without resending the published macOS package" width="260" /> |
 
 ### From a pipeline
 

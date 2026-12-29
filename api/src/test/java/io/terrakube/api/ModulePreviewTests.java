@@ -374,10 +374,12 @@ class ModulePreviewTests extends ServerApplicationTests {
     }
 
     private void sync(String tag) {
+        // Advance to the next poll without forcing a manual sync.
+        Date due = modules.findById(module.getId()).orElseThrow().getNextRefresh();
         Date now = ModuleRefreshTransactions.toSeconds(System.currentTimeMillis());
-        Date lease = new Date(now.getTime() + 120_000);
-        refresh.markDue(module.getId());
-        assertThat(refresh.claim(module.getId(), lease, now)).isTrue();
+        Date poll = due != null && due.after(now) ? due : now;
+        Date lease = new Date(poll.getTime() + 120_000);
+        assertThat(refresh.claim(module.getId(), lease, poll)).isTrue();
         String gitTag = module.getTagPrefix() + "v" + tag;
         Ref ref = new ObjectIdRef.PeeledNonTag(Ref.Storage.NETWORK, "refs/tags/" + gitTag, ObjectId.fromString("a".repeat(40)));
         refresh.recordSuccess(module.getId(), lease, Map.of(tag, new NormalizedVersion(tag, gitTag)), Map.of(gitTag, ref));

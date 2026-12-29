@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet id="2-35-0-module-normalized-source" author="terrakube">
+        <preConditions onFail="MARK_RAN" onError="HALT">
+            <not><columnExists tableName="module" columnName="normalized_source"/></not>
+        </preConditions>
+        <addColumn tableName="module">
+            <column name="normalized_source" type="varchar(64)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="2-35-0-module-normalized-source-backfill" author="terrakube">
+        <customChange class="io.terrakube.api.plugin.scheduler.module.ModuleSourceMigration"/>
+    </changeSet>
+
+    <changeSet id="2-35-0-idx-module-normalized-source" author="terrakube">
+        <preConditions onFail="MARK_RAN" onError="HALT">
+            <not><indexExists tableName="module" indexName="idx_module_normalized_source"/></not>
+        </preConditions>
+        <createIndex tableName="module" indexName="idx_module_normalized_source">
+            <column name="normalized_source"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
