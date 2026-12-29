@@ -1,6 +1,7 @@
 package io.terrakube.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.scheduler.provider.ProviderRefreshJob;
 import io.terrakube.api.plugin.scheduler.provider.ProviderRefreshService;
 import io.terrakube.api.plugin.scheduler.provider.ProviderRefreshTransactions;
@@ -27,6 +28,7 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -41,6 +43,7 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
     private final UUID implementationId = UUID.randomUUID();
 
     @MockitoBean ProviderRefreshService refresh;
+    @MockitoBean RegistryChangeFeed changes;
     @Autowired ProviderRefreshTransactions transactions;
 
     @AfterEach
@@ -156,6 +159,7 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
         }).build();
         Runnable refreshProvider = refreshWith(provider, client);
         refreshProvider.run();
+        verify(changes).provider(ORGANIZATION_NAME, name);
         assertThat(downloads).containsExactlyInAnyOrder("1.1.0/download/darwin/arm64", "1.2.0/download/linux/amd64",
                 "1.3.0/download/linux/amd64", "1.3.0/download/darwin/arm64");
         var added = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.3.0").orElseThrow();
@@ -174,6 +178,8 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
         downloads.clear();
         refreshProvider.run();
         assertThat(downloads).isEmpty();
+        // The second pass repaired three platforms. The last pass changed nothing.
+        verify(changes, times(2)).provider(ORGANIZATION_NAME, name);
     }
 
     @Test

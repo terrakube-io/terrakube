@@ -8,6 +8,7 @@ import io.terrakube.api.rs.hooks.provider.ProviderImplementationManageHook;
 import io.terrakube.api.rs.hooks.provider.ProviderParentGuardHook;
 import com.yahoo.elide.annotation.ReadPermission;
 import com.yahoo.elide.annotation.UpdatePermission;
+import io.terrakube.api.rs.hooks.registry.RegistryChangeHook;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -24,6 +25,9 @@ import java.util.UUID;
 @UpdatePermission(expression = "(team manage provider implementation OR user is a registry service OR user is a super service) AND NOT implementation provider is hosted")
 @DeletePermission(expression = "team manage provider implementation OR ((user is a registry service OR user is a super service) AND NOT implementation provider is hosted)")
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ProviderImplementationManageHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
 @Getter
 @Setter
 @Entity(name = "implementation")

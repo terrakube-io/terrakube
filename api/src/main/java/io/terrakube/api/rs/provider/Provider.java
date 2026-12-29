@@ -1,6 +1,7 @@
 package io.terrakube.api.rs.provider;
 
 import com.yahoo.elide.annotation.*;
+import io.terrakube.api.rs.hooks.registry.RegistryChangeHook;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -24,6 +25,7 @@ import java.util.UUID;
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, hook = ProviderManageHook.class)
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ProviderManageHook.class)
 @Include(rootLevel = false)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
 @Getter
 @Setter
 @Entity(name = "provider")
@@ -34,6 +36,7 @@ public class Provider extends GenericAuditFields {
     private UUID id;
 
     @UpdatePermission(expression = "team manage provider AND NOT provider is hosted")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = RegistryChangeHook.class)
     @Column(name = "name")
     private String name;
 
