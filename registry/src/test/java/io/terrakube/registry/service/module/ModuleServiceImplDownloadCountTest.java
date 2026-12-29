@@ -38,7 +38,8 @@ class ModuleServiceImplDownloadCountTest {
         terrakubeClient = mock(TerrakubeClient.class);
         commonSearchService = mock(CommonSearchService.class);
         moduleService = new ModuleServiceImpl(
-                terrakubeClient, mock(StorageService.class), commonSearchService, mock(RegistryVcsClient.class), null);
+                terrakubeClient, mock(StorageService.class), commonSearchService, mock(RegistryVcsClient.class),
+                mock(RegistryModuleClient.class), null);
         when(commonSearchService.getOrganizationId("org")).thenReturn("org-id");
     }
 

@@ -2,7 +2,6 @@ package io.terrakube.registry.service.inspect;
 
 import io.terrakube.registry.controller.model.module.ModuleDetailsDTO;
 import io.terrakube.registry.plugin.storage.StorageService;
-import io.terrakube.registry.service.module.ModuleService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,8 +17,6 @@ import java.util.zip.ZipOutputStream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 class ModuleInspectorServiceTest {
 
@@ -47,7 +44,7 @@ class ModuleInspectorServiceTest {
             "modules/subnet/nested/extra.tf", "output \"nested\" { value = 1 }\n",
             "modules/nat/main.tf", "variable \"count_nat\" { default = 1 }\n");
 
-    private final ModuleInspectorService service = new ModuleInspectorService(mock(ModuleService.class), mock(StorageService.class));
+    private final ModuleInspectorService service = new ModuleInspectorService(mock(StorageService.class));
 
     @Test
     void rootModuleListsOnlyItsOwnFilesAndDiscoversSubmodules() throws IOException {
@@ -68,18 +65,6 @@ class ModuleInspectorServiceTest {
         assertThat(details.outputs()).extracting(ModuleDetailsDTO.Output::name).containsExactly("nested");
         assertThat(details.resources()).containsExactly(new ModuleDetailsDTO.Resource("aws_subnet", "this"));
         assertThat(details.readme()).isEqualTo("# subnet");
-    }
-
-    @Test
-    void detailsResolvesTheVersionBeforeDownloadingSoTheArchiveExists() throws IOException {
-        ModuleService moduleService = mock(ModuleService.class);
-        StorageService storageService = mock(StorageService.class);
-        when(storageService.downloadModule("org", "vpc", "aws", "1.0.0")).thenReturn(zip(MODULE));
-
-        ModuleDetailsDTO details = new ModuleInspectorService(moduleService, storageService).details("org", "vpc", "aws", "1.0.0", "");
-
-        verify(moduleService).getModuleVersionPath("org", "vpc", "aws", "1.0.0");
-        assertThat(details.variables()).hasSize(1);
     }
 
     @Test

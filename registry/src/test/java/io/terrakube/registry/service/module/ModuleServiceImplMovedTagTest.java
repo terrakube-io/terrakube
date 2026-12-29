@@ -5,30 +5,29 @@ import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.Relationships;
 import io.terrakube.client.model.organization.module.SshData;
-import io.terrakube.client.model.organization.module.version.ModuleVersion;
-import io.terrakube.client.model.organization.module.version.ModuleVersionAttributes;
 import io.terrakube.client.model.organization.workspace.VcsData;
 import io.terrakube.client.model.response.Response;
+import io.terrakube.common.storage.ModuleArchivePath;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.controller.ModuleWebServiceImpl;
+import io.terrakube.registry.controller.StorageExceptionHandler;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.local.LocalStorageServiceImpl;
 import io.terrakube.registry.service.git.GitServiceImpl;
 import io.terrakube.registry.service.inspect.ModuleInspectorService;
 import io.terrakube.registry.service.search.CommonSearchService;
+import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.cache.CacheManager;
-import org.springframework.cache.annotation.EnableCaching;
-import org.springframework.cache.interceptor.SimpleKey;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -37,74 +36,100 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+import static io.terrakube.registry.service.module.ModuleVersionResponses.response;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.version;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Downloads after the API deleted the archive of a version whose tag moved, with a real repository, clone, local
- * storage and a warm path cache.
+ * Downloads around a tag that moves, or is deleted and created again, with two registry replicas on one storage. The
+ * repository, the clones, the storage and the caches are real; the API is a stub that this test refreshes.
  */
 class ModuleServiceImplMovedTagTest {
 
-    private static final String DOWNLOAD = "/terraform/modules/v1/org/module/aws/1.0.0/download";
+    private static final String MODULE = "/terraform/modules/v1/org/module/aws/1.0.0/";
 
     @TempDir
     Path tempDir;
 
     private String userHome;
     private Path repository;
-    private AnnotationConfigApplicationContext context;
-    private TerrakubeClient terrakubeClient;
-    private MockMvc mockMvc;
+    private final RegistryModuleClient api = mock(RegistryModuleClient.class);
+    private final TerrakubeClient terrakubeClient = mock(TerrakubeClient.class);
+    private Replica first;
+    private Replica second;
 
-    @Configuration
-    @EnableCaching
-    static class TestConfig {
-        @Bean
-        CacheManager cacheManager() {
-            return new CacheConfig().cacheManager(new OpenRegistryProperties());
-        }
+    // The version row as the API has it.
+    private String row = UUID.randomUUID().toString();
+    private String commit;
+    private String status = "active";
+    private String folder;
 
-        @Bean
-        TerrakubeClient terrakubeClient() {
-            return mock(TerrakubeClient.class);
-        }
+    /** One registry process: caches and a storage client of its own. */
+    private class Replica {
+        final CacheManager caches = new CacheConfig().cacheManager(new OpenRegistryProperties());
+        final MockMvc mockMvc;
+        // Set to hold the next clone after it fetched the tag and before its archive is stored.
+        volatile CountDownLatch cloned;
+        volatile CountDownLatch resume;
 
-        @Bean
-        CommonSearchService commonSearchService() {
-            return new CommonSearchService(null) {
+        Replica() {
+            GitServiceImpl git = new GitServiceImpl(mock(ServerKeyDatabase.class));
+            StorageService storage = LocalStorageServiceImpl.builder().registryHostname("")
+                    .gitService((download, handler) -> git.withModuleZip(download, zip -> {
+                        CountDownLatch reached = cloned;
+                        if (reached != null) {
+                            cloned = null;
+                            reached.countDown();
+                            await(resume);
+                        }
+                        handler.accept(zip);
+                    })).build();
+            CommonSearchService search = new CommonSearchService(null) {
                 @Override
                 public String getOrganizationId(String organizationName) {
                     return "org-id";
                 }
             };
+            ModuleAuthorizationService authorization = mock(ModuleAuthorizationService.class);
+            when(authorization.isAuthorized(any(), any())).thenReturn(true);
+            ModuleService modules = new ModuleServiceImpl(terrakubeClient, storage, search, mock(RegistryVcsClient.class),
+                    api, caches);
+            mockMvc = MockMvcBuilders.standaloneSetup(new ModuleWebServiceImpl(modules, storage, null, authorization,
+                    new ModuleInspectorService(storage))).setControllerAdvice(new StorageExceptionHandler()).build();
         }
 
-        @Bean
-        StorageService storageService() {
-            return LocalStorageServiceImpl.builder().gitService(new GitServiceImpl(mock(ServerKeyDatabase.class)))
-                    .registryHostname("").build();
+        MockHttpServletResponse request(String path) {
+            try {
+                return mockMvc.perform(get(path)).andReturn().getResponse();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
         }
 
-        @Bean
-        ModuleServiceImpl moduleService(TerrakubeClient terrakubeClient, StorageService storageService,
-                CommonSearchService commonSearchService, CacheManager cacheManager) {
-            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService,
-                    mock(RegistryVcsClient.class), cacheManager);
+        /** What Terraform gets: the archive behind X-Terraform-Get. */
+        String download() {
+            MockHttpServletResponse download = request(MODULE + "download");
+            assertThat(download.getStatus()).isEqualTo(204);
+            MockHttpServletResponse zip = request(download.getHeader("X-Terraform-Get"));
+            assertThat(zip.getStatus()).isEqualTo(200);
+            return mainTf(zip.getContentAsByteArray());
         }
 
-        @Bean
-        ModuleInspectorService moduleInspectorService(ModuleService moduleService, StorageService storageService) {
-            return new ModuleInspectorService(moduleService, storageService);
+        void versionCacheExpires() {
+            caches.getCache(CacheConfig.MODULE_VERSION_CACHE).clear();
         }
     }
 
@@ -113,17 +138,8 @@ class ModuleServiceImplMovedTagTest {
         userHome = System.getProperty("user.home");
         System.setProperty("user.home", tempDir.resolve("home").toString());
         repository = tempDir.resolve("repo");
-
-        context = new AnnotationConfigApplicationContext(TestConfig.class);
-        terrakubeClient = context.getBean(TerrakubeClient.class);
-        ModuleAuthorizationService authorization = mock(ModuleAuthorizationService.class);
-        when(authorization.isAuthorized(any(), any())).thenReturn(true);
-        ModuleService moduleService = context.getBean(ModuleService.class);
-        // Not part of these tests, and it asks the API.
-        context.getBean(CacheManager.class).getCache(CacheConfig.MODULE_VERSION_REMOVED_CACHE)
-                .put(new SimpleKey("org", "module", "aws", "1.0.0"), false);
-        mockMvc = MockMvcBuilders.standaloneSetup(new ModuleWebServiceImpl(moduleService,
-                context.getBean(StorageService.class), null, authorization)).build();
+        first = new Replica();
+        second = new Replica();
 
         ModuleAttributes attributes = new ModuleAttributes();
         attributes.setSource(repository.toUri().toString());
@@ -137,90 +153,216 @@ class ModuleServiceImplMovedTagTest {
         Response<List<Module>> modules = new Response<>();
         modules.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(modules);
-        apiReturnsVersions(true);
+        when(api.search(any())).thenAnswer(invocation -> {
+            synchronized (this) {
+                return row == null ? response("org", "module", folder)
+                        : response("org", "module", folder, version(row, commit, status));
+            }
+        });
     }
 
     @AfterEach
     void tearDown() {
-        context.close();
         System.setProperty("user.home", userHome);
     }
 
     @Test
-    void theNextDownloadAfterTheArchiveWasDeletedGetsTheNewCommit() throws Exception {
-        commitAndTag("first");
-        assertThat(downloadMainTf()).isEqualTo("first");
+    void warmReplicasServeTheNewCommitAfterTheCleanup() throws Exception {
+        refresh(commitAndTag("one"));
+        assertThat(first.download()).isEqualTo("one");
+        assertThat(second.download()).isEqualTo("one");
 
-        commitAndTag("second");
-        deleteArchiveLikeTheApi();
+        Runnable cleanup = refresh(commitAndTag("two"));
+        cleanup.run();
 
-        assertThat(downloadMainTf()).isEqualTo("second");
+        assertThat(first.download()).isEqualTo("two");
+        assertThat(second.download()).isEqualTo("two");
+        assertThat(archives()).hasSize(1);
     }
 
     @Test
-    void aDeletedTagIsNoLongerServedAndItsNewCommitIsOnceItIsCreatedAgain() throws Exception {
-        commitAndTag("first");
-        assertThat(downloadMainTf()).isEqualTo("first");
+    void aDelayedCleanupOnlyDelaysTheNewCommitUntilTheVersionCacheExpires() throws Exception {
+        refresh(commitAndTag("one"));
+        assertThat(first.download()).isEqualTo("one");
+        assertThat(second.download()).isEqualTo("one");
 
-        try (Git git = Git.open(repository.toFile())) {
-            git.tagDelete().setTags("v1.0.0").call();
+        Runnable cleanup = refresh(commitAndTag("two"));
+        assertThat(first.download()).isEqualTo("one");
+        first.versionCacheExpires();
+        second.versionCacheExpires();
+        assertThat(first.download()).isEqualTo("two");
+        assertThat(second.download()).isEqualTo("two");
+
+        cleanup.run();
+        assertThat(archives()).hasSize(1);
+        assertThat(first.download()).isEqualTo("two");
+        assertThat(second.download()).isEqualTo("two");
+    }
+
+    @ParameterizedTest(name = "recreated={0}, cleanupBeforeTheCloneEnds={1}")
+    @CsvSource({"false,true", "false,false", "true,true", "true,false"})
+    void aSlowCloneOfTheOldCommitNeverBringsItBack(boolean recreated, boolean cleanupFirst) throws Exception {
+        refresh(commitAndTag("one"));
+        assertThat(first.download()).isEqualTo("one");
+        assertThat(second.download()).isEqualTo("one");
+        refresh(commitAndTag("two")).run();
+
+        CountDownLatch cloned = new CountDownLatch(1);
+        first.resume = new CountDownLatch(1);
+        first.cloned = cloned;
+        CompletableFuture<String> slow = CompletableFuture.supplyAsync(first::download);
+        await(cloned);
+
+        Runnable cleanup;
+        if (recreated) {
+            cleanup = refresh(null);
+            cleanup.run();
+            assertThat(second.request(MODULE + "download").getStatus()).isEqualTo(404);
+            row = UUID.randomUUID().toString();
+            refresh(commitAndTag("three"));
+        } else {
+            cleanup = refresh(commitAndTag("three"));
         }
-        apiReturnsVersions(false);
-        deleteArchiveLikeTheApi();
-        assertThatThrownBy(this::downloadMainTf).hasStackTraceContaining("1.0.0");
+        if (cleanupFirst) {
+            cleanup.run();
+        }
+        assertThat(second.download()).isEqualTo("three");
 
-        commitAndTag("second");
-        apiReturnsVersions(true);
-        assertThat(downloadMainTf()).isEqualTo("second");
+        first.resume.countDown();
+        assertThat(slow.get(30, TimeUnit.SECONDS)).isEqualTo("three");
+        assertThat(second.download()).isEqualTo("three");
+        cleanup.run();
+        assertThat(first.download()).isEqualTo("three");
+        assertThat(second.download()).isEqualTo("three");
+        assertThat(archives()).hasSize(1);
     }
 
     @Test
-    void moduleDetailsPackTheVersionAgain() throws Exception {
-        commitAndTag("first");
-        downloadMainTf();
-        commitAndTag("output \"second\" {}");
-        deleteArchiveLikeTheApi();
+    void aDeletedVersionIsNotServedEvenWhileItsArchiveIsStillStored() throws Exception {
+        refresh(commitAndTag("one"));
+        String zip = first.request(MODULE + "download").getHeader("X-Terraform-Get");
 
-        assertThat(context.getBean(ModuleInspectorService.class).details("org", "module", "aws", "1.0.0", "").outputs())
-                .extracting(output -> output.name()).containsExactly("second");
+        refresh(null);
+        first.versionCacheExpires();
+
+        assertThat(archives()).hasSize(1);
+        assertThat(first.request(MODULE + "download").getStatus()).isEqualTo(404);
+        assertThat(first.request(zip).getStatus()).isEqualTo(404);
+        assertThat(first.request(MODULE + "details").getStatus()).isEqualTo(404);
     }
 
-    private void apiReturnsVersions(boolean tagExists) {
-        ModuleVersionAttributes attributes = new ModuleVersionAttributes();
-        attributes.setVersion("1.0.0");
-        attributes.setGitTag("v1.0.0");
-        ModuleVersion version = new ModuleVersion();
-        version.setAttributes(attributes);
-        Response<List<ModuleVersion>> versions = new Response<>();
-        versions.setData(tagExists ? List.of(version) : List.of());
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id")).thenReturn(versions);
+    @Test
+    void aTagThatMovedBeforeTheRefreshSawItIsNotStoredUnderTheOldCommit() throws Exception {
+        refresh(commitAndTag("one"));
+        String moved = commitAndTag("two");
+
+        assertThat(first.request(MODULE + "download").getStatus()).isEqualTo(503);
+        assertThat(archives()).isEmpty();
+
+        refresh(moved);
+        assertThat(first.download()).isEqualTo("two");
     }
 
-    private void deleteArchiveLikeTheApi() throws Exception {
-        // The path LocalStorageTypeServiceImpl.deleteModuleVersionStorage deletes in the API.
-        Files.delete(tempDir.resolve("home/.terraform-spring-boot/local/modules/org/module/aws/1.0.0/module.zip"));
+    @Test
+    void anotherModuleFolderIsAnotherArchive() throws Exception {
+        Files.createDirectories(repository.resolve("nested"));
+        Files.writeString(repository.resolve("nested/main.tf"), "nested");
+        refresh(commitAndTag("root"));
+        assertThat(first.download()).isEqualTo("root");
+
+        folder = "nested";
+        first.versionCacheExpires();
+
+        assertThat(first.download()).isEqualTo("nested");
     }
 
-    private void commitAndTag(String content) throws Exception {
+    @Test
+    void moduleDetailsFollowTheTag() throws Exception {
+        refresh(commitAndTag("output \"one\" {}"));
+        assertThat(first.request(MODULE + "details").getContentAsString()).contains("one");
+
+        refresh(commitAndTag("output \"two\" {}")).run();
+
+        assertThat(first.request(MODULE + "details").getContentAsString()).contains("two").doesNotContain("one");
+    }
+
+    @Test
+    void aDeprecatedVersionWithoutATagKeepsTheArchiveOfAnEarlierRelease() throws Exception {
+        String tagged = commitAndTag("old");
+        refresh(tagged);
+        assertThat(first.download()).isEqualTo("old");
+        // Where a release without the commit in the path stored it.
+        Path earlier = moduleDirectory().resolve("1.0.0/module.zip");
+        Files.move(archives().get(0), earlier);
+        deleteTag();
+
+        assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");
+        status = "deprecated";
+        second.versionCacheExpires();
+        assertThat(second.download()).isEqualTo("old");
+
+        Files.delete(earlier);
+        second.versionCacheExpires();
+        assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");
+    }
+
+    /** What the API commits after it read the tag; null when the tag is gone. The cleanup job runs later. */
+    private synchronized Runnable refresh(String newCommit) {
+        String outdated = newCommit == null ? ModuleArchivePath.ofVersion("1.0.0", row)
+                : ModuleArchivePath.ofCommit("1.0.0", row, commit);
+        if (newCommit == null) {
+            row = null;
+        }
+        commit = newCommit;
+        return () -> FileUtils.deleteQuietly(moduleDirectory().resolve(outdated).toFile());
+    }
+
+    private Path moduleDirectory() {
+        return tempDir.resolve("home/.terraform-spring-boot/local/modules/org/module/aws");
+    }
+
+    private List<Path> archives() throws Exception {
+        if (!Files.exists(moduleDirectory())) {
+            return List.of();
+        }
+        try (Stream<Path> files = Files.walk(moduleDirectory())) {
+            return files.filter(Files::isRegularFile).toList();
+        }
+    }
+
+    private String commitAndTag(String content) throws Exception {
         try (Git git = Git.init().setDirectory(repository.toFile()).call()) {
             Files.writeString(repository.resolve("main.tf"), content);
             git.add().addFilepattern(".").call();
             git.commit().setMessage(content).setSign(false).call();
             git.tagDelete().setTags("v1.0.0").call();
-            git.tag().setName("v1.0.0").setAnnotated(false).setSigned(false).call();
+            return git.tag().setName("v1.0.0").setAnnotated(false).setSigned(false).call().getObjectId().getName();
         }
     }
 
-    private String downloadMainTf() throws Exception {
-        String path = mockMvc.perform(get(DOWNLOAD)).andExpect(status().isNoContent())
-                .andExpect(header().exists("X-Terraform-Get")).andReturn().getResponse().getHeader("X-Terraform-Get");
-        byte[] zip = mockMvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+    private void deleteTag() throws Exception {
+        try (Git git = Git.open(repository.toFile())) {
+            git.tagDelete().setTags("v1.0.0").call();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String mainTf(byte[] zip) {
         try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
             for (ZipEntry entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
                 if (entry.getName().equals("main.tf")) {
                     return new String(in.readAllBytes(), StandardCharsets.UTF_8);
                 }
             }
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
         }
         throw new AssertionError("main.tf is not in the served archive");
     }

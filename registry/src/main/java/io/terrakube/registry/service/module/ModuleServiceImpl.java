@@ -10,9 +10,11 @@ import io.terrakube.client.model.organization.module.ModuleRequest;
 import io.terrakube.client.model.organization.ssh.Ssh;
 import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppToken;
 import io.terrakube.client.model.response.Response;
+import io.terrakube.common.storage.ModuleArchivePath;
 import io.terrakube.common.vcs.VcsGitSourceValidator;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import io.terrakube.registry.service.git.InvalidModuleSourceException;
 import io.terrakube.registry.service.git.ModuleVersionDownload;
 import io.terrakube.registry.service.search.CommonSearchService;
@@ -25,15 +27,17 @@ import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.interceptor.SimpleKey;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -50,15 +54,18 @@ public class ModuleServiceImpl implements ModuleService {
     StorageService storageService;
     CommonSearchService commonSearchService;
     RegistryVcsClient registryVcsClient;
+    RegistryModuleClient registryModuleClient;
     CacheManager cacheManager;
 
     @Autowired
     public ModuleServiceImpl(TerrakubeClient terrakubeClient, StorageService storageService,
-            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient, CacheManager cacheManager) {
+            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
+            RegistryModuleClient registryModuleClient, CacheManager cacheManager) {
         this.terrakubeClient = terrakubeClient;
         this.storageService = storageService;
         this.commonSearchService = commonSearchService;
         this.registryVcsClient = registryVcsClient;
+        this.registryModuleClient = registryModuleClient;
         this.cacheManager = cacheManager;
     }
 
@@ -93,24 +100,26 @@ public class ModuleServiceImpl implements ModuleService {
         }
         """;
 
-    public static final String SEARCH_REMOVED_MODULE_VERSION = """
+    public static final String SEARCH_MODULE_VERSION = """
         query ($organizationFilter: String, $moduleFilter: String, $versionFilter: String) {
           organization(filter: $organizationFilter) {
             edges {
               node {
-                id
                 name
                 module(filter: $moduleFilter) {
                   edges {
                     node {
-                      id
                       name
                       provider
+                      folder
                       version(filter: $versionFilter) {
                         edges {
                           node {
                             id
                             version
+                            commit
+                            gitTag
+                            status
                           }
                         }
                       }
@@ -123,34 +132,68 @@ public class ModuleServiceImpl implements ModuleService {
         }
         """;
 
-    // A denylist of removed versions rather than an allowlist of the cached version list: with several
-    // replicas, a new version must be downloadable even where /versions is still cached without it.
-    // Caches here use the default key of all parameters: names joined with '-' collided across
-    // organizations, e.g. org "a-b" module "c" and org "a" module "b-c".
-    @Cacheable(cacheNames = {CacheConfig.MODULE_VERSION_REMOVED_CACHE})
+    /** What decides which archive a version is served from, as the API has it. */
+    private record VersionRow(String id, String version, String commit, String gitTag, String folder, String status) {
+
+        boolean removed() {
+            return "removed".equals(status);
+        }
+
+        String archiveKey() {
+            return ModuleArchivePath.of(version, id, commit, folder);
+        }
+    }
+
+    // Asks for this one version rather than looking at the cached version list: with several replicas, a new
+    // version must be downloadable even where /versions is still cached without it.
     @Override
     public boolean isVersionRemoved(String organizationName, String moduleName, String providerName, String version) {
-        if (!RegistryPathValidator.isValidIdentifier(organizationName)
-                || !RegistryPathValidator.isValidIdentifier(moduleName)
-                || !RegistryPathValidator.isValidIdentifier(providerName)
-                || !RegistryPathValidator.isValidVersion(version)) {
+        if (!isValid(organizationName, moduleName, providerName, version)) {
             return true;
         }
-        GraphQLRequest query = new GraphQLRequest(SEARCH_REMOVED_MODULE_VERSION, Map.of(
-                "organizationFilter", "name==" + organizationName,
-                "moduleFilter", "name==" + moduleName + ";provider==" + providerName,
-                "versionFilter", "version==" + version + ";status==removed"));
-        var orgEdges = terrakubeClient.searchOrganizationModules(query).getData().getOrganization().getEdges().stream()
-                .filter(edge -> edge != null && edge.getNode() != null && organizationName.equals(edge.getNode().getName()))
-                .toList();
-        if (orgEdges.size() != 1) {
-            return false;
+        VersionRow row = cachedVersion(organizationName, moduleName, providerName, version);
+        return row == null || row.removed();
+    }
+
+    private static boolean isValid(String organizationName, String moduleName, String providerName, String version) {
+        return RegistryPathValidator.isValidIdentifiers(organizationName, moduleName, providerName)
+                && RegistryPathValidator.isValidVersion(version);
+    }
+
+    // The key is all parameters: names joined with '-' collided across organizations, e.g. org "a-b" module "c"
+    // and org "a" module "b-c".
+    private VersionRow cachedVersion(String organizationName, String moduleName, String providerName, String version) {
+        VersionRow row = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE)
+                .get(new SimpleKey(organizationName, moduleName, providerName, version), VersionRow.class);
+        return row != null ? row : loadVersion(organizationName, moduleName, providerName, version);
+    }
+
+    private VersionRow loadVersion(String organizationName, String moduleName, String providerName, String version) {
+        VersionRow row = registryModuleClient.search(new RegistryModuleClient.Query(SEARCH_MODULE_VERSION, Map.of(
+                        "organizationFilter", "name==" + organizationName,
+                        "moduleFilter", "name==" + moduleName + ";provider==" + providerName,
+                        "versionFilter", "version==" + version)))
+                .data().organization().edges().stream()
+                .map(RegistryModuleClient.Edge::node)
+                .filter(organization -> organizationName.equals(organization.name()))
+                .flatMap(organization -> organization.module().edges().stream())
+                .map(RegistryModuleClient.Edge::node)
+                .filter(module -> moduleName.equals(module.name()) && providerName.equals(module.provider()))
+                .flatMap(module -> module.version().edges().stream()
+                        .map(RegistryModuleClient.Edge::node)
+                        .filter(node -> version.equals(node.version()))
+                        .map(node -> new VersionRow(node.id(), version, node.commit(), node.gitTag(), module.folder(),
+                                node.status())))
+                .min(Comparator.comparing((VersionRow found) -> !found.removed()).thenComparing(VersionRow::id))
+                .orElse(null);
+        Cache versions = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE);
+        SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, version);
+        if (row == null) {
+            versions.evict(key);
+        } else {
+            versions.put(key, row);
         }
-        return orgEdges.get(0).getNode().getModule().getEdges().stream()
-                .filter(modEdge -> modEdge != null && modEdge.getNode() != null
-                        && moduleName.equals(modEdge.getNode().getName())
-                        && providerName.equals(modEdge.getNode().getProvider()))
-                .anyMatch(moduleEdge -> !moduleEdge.getNode().getVersion().getEdges().isEmpty());
+        return row;
     }
 
     @CacheEvict(cacheNames = {CacheConfig.MODULE_VERSIONS_CACHE})
@@ -201,20 +244,80 @@ public class ModuleServiceImpl implements ModuleService {
         return definitionVersions;
     }
 
-    // sync = true coalesces concurrent cache misses for the same key into a single resolution -
-    // without it, a burst of `terraform init` calls that all miss the cache at once would each
-    // independently repeat the Terrakube API/VCS calls and the S3 HeadObject below.
-    @Cacheable(cacheNames = {CacheConfig.MODULE_VERSION_PATH_CACHE}, sync = true)
+    private static final int MAX_VERSION_CHANGES = 3;
+
+    /** The version points at other code than the archive that was asked for. */
+    private static class VersionChangedException extends RuntimeException {
+    }
+
     @Override
-    public String getModuleVersionPath(String organizationName, String moduleName, String providerName, String version) {
-        if (!RegistryPathValidator.isValidIdentifier(organizationName)
-                || !RegistryPathValidator.isValidIdentifier(moduleName)
-                || !RegistryPathValidator.isValidIdentifier(providerName)
-                || !RegistryPathValidator.isValidVersion(version)) {
+    public ModuleArchive getModuleArchive(String organizationName, String moduleName, String providerName, String version) {
+        if (!isValid(organizationName, moduleName, providerName, version)) {
             throw new IllegalArgumentException("Invalid module path parameters");
         }
-        String moduleVersionPath = "";
+        Cache archives = cacheManager.getCache(CacheConfig.MODULE_VERSION_PATH_CACHE);
+        for (int attempt = 0; attempt < MAX_VERSION_CHANGES; attempt++) {
+            VersionRow row = cachedVersion(organizationName, moduleName, providerName, version);
+            if (row == null || row.removed()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Module version not found: " + version);
+            }
+            SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, row.archiveKey());
+            ModuleArchive cached = archives.get(key, ModuleArchive.class);
+            if (cached != null) {
+                // The API deletes the archive of a version whose tag moved or is gone.
+                if (storageService.moduleExists(organizationName, moduleName, providerName, cached.key())) {
+                    return cached;
+                }
+                archives.evict(key);
+            }
+            try {
+                // Coalesces concurrent misses for the same archive into a single resolution - without it, a burst
+                // of `terraform init` calls would each repeat the Terrakube API/VCS calls and the clone.
+                return archives.get(key, () -> packArchive(organizationName, moduleName, providerName, row));
+            } catch (Cache.ValueRetrievalException e) {
+                if (e.getCause() instanceof VersionChangedException) {
+                    log.info("Version {} of module {}/{} changed while its archive was resolved", version, moduleName, providerName);
+                    continue;
+                }
+                throw e.getCause() instanceof RuntimeException cause ? cause : e;
+            }
+        }
+        throw new StorageUnavailableException("Version " + version + " of module " + moduleName + " keeps changing", null);
+    }
 
+    // The version is read again after the archive is stored. If it changed, the refresh committed first and the new
+    // commit is served instead. If not, the API's cleanup, which starts after that commit, finds this archive.
+    private ModuleArchive packArchive(String organizationName, String moduleName, String providerName, VersionRow row) {
+        requireUnchanged(organizationName, moduleName, providerName, row);
+        ModuleArchive archive;
+        try {
+            archive = storeArchive(organizationName, moduleName, providerName, row);
+        } catch (RuntimeException e) {
+            requireUnchanged(organizationName, moduleName, providerName, row);
+            // A deprecated version stays when its tag is deleted, but only an archive from before the commit was
+            // part of the path can still hold its code. It is deleted like the others when the tag moves.
+            if (!"deprecated".equals(row.status())
+                    || !storageService.moduleExists(organizationName, moduleName, providerName, row.version())) {
+                throw e;
+            }
+            log.warn("Serving the earlier archive of deprecated version {} of module {}/{}: {}", row.version(),
+                    moduleName, providerName, e.getMessage());
+            String downloadUrl = storageService.searchModule(organizationName, moduleName, providerName,
+                    new ModuleVersionDownload(null, row.version(), row.gitTag(), null, null, null, null, row.folder()));
+            archive = new ModuleArchive(downloadUrl, row.version());
+        }
+        requireUnchanged(organizationName, moduleName, providerName, row);
+        return archive;
+    }
+
+    private void requireUnchanged(String organizationName, String moduleName, String providerName, VersionRow row) {
+        VersionRow current = loadVersion(organizationName, moduleName, providerName, row.version());
+        if (current == null || current.removed() || !current.archiveKey().equals(row.archiveKey())) {
+            throw new VersionChangedException();
+        }
+    }
+
+    private ModuleArchive storeArchive(String organizationName, String moduleName, String providerName, VersionRow row) {
         String organizationId = commonSearchService.getOrganizationId(organizationName);
         if (organizationId == null || organizationId.isBlank()) {
             throw new IllegalStateException("Organization not found: " + organizationName);
@@ -225,17 +328,7 @@ public class ModuleServiceImpl implements ModuleService {
         String vcsType = "PUBLIC";
         String accessToken = null;
         String vcsConnectionType = null;
-        String folder = module.getAttributes().getFolder();
         String tagPrefix = module.getAttributes().getTagPrefix();
-
-        String gitTag = Optional.ofNullable(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId(organizationId, module.getId()))
-                .map(Response::getData)
-                .orElseGet(Collections::emptyList)
-                .stream()
-                .filter(moduleVersion -> version.equals(moduleVersion.getAttributes().getVersion()))
-                .findFirst()
-                .map(moduleVersion -> moduleVersion.getAttributes().getGitTag())
-                .orElse(null);
 
         if (module.getRelationships().getVcs().getData() != null) {
             if (registryVcsClient == null) {
@@ -267,22 +360,13 @@ public class ModuleServiceImpl implements ModuleService {
             accessToken = sshInformation.getAttributes().getPrivateKey();
         }
 
-        ModuleVersionDownload download = new ModuleVersionDownload(moduleSource, version, gitTag, vcsType,
-                vcsConnectionType, accessToken, tagPrefix, folder);
-        moduleVersionPath = storageService.searchModule(organizationName, moduleName, providerName, download);
+        ModuleVersionDownload download = new ModuleVersionDownload(moduleSource, row.version(), row.gitTag(), vcsType,
+                vcsConnectionType, accessToken, tagPrefix, row.folder(),
+                ModuleArchivePath.isCommit(row.commit()) ? row.commit() : null, row.archiveKey());
+        String downloadUrl = storageService.searchModule(organizationName, moduleName, providerName, download);
 
-        log.info("Registry Path: {} (resolved git tag: {})", moduleVersionPath, gitTag);
-        return moduleVersionPath;
-    }
-
-    @Override
-    public void evictPathOfMissingArchive(String organizationName, String moduleName, String providerName, String version) {
-        Cache paths = cacheManager.getCache(CacheConfig.MODULE_VERSION_PATH_CACHE);
-        SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, version);
-        // Without a cached path there is nothing to drop, and an evict would undo a resolution that is still running.
-        if (paths.get(key) != null && !storageService.moduleExists(organizationName, moduleName, providerName, version)) {
-            paths.evict(key);
-        }
+        log.info("Registry Path: {} (resolved git tag: {}, commit: {})", downloadUrl, row.gitTag(), row.commit());
+        return new ModuleArchive(downloadUrl, row.archiveKey());
     }
 
     // Downloads not yet written to the API, per module. A download only adds to this map; flushDownloadCounts writes

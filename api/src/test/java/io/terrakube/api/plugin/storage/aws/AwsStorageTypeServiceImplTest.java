@@ -306,9 +306,16 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
-    void deleteModuleVersionStorageDeletesOnlyThatArchive() {
-        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0");
+    void deleteModuleVersionStorageDeletesTheArchivesOfTheFolderAndTheEarlierOne() {
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(ListObjectsV2Response.builder()
+                .contents(S3Object.builder().key("registry/org/mod/prov/1.0.0/row/commit/folder/module.zip").build()).build());
 
+        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
+
+        verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName)
+                .prefix("registry/org/mod/prov/1.0.0/row/commit/").build());
+        verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
+                .key("registry/org/mod/prov/1.0.0/row/commit/folder/module.zip").build());
         verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
                 .key("registry/org/mod/prov/1.0.0/module.zip").build());
         verifyNoMoreInteractions(s3Client);

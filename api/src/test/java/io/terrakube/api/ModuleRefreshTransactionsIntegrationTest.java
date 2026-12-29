@@ -35,6 +35,7 @@ import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
+import io.terrakube.common.storage.ModuleArchivePath;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.module.Module;
@@ -323,6 +324,15 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         return Files.writeString(archive(module, version), "zip");
     }
 
+    /** The archive of a commit, where the registry stores it now. */
+    private static Path archive(Module module, ModuleVersion row, String commit) {
+        return archive(module, ModuleArchivePath.of(row.getVersion(), row.getId().toString(), commit, null));
+    }
+
+    private static void storeArchive(Module module, ModuleVersion row, String commit) throws IOException {
+        storeArchive(module, ModuleArchivePath.of(row.getVersion(), row.getId().toString(), commit, null));
+    }
+
     private List<JobKey> storageJobs(Module module) throws SchedulerException {
         List<JobKey> keys = new ArrayList<>();
         for (JobKey key : scheduler.getJobKeys(GroupMatcher.anyJobGroup())) {
@@ -343,27 +353,35 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     @Test
     void archivesOfDeletedAndMovedTagsAreDeletedAfterTheCommit() throws Exception {
         Module module = seed(null);
-        seedVersion(module, "1.0.0", "v1.0.0");
-        seedVersion(module, "1.1.0", "v1.1.0");
-        seedVersion(module, "1.1.0-beta", "v1.1.0-beta");
-        seedVersion(module, "1.2.0", "1.2.0");
-        seedVersion(module, "1.3.0", "v1.3.0");
-        seedVersion(module, "0.9.0", "v0.9.0", VersionStatus.deprecated, "Tag is gone");
-        seedVersion(module, "0.8.0", "v0.8.0", VersionStatus.deprecated, "Tag has moved");
-        for (String version : List.of("1.0.0", "1.1.0", "1.1.0-beta", "1.2.0", "1.3.0", "1.4.0", "0.9.0", "0.8.0")) {
+        String oldCommit = "0123456789abcdef0123456789abcdef01234567";
+        String newCommit = "fedcba9876543210fedcba9876543210fedcba98";
+        ModuleVersion same = seedVersion(module, "1.0.0", "v1.0.0");
+        ModuleVersion moved = seedVersion(module, "1.1.0", "v1.1.0");
+        ModuleVersion beta = seedVersion(module, "1.1.0-beta", "v1.1.0-beta");
+        ModuleVersion renamed = seedVersion(module, "1.2.0", "1.2.0");
+        ModuleVersion deleted = seedVersion(module, "1.3.0", "v1.3.0");
+        ModuleVersion deprecated = seedVersion(module, "0.9.0", "v0.9.0", VersionStatus.deprecated, "Tag is gone");
+        ModuleVersion deprecatedMoved = seedVersion(module, "0.8.0", "v0.8.0", VersionStatus.deprecated, "Tag has moved");
+        List<ModuleVersion> rows = List.of(same, moved, beta, renamed, deleted, deprecated, deprecatedMoved);
+        for (ModuleVersion row : rows) {
+            storeArchive(module, row, oldCommit);
+        }
+        // A replica that already saw the refresh can store the new archive before the job runs.
+        storeArchive(module, moved, newCommit);
+        // Earlier releases stored one archive for each version.
+        for (String version : List.of("1.0.0", "1.1.0", "1.1.0-beta", "1.2.0", "1.3.0", "0.9.0", "0.8.0")) {
             storeArchive(module, version);
         }
-        // 1.4.0 returns: it has an archive but no row.
         String[] tags = {"v1.0.0", "v1.1.0", "v1.1.0-beta", "v1.2.0", "v1.4.0", "v0.8.0"};
         Map<String, Ref> refs = new HashMap<>(refs(tags));
-        refs.put("v1.1.0", ref("v1.1.0", "fedcba9876543210fedcba9876543210fedcba98"));
-        refs.put("v0.8.0", ref("v0.8.0", "fedcba9876543210fedcba9876543210fedcba98"));
+        refs.put("v1.1.0", ref("v1.1.0", newCommit));
+        refs.put("v0.8.0", ref("v0.8.0", newCommit));
 
         pauseScheduler();
         try {
             refresh(module, canonical(tags), refs);
-            assertThat(storageJobs(module)).hasSize(4);
-            assertThat(archive(module, "1.1.0")).exists();
+            assertThat(storageJobs(module)).hasSize(3);
+            assertThat(archive(module, moved, oldCommit)).exists();
             Module firstImport = seed(null);
             refresh(firstImport, canonical(tags), refs);
             assertThat(storageJobs(firstImport)).isEmpty();
@@ -374,7 +392,6 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         await().atMost(Duration.ofSeconds(60)).until(() -> storageJobs(module).isEmpty());
         assertThat(archive(module, "1.1.0")).doesNotExist();
         assertThat(archive(module, "1.3.0")).doesNotExist();
-        assertThat(archive(module, "1.4.0")).doesNotExist();
         assertThat(archive(module, "0.8.0")).doesNotExist();
         assertThat(archive(module, "1.0.0")).exists();
         assertThat(archive(module, "1.1.0-beta")).exists();
@@ -382,6 +399,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         assertThat(archive(module, "1.2.0")).exists();
         // Nothing could package this one again.
         assertThat(archive(module, "0.9.0")).exists();
+        assertThat(rows).filteredOn(row -> Files.exists(archive(module, row, oldCommit)))
+                .containsExactlyInAnyOrder(same, beta, renamed, deprecated);
+        assertThat(archive(module, moved, newCommit)).exists();
     }
 
     @Test

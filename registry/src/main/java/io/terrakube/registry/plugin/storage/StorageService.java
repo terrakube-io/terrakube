@@ -7,13 +7,18 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.Optional;
 
+/**
+ * {@code moduleVersion} is the key of a {@code ModuleArchive}: the version with its row, commit and folder, or the
+ * version alone for an archive stored before they were part of the path.
+ */
 public interface StorageService {
 
+    /** Packs and stores {@link ModuleVersionDownload#archive()} unless it exists, and returns its registry URL. */
     String searchModule(String organizationName, String moduleName, String providerName, ModuleVersionDownload download);
 
     byte[] downloadModule(String organizationName, String moduleName, String providerName, String moduleVersion);
 
-    /** Whether the module.zip is stored. The API deletes it when the version's tag moved. */
+    /** Whether the module.zip is stored. The API deletes it when the version's tag moved or is gone. */
     boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion);
 
     /**

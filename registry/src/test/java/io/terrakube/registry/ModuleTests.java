@@ -99,20 +99,26 @@ public class ModuleTests extends OpenRegistryApplicationTests{
     ModuleService moduleService;
 
     @Test
-    void onlyVersionsFlaggedAsRemovedAreRemoved() {
+    void versionsThatAreRemovedOrDoNotExistAreRefused() {
         wireMockServer.resetAll();
         stubFor(post(urlPathEqualTo(GRAPHQL_ENDPOINT))
-                .withRequestBody(containing("version==3.3.0;status==removed"))
-                .willReturn(aResponse().withStatus(HttpStatus.SC_OK).withBody(MODULE_SEARCH_BODY)));
+                .withRequestBody(containing("version==3.3.0\""))
+                .willReturn(aResponse().withStatus(HttpStatus.SC_OK).withBody(MODULE_SEARCH_BODY
+                        .replace("\"gitTag\"", "\"status\": \"removed\", \"gitTag\""))));
         stubFor(post(urlPathEqualTo(GRAPHQL_ENDPOINT))
-                .withRequestBody(containing("version==3.4.0;status==removed"))
+                .withRequestBody(containing("version==3.4.0\""))
+                .willReturn(aResponse().withStatus(HttpStatus.SC_OK).withBody(MODULE_SEARCH_BODY
+                        .replace("\"version\": \"3.3.0\"", "\"version\": \"3.4.0\", \"status\": \"deprecated\""))));
+        stubFor(post(urlPathEqualTo(GRAPHQL_ENDPOINT))
+                .withRequestBody(containing("version==3.5.0\""))
                 .willReturn(aResponse().withStatus(HttpStatus.SC_OK).withBody(MODULE_WITHOUT_VERSIONS_BODY)));
 
         assertTrue(moduleService.isVersionRemoved("aws", "vpc", "aws", "3.3.0"));
         assertFalse(moduleService.isVersionRemoved("aws", "vpc", "aws", "3.4.0"));
+        assertTrue(moduleService.isVersionRemoved("aws", "vpc", "aws", "3.5.0"));
         // Anything that could change the RSQL filter is refused without asking the API.
         assertTrue(moduleService.isVersionRemoved("aws", "vpc", "aws", "3.3.0;status==active,version==x"));
-        wireMockServer.verify(2, postRequestedFor(urlPathEqualTo(GRAPHQL_ENDPOINT)));
+        wireMockServer.verify(3, postRequestedFor(urlPathEqualTo(GRAPHQL_ENDPOINT)));
     }
 
     private void stubModuleVersions() {

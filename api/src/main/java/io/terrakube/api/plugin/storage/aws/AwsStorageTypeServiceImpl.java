@@ -369,10 +369,14 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
     }
 
     @Override
-    public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version) {
-        String key = String.format("registry/%s/%s/%s/%s/module.zip", organizationName, moduleName, providerName, version);
-        storageRetryMetrics.withRetry("aws", "delete",
-                () -> s3client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build()));
+    public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version,
+            String archives) {
+        String modulePath = String.format("registry/%s/%s/%s/", organizationName, moduleName, providerName);
+        String key = modulePath + version + "/module.zip";
+        storageRetryMetrics.withRetry("aws", "delete", () -> {
+            deleteFolderFromBucket(modulePath + archives + "/");
+            return s3client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build());
+        });
     }
 
     // A provider package can be hundreds of MiB, far beyond what the client's short read-oriented call timeouts

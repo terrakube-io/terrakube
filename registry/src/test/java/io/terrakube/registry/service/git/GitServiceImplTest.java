@@ -1,5 +1,6 @@
 package io.terrakube.registry.service.git;
 
+import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.transport.CredentialItem;
 import org.eclipse.jgit.transport.CredentialsProvider;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 import java.io.File;
@@ -91,6 +93,46 @@ class GitServiceImplTest {
 
         assertThat(entries).contains("main.tf", "side.tf").noneMatch(name -> name.startsWith(".git/"));
         assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void aTagThatIsNoLongerAtTheRecordedCommitIsNotPackaged(boolean annotated) throws Exception {
+        Path repository = tempDir.resolve("repo");
+        String recorded;
+        String recordedCommit;
+        String moved;
+        try (Git git = Git.init().setDirectory(repository.toFile()).call()) {
+            Files.writeString(repository.resolve("main.tf"), "module");
+            git.add().addFilepattern("main.tf").call();
+            recordedCommit = git.commit().setMessage("first").setSign(false).call().getName();
+            recorded = tag(git, annotated);
+            assertThat(recorded.equals(recordedCommit)).isNotEqualTo(annotated);
+            assertThat(isPackaged(repository, recorded)).isTrue();
+            assertThat(isPackaged(repository, recordedCommit)).isTrue();
+
+            git.commit().setMessage("second").setSign(false).call();
+            moved = tag(git, annotated);
+        }
+
+        assertThatThrownBy(() -> isPackaged(repository, recorded)).isInstanceOf(StorageUnavailableException.class)
+                .hasMessageContaining(recorded).hasMessageContaining(moved);
+        assertThatThrownBy(() -> isPackaged(repository, recordedCommit)).isInstanceOf(StorageUnavailableException.class);
+        assertThat(isPackaged(repository, moved)).isTrue();
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    private static String tag(Git git, boolean annotated) throws Exception {
+        return git.tag().setName("v1.0.0").setAnnotated(annotated).setMessage(annotated ? "release" : null)
+                .setSigned(false).setForceUpdate(true).call().getObjectId().getName();
+    }
+
+    private static boolean isPackaged(Path repository, String commit) throws Exception {
+        List<File> handled = new ArrayList<>();
+        new GitServiceImpl(mock(ServerKeyDatabase.class)).withModuleZip(new ModuleVersionDownload(
+                repository.toUri().toString(), "1.0.0", "v1.0.0", "PUBLIC", null, null, null, null, commit, "1.0.0"),
+                handled::add);
+        return handled.size() == 1;
     }
 
     @Test

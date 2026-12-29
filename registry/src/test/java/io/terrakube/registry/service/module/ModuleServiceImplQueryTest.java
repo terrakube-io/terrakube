@@ -14,14 +14,23 @@ import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppToke
 import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppTokenAttributes;
 import io.terrakube.client.model.organization.workspace.VcsData;
 import io.terrakube.client.model.response.Response;
+import io.terrakube.registry.configuration.CacheConfig;
+import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.service.git.ModuleVersionDownload;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+
+import static io.terrakube.registry.service.module.ModuleVersionResponses.COMMIT;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.ROW;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.response;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.version;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -42,6 +52,7 @@ class ModuleServiceImplQueryTest {
     private StorageService storageService;
     private CommonSearchService commonSearchService;
     private RegistryVcsClient registryVcsClient;
+    private RegistryModuleClient registryModuleClient;
     private ModuleServiceImpl moduleService;
 
     @BeforeEach
@@ -49,26 +60,49 @@ class ModuleServiceImplQueryTest {
         terrakubeClient = mock(TerrakubeClient.class);
         storageService = mock(StorageService.class);
         commonSearchService = mock(CommonSearchService.class);
+        registryModuleClient = mock(RegistryModuleClient.class);
         registryVcsClient = mock(RegistryVcsClient.class);
-        moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient, null);
+        moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient,
+                registryModuleClient, new CacheConfig().cacheManager(new OpenRegistryProperties()));
+        when(registryModuleClient.search(any())).thenReturn(response("my-org", "vpc", null, version(ROW, COMMIT, "active")));
     }
 
     @Test
     void searchValuesTravelAsVariablesNotInTheQuery() {
-        ArgumentCaptor<GraphQLRequest> request = ArgumentCaptor.forClass(GraphQLRequest.class);
-        when(terrakubeClient.searchOrganizationModules(request.capture())).thenReturn(emptyModuleSearch());
+        ArgumentCaptor<GraphQLRequest> versions = ArgumentCaptor.forClass(GraphQLRequest.class);
+        ArgumentCaptor<RegistryModuleClient.Query> version = ArgumentCaptor.forClass(RegistryModuleClient.Query.class);
+        when(terrakubeClient.searchOrganizationModules(versions.capture())).thenReturn(emptyModuleSearch());
 
         moduleService.getAvailableVersions("my-org", "vpc", "aws");
         moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0");
 
-        assertThat(request.getAllValues()).hasSize(2).allSatisfy(sent -> {
-            assertThat(sent.getQuery()).doesNotContain("my-org").doesNotContain("vpc").doesNotContain("accessToken");
-            assertThat(sent.getVariables())
-                    .containsEntry("organizationFilter", "name==my-org")
-                    .containsEntry("moduleFilter", "name==vpc;provider==aws");
+        verify(registryModuleClient).search(version.capture());
+        assertThat(List.of(versions.getValue().getQuery(), version.getValue().query())).allSatisfy(query ->
+                assertThat(query).doesNotContain("my-org").doesNotContain("vpc").doesNotContain("accessToken"));
+        assertThat(List.of(versions.getValue().getVariables(), version.getValue().variables())).allSatisfy(variables -> {
+            assertThat(variables.get("organizationFilter")).isEqualTo("name==my-org");
+            assertThat(variables.get("moduleFilter")).isEqualTo("name==vpc;provider==aws");
         });
-        assertThat(request.getAllValues().get(1).getVariables())
-                .containsEntry("versionFilter", "version==1.0.0;status==removed");
+        assertThat(version.getValue().variables()).containsEntry("versionFilter", "version==1.0.0");
+    }
+
+    @Test
+    void removedAndMissingVersionsAreRefusedAndOnlyAMissingOneIsAskedForAgain() {
+        when(registryModuleClient.search(any())).thenReturn(response("my-org", "vpc", null));
+        assertThat(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0")).isTrue();
+        assertThatThrownBy(() -> moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+
+        // Just published: this replica must not remember that it was missing.
+        when(registryModuleClient.search(any())).thenReturn(response("my-org", "vpc", null, version(ROW, COMMIT, "deprecated")));
+        assertThat(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0")).isFalse();
+
+        when(registryModuleClient.search(any())).thenReturn(response("my-org", "vpc", null, version(ROW, COMMIT, "removed")));
+        assertThat(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0")).isFalse();
+        verify(registryModuleClient, times(3)).search(any());
+        assertThat(moduleService.isVersionRemoved("my-org", "other", "aws", "1.0.0")).isTrue();
+        verifyNoInteractions(storageService);
     }
 
     @Test
@@ -77,14 +111,14 @@ class ModuleServiceImplQueryTest {
         assertThat(moduleService.isVersionRemoved("my-org", INJECTED, "aws", "1.0.0")).isTrue();
         assertThat(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0,version==*")).isTrue();
 
-        verifyNoInteractions(terrakubeClient);
+        verifyNoInteractions(terrakubeClient, registryModuleClient);
     }
 
     @Test
     void moduleSourceOutsideVcsHostIsRejectedBeforeFetchingTokenOrCloning() {
         stubStandaloneGitHubModule("https://attacker.example.com/acme/repo.git");
 
-        assertThatThrownBy(() -> moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0"))
+        assertThatThrownBy(() -> moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("VCS connection host");
 
@@ -96,7 +130,7 @@ class ModuleServiceImplQueryTest {
     void gitHubAppTokenLookupRejectsOwnerThatWouldWidenTheFilter() {
         stubStandaloneGitHubModule("https://github.com/acme,owner==*/repo.git");
 
-        moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0");
+        moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
         verify(terrakubeClient, never()).getGitHubAppTokenByVcsIdAndOwner(anyString(), anyString());
         ArgumentCaptor<ModuleVersionDownload> download = ArgumentCaptor.forClass(ModuleVersionDownload.class);
@@ -111,7 +145,7 @@ class ModuleServiceImplQueryTest {
         tokens.setData(List.of(appToken("other-owner", "foreign-token"), appToken("ACME", "acme-token")));
         when(terrakubeClient.getGitHubAppTokenByVcsIdAndOwner("acme", "Iv1.app")).thenReturn(tokens);
 
-        moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0");
+        moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
         ArgumentCaptor<ModuleVersionDownload> download = ArgumentCaptor.forClass(ModuleVersionDownload.class);
         verify(storageService).searchModule(eq("my-org"), eq("vpc"), eq("aws"), download.capture());
@@ -125,7 +159,7 @@ class ModuleServiceImplQueryTest {
         tokens.setData(List.of(appToken("acme_emu", "emu-token")));
         when(terrakubeClient.getGitHubAppTokenByVcsIdAndOwner("acme_emu", "Iv1.app")).thenReturn(tokens);
 
-        moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0");
+        moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
         ArgumentCaptor<ModuleVersionDownload> download = ArgumentCaptor.forClass(ModuleVersionDownload.class);
         verify(storageService).searchModule(eq("my-org"), eq("vpc"), eq("aws"), download.capture());
@@ -137,7 +171,7 @@ class ModuleServiceImplQueryTest {
         stubStandaloneGitHubModule("https://github.com/acme/repo.git");
         when(terrakubeClient.getGitHubAppTokenByVcsIdAndOwner("acme", "Iv1.app")).thenReturn(null);
 
-        moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0");
+        moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
         ArgumentCaptor<ModuleVersionDownload> download = ArgumentCaptor.forClass(ModuleVersionDownload.class);
         verify(storageService).searchModule(eq("my-org"), eq("vpc"), eq("aws"), download.capture());

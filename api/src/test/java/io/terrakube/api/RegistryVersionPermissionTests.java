@@ -24,6 +24,8 @@ import org.springframework.http.HttpStatus;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -291,5 +293,27 @@ class RegistryVersionPermissionTests extends ServerApplicationTests {
             jobRepository.delete(job);
             workspaceRepository.delete(workspace);
         }
+    }
+
+    // The registry decides with this query (ModuleServiceImpl) which archive it serves.
+    @Test
+    void registryServiceReadsTheFieldsThatIdentifyAnArchive() {
+        String organization = moduleVersion.getModule().getOrganization().getName();
+        String name = moduleVersion.getModule().getName();
+        String row = "organization.edges[0].node.module.edges[0].node.version.edges[0].node.";
+        given()
+                .headers("Authorization", "Bearer " + generateRegistryToken(), "Content-Type", "application/json")
+                .body("""
+                        {"query":"query ($o: String, $m: String, $v: String) { organization(filter: $o) { edges { node { name module(filter: $m) { edges { node { name provider folder version(filter: $v) { edges { node { id version commit gitTag status } } } } } } } } } }",
+                         "variables":{"o":"name==%s","m":"name==%s;provider==%s","v":"version==9.9.9"}}
+                        """.formatted(organization, name, moduleVersion.getModule().getProvider()))
+                .when()
+                .post("/graphql/api/v1")
+                .then()
+                .statusCode(HttpStatus.OK.value())
+                .body("errors", nullValue())
+                .body("data." + row + "id", equalTo(moduleVersion.getId().toString()))
+                .body("data." + row + "commit", equalTo("0000000"))
+                .body("data." + row + "status", equalTo("active"));
     }
 }

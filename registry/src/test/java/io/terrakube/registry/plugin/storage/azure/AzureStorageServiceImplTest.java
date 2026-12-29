@@ -49,11 +49,12 @@ class AzureStorageServiceImplTest {
         }).when(gitService).withModuleZip(any(ModuleVersionDownload.class), any());
 
         ModuleVersionDownload download = new ModuleVersionDownload("source", "1.0.0", "v1.0.0", "vcsType",
-                "vcsConn", "token", "tag", "folder");
+                "vcsConn", "token", "tag", "folder", "commit", "1.0.0/row/commit/folder");
         String result = azureStorageService.searchModule("org", "module", "azure", download);
 
         assertEquals("https://registry.terrakube.io/terraform/modules/v1/download/org/module/azure/1.0.0/module.zip", result);
         verify(blobClient).uploadFromFile(anyString());
+        verify(blobContainerClient, atLeastOnce()).getBlobClient("org/module/azure/1.0.0/row/commit/folder/module.zip");
     }
 
     @Test

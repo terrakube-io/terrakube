@@ -47,11 +47,12 @@ class GcpStorageServiceImplTest {
         }).when(gitService).withModuleZip(any(ModuleVersionDownload.class), any());
 
         ModuleVersionDownload download = new ModuleVersionDownload("source", "1.0.0", "v1.0.0", "vcsType",
-                "vcsConn", "token", "tag", "folder");
+                "vcsConn", "token", "tag", "folder", "commit", "1.0.0/row/commit/folder");
         String result = gcpStorageService.searchModule("org", "module", "gcp", download);
 
         assertEquals("https://registry.terrakube.io/terraform/modules/v1/download/org/module/gcp/1.0.0/module.zip", result);
-        verify(storage).create(any(BlobInfo.class), any(byte[].class));
+        verify(storage).create(argThat((BlobInfo blob) ->
+                blob.getName().equals("registry/org/module/gcp/1.0.0/row/commit/folder/module.zip")), any(byte[].class));
     }
 
     @Test

@@ -22,7 +22,7 @@ class CacheConfigTest {
         assertThat(cacheManager.getCacheNames()).containsExactlyInAnyOrder(
                 CacheConfig.MODULE_VERSIONS_CACHE,
                 CacheConfig.MODULE_VERSION_PATH_CACHE,
-                CacheConfig.MODULE_VERSION_REMOVED_CACHE,
+                CacheConfig.MODULE_VERSION_CACHE,
                 CacheConfig.PROVIDER_WARNINGS_CACHE,
                 CacheConfig.MODULE_DETAILS_CACHE,
                 CacheConfig.PROVIDER_VERSIONS_CACHE,

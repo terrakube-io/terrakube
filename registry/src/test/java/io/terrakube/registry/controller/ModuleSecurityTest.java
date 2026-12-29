@@ -20,6 +20,7 @@ import io.terrakube.client.model.response.ResponseWithInclude;
 import io.terrakube.registry.controller.model.provider.FileDTO;
 import io.terrakube.registry.controller.model.provider.VersionDTO;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.service.module.ModuleArchive;
 import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import io.terrakube.registry.service.module.ModuleDownloadTicketService;
 import io.terrakube.registry.service.module.ModuleService;
@@ -28,7 +29,6 @@ import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.core.Authentication;
@@ -46,7 +46,6 @@ import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -54,6 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ExtendWith(MockitoExtension.class)
 class ModuleSecurityTest {
+
+    private static final String ARCHIVE = "1.0.0/row/commit/folder";
 
     @Mock
     private ModuleService moduleService;
@@ -111,10 +112,11 @@ class ModuleSecurityTest {
 
     @Test
     void testDownloadZip_ValidTicket_ReturnsSuccess() throws Exception {
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0")).thenReturn(new ModuleArchive("url", ARCHIVE));
         String ticket = ticketService.generateTicket("my-org", "vpc", "aws", "1.0.0");
         byte[] zipBytes = "zip-data".getBytes();
-        when(storageService.getPresignedDownloadUrl("my-org", "vpc", "aws", "1.0.0")).thenReturn(Optional.empty());
-        when(storageService.downloadModule("my-org", "vpc", "aws", "1.0.0")).thenReturn(zipBytes);
+        when(storageService.getPresignedDownloadUrl("my-org", "vpc", "aws", ARCHIVE)).thenReturn(Optional.empty());
+        when(storageService.downloadModule("my-org", "vpc", "aws", ARCHIVE)).thenReturn(zipBytes);
 
         mockMvc.perform(get("/terraform/modules/v1/download/my-org/vpc/aws/1.0.0/module.zip")
                         .param("ticket", ticket))
@@ -123,9 +125,10 @@ class ModuleSecurityTest {
 
     @Test
     void testDownloadZip_ValidTicketPresignedUrl_ReturnsFoundRedirect() throws Exception {
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0")).thenReturn(new ModuleArchive("url", ARCHIVE));
         String ticket = ticketService.generateTicket("my-org", "vpc", "aws", "1.0.0");
         URI presigned = URI.create("https://storage.example.com/my-org/vpc/aws/1.0.0/module.zip");
-        when(storageService.getPresignedDownloadUrl("my-org", "vpc", "aws", "1.0.0")).thenReturn(Optional.of(presigned));
+        when(storageService.getPresignedDownloadUrl("my-org", "vpc", "aws", ARCHIVE)).thenReturn(Optional.of(presigned));
 
         mockMvc.perform(get("/terraform/modules/v1/download/my-org/vpc/aws/1.0.0/module.zip")
                         .param("ticket", ticket))
@@ -156,11 +159,12 @@ class ModuleSecurityTest {
 
     @Test
     void testDownloadZip_DirectDownloadWithOrgMembership_ReturnsSuccess() throws Exception {
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0")).thenReturn(new ModuleArchive("url", ARCHIVE));
         Authentication auth = createJwtToken("my-org-team");
         when(moduleAuthorizationService.isAuthorized(auth, "my-org")).thenReturn(true);
         byte[] zipBytes = "zip-data".getBytes();
-        when(storageService.getPresignedDownloadUrl("my-org", "vpc", "aws", "1.0.0")).thenReturn(Optional.empty());
-        when(storageService.downloadModule("my-org", "vpc", "aws", "1.0.0")).thenReturn(zipBytes);
+        when(storageService.getPresignedDownloadUrl("my-org", "vpc", "aws", ARCHIVE)).thenReturn(Optional.empty());
+        when(storageService.downloadModule("my-org", "vpc", "aws", ARCHIVE)).thenReturn(zipBytes);
 
         mockMvc.perform(get("/terraform/modules/v1/download/my-org/vpc/aws/1.0.0/module.zip")
                         .principal(auth))
@@ -202,8 +206,8 @@ class ModuleSecurityTest {
     void testGetModuleVersionPath_AppendsTicketToXTerraformGet() throws Exception {
         Authentication auth = createJwtToken("my-org-team");
         when(moduleAuthorizationService.isAuthorized(auth, "my-org")).thenReturn(true);
-        when(moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0"))
-                .thenReturn("https://registry.example.com/terraform/modules/v1/download/my-org/vpc/aws/1.0.0/module.zip");
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0"))
+                .thenReturn(new ModuleArchive("https://registry.example.com/terraform/modules/v1/download/my-org/vpc/aws/1.0.0/module.zip", ARCHIVE));
 
         mockMvc.perform(get("/terraform/modules/v1/my-org/vpc/aws/1.0.0/download")
                         .principal(auth))
@@ -226,27 +230,13 @@ class ModuleSecurityTest {
         Authentication auth = createJwtToken("my-org-team");
         when(moduleAuthorizationService.isAuthorized(auth, "my-org")).thenReturn(true);
         when(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0")).thenReturn(false);
-        when(moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0")).thenReturn("https://example.com");
-        when(storageService.downloadModule("my-org", "vpc", "aws", "1.0.0")).thenReturn("zip-content".getBytes());
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0")).thenReturn(new ModuleArchive("https://example.com", ARCHIVE));
+        when(storageService.downloadModule("my-org", "vpc", "aws", ARCHIVE)).thenReturn("zip-content".getBytes());
         when(readMeService.getContent(any())).thenReturn("# Readme content");
 
         readMeMockMvc.perform(get("/terraform/readme/v1/my-org/vpc/aws/1.0.0/download")
                         .principal(auth))
                 .andExpect(status().isOk());
-    }
-
-    @Test
-    void testReadMe_DropsThePathOfAMissingArchiveFirst() throws Exception {
-        Authentication auth = createJwtToken("my-org-team");
-        when(moduleAuthorizationService.isAuthorized(auth, "my-org")).thenReturn(true);
-        when(storageService.downloadModule("my-org", "vpc", "aws", "1.0.0")).thenReturn("zip-content".getBytes());
-
-        readMeMockMvc.perform(get("/terraform/readme/v1/my-org/vpc/aws/1.0.0/download").principal(auth))
-                .andExpect(status().isOk());
-
-        InOrder order = inOrder(moduleService);
-        order.verify(moduleService).evictPathOfMissingArchive("my-org", "vpc", "aws", "1.0.0");
-        order.verify(moduleService).getModuleVersionPath("my-org", "vpc", "aws", "1.0.0");
     }
 
     @Test
@@ -296,8 +286,8 @@ class ModuleSecurityTest {
         when(searchService.getOrganizationId("other-org")).thenReturn(otherOrgId);
         when(moduleService.getAvailableVersions("my-org", "vpc", "aws")).thenReturn(List.of("1.0.0"));
         when(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0")).thenReturn(false);
-        when(moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0")).thenReturn("https://example.com");
-        when(storageService.downloadModule("my-org", "vpc", "aws", "1.0.0")).thenReturn("zip".getBytes());
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0")).thenReturn(new ModuleArchive("https://example.com", ARCHIVE));
+        when(storageService.downloadModule("my-org", "vpc", "aws", ARCHIVE)).thenReturn("zip".getBytes());
         when(readMeService.getContent(any())).thenReturn("# Readme");
 
         ResponseWithInclude<Job, Step> activeJobResp = jobStepResponse(wsId, "running", stepId, "running");

@@ -54,7 +54,7 @@ public class GcpStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String blobKey = String.format(GCP_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
         log.info("Searching module: {}", blobKey);
         BlobId blobId = BlobId.of(bucketName, blobKey);
         log.info("Checking GCP Object exist {}", blobKey);

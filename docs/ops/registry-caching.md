@@ -9,15 +9,15 @@ Each registry replica keeps its own in-memory caches.
 | Cache | Holds | Lifetime |
 | --- | --- | --- |
 | Module versions | Version list of one module | `ModuleVersionsCacheTtlSeconds`, default 600 s |
-| Module download path | Resolved path of one module version | 10 min |
-| Removed versions | Whether a module version was removed | 30 s |
-| Module details | Parsed inputs, outputs and resources of one module version | 10 min |
+| Module download path | Resolved path of the archive of one commit | 10 min |
+| Module version | Status, tag and commit of one module version, and the folder of its module | 30 s |
+| Module details | Parsed inputs, outputs and resources of one archive | 10 min |
 | Provider versions | Version list and platforms of one provider | `ProviderCacheTtlSeconds`, default 60 s |
 | Provider file information | Download details of one provider version, os and arch | `ProviderCacheTtlSeconds`, default 60 s |
 | Provider warnings | Deprecation notice of one provider | 10 min |
 | Organization id | Organization name to id | 60 s (not configurable) |
 
-A missing organization is never cached, so it is looked up again on the next request. Each cache holds at most 1000 entries (10000 for removed versions).
+A missing organization is never cached, so it is looked up again on the next request. Each cache holds at most 1000 entries (10000 for single module versions).
 
 ## HTTP revalidation
 
@@ -44,17 +44,16 @@ The `ETag` is computed over the response body, and the body comes from the serve
 
 ## When a tag moves
 
-When the [module refresh](module-version-refresh.md) finds that the tag of a version points at another commit, or that the tag of an active version is gone, the API deletes the stored `module.zip` of that version. The next download packs it again; for a deleted tag it fails.
+The registry stores the `module.zip` of a version under the id of the version row, its commit and the module folder. When the [module refresh](module-version-refresh.md) finds that a tag points at another commit, or that a deleted tag was created again, the version has another path, and the next download packs it again. Each replica sees the change within 30 seconds, because it caches the version for that long.
 
-* The deletion is a Quartz job. It normally runs within 30 seconds after the refresh, and again every 10 minutes for 6 hours while storage fails.
+* While it packs, the registry checks that the tag it cloned is at the recorded commit, and afterwards that the version still has that commit. A slow clone of the old commit is therefore not served, whenever it finishes.
+* When the tag of an active version is deleted, its downloads answer `404`, also while the archive is still in storage.
+* A Quartz job of the API deletes the old archives. It normally runs within 30 seconds after the refresh, and again every 10 minutes for 6 hours while storage fails. A clone that finishes after it can leave an old archive in storage, which is not used.
 * A deprecated version whose tag is gone keeps its archive, because it could not be packed again.
-* Before a replica uses a cached download path, it looks in storage whether the archive is still there.
+* If a tag moved and the refresh has not seen it yet, a version whose archive is stored is served as before. A version that still has to be packed answers `503` until the next refresh; use **Check for new versions** to start one.
+* A version without a full commit id is packed without the check.
 * A download that is under way while the archive is deleted can fail. Run `terraform init` again.
-* A version that is added to a module with other versions also has its archive deleted, in case one is left from an earlier tag. This is skipped when the module had no versions, so that a first import does not start a job for every tag.
 * When the last tag of a repository is deleted, nothing is deleted: a repository without tags counts as a failed refresh.
-* Module details that are already cached can show the old code for up to 10 minutes.
-* An archive that was outdated before the upgrade stays if the refresh had already recorded the new commit. Delete it by hand.
-* A clone of the old commit that is stored only after the deletion brings the old code back. Delete the archive by hand, or move the tag again.
 
 ## Module download counts
 
@@ -80,6 +79,7 @@ The cache lifetimes must be at least 1. Lower values make new versions show up s
 
 No required action.
 
+* Each module version is packed once more on its first download after the upgrade, because archives from before do not say which commit they hold. They stay in storage until the tag of their version moves or is deleted, and are used only for a deprecated version that can't be packed any more.
 * Responses carry the new headers and provider lookups are cached for 60 s.
 * Download counts are written every 30 s instead of on each download. `DownloadCountExecutorCorePoolSize`, `DownloadCountExecutorMaxPoolSize` and `DownloadCountExecutorQueueCapacity` are no longer read and can be removed.
 * On startup the API adds two indexes: `idx_team_organization_id` on `team(organization_id)`, used by permission checks, and `idx_federated_issuer_url` on `federated(issuer_url)`, used to look up federated credentials on each request. Both tables are small, so the migration is quick. An index of the same name that was added by hand is kept.

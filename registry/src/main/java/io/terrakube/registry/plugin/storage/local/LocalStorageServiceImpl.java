@@ -38,7 +38,7 @@ public class LocalStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String moduleFilePath = String.format(MODULE_LOCATION_ZIP, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
         log.info("moduleZip: {}", moduleFilePath);
         File moduleFile = new File(FileUtils.getUserDirectoryPath().concat(moduleFilePath));
 

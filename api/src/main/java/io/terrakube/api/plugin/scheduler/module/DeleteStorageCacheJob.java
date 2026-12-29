@@ -36,7 +36,8 @@ public class DeleteStorageCacheJob implements Job {
         JobDataMap data = context.getJobDetail().getJobDataMap();
         try {
             storageTypeService.deleteModuleVersionStorage(data.getString("versionOrganization"),
-                    data.getString("versionModule"), data.getString("versionProvider"), data.getString("version"));
+                    data.getString("versionModule"), data.getString("versionProvider"), data.getString("version"),
+                    data.getString("versionArchives"));
             // The other runs of the trigger are retries. Without a trigger Quartz removes the job too.
             context.getScheduler().unscheduleJob(context.getTrigger().getKey());
         } catch (RuntimeException | SchedulerException e) {

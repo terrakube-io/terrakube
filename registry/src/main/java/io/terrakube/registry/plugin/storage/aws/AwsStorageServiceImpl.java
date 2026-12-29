@@ -59,7 +59,7 @@ public class AwsStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String blobKey = String.format(BUCKET_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
         log.info("Checking Aws S3 Object exist {}", blobKey);
 
         try {
