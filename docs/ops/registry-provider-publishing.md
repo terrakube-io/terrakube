@@ -2,7 +2,7 @@
 
 An organization can publish providers it built itself to Terrakube's private provider registry. Terrakube stores the release files, checks them, and serves them to Terraform and OpenTofu. No file hosting outside Terrakube is needed.
 
-A provider published this way is a *custom provider* (`hosted = true` in the API). Providers imported from a public registry keep working as before.
+A provider published this way is a *custom provider* (`hosted = true` in the API). For providers from the public Terraform Registry, see [Refreshing imported providers](#refreshing-imported-providers).
 
 ## How it works
 
@@ -16,6 +16,16 @@ Who may do what:
 
 - Steps 1 to 3 need "Manage providers" on a team of the organization. A personal access token or a team token with that permission works for a pipeline.
 - Installing needs a token of a member of the organization (`terraform login` or a `credentials` block). Runs of the organization's workspaces already have one.
+
+## Refreshing imported providers
+
+The API checks `registry.terraform.io` for missing platform metadata when an import commits and every five minutes on new schedules. On startup it restores missing schedules and leaves existing schedules, including paused ones, alone. The API needs outbound HTTPS access. The [network mirror](registry-provider-mirror.md) handles package storage separately.
+
+Each refresh can fetch metadata for up to 100 missing packages with four requests in flight per provider. Supported targets are Linux and macOS on amd64 and arm64, and Windows on amd64. A failed request leaves the package eligible for a later refresh. Completed packages stay in place. Removed versions, manually managed providers and custom providers are skipped.
+
+A platform without a public signing key stays eligible for refresh. For an existing import, Terrakube fills in a missing key only when the filename, checksum, download and signature locations and any recorded key ID still match. If they differ, verify the release with the publisher before replacing that platform. Existing keys are never replaced by a refresh.
+
+If a platform is missing, check that the upstream version advertises it and look for `Refreshed provider <id>` in API logs. A registry rate limit stops new requests for that batch. Allow several refreshes for a large catalogue.
 
 ## Build and sign a release
 
