@@ -306,16 +306,22 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
-    void deleteModuleVersionStorageDeletesTheArchivesOfTheFolderAndTheEarlierOne() {
-        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(ListObjectsV2Response.builder()
-                .contents(S3Object.builder().key("registry/org/mod/prov/1.0.0/row/commit/folder/module.zip").build()).build());
+    void deleteModuleVersionStorageDeletesEveryArchiveOfTheFolderAndTheEarlierOne() {
+        String folder = "registry/org/mod/prov/1.0.0/row/commit/";
+        // More than one listing returns.
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(
+                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "a/module.zip").build())
+                        .isTruncated(true).nextContinuationToken("next").build(),
+                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "b/module.zip").build()).build());
+        when(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
 
         awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
 
-        verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName)
-                .prefix("registry/org/mod/prov/1.0.0/row/commit/").build());
-        verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
-                .key("registry/org/mod/prov/1.0.0/row/commit/folder/module.zip").build());
+        verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder).build());
+        verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder)
+                .continuationToken("next").build());
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> deletesExactly(request, folder + "a/module.zip")));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> deletesExactly(request, folder + "b/module.zip")));
         verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
                 .key("registry/org/mod/prov/1.0.0/module.zip").build());
         verifyNoMoreInteractions(s3Client);

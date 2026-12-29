@@ -224,7 +224,7 @@ public class ModuleRefreshTransactions {
                     module.getName(), moduleVersion.getGitTag(), moduleVersion.getCommit(), normalized.originalTag(), commit);
             // Another tag name on the same commit is the same code.
             if (!commit.equals(moduleVersion.getCommit())) {
-                outdatedArchives.add(new OutdatedArchives(moduleVersion.getVersion(), ModuleArchivePath.ofCommit(
+                outdatedArchives.add(new OutdatedArchives(moduleVersion, ModuleArchivePath.ofCommit(
                         moduleVersion.getVersion(), moduleVersion.getId().toString(), moduleVersion.getCommit())));
             }
             moduleVersion.setGitTag(normalized.originalTag());
@@ -253,7 +253,7 @@ public class ModuleRefreshTransactions {
             }
             moduleVersionRepository.deleteAll(staleVersions);
             allVersions.removeAll(staleVersions);
-            staleVersions.forEach(staleVersion -> outdatedArchives.add(new OutdatedArchives(staleVersion.getVersion(),
+            staleVersions.forEach(staleVersion -> outdatedArchives.add(new OutdatedArchives(staleVersion,
                     ModuleArchivePath.ofVersion(staleVersion.getVersion(), staleVersion.getId().toString()))));
         }
         if (!retaggedVersions.isEmpty()) {
@@ -274,11 +274,12 @@ public class ModuleRefreshTransactions {
     }
 
     /** The folder with the archives of a commit the version no longer has, or of a row that is gone. */
-    private record OutdatedArchives(String version, String folder) {
+    private record OutdatedArchives(ModuleVersion row, String folder) {
     }
 
     // Quartz stores the job in this transaction: it runs only after the commit, and a rollback drops it.
     private void deleteArchivesAfterCommit(Module module, OutdatedArchives outdated) {
+        String version = outdated.row().getVersion();
         // Not the keys of a whole-module job: during a rolling upgrade an older replica, which ignores the version,
         // would delete every version of the module.
         JobDetail job = JobBuilder.newJob(DeleteStorageCacheJob.class)
@@ -286,7 +287,8 @@ public class ModuleRefreshTransactions {
                 .usingJobData("versionOrganization", module.getOrganization().getName())
                 .usingJobData("versionModule", module.getName())
                 .usingJobData("versionProvider", module.getProvider())
-                .usingJobData("version", outdated.version())
+                .usingJobData("version", version)
+                .usingJobData("versionId", outdated.row().getId().toString())
                 .usingJobData("versionArchives", outdated.folder())
                 .build();
         // Runs once; after a failure again every 10 minutes for 6 hours.
@@ -296,7 +298,7 @@ public class ModuleRefreshTransactions {
         try {
             scheduler.scheduleJob(job, trigger);
         } catch (SchedulerException e) {
-            throw new IllegalStateException("Could not schedule the deletion of the archives of version " + outdated.version(), e);
+            throw new IllegalStateException("Could not schedule the deletion of the archives of version " + version, e);
         }
     }
 

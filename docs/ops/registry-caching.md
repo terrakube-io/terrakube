@@ -48,7 +48,7 @@ The registry stores the `module.zip` of a version under the id of the version ro
 
 * While it packs, the registry checks that the tag it cloned is at the recorded commit, and afterwards that the version still has that commit. A slow clone of the old commit is therefore not served, whenever it finishes.
 * When the tag of an active version is deleted, its downloads answer `404`, also while the archive is still in storage.
-* A Quartz job of the API deletes the old archives. It normally runs within 30 seconds after the refresh, and again every 10 minutes for 6 hours while storage fails. A clone that finishes after it can leave an old archive in storage, which is not used.
+* A Quartz job of the API deletes the old archives. It normally runs within 30 seconds after the refresh, and again every 10 minutes for 6 hours while storage fails. If the tag is back at the old commit by then, the job keeps the archive. A clone that finishes after it can leave an old archive in storage, which is not used.
 * A deprecated version whose tag is gone keeps its archive, because it could not be packed again.
 * If a tag moved and the refresh has not seen it yet, a version whose archive is stored is served as before. A version that still has to be packed answers `503` until the next refresh; use **Check for new versions** to start one.
 * A version without a full commit id is packed without the check.
