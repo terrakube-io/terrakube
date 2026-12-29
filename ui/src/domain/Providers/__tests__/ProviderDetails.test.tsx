@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { copyValue } from "@/modules/utils/clipboard";
 import { ProviderDetails } from "../ProviderDetails";
 import { deleteHostedProvider, deleteProviderCascade, deleteVersion, getProvider } from "../providerService";
 
 const permissions = { manageProvider: false };
 
+jest.mock("@/modules/utils/clipboard", () => ({ copyValue: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/modules/permissions/useOrgPermissions", () => ({
   useOrgPermissions: () => ({ permissions, loading: false }),
 }));
@@ -140,6 +142,46 @@ describe("ProviderDetails delete action", () => {
     else expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("withholds configuration for versions that have no platform yet", async () => {
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("No platform packages");
+    expect(within(usage).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+  });
+
+  it("defaults to an active stable release that has a platform", async () => {
+    const version = (versionNumber: string, status: string = "active") => ({
+      id: versionNumber,
+      type: "version",
+      attributes: { versionNumber, status, protocols: "5.0" },
+      relationships: { implementation: { data: [{ id: "platform" }] } },
+    });
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...importedProvider,
+      included: [
+        ...importedProvider.included,
+        version("4.0.0-rc.1"),
+        version("3.5.0", "deprecated"),
+        version("3.4.0"),
+        { id: "platform", type: "implementation", attributes: { os: "linux", arch: "amd64" } },
+      ],
+    });
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent('version = "3.4.0"');
+    expect(within(usage).getByRole("button", { name: "Copy configuration" })).toBeEnabled();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    fireEvent.click(await screen.findByText("3.6.0 (no platforms)", { selector: ".ant-select-item-option-content" }));
+    expect(usage).toHaveTextContent("No platform packages");
+    expect(usage).toHaveTextContent("Use version 3.4.0 instead.");
+    expect(within(usage).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    fireEvent.click(
+      await screen.findByText("4.0.0-rc.1 (prerelease)", { selector: ".ant-select-item-option-content" })
+    );
+    expect(usage).toHaveTextContent('version = "4.0.0-rc.1"');
+  });
+
   it("keeps the public registry documentation link for an imported provider", async () => {
     permissions.manageProvider = false;
     renderPage();
@@ -173,6 +215,78 @@ describe("ProviderDetails for a hosted provider", () => {
     expect(within(row).getByText(/2026/)).toBeInTheDocument();
     expect(within(row).getByText("Active")).toBeInTheDocument();
     expect(within(row).getByText("34365D9472D7468F")).toBeInTheDocument();
+  });
+
+  it("copies a published stable release by default and the exact prerelease on request", async () => {
+    const previous = window._env_;
+    const preview = {
+      id: "v-preview",
+      type: "version",
+      attributes: { versionNumber: "2.0.0-preview.pr42.g7a153fe", verified: true, protocols: "5.0" },
+      relationships: { implementation: { data: [{ id: "i1" }] } },
+    };
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...hostedProvider,
+      included: [preview, ...hostedProvider.included],
+    });
+    window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "https://registry.example.com:8443" };
+    try {
+      renderPage();
+      const usage = await screen.findByRole("region", { name: "Usage" });
+      expect(usage).toHaveTextContent('version = "1.1.0"');
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+      fireEvent.click(
+        await screen.findByText(`${preview.attributes.versionNumber} (prerelease)`, {
+          selector: ".ant-select-item-option-content",
+        })
+      );
+      expect(usage).toHaveTextContent("Prerelease");
+      await act(async () => {
+        fireEvent.click(within(usage).getByRole("button", { name: "Copy configuration" }));
+      });
+      expect(copyValue).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'source  = "registry.example.com:8443/acme/internal"\n      version = "2.0.0-preview.pr42.g7a153fe"'
+        )
+      );
+    } finally {
+      window._env_ = previous;
+    }
+  });
+
+  it("does not offer install instructions for an unpublished version", async () => {
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...hostedProvider,
+      included: hostedProvider.included.filter((item) => item.type === "version" && item.id !== "v1"),
+    });
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("This version is not published");
+    expect(within(usage).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+  });
+
+  it("keeps verified versions without packages visible and never recommends a preview as a replacement", async () => {
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...hostedProvider,
+      included: [
+        { id: "draft", type: "version", attributes: { versionNumber: "1.0.0", verified: true } },
+        {
+          id: "other",
+          type: "version",
+          attributes: { versionNumber: "2.0.0-rc.1", verified: true },
+          relationships: { implementation: { data: [{ id: "platform" }] } },
+        },
+        { id: "platform", type: "implementation", attributes: { os: "linux", arch: "amd64" } },
+      ],
+    });
+    renderPage();
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent('version = "2.0.0-rc.1"');
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    fireEvent.click(await screen.findByText("1.0.0 (no platforms)", { selector: ".ant-select-item-option-content" }));
+    expect(usage).toHaveTextContent("No platform packages");
+    expect(usage).not.toHaveTextContent("2.0.0-rc.1");
+    expect(within(usage).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
   });
 
   it("marks a draft version as incomplete", async () => {

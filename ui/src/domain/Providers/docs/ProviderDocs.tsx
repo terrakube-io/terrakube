@@ -7,9 +7,10 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { getErrorMessage } from "@/config/axiosConfig";
 import { ORGANIZATION_ARCHIVE } from "@/config/actionTypes";
 import { recommendedVersion, VersionStatusAlert, versionStatusSuffix } from "@/components/modals/VersionStatusModal";
+import { versionLabel, versionSelectProps } from "../../Modules/registryHelpers";
 import { getDocumentation, getDocumentationPage, getProvider } from "../providerService";
 import { ProviderDocumentationModel, ProviderDocumentationPageModel } from "../types";
-import { readVersions, VersionInfo } from "../versionInfo";
+import { latestPublishedVersion, readVersions, VersionInfo } from "../versionInfo";
 import DocsMarkdown from "./DocsMarkdown";
 import {
   buildDocsPath,
@@ -17,9 +18,9 @@ import {
   DOCS_KIND_LABELS,
   filterNavigation,
   groupNavigation,
-  latestPublishedVersion,
   parseNavigation,
 } from "./docsNav";
+import "../../Modules/Module.css";
 import "./ProviderDocs.css";
 
 type Params = {
@@ -97,7 +98,7 @@ export default function ProviderDocs({ organizationName }: Props) {
 
   const versionOptions = (versions ?? [])
     .filter((v) => (v.verified && v.status !== "removed") || v.versionNumber === versionNumber)
-    .map((v) => ({ value: v.versionNumber, label: v.versionNumber + versionStatusSuffix(v) }));
+    .map((v) => ({ value: v.versionNumber, label: versionLabel(v.versionNumber) + versionStatusSuffix(v) }));
 
   const otherVersions = (versions ?? []).filter(
     (v) => v.versionNumber !== versionNumber && v.documentationId && v.status !== "removed"
@@ -110,7 +111,7 @@ export default function ProviderDocs({ organizationName }: Props) {
           {otherVersions.map((v, index) => (
             <Fragment key={v.id}>
               {index > 0 && ", "}
-              <Link to={docsPath(v.versionNumber)}>{v.versionNumber + versionStatusSuffix(v)}</Link>
+              <Link to={docsPath(v.versionNumber)}>{versionLabel(v.versionNumber) + versionStatusSuffix(v)}</Link>
             </Fragment>
           ))}
         </Typography.Paragraph>
@@ -228,11 +229,10 @@ export default function ProviderDocs({ organizationName }: Props) {
       actions={
         versionOptions.length > 0 && (
           <Select
-            aria-label="Version"
+            {...versionSelectProps}
             className="provider-docs-version"
             value={versionNumber}
             options={versionOptions}
-            showSearch
             onChange={(version: string) => {
               setFilter("");
               navigate(docsPath(version, kindParam, slugParam));
