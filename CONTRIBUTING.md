@@ -51,6 +51,23 @@ be tested locally, say why so reviewers can help.
 - Include screenshots or recordings for user-interface changes.
 - Follow the project's [commit-message best practices](https://github.com/trein/dev-best-practices/wiki/Git-Commit-Best-Practices).
 
+### CodeRabbit reviews
+
+CodeRabbit automatically reviews pull requests to `main` and maintenance branches
+such as `release/2.34.X` when they're ready for review. Drafts skip automatic
+review. Maintainers make the final decision. If a suggestion doesn't fit your
+change, reply in the thread and explain why.
+
+To control reviews, post one of these commands as a pull request comment.
+
+- `@coderabbitai pause` pauses automatic reviews while you make changes.
+- `@coderabbitai resume` turns automatic reviews back on.
+- `@coderabbitai review` reviews changes since the last review.
+- `@coderabbitai full review` reviews the entire pull request again.
+
+See the [Terrakube review settings](.coderabbit.yaml) and
+[CodeRabbit command reference](https://docs.coderabbit.ai/reference/review-commands).
+
 ### Pull request labels
 
 Labels are applied automatically to help maintainers triage; you do not need to set them.
