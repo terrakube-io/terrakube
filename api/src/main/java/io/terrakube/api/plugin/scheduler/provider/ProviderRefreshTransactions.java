@@ -56,9 +56,12 @@ public class ProviderRefreshTransactions {
             for (var row : versions.importedPlatforms(id)) {
                 if (row.status() == VersionStatus.removed) {
                     removed.add(row.version());
-                } else if (row.os() != null && row.arch() != null) {
-                    installed.computeIfAbsent(row.version(), ignored -> new HashSet<>())
-                            .add(new Platform(row.os(), row.arch()));
+                } else {
+                    // Keep empty versions in the snapshot so we can recognise a concurrent delete.
+                    var platforms = installed.computeIfAbsent(row.version(), ignored -> new HashSet<>());
+                    if (row.os() != null && row.arch() != null) {
+                        platforms.add(new Platform(row.os(), row.arch()));
+                    }
                 }
             }
             return new Inventory(source, removed, installed);
@@ -66,7 +69,8 @@ public class ProviderRefreshTransactions {
     }
 
     @Transactional
-    public int store(Source source, List<DownloadedPlatform> packages) {
+    public int store(Inventory inventory, List<DownloadedPlatform> packages) {
+        Source source = inventory.source();
         if (packages.isEmpty() || providers.lockImport(source.id()).isEmpty()) return 0;
         var provider = providers.findById(source.id()).orElse(null);
         if (provider == null || Source.of(provider).filter(source::equals).isEmpty()) return 0;
@@ -86,6 +90,9 @@ public class ProviderRefreshTransactions {
 
         int added = 0;
         for (var item : packages) {
+            if (inventory.installed().containsKey(item.version()) && !current.containsKey(item.version())) {
+                continue;
+            }
             var version = current.computeIfAbsent(item.version(), number -> {
                 var created = new Version();
                 created.setProvider(provider);
