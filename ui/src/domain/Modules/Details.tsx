@@ -74,10 +74,14 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type DetailsState = "loading" | "ready" | "failed" | "removed" | "pending";
+type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
+
+// CacheConfig keeps removed versions for 30 seconds. Check at 1, 3, 7, 15 and 31 seconds.
+const RESTORE_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
 
 const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
   loading: <Spin />,
+  restoring: <span role="status">Restoring module details…</span>,
   pending: "Available after the first version is published.",
   failed: "The module details could not be loaded.",
   removed: "Not available because this version was removed from the registry.",
@@ -128,7 +132,11 @@ export const ModuleDetails = ({ organizationName }: Props) => {
       setAllVersions((versions) => versions.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
       const availabilityChanged = (selectedVersion.status === "removed") !== (status.status === "removed");
       if (module && availabilityChanged && currentVersionId.current === selectedVersion.id) {
-        showVersion(module.attributes.registryPath, selectedVersion.version, [{ ...selectedVersion, ...status }]);
+        if (status.status === "removed") {
+          showVersion(module.attributes.registryPath, selectedVersion.version, [{ ...selectedVersion, ...status }]);
+        } else {
+          loadModuleDetails(module.attributes.registryPath, selectedVersion.version, { restoring: true });
+        }
       }
       setVersionStatusOpen(false);
       message.success(versionStatusChangeMessage(selectedVersion.version, status, "module"));
@@ -155,7 +163,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
   const onSelectSubmodule = (name: string) => {
     setSubmodule(name);
-    loadModuleDetails(module!.attributes.registryPath, version, name);
+    loadModuleDetails(module!.attributes.registryPath, version, { submodule: name });
   };
 
   // The API only marks the module due; the refresh poller reads its tags within a minute.
@@ -206,26 +214,38 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   }, [orgid, id]);
 
   // The registry unpacks the module archive and parses the HCL; the browser only renders the result.
-  const loadModuleDetails = (path: string, version: string, submodule = "") => {
+  const loadModuleDetails = (path: string, version: string, { submodule = "", restoring = false } = {}) => {
     detailsRequest.current?.abort();
     const request = new AbortController();
     detailsRequest.current = request;
     setDetails(null);
-    setDetailsState("loading");
-    axiosInstance
-      .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
-        signal: request.signal,
-        params: submodule ? { submodule } : undefined,
-      })
-      .then((resp) => {
-        if (request.signal.aborted) return;
-        setDetails(resp.data);
-        setDetailsState("ready");
-        if (submodule === "") setSubmodules(resp.data.submodules);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setDetailsState("failed");
-      });
+    setDetailsState(restoring ? "restoring" : "loading");
+    let retry: ReturnType<typeof setTimeout>;
+    request.signal.addEventListener("abort", () => clearTimeout(retry), { once: true });
+    const read = (attempt: number) => {
+      if (request.signal.aborted) return;
+      axiosInstance
+        .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
+          signal: request.signal,
+          params: submodule ? { submodule } : undefined,
+        })
+        .then((resp) => {
+          if (request.signal.aborted) return;
+          setDetails(resp.data);
+          setDetailsState("ready");
+          if (submodule === "") setSubmodules(resp.data.submodules);
+        })
+        .catch((error) => {
+          if (request.signal.aborted) return;
+          const delay = RESTORE_RETRY_MS[attempt];
+          if (restoring && error?.response?.status === 404 && delay) {
+            retry = setTimeout(() => read(attempt + 1), delay);
+          } else {
+            setDetailsState("failed");
+          }
+        });
+    };
+    read(0);
   };
 
   const registryHost = registryHostname();
