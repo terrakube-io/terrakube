@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -121,25 +122,30 @@ public class ProviderRefreshJob implements Job {
         // Reserve up to one release's worth of slots for the head. A new stable version should
         // be available on this run even when a long history is still being backfilled.
         int head = Math.min(start, STANDARD_PLATFORMS.size());
-        List<Request> batch = new ArrayList<>(missing.subList(0, head));
-        batch.addAll(missing.subList(start, Math.min(missing.size(), start + BATCH_SIZE - head)));
+        // Start with one resumed request. A 429 on the newest version must not keep the
+        // cursor at the same package forever, even if it arrives before the first wave finishes.
+        List<Request> batch = new ArrayList<>(BATCH_SIZE);
+        batch.add(missing.get(start));
+        batch.addAll(missing.subList(0, head));
+        batch.addAll(missing.subList(start + 1, Math.min(missing.size(), start + BATCH_SIZE - head)));
         AtomicInteger attempted = new AtomicInteger();
         AtomicBoolean limited = new AtomicBoolean();
         var ready = Flux.fromIterable(batch)
                 .flatMap(request -> {
                     if (limited.get()) return Mono.empty();
                     attempted.incrementAndGet();
-                    return download(source, request).onErrorResume(RuntimeException.class, ex -> {
-                        if (ex instanceof WebClientResponseException.TooManyRequests) limited.set(true);
-                        log.debug("Will retry missing provider platform {} for {} ({})",
-                                request.key(), source.id(), ex.getClass().getSimpleName());
-                        return Mono.empty();
-                    });
+                    return download(source, request).onErrorResume(
+                            failure -> failure instanceof RuntimeException || failure instanceof TimeoutException, ex -> {
+                                if (ex instanceof WebClientResponseException.TooManyRequests) limited.set(true);
+                                log.debug("Will retry missing provider platform {} for {} ({})",
+                                        request.key(), source.id(), ex.getClass().getSimpleName());
+                                return Mono.empty();
+                            });
                 }, PARALLEL_DOWNLOADS)
                 .take(Duration.ofSeconds(45))
                 .collectList().block(Duration.ofSeconds(50));
-        int added = ready == null || ready.isEmpty() ? 0 : transactions.store(source, ready);
-        int resume = start + Math.max(0, attempted.get() - head);
+        int added = ready == null || ready.isEmpty() ? 0 : transactions.store(inventory, ready);
+        int resume = start + 1 + Math.max(0, attempted.get() - head - 1);
         if (ready == null || ready.size() < attempted.get()) {
             log.warn("Provider {} still has unavailable packages. They will be retried on a later refresh.", source.id());
         }
@@ -239,7 +245,9 @@ public class ProviderRefreshJob implements Job {
         impl.setShasum(json.path("shasum").asText());
         JsonNode key = json.path("signing_keys").path("gpg_public_keys").path(0);
         impl.setKeyId(text(key, "key_id", "", 32));
-        impl.setAsciiArmor(text(key, "ascii_armor", "", 256 * 1024));
+        String armor = text(key, "ascii_armor", "", 256 * 1024);
+        if (armor.isBlank()) throw new IllegalArgumentException("Missing provider public key");
+        impl.setAsciiArmor(armor);
         impl.setTrustSignature(text(key, "trust_signature", "", 256 * 1024));
         impl.setSource(text(key, "source", "unknown", 64));
         impl.setSourceUrl(text(key, "source_url", "https://unknown", 512));
