@@ -109,7 +109,10 @@ class ModuleTests extends ServerApplicationTests {
                 .then()
                 .assertThat()
                 .statusCode(HttpStatus.OK.value())
-                .body("data.attributes.nextRefresh", Matchers.nullValue());
+                .body("data.attributes.nextRefresh", Matchers.nullValue())
+                .body("data.attributes", Matchers.not(Matchers.hasKey("normalizedSource")));
+        assertThat(moduleRepository.findById(UUID.fromString(moduleId)).orElseThrow().getNormalizedSource())
+                .isEqualTo("https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage");
     }
 
     @Test
@@ -119,7 +122,9 @@ class ModuleTests extends ServerApplicationTests {
         assertThat(patchModule(id, "{\"source\": \"https://git.example.test/acme/network-v2.git\"}"))
                 .isEqualTo(HttpStatus.NO_CONTENT.value());
 
-        assertThat(moduleRepository.findById(id).orElseThrow().getNextRefresh()).isNull();
+        Module stored = moduleRepository.findById(id).orElseThrow();
+        assertThat(stored.getNextRefresh()).isNull();
+        assertThat(stored.getNormalizedSource()).isEqualTo("https://git.example.test/acme/network-v2");
     }
 
     @Test

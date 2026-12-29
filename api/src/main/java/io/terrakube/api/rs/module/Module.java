@@ -3,11 +3,13 @@ package io.terrakube.api.rs.module;
 import com.yahoo.elide.annotation.*;
 import com.yahoo.elide.core.RequestScope;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.hooks.module.ModuleManageHook;
 import io.terrakube.api.rs.ssh.Ssh;
 import io.terrakube.api.rs.vcs.Vcs;
 import jakarta.persistence.*;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -58,6 +60,17 @@ public class Module extends GenericAuditFields {
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.POSTCOMMIT, hook = ModuleManageHook.class)
     @Column(name = "source")
     private String source;
+
+    @Exclude
+    @Setter(AccessLevel.NONE)
+    @Column(name = "normalized_source", length = 2048)
+    private String normalizedSource;
+
+    @PrePersist
+    @PreUpdate
+    private void indexSource() {
+        normalizedSource = RepoUrlNormalizer.lookupKey(RepoUrlNormalizer.normalize(source));
+    }
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleManageHook.class)
     @Column(name = "tag_prefix")

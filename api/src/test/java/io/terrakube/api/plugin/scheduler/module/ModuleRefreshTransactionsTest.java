@@ -75,7 +75,7 @@ class ModuleRefreshTransactionsTest {
         missingModuleOrg.setSource(repo + ".git");
         missingModuleOrg.setVcs(vcsA);
 
-        when(moduleRepository.findAllWithVcsTypeIn(ModuleRefreshTransactions.WEBHOOK_VCS_TYPES))
+        when(moduleRepository.findByNormalizedSourceAndVcsTypes(repo, ModuleRefreshTransactions.WEBHOOK_VCS_TYPES))
                 .thenReturn(List.of(sameOrg, foreignOrg, missingVcsOrg, missingModuleOrg));
 
         assertThat(transactions.findWebhookEligibleBySource(repo))

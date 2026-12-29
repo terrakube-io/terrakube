@@ -143,6 +143,11 @@ threads or replicas; every replica claims modules.
 
 ## Upgrading
 
+- **Stop all old API replicas before the first upgraded API starts.** The migration backfills
+  `module.normalized_source` in batches and adds an index for tag webhooks. An older API can
+  change a module source without updating the index. Allow time and disk space for the index
+  build. Once the new replicas are ready, push a matching tag to a test repository and check
+  that the module refreshes. For modules with a tag prefix, include it in the test tag.
 - **The fixed interval is gone.** `io.terrakube.api.module.refresh.interval` (`ModuleRefreshInterval`)
   is replaced by the activity-based intervals above. If it is still set, the API logs a deprecation
   warning at startup and keeps using it as the interval after a successful read (failures still use

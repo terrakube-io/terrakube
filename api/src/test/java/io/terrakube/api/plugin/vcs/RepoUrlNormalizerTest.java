@@ -7,6 +7,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RepoUrlNormalizerTest {
 
     @Test
+    void lookupKeyPreservesCaseInsensitiveMatchesAcrossLocales() {
+        String legacyUrl = "https://gıthub.com/org/id";
+        String source = RepoUrlNormalizer.normalize("https://GITHUB.COM/ORG/ID.git");
+        assertThat(legacyUrl).isEqualToIgnoringCase(source);
+        assertThat(RepoUrlNormalizer.lookupKey(legacyUrl)).isEqualTo(RepoUrlNormalizer.lookupKey(source));
+        assertThat(RepoUrlNormalizer.lookupKey(null)).isNull();
+    }
+
+    @Test
     void trailingSlashRemoved() {
         assertThat(RepoUrlNormalizer.normalize("https://github.com/org/repo/"))
                 .isEqualTo("https://github.com/org/repo");

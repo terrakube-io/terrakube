@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.vcs;
 
 import java.net.URI;
+import java.util.Locale;
 
 public final class RepoUrlNormalizer {
 
@@ -31,7 +32,8 @@ public final class RepoUrlNormalizer {
         // Remove /_git/ path segment (Azure DevOps specific)
         normalized = normalized.replaceFirst("/_git/", "/");
 
-        normalized = normalized.toLowerCase();
+        // A stored URL and a delivery can be processed on different replicas.
+        normalized = normalized.toLowerCase(Locale.ROOT);
         if (normalized.endsWith("/")) {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
@@ -39,6 +41,22 @@ public final class RepoUrlNormalizer {
             normalized = normalized.substring(0, normalized.length() - 4);
         }
         return normalized;
+    }
+
+    /**
+     * Case-insensitive lookup of an already normalized webhook URL. Match String.equalsIgnoreCase,
+     * including URLs stored under a different default locale. Normalizing again would strip a second
+     * suffix from repositories named e.g. "project.git" whose clone URL ends in ".git.git".
+     */
+    public static String lookupKey(String normalizedUrl) {
+        if (normalizedUrl == null) {
+            return null;
+        }
+        return normalizedUrl.codePoints()
+                .map(Character::toUpperCase)
+                .map(Character::toLowerCase)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                .toString();
     }
 }
 
