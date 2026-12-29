@@ -320,8 +320,8 @@ class AwsStorageTypeServiceImplTest {
         verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder).build());
         verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder)
                 .continuationToken("next").build());
-        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> deletesExactly(request, folder + "a/module.zip")));
-        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> deletesExactly(request, folder + "b/module.zip")));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "a/module.zip")));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "b/module.zip")));
         verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
                 .key("registry/org/mod/prov/1.0.0/module.zip").build());
         verifyNoMoreInteractions(s3Client);
