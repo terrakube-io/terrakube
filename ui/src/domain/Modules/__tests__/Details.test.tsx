@@ -216,6 +216,81 @@ describe("ModuleDetails version refresh", () => {
     expect(screen.queryByText(/Not available because this version was removed/)).not.toBeInTheDocument();
   });
 
+  describe("restoring a removed version", () => {
+    const removed = { ...stable, attributes: { ...stable.attributes, status: "removed" } };
+    const cached = { response: { status: 404 } };
+    const advance = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      permissions.manageModule = true;
+      mockIncluded = [removed];
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("recovers after the registry caches the removal for the full 30 seconds", async () => {
+      let firstRead: number;
+      mockDetails.mockImplementation(() => {
+        firstRead ??= Date.now();
+        return Date.now() - firstRead < 30_000
+          ? Promise.reject(cached)
+          : Promise.resolve({ data: { submodules: [], variables: [], outputs: [], resources: [], readme: null } });
+      });
+      renderPage();
+      await changeStatus(false);
+      await advance(29_999);
+      expect(screen.getByText(/Restoring module details/)).toBeVisible();
+      await advance(2_000);
+      expect(screen.getByText("This module has no README.")).toBeVisible();
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives up on a persistent 404", async () => {
+      mockDetails.mockRejectedValue(cached);
+      renderPage();
+      await changeStatus(false);
+      await advance(90_000);
+      expect(screen.getByText("The module details could not be loaded.")).toBeVisible();
+      expect(mockDetails).toHaveBeenCalledTimes(6);
+    });
+
+    it.each([403, 500])("does not retry a %i response", async (status) => {
+      mockDetails.mockRejectedValue({ response: { status } });
+      renderPage();
+      await changeStatus(false);
+      await advance(60_000);
+      expect(mockDetails).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("The module details could not be loaded.")).toBeVisible();
+    });
+
+    it("does not retry an ordinary details 404", async () => {
+      mockIncluded = [stable];
+      mockDetails.mockRejectedValue(cached);
+      renderPage();
+      await advance(60_000);
+      expect(mockDetails).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["version", "route", "unmount"])("cancels retries on %s change", async (change) => {
+      mockIncluded = [removed, { ...removed, id: "older", attributes: { version: "0.9.0", status: "removed" } }];
+      mockDetails.mockRejectedValue(cached);
+      const view = renderPage();
+      await changeStatus(false);
+      await advance(0);
+      expect(screen.getByText(/Restoring module details/)).toBeVisible();
+      if (change === "version") {
+        fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+        fireEvent.click(await screen.findByText("0.9.0 (removed)", { selector: ".ant-select-item-option-content" }));
+      } else if (change === "route") {
+        fireEvent.click(screen.getByText("Other module"));
+      } else view.unmount();
+      await advance(60_000);
+      expect(mockDetails).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("keeps the newer selection if a status edit finishes late", async () => {
     permissions.manageModule = true;
     let resolvePatch!: () => void;

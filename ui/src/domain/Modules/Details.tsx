@@ -76,10 +76,14 @@ type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
 type ModuleAction = "status" | "delete";
 
-type DetailsState = "loading" | "ready" | "failed" | "removed" | "pending";
+type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
+
+// CacheConfig keeps removed versions for 30 seconds. Check at 1, 3, 7, 15 and 31 seconds.
+const RESTORE_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
 
 const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
   loading: <Spin />,
+  restoring: <span role="status">Restoring module details…</span>,
   pending: "Available after the first version is published.",
   failed: "The module details could not be loaded.",
   removed: "Not available because this version was removed from the registry.",
@@ -163,7 +167,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     });
     const availabilityChanged =
       currentVersionId.current === item.id && (selectedVersion?.status === "removed") !== (item.status === "removed");
-    if (module && (!version || availabilityChanged)) showVersion(module.attributes.registryPath, item.version, [item]);
+    if (module && availabilityChanged && selectedVersion?.status === "removed") {
+      loadModuleDetails(module.attributes.registryPath, item.version, { restoring: true });
+    } else if (module && (!version || availabilityChanged)) {
+      showVersion(module.attributes.registryPath, item.version, [item]);
+    }
   };
 
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
@@ -195,12 +203,12 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       setDetailsState(selected ? "removed" : "pending");
       return;
     }
-    loadModuleDetails(path, selected, "", preferredSubmodule);
+    loadModuleDetails(path, selected, { preferredSubmodule });
   };
 
   const onSelectSubmodule = (name: string) => {
     setSubmodule(name);
-    loadModuleDetails(module!.attributes.registryPath, version, name);
+    loadModuleDetails(module!.attributes.registryPath, version, { submodule: name });
   };
 
   const applySnapshot = ({ data, included }: ModuleDocument) => {
@@ -288,35 +296,51 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   }, [orgid, modulePath]);
 
   // The registry unpacks the module archive and parses the HCL; the browser only renders the result.
-  const loadModuleDetails = (path: string, version: string, submodule = "", preferredSubmodule = "") => {
+  const loadModuleDetails = (
+    path: string,
+    version: string,
+    { submodule = "", preferredSubmodule = "", restoring = false } = {}
+  ) => {
     detailsRequest.current?.abort();
     const request = new AbortController();
     detailsRequest.current = request;
     setDetails(null);
-    setDetailsState("loading");
-    axiosAuxiliary
-      .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
-        signal: request.signal,
-        auxClass: "module-details",
-        params: submodule ? { submodule } : undefined,
-      })
-      .then((resp) => {
-        if (request.signal.aborted) return;
-        if (!submodule) {
-          setSubmodules(resp.data.submodules);
-          // A moved tag may have changed the archive. Restore the submodule only if it still exists.
-          if (preferredSubmodule && resp.data.submodules.includes(preferredSubmodule)) {
-            setSubmodule(preferredSubmodule);
-            loadModuleDetails(path, version, preferredSubmodule);
-            return;
+    setDetailsState(restoring ? "restoring" : "loading");
+    let retry: ReturnType<typeof setTimeout>;
+    request.signal.addEventListener("abort", () => clearTimeout(retry), { once: true });
+    const read = (attempt: number) => {
+      if (request.signal.aborted) return;
+      axiosAuxiliary
+        .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
+          signal: request.signal,
+          auxClass: "module-details",
+          params: submodule ? { submodule } : undefined,
+        })
+        .then((resp) => {
+          if (request.signal.aborted) return;
+          if (!submodule) {
+            setSubmodules(resp.data.submodules);
+            // A moved tag may have changed the archive. Restore the submodule only if it still exists.
+            if (preferredSubmodule && resp.data.submodules.includes(preferredSubmodule)) {
+              setSubmodule(preferredSubmodule);
+              loadModuleDetails(path, version, { submodule: preferredSubmodule });
+              return;
+            }
           }
-        }
-        setDetails(resp.data);
-        setDetailsState("ready");
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setDetailsState("failed");
-      });
+          setDetails(resp.data);
+          setDetailsState("ready");
+        })
+        .catch((error) => {
+          if (request.signal.aborted) return;
+          const delay = RESTORE_RETRY_MS[attempt];
+          if (restoring && error?.response?.status === 404 && delay) {
+            retry = setTimeout(() => read(attempt + 1), delay);
+          } else {
+            setDetailsState("failed");
+          }
+        });
+    };
+    read(0);
   };
 
   const registryHost = registryHostname();
@@ -352,7 +376,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
           <Button
             type="link"
             size="small"
-            onClick={() => loadModuleDetails(attributes.registryPath, version, submodule)}
+            onClick={() => loadModuleDetails(attributes.registryPath, version, { submodule })}
           >
             Retry module details
           </Button>
