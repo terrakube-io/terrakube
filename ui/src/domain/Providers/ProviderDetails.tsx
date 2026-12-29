@@ -85,7 +85,7 @@ export const ProviderDetails = ({ organizationName }: Props) => {
         setLoading(true);
         setError(undefined);
       }
-      return getProvider(orgid, providerid)
+      return getProvider(orgid, providerid, { background: !initial })
         .then((response) => {
           // Read the versions first: a response that cannot be read then shows the error, not a half-set page.
           const versionList = readVersions(response.included);
@@ -103,7 +103,6 @@ export const ProviderDetails = ({ organizationName }: Props) => {
           if (!initial) setActivityKey((key) => key + 1);
         })
         .catch((error) => {
-          console.error("Error loading provider:", error);
           if (initial) setError("Failed to load provider details: " + getErrorMessage(error));
           else message.error("Failed to reload the provider: " + getErrorMessage(error));
         })

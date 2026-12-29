@@ -467,6 +467,37 @@ describe("PublishVersionDrawer", () => {
     }
   );
 
+  it.each(["late callback", "visible tab"])("rechecks the absolute retry deadline on a %s", async (resume) => {
+    jest.useFakeTimers({ now: new Date("2026-05-04T10:00:00Z") });
+    try {
+      upload.mockRejectedValueOnce({
+        response: { status: 503, headers: { "retry-after": "5" }, data: { errors: [{ code: "storage_unavailable" }] } },
+      });
+      renderDrawer({ version: verified });
+      choose([releaseFile("darwin_arm64.zip")]);
+      fireEvent.click(await screen.findByRole("button", { name: "Upload 1 file" }));
+      expect(await screen.findByRole("button", { name: "Retry in 5s" })).toBeDisabled();
+      // Elapsed wall time advances while the tab's timers are suspended.
+      const start = Date.now();
+      if (resume === "late callback") {
+        jest.setSystemTime(start + 5_100);
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+      } else {
+        jest.setSystemTime(start + 3_200);
+        fireEvent(document, new Event("visibilitychange"));
+        expect(screen.getByRole("button", { name: "Retry in 2s" })).toBeDisabled();
+        jest.setSystemTime(start + 5_100);
+        fireEvent(document, new Event("visibilitychange"));
+      }
+      expect(screen.getByRole("button", { name: "Retry 1 file" })).toBeEnabled();
+      expect(upload).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("can stop an active upload and refresh accepted files without sending more packages", async () => {
     const onClose = jest.fn();
     const { onPublished, update } = renderDrawer({ onClose });

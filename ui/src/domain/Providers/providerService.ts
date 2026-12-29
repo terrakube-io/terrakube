@@ -29,7 +29,8 @@ export const listProviders = async (orgId: string): Promise<{ data: ProviderMode
 
 export const getProvider = async (
   orgId: string,
-  providerId: string
+  providerId: string,
+  options?: { background?: boolean }
 ): Promise<{
   data: ProviderModel;
   included?: (ProviderVersionModel | ProviderImplementationModel | ProviderSigningKeyModel)[];
@@ -37,7 +38,9 @@ export const getProvider = async (
   // Platforms and signing keys only with the fields the page shows: an imported platform carries a whole public key.
   // Once any fields[...] is given, Elide returns no attributes or relationships for the types it does not list,
   // so the provider and its versions list theirs too.
-  const response = await axiosInstance.get(`organization/${orgId}/provider/${providerId}`, {
+  // A refresh after a partially successful upload must leave the drawer's retry queue mounted.
+  const client = options?.background ? axiosAuxiliary : axiosInstance;
+  const response = await client.get(`organization/${orgId}/provider/${providerId}`, {
     params: {
       include: "version,version.implementation,version.signingKey",
       "fields[provider]":
@@ -222,7 +225,7 @@ export const deleteSigningKey = async (orgId: string, keyId: string) => {
 // Publish events, newest first
 
 export const listPublishEvents = async (orgId: string, providerName: string): Promise<ProviderPublishEventModel[]> => {
-  const response = await axiosInstance.get(`organization/${orgId}/providerPublishEvent`, {
+  const response = await axiosAuxiliary.get(`organization/${orgId}/providerPublishEvent`, {
     params: { "filter[provider_publish_event]": `providerName=='${providerName}'`, sort: "-createdDate" },
   });
   return response.data.data ?? [];

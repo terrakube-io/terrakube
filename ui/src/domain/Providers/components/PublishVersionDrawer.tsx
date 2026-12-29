@@ -32,6 +32,10 @@ const RESULT_LABELS: Record<ReleaseUploadResult["result"], string> = {
 
 const PROTOCOLS = /^\d+\.\d+(,\d+\.\d+)*$/;
 
+function retryCountdown(retryAt: number) {
+  return { retryAt, seconds: Math.max(0, Math.ceil((retryAt - Date.now()) / 1000)) };
+}
+
 export default function PublishVersionDrawer(props: Props) {
   const { permissions } = useOrgPermissions();
   // The selection, requests and accepted files belong to exactly one destination.
@@ -77,15 +81,24 @@ function PublishSession({
   const [protocols, setProtocols] = useState("5.0");
   const [protocolsError, setProtocolsError] = useState("");
   const [serial, setSerial] = useState(false);
-  const [waitSeconds, setWaitSeconds] = useState(0);
+  const [countdown, setCountdown] = useState({ retryAt: 0, seconds: 0 });
+  const waitSeconds = countdown.seconds;
   const activeUpload = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => () => activeUpload.current?.abort(), []);
   useEffect(() => {
-    if (!waitSeconds) return;
-    const timer = setTimeout(() => setWaitSeconds(waitSeconds - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [waitSeconds]);
+    const { retryAt, seconds } = countdown;
+    if (!seconds) return;
+    // Background tabs can miss several ticks. Wake at the next second boundary or on resume.
+    const tick = () => setCountdown(retryCountdown(retryAt));
+    const next = retryAt - (seconds - 1) * 1000;
+    const timer = setTimeout(tick, Math.max(0, Math.min(1000, next - Date.now())));
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [countdown]);
 
   const plan = useMemo(
     () =>
@@ -145,7 +158,7 @@ function PublishSession({
       }
       setProtocolsError(result.protocolsError);
       setSerial(result.serial);
-      setWaitSeconds(Math.max(0, Math.ceil((result.retryAt - Date.now()) / 1000)));
+      setCountdown(retryCountdown(result.retryAt));
       if (result.accepted) onPublished();
     } finally {
       activeUpload.current = null;
