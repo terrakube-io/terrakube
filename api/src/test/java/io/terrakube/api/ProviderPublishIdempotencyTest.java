@@ -1,6 +1,9 @@
 package io.terrakube.api;
 
 import io.terrakube.api.plugin.provider.publish.PgpTestKeys;
+import io.terrakube.api.plugin.provider.publish.ProviderPublishException;
+import io.terrakube.api.plugin.provider.publish.ProviderPublishService;
+import io.terrakube.api.plugin.provider.publish.ReleaseFileName;
 import io.terrakube.api.plugin.provider.publish.TestRelease;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.storage.StorageUnavailableException;
@@ -10,9 +13,14 @@ import io.terrakube.api.rs.provider.event.ProviderPublishAction;
 import io.terrakube.api.rs.provider.implementation.Implementation;
 import io.terrakube.api.rs.provider.implementation.Version;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,6 +28,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.equalTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -34,6 +43,9 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
 
     @MockitoSpyBean
     StorageTypeService storageTypeService;
+
+    @Autowired
+    ProviderPublishService publishService;
 
     private List<String> releaseOrder(TestRelease release) {
         List<String> order = new java.util.ArrayList<>(List.of(release.checksumsName(), release.signatureName(), release.manifestName()));
@@ -155,6 +167,36 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
         assertThat(republished.getId()).isNotEqualTo(version.getId());
         assertThat(stored(provider, republished.getId().toString(), rebuilt.packageName("linux_amd64")))
                 .hasBinaryContent(rebuilt.file(rebuilt.packageName("linux_amd64")));
+    }
+
+    @Test
+    void matchingBytesFollowedByAReadErrorAreNotPublishedAndCanBeRetried() {
+        registeredSigner();
+        Provider provider = hostedProvider();
+        TestRelease release = new TestRelease(provider.getName(), "1.6.0-preview.42", signer, "linux_amd64");
+        upload(release, release.checksumsName()).statusCode(HttpStatus.CREATED.value());
+        upload(release, release.signatureName()).statusCode(HttpStatus.CREATED.value());
+        String name = release.packageName("linux_amd64");
+        ReleaseFileName file = ReleaseFileName.parse(provider.getName(), release.version, name);
+        InputStream interrupted = new SequenceInputStream(new ByteArrayInputStream(release.file(name)), new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection lost before EOF");
+            }
+        });
+
+        assertThatThrownBy(() -> publishService.publish(provider, release.version, file, interrupted))
+                .isInstanceOfSatisfying(ProviderPublishException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getCode()).isEqualTo("incomplete_upload");
+                });
+        Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), release.version).orElseThrow();
+        assertThat(implementationRepository.findAllByVersionId(version.getId())).isEmpty();
+        Path object = stored(provider, version.getId().toString(), name);
+        assertThat(object).doesNotExist();
+
+        upload(release, name).statusCode(HttpStatus.CREATED.value());
+        assertThat(object).hasBinaryContent(release.file(name));
     }
 
     @Test
