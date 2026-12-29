@@ -1,6 +1,25 @@
-import { ReactNode, useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  ReactNode,
+  Ref,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import clsx from "classnames";
 import "./ResourceRowViewport.css";
+
+export type ResourceRowViewportHandle = {
+  /**
+   * Scrolls whichever element actually scrolls the list so the row with this key is in view, and
+   * mounts it. Returns false when no row has that key. The row is mounted by the next render, so a
+   * caller that needs its DOM node should look it up on a following animation frame.
+   */
+  scrollToKey: (key: string, options?: { block?: "start" | "center" }) => boolean;
+};
 
 export type ResourceRowViewportProps<T> = {
   rows: T[];
@@ -9,27 +28,39 @@ export type ResourceRowViewportProps<T> = {
   estimatedRowHeight?: number;
   overscan?: number;
   className?: string;
+  handleRef?: Ref<ResourceRowViewportHandle>;
 };
 
 const DEFAULT_ESTIMATED_ROW_HEIGHT = 40;
 const DEFAULT_OVERSCAN = 10;
-// jsdom (tests) never reports a real clientHeight, and a very small fixture (a handful of rows)
-// must still render in full the way it did before virtualization, rather than being clipped to an
-// arbitrary small window - this floor keeps both cases correct without a special test-only branch.
-const MIN_VIEWPORT_HEIGHT = 800;
+
+const clipsVertically = (el: Element) => {
+  const overflowY = window.getComputedStyle(el).overflowY;
+  return overflowY === "auto" || overflowY === "scroll" || overflowY === "hidden" || overflowY === "overlay";
+};
+
+const canScroll = (el: Element) => {
+  const overflowY = window.getComputedStyle(el).overflowY;
+  return (
+    (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") && el.scrollHeight > el.clientHeight
+  );
+};
 
 /**
  * Windowed renderer for resource rows whose height is usually a known estimate (the collapsed
  * header) but can grow once a row is expanded. Confirmed live: StructuredPlanOutput's unvirtualized
  * row list cost ~0.25ms per row, linearly, regardless of content - 21,652 real resources took 5.5s
- * to render. Only rows in (or near) the viewport are mounted, so a plan with tens of thousands of
- * resources renders a bounded number of DOM nodes.
+ * to render. Only rows in (or near) the visible area are mounted, so a plan with tens of thousands
+ * of resources renders a bounded number of DOM nodes.
+ *
+ * The viewport itself does not scroll: it grows to the full list height and the page, or some
+ * overflow ancestor, scrolls it. The visible slice is therefore computed from where the viewport
+ * sits relative to the browser window and every clipping ancestor, and recomputed on any scroll in
+ * the document (captured, since scroll events don't bubble) and on resize.
  *
  * A row's real height is measured after it mounts (ResizeObserver) and cached by key, so an
- * estimate only matters for a row that hasn't rendered yet; once it has, subsequent rows use its
- * real height for positioning. Expanding or collapsing a row changes its rendered height, which
- * the same observer picks up and propagates to every row after it - no special-casing of expansion
- * is needed, the mechanism is generic to any reason a row's height changes.
+ * estimate only matters for a row that hasn't rendered yet. Expanding or collapsing a row changes
+ * its rendered height, which the same measurement picks up and propagates to every row after it.
  */
 export function ResourceRowViewport<T>({
   rows,
@@ -38,11 +69,13 @@ export function ResourceRowViewport<T>({
   estimatedRowHeight = DEFAULT_ESTIMATED_ROW_HEIGHT,
   overscan = DEFAULT_OVERSCAN,
   className,
+  handleRef,
 }: ResourceRowViewportProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const heightsRef = useRef<Map<string, number>>(new Map());
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
+  // Visible range in viewport coordinates (px from the top of the list).
+  const [visibleTop, setVisibleTop] = useState(0);
+  const [visibleBottom, setVisibleBottom] = useState(0);
   // Bumped whenever a measured height actually changes, so the memoized offsets below recompute -
   // mutating the ref alone would not trigger React to recompute a useMemo.
   const [heightVersion, bumpHeightVersion] = useReducer((count: number) => count + 1, 0);
@@ -59,7 +92,6 @@ export function ResourceRowViewport<T>({
   }, []);
 
   // Cumulative offsets: offsets[i] is where row i starts, offsets[rows.length] is the total height.
-
   const offsets = useMemo(() => {
     const result = new Array<number>(keys.length + 1);
     result[0] = 0;
@@ -72,33 +104,49 @@ export function ResourceRowViewport<T>({
 
   const measure = useCallback(() => {
     const el = containerRef.current;
-    if (el) {
-      setViewportHeight(el.clientHeight);
-      setScrollTop(el.scrollTop);
+    if (!el) {
+      return;
     }
+    let top = 0;
+    let bottom = window.innerHeight;
+    for (let node = el.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+      if (node === document.body || !clipsVertically(node)) {
+        continue;
+      }
+      const rect = node.getBoundingClientRect();
+      const clipTop = rect.top + node.clientTop;
+      top = Math.max(top, clipTop);
+      bottom = Math.min(bottom, clipTop + node.clientHeight);
+    }
+    const listTop = el.getBoundingClientRect().top;
+    const relTop = top - listTop;
+    setVisibleTop(relTop);
+    setVisibleBottom(Math.max(relTop, bottom - listTop));
   }, []);
 
   useLayoutEffect(() => {
     measure();
-  }, [measure, rows]);
+  }, [measure, rows, heightVersion]);
 
   useLayoutEffect(() => {
+    document.addEventListener("scroll", measure, { capture: true, passive: true });
+    window.addEventListener("resize", measure, { passive: true });
+    let observer: ResizeObserver | undefined;
     const el = containerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") {
-      return;
+    if (el && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(measure);
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        if (clipsVertically(node)) {
+          observer.observe(node);
+        }
+      }
     }
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      document.removeEventListener("scroll", measure, { capture: true });
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
   }, [measure]);
-
-  const handleScroll = useCallback(() => {
-    const el = containerRef.current;
-    if (!el) {
-      return;
-    }
-    setScrollTop(el.scrollTop);
-  }, []);
 
   // First index whose offset is >= target, i.e. the first row that starts at or after target.
   const findIndexAtOrAfter = useCallback(
@@ -118,15 +166,51 @@ export function ResourceRowViewport<T>({
     [offsets, keys.length]
   );
 
-  const effectiveViewportHeight = Math.max(viewportHeight, MIN_VIEWPORT_HEIGHT);
-  const rawStart = findIndexAtOrAfter(scrollTop) - 1;
-  const start = Math.max(0, rawStart - overscan);
-  const rawEnd = findIndexAtOrAfter(scrollTop + effectiveViewportHeight);
-  const end = Math.min(rows.length, rawEnd + overscan);
+  const latest = useRef({ keys, offsets });
+  latest.current = { keys, offsets };
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      scrollToKey: (key, options) => {
+        const el = containerRef.current;
+        const index = latest.current.keys.indexOf(key);
+        if (!el || index < 0) {
+          return false;
+        }
+        const rowTop = latest.current.offsets[index];
+        const rowHeight = latest.current.offsets[index + 1] - rowTop;
+        let scroller: Element | null = el.parentElement;
+        while (
+          scroller &&
+          scroller !== document.body &&
+          scroller !== document.documentElement &&
+          !canScroll(scroller)
+        ) {
+          scroller = scroller.parentElement;
+        }
+        const listTop = el.getBoundingClientRect().top;
+        if (scroller && scroller !== document.body && scroller !== document.documentElement) {
+          const viewTop = scroller.getBoundingClientRect().top + scroller.clientTop;
+          const pad = options?.block === "center" ? Math.max(0, (scroller.clientHeight - rowHeight) / 2) : 0;
+          scroller.scrollTop += listTop + rowTop - viewTop - pad;
+        } else {
+          const pad = options?.block === "center" ? Math.max(0, (window.innerHeight - rowHeight) / 2) : 0;
+          window.scrollTo({ top: window.scrollY + listTop + rowTop - pad });
+        }
+        measure();
+        return true;
+      },
+    }),
+    [measure]
+  );
+
+  const start = Math.max(0, findIndexAtOrAfter(Math.max(0, visibleTop)) - 1 - overscan);
+  const end = Math.min(rows.length, findIndexAtOrAfter(Math.max(0, visibleBottom)) + overscan);
   const totalHeight = offsets[rows.length] ?? 0;
 
   return (
-    <div ref={containerRef} className={clsx("resource-row-viewport", className)} onScroll={handleScroll}>
+    <div ref={containerRef} className={clsx("resource-row-viewport", className)}>
       <div className="resource-row-viewport-spacer" style={{ height: totalHeight }}>
         {rows.slice(start, end).map((row, i) => {
           const index = start + i;

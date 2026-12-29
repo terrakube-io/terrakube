@@ -10,7 +10,7 @@ import {
 } from "@ant-design/icons";
 import { Empty, message } from "antd";
 import type { ChangeEvent, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FaAws, FaDiscord, FaDocker, FaGithub, FaGitlab, FaGoogle, FaMicrosoft, FaSlack } from "react-icons/fa6";
 import {
   SiCloudflare,
@@ -34,7 +34,8 @@ import {
 } from "react-icons/si";
 import { stripAnsi } from "./stripAnsi";
 import { ApplyChange, Diagnostic, PlanChange, TerraformOutputValue, getPlanChangeActionLabel } from "./structuredPlan";
-import { ResourceRowViewport } from "./ResourceRowViewport";
+import { ResourceRowViewport, ResourceRowViewportHandle } from "./ResourceRowViewport";
+import { registerResourceLocator } from "./resourceNavigation";
 import "./runTokens.css";
 import "./StructuredPlanOutput.css";
 
@@ -1727,6 +1728,16 @@ export const StructuredPlanOutput = ({
     });
   }, [addressFilter, operationFilters, preparedRows, showDataSources, showEphemeral]);
 
+  const rowViewportRef = useRef<ResourceRowViewportHandle>(null);
+  useEffect(
+    () =>
+      registerResourceLocator((address) => {
+        const row = filteredRows.find((candidate) => candidate.resourceLabel === address);
+        return row ? (rowViewportRef.current?.scrollToKey(row.key, { block: "center" }) ?? false) : false;
+      }),
+    [filteredRows]
+  );
+
   // A no-op row only exists in preparedRows/filteredRows to keep its diagnostic reachable - it
   // isn't a change, so it shouldn't inflate the "Showing X of Y changes" count below (#3674 PR
   // feedback).
@@ -2068,6 +2079,7 @@ export const StructuredPlanOutput = ({
         <div className="structured-plan-rows">
           {filteredRows.length ? (
             <ResourceRowViewport
+              handleRef={rowViewportRef}
               rows={filteredRows}
               getKey={(row) => row.key}
               renderRow={(row) => {

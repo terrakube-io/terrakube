@@ -1,5 +1,6 @@
-import { fireEvent, render } from "@testing-library/react";
-import { ResourceRowViewport, ResourceRowViewportProps } from "../ResourceRowViewport";
+import { createRef } from "react";
+import { act, fireEvent, render } from "@testing-library/react";
+import { ResourceRowViewport, ResourceRowViewportHandle, ResourceRowViewportProps } from "../ResourceRowViewport";
 
 // jsdom provides no real layout (clientHeight/getBoundingClientRect always report 0) and the
 // global ResizeObserver stub (jest.setup.ts) never actually invokes its callback, so in this
@@ -48,21 +49,69 @@ describe("ResourceRowViewport", () => {
 
   it("renders a different window of rows after scrolling", () => {
     const { container } = renderViewport(10_000, { estimatedRowHeight: 40, overscan: 2 });
-    const scroller = container.querySelector(".resource-row-viewport") as HTMLElement;
+    const viewport = container.querySelector(".resource-row-viewport") as HTMLElement;
 
     const initialIds = Array.from(container.querySelectorAll("[data-testid]")).map((el) =>
       el.getAttribute("data-testid")
     );
     expect(initialIds).toContain("row-0");
 
-    Object.defineProperty(scroller, "scrollTop", { value: 40_000, writable: true });
-    fireEvent.scroll(scroller);
+    // The viewport never scrolls itself; the page does, which moves the viewport up the window.
+    viewport.getBoundingClientRect = () => ({ top: -40_000 }) as DOMRect;
+    fireEvent.scroll(document);
 
     const scrolledIds = Array.from(container.querySelectorAll("[data-testid]")).map((el) =>
       el.getAttribute("data-testid")
     );
     expect(scrolledIds).not.toContain("row-0");
     expect(scrolledIds).toContain("row-1000");
+  });
+
+  it("windows against an overflow ancestor that scrolls, not the viewport itself", () => {
+    const rows = makeRows(10_000);
+    const { container } = render(
+      <div data-testid="scroller" style={{ overflowY: "auto" }}>
+        <ResourceRowViewport
+          rows={rows}
+          getKey={(row) => row}
+          renderRow={(row) => <span data-testid={row}>{row}</span>}
+          estimatedRowHeight={40}
+          overscan={2}
+        />
+      </div>
+    );
+    const scroller = container.querySelector("[data-testid=scroller]") as HTMLElement;
+    const viewport = container.querySelector(".resource-row-viewport") as HTMLElement;
+    scroller.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    Object.defineProperty(scroller, "clientHeight", { value: 400 });
+    viewport.getBoundingClientRect = () => ({ top: 100 - 80_000 }) as DOMRect;
+    fireEvent.scroll(scroller);
+
+    const ids = Array.from(container.querySelectorAll("span[data-testid]")).map((el) => el.getAttribute("data-testid"));
+    expect(ids).toContain("row-2000");
+    expect(ids).toContain("row-2009");
+    expect(ids).not.toContain("row-1990");
+    expect(ids).not.toContain("row-2020");
+  });
+
+  it("scrolls the page to a row outside the window and mounts it", () => {
+    const handle = createRef<ResourceRowViewportHandle>();
+    const { container } = renderViewport(10_000, { handleRef: handle });
+    const viewport = container.querySelector(".resource-row-viewport") as HTMLElement;
+    const scrollTo = jest.spyOn(window, "scrollTo").mockImplementation(((options: ScrollToOptions) => {
+      viewport.getBoundingClientRect = () => ({ top: -(options.top ?? 0) }) as DOMRect;
+    }) as typeof window.scrollTo);
+
+    let found = false;
+    act(() => {
+      found = handle.current!.scrollToKey("row-9000");
+    });
+
+    expect(found).toBe(true);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 9000 * 40 });
+    expect(container.querySelector("[data-testid=row-9000]")).not.toBeNull();
+    expect(handle.current!.scrollToKey("missing")).toBe(false);
+    scrollTo.mockRestore();
   });
 
   it("positions each rendered row at its cumulative offset", () => {
