@@ -4,6 +4,7 @@ import io.terrakube.api.plugin.provider.publish.TestRelease;
 import io.terrakube.api.rs.provider.Provider;
 import io.terrakube.api.rs.provider.event.ProviderPublishAction;
 import io.terrakube.api.rs.provider.event.ProviderPublishEvent;
+import io.terrakube.api.rs.provider.implementation.Implementation;
 import io.terrakube.api.rs.provider.implementation.Version;
 import org.junit.jupiter.api.RepeatedTest;
 import org.springframework.http.HttpStatus;
@@ -18,7 +19,7 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Two pipelines publishing the same version at once cannot mix files. */
+/** Concurrent uploads of a version cannot mix releases or lose distinct platforms. */
 class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
 
     private List<Integer> race(List<Callable<Integer>> uploads) throws Exception {
@@ -61,6 +62,29 @@ class ProviderPublishConcurrencyTest extends ProviderPublishTestBase {
         assertThat(versionRepository.findAllByProviderId(provider.getId())).hasSize(1);
         String kept = versionRepository.findAllByProviderId(provider.getId()).getFirst().getShasums();
         assertThat(kept).isIn(new String(first.file(first.checksumsName())), new String(second.file(second.checksumsName())));
+    }
+
+    @RepeatedTest(3)
+    void distinctPackagesPublishBothPlatformsWithOneCacheWarning() throws Exception {
+        registeredSigner();
+        Provider provider = hostedProvider();
+        TestRelease release = new TestRelease(provider.getName(), "1.0.0", signer, "linux_amd64", "darwin_arm64");
+        upload(release, release.checksumsName()).statusCode(HttpStatus.CREATED.value());
+        upload(release, release.signatureName()).statusCode(HttpStatus.CREATED.value());
+        String token = generatePAT(MANAGER);
+        String linux = release.packageName("linux_amd64");
+        String darwin = release.packageName("darwin_arm64");
+
+        List<Integer> warnings = race(List.of(
+                () -> upload(token, provider.getName(), release.version, linux, release.file(linux))
+                        .statusCode(HttpStatus.CREATED.value()).extract().jsonPath().getList("data.warnings").size(),
+                () -> upload(token, provider.getName(), release.version, darwin, release.file(darwin))
+                        .statusCode(HttpStatus.CREATED.value()).extract().jsonPath().getList("data.warnings").size()));
+
+        assertThat(warnings).containsExactlyInAnyOrder(0, 1);
+        Version version = versionRepository.findByProviderIdAndVersionNumber(provider.getId(), release.version).orElseThrow();
+        assertThat(implementationRepository.findAllByVersionId(version.getId()))
+                .extracting(Implementation::getFilename).containsExactlyInAnyOrder(linux, darwin);
     }
 
     @RepeatedTest(3)
