@@ -6,15 +6,21 @@ GitHub, standalone connections and Azure managed identities keep their existing 
 ## Upgrade to 2.35.0
 
 Plan brief API downtime. Use one API Deployment per database and a shared
-clustered JDBC Quartz store. Disable unattended downgrades. A 2.34.x API
-cannot load the new Quartz job class.
+clustered JDBC Quartz store. Disable automatic rollback. Pause GitOps,
+autoscaling, new submissions and scheduled runs. Drain jobs, then stop
+all API replicas and other writers. Back up the database including Quartz,
+object storage and cache together. Keep the old deployment configuration,
+images and keys. Save object versions and checksums, the Liquibase history
+and the Quartz job and trigger inventory below with the backup. Keep these
+records private. Job names can include VCS connection IDs and callback
+identifiers. Rehearse the restore before upgrading.
 
 1. Upgrade the chart and API image together. Confirm the rendered API
    Deployment uses `strategy.type: Recreate`. With the updated chart,
    `api.deploymentStrategy=auto` selects this for `api.version=2.35.0`.
-   If using a different deployment method, drain all old API replicas
-   before starting the first 2.35.0 replica.
-2. Liquibase adds nullable internal columns. Existing authorizations and
+   Confirm every old API replica sharing the database has stopped before
+   starting the first 2.35 replica. Keep zero-secret execution disabled.
+2. Liquibase adds nullable columns to the VCS table. Existing authorizations and
    workspace references stay in place. Each API replica checks the same
    Quartz trigger at startup. The first registration starts the global
    job immediately. Joining replicas reuse the persisted schedule.
@@ -28,9 +34,10 @@ cannot load the new Quartz job class.
    `ScheduleVcs` jobs prefixed `TerrakubeV2_Vcs_`, including custom callback
    keys. If cleanup stops midway, a later scan retries it.
 5. Check the API log for `Completed migration to clustered VCS OAuth recovery`
-   and verify the global trigger is running. For future upgrades between
-   compatible versions, set `api.deploymentStrategy=RollingUpdate` to avoid
-   downtime. Leaving `auto` in place keeps `Recreate` for later versions.
+   and verify the global trigger is running. Verify renewal, module polling,
+   access and a test run before resuming traffic and automation.
+   For later compatible upgrades, `api.deploymentStrategy=RollingUpdate`
+   avoids the downtime from `auto` selecting `Recreate` again.
 
 ## What happens after an outage
 
@@ -96,7 +103,7 @@ for active exchanges to finish. Forced termination can still interrupt a write.
 Start with two 2.34.x replicas and a test connection for each provider.
 Upgrade with Recreate and confirm the last old pod exits before any new API
 replica starts. Verify a single global trigger, no legacy VCS refresh jobs
-after cleanup and no changes to unrelated schedules.
+after cleanup and continued operation of existing workspace schedules.
 
 Stop all API replicas across a renewal deadline, then start two replicas
 and open repository discovery.
@@ -108,32 +115,46 @@ healthy connection outside the renewal window makes no refresh request.
 
 ## Manual rollback to 2.34.x
 
-These checks cover **VCS OAuth renewal jobs only**. A successful VCS renewal
-does not verify module polling or the browser's OAuth callback URL.
-Version 2.35 removes legacy module refresh jobs, and 2.34 skips modules that
-already have versions at startup. Verify [module refresh schedules](https://github.com/terrakube-io/terrakube/issues/3807)
-and [OAuth callback URLs](https://github.com/terrakube-io/terrakube/issues/3810) separately.
+**Do not start 2.34.x against the migrated database.** Switching images or
+rolling back Helm leaves newer Quartz jobs in place. Setting
+`IO_TERRAKUBE_VCS_RECOVERY_ENABLED=false` removes the OAuth sweep only.
+The 2.35 API also registers `WorkspaceDriftEvaluationJob` and
+`RepoWebhookOrphanSweepJob` even without any configured workspaces.
+The older API cannot load these classes. A trigger may fire long after the
+API passes readiness checks.
 
-Plan API downtime and arrange access to the original provider accounts.
-A fully migrated installation may need every renewable connection reauthorized.
-
-1. Suspend GitOps and autoscaling. Back up the database. Drain
-   all API pods and their workers. Keep the same database and Quartz scheduler
-   name. Run one isolated 2.35.0 API replica without ingress and with
-   `IO_TERRAKUBE_VCS_RECOVERY_ENABLED=false`.
-   This removes the shared job on startup. It does not recreate old schedules.
-2. Verify both queries return zero rows, then stop the isolated replica.
-   Leave the nullable columns in place. Do not edit Quartz tables directly.
+1. Pause GitOps, autoscaling, scheduled runs and new submissions. Drain
+   jobs and workers, then stop every API replica and other writers. Take
+   a second matched backup.
+   Reconcile later writes, infrastructure changes, rotated credentials,
+   state lineage, serials and locks. Keep the old API stopped if you lack
+   a consistent backup or cannot reconcile changes.
+2. Restore the matched pre-upgrade database, object storage and deployment
+   configuration in isolation. Check restored objects against the recorded
+   versions and hashes. Use a fresh Redis or Valkey instance isolated from
+   the upgraded deployment. Recover any required durable entries separately
+   without replaying leases or queued work.
+   Keep the original Quartz scheduler name. Compare the following inventory
+   with the one saved before upgrade, using the actual scheduler name and
+   table prefix. Check the restored Liquibase history against the backup.
+   Stop if history differs, the scheduler is missing, unexpected classes
+   remain or schedules are missing.
+   Do not edit Quartz or Liquibase tables directly.
 
 ```sql
-SELECT sched_name, job_name FROM qrtz_job_details
-WHERE job_name = 'TerrakubeV2_VcsOAuthRecovery';
-SELECT sched_name, trigger_name FROM qrtz_triggers
-WHERE job_name = 'TerrakubeV2_VcsOAuthRecovery'
-   OR trigger_name = 'TerrakubeV2_VcsOAuthRecovery';
+SELECT j.job_class_name, j.job_group, j.job_name,
+       t.trigger_group, t.trigger_name, t.trigger_state, t.next_fire_time
+FROM qrtz_job_details j
+LEFT JOIN qrtz_triggers t
+  ON t.sched_name = j.sched_name AND t.job_group = j.job_group
+ AND t.job_name = j.job_name
+WHERE j.sched_name = 'schedulerFactoryBean'
+ORDER BY j.job_class_name, j.job_group, j.job_name, t.trigger_group, t.trigger_name;
 ```
 
-3. Restore the 2.34.x release with traffic restricted to administrators.
+3. Restore the matching 2.34.x release with traffic restricted to administrators.
+   Check [OAuth callback URLs](https://github.com/terrakube-io/terrakube/issues/3810)
+   and arrange access to provider accounts for any necessary reauthorization.
    Preview schedules in the correct scheduler. The examples use PostgreSQL
    and the default Quartz prefix. Substitute the actual scheduler name.
    Inspect ambiguous custom callbacks manually. A shared callback does not
@@ -177,5 +198,10 @@ RETURNING id, name, vcs_type;
    `PENDING` entries already offer Connect. A status update alone creates no job.
    Repeat the preview and confirm `COMPLETED` and one live trigger with a next
    fire for each connection. Check the API logs for scheduling errors and test
-   repository access before reopening traffic. Reconcile automation to the
-   restored version. For another upgrade, use the Recreate procedure above.
+   repository access. Confirm a successful OAuth renewal. A restored
+   trigger can still refer to a refresh token the provider has invalidated.
+   Verify [module polling](https://github.com/terrakube-io/terrakube/issues/3807)
+   with a new test tag. The old API skips modules with existing versions at
+   startup. Verify access controls and run a disposable job from a test
+   workspace schedule. Reconcile automation to the restored version before
+   reopening traffic. For another upgrade, use the Recreate procedure above.
