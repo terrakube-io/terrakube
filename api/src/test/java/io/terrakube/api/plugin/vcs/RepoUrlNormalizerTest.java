@@ -16,6 +16,30 @@ class RepoUrlNormalizerTest {
     }
 
     @Test
+    void lookupKeysAreBoundedEvenWhenUnicodeLowercasingExpandsTheSource() {
+        String source = "https://git.example.test/org/" + "İ".repeat(900) + ".git";
+        assertThat(RepoUrlNormalizer.sourceLookupKey(source)).matches("[0-9a-f]{64}");
+        assertThat(RepoUrlNormalizer.sourceLookupKey(null)).isNull();
+    }
+
+    @Test
+    void indexesLegacyLocaleVariantsWithoutTreatingTheKeyAsTheRepository() {
+        String base = "https://git.example.test/org/";
+        String source = base + "İD.git";
+        for (String persisted : new String[] {base + "id", base + "i\u0307d"}) {
+            assertThat(RepoUrlNormalizer.lookupKey(persisted)).isEqualTo(RepoUrlNormalizer.sourceLookupKey(source));
+            assertThat(RepoUrlNormalizer.matchesSource(persisted, source)).isTrue();
+        }
+        assertThat(RepoUrlNormalizer.lookupKey(base + "i\u0307\u0300"))
+                .isEqualTo(RepoUrlNormalizer.sourceLookupKey(base + "Ì.git"));
+        assertThat(RepoUrlNormalizer.matchesSource(base + "i\u0307\u0300", base + "Ì.git")).isTrue();
+        assertThat(RepoUrlNormalizer.matchesSource(base + "infra.gıt", base + "infra.GIT")).isTrue();
+        assertThat(RepoUrlNormalizer.matchesSource(base + "infra", base + "infra.git.git")).isFalse();
+        assertThat(RepoUrlNormalizer.matchesSource(base + "infra.git", base + "infra.git.git")).isTrue();
+        assertThat(RepoUrlNormalizer.matchesSource(base + "infra", null)).isFalse();
+    }
+
+    @Test
     void trailingSlashRemoved() {
         assertThat(RepoUrlNormalizer.normalize("https://github.com/org/repo/"))
                 .isEqualTo("https://github.com/org/repo");

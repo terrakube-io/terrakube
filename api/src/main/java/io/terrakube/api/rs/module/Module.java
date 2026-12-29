@@ -63,13 +63,13 @@ public class Module extends GenericAuditFields {
 
     @Exclude
     @Setter(AccessLevel.NONE)
-    @Column(name = "normalized_source", length = 2048)
+    @Column(name = "normalized_source", length = 64)
     private String normalizedSource;
 
     @PrePersist
     @PreUpdate
     private void indexSource() {
-        normalizedSource = RepoUrlNormalizer.lookupKey(RepoUrlNormalizer.normalize(source));
+        normalizedSource = RepoUrlNormalizer.sourceLookupKey(source);
     }
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = ModuleManageHook.class)

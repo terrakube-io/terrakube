@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.module;
 
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import liquibase.Contexts;
 import liquibase.Liquibase;
 import liquibase.database.Database;
@@ -32,9 +33,9 @@ class ModuleSourceMigrationTest {
                     new ClassLoaderResourceAccessor(), database);
             liquibase.update(new Contexts());
 
-            assertCount(sql, "SELECT COUNT(*) FROM module "
-                    + "WHERE normalized_source = 'https://dev.azure.com/org/project/repo'", 1001);
-            assertCount(sql, "SELECT COUNT(*) FROM module WHERE LENGTH(normalized_source) = 1024", 1);
+            String expected = RepoUrlNormalizer.lookupKey("https://dev.azure.com/org/project/repo");
+            assertCount(sql, "SELECT COUNT(*) FROM module WHERE normalized_source = '" + expected + "'", 1001);
+            assertCount(sql, "SELECT COUNT(*) FROM module WHERE LENGTH(normalized_source) = 64", 1002);
             assertCount(sql, "SELECT COUNT(*) FROM module WHERE normalized_source IS NULL", 1);
             assertCount(sql, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.INDEXES "
                     + "WHERE INDEX_NAME = 'IDX_MODULE_NORMALIZED_SOURCE'", 1);
@@ -43,7 +44,8 @@ class ModuleSourceMigrationTest {
             sql.execute("UPDATE module SET source = 'https://GitHub.com/ORG/example.git' WHERE id = 'missing'");
             new ModuleSourceMigration().execute(database);
             assertCount(sql, "SELECT COUNT(*) FROM module WHERE normalized_source = 'stored'", 1);
-            assertCount(sql, "SELECT COUNT(*) FROM module WHERE normalized_source = 'https://github.com/org/example'", 1);
+            String updated = RepoUrlNormalizer.lookupKey("https://github.com/org/example");
+            assertCount(sql, "SELECT COUNT(*) FROM module WHERE normalized_source = '" + updated + "'", 1);
         }
     }
 

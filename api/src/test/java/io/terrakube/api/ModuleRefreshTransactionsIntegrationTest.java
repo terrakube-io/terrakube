@@ -29,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.terrakube.api.plugin.scheduler.module.ModuleLatestVersion;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
@@ -446,7 +447,8 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         });
         assertThat(transactions.markDueBySource(repo + "-missing", "v1.0.0")).isZero();
         assertThat(statements.getAndSet(0)).isOne();
-        assertThat(moduleRepository.findTagTargets(repo)).extracting(row -> row[0]).containsExactly(match.getId());
+        assertThat(moduleRepository.findTagTargets(RepoUrlNormalizer.lookupKey(repo)))
+                .extracting(row -> row[0]).containsExactly(match.getId());
         assertThat(statements.getAndSet(0)).isOne();
         assertThat(transactions.findWebhookEligibleBySource(repo)).extracting(Module::getId).containsExactly(match.getId());
         assertThat(statements.get()).isOne();
@@ -460,12 +462,32 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module other = seedSource(source.replace("/repo", "/répo"), null, plusMinutes(nowSeconds(), 60));
         other.setVcs(vcs(other.getOrganization(), VcsType.GITHUB));
         moduleRepository.saveAndFlush(other);
-        // Simulate an accent-insensitive collation matching two distinct URLs.
-        jdbc.update("UPDATE module SET normalized_source = ? WHERE id = ?", source, other.getId().toString());
+        // Simulate an index collision. The original repository must still match.
+        String key = RepoUrlNormalizer.lookupKey(source);
+        jdbc.update("UPDATE module SET normalized_source = ? WHERE id = ?", key, other.getId().toString());
 
-        assertThat(moduleRepository.findTagTargets(source)).hasSize(1);
+        assertThat(moduleRepository.findTagTargets(key)).hasSize(1);
         assertThat(transactions.markDueBySource(source, "v1.0.0")).isZero();
         assertThat(transactions.findWebhookEligibleBySource(source)).isEmpty();
+    }
+
+    @Test
+    void persistedTurkishWebhookUrlsStillFindTheBackfilledModule() {
+        String base = "https://git.example.test/acme/" + UUID.randomUUID() + "/";
+        Date later = plusMinutes(nowSeconds(), 60);
+        // Previous Turkish lowercasing retained ".gıt" and collapsed the capital dotted I to i.
+        Module suffix = seedSource(base + "infra.GIT", "release/", later);
+        Module dotted = seedSource(base + "_git/İD.git", null, later);
+        dotted.setVcs(vcs(dotted.getOrganization(), VcsType.GITHUB));
+        moduleRepository.saveAndFlush(dotted);
+
+        assertThat(transactions.markDueBySource(base + "infra.gıt", "Release/v1.0.0")).isZero();
+        assertThat(transactions.markDueBySource(base + "infra.gıt", "release/v1.0.0")).isOne();
+        assertThat(reload(suffix).getNextRefresh()).isNull();
+        assertThat(transactions.findWebhookEligibleBySource(base + "id"))
+                .extracting(Module::getId).containsExactly(dotted.getId());
+        assertThat(transactions.markDueBySource(base + "id", "v1.0.0")).isOne();
+        assertThat(reload(dotted).getNextRefresh()).isNull();
     }
 
     @Test

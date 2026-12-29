@@ -6,8 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Timestamp;
 import java.util.UUID;
 
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import liquibase.Contexts;
+import liquibase.Liquibase;
+import liquibase.database.DatabaseFactory;
+import liquibase.database.jvm.JdbcConnection;
+import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.Test;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
@@ -119,6 +125,34 @@ class MSSQLStartupTests {
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void moduleSourceUpgradeIndexesExpandedUnicodeOnSqlServer() throws Exception {
+        // Exercise the real backfill before the index exists, separate from the bootstrapped schema.
+        try (var connection = mssqlServerContainer.createConnection("");
+             var sql = connection.createStatement()) {
+            sql.execute("CREATE DATABASE module_source_upgrade");
+            connection.setCatalog("module_source_upgrade");
+            sql.execute("CREATE TABLE module (id varchar(36) PRIMARY KEY, source varchar(1024) COLLATE Turkish_100_CI_AS)");
+            String source = "https://git.example.test/org/" + "İ".repeat(900) + ".git";
+            try (var insert = connection.prepareStatement("INSERT INTO module (id, source) VALUES ('test', ?)")) {
+                insert.setString(1, source);
+                insert.executeUpdate();
+            }
+            var db = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            var migration = new Liquibase("db/changelog/local/changelog-2.35.0-module-normalized-source.xml",
+                    new ClassLoaderResourceAccessor(), db);
+            migration.update(new Contexts());
+
+            try (var row = sql.executeQuery("SELECT source, normalized_source, DATALENGTH(normalized_source) FROM module")) {
+                assertThat(row.next()).isTrue();
+                assertThat(row.getString(1)).isEqualTo(source);
+                assertThat(row.getString(2)).isEqualTo(RepoUrlNormalizer.sourceLookupKey(source));
+                assertThat(row.getInt(3)).isEqualTo(64);
+            }
+        }
+    }
 
     @Test
     void projectSummaryAggregateRunsOnSqlServer() {

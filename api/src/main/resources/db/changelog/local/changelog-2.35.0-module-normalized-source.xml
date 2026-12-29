@@ -2,17 +2,13 @@
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
-    <!-- source is varchar(1024). Allow Unicode case expansion, within SQL Server's
-         1700-byte limit for a nonclustered varchar key. -->
-    <property name="module.normalized.source.type" value="varchar(1700)" dbms="mssql"/>
-    <property name="module.normalized.source.type" value="varchar(2048)"/>
 
     <changeSet id="2-35-0-module-normalized-source" author="terrakube">
         <preConditions onFail="MARK_RAN" onError="HALT">
             <not><columnExists tableName="module" columnName="normalized_source"/></not>
         </preConditions>
         <addColumn tableName="module">
-            <column name="normalized_source" type="${module.normalized.source.type}"/>
+            <column name="normalized_source" type="varchar(64)"/>
         </addColumn>
     </changeSet>
 
@@ -24,8 +20,8 @@
         <preConditions onFail="MARK_RAN" onError="HALT">
             <not><indexExists tableName="module" indexName="idx_module_normalized_source"/></not>
         </preConditions>
-        <!-- PostgreSQL btree entries can be too large for long UTF-8 URLs. This is an equality lookup. -->
-        <sql dbms="postgresql">CREATE INDEX idx_module_normalized_source ON module USING hash (normalized_source)</sql>
-        <sql dbms="!postgresql">CREATE INDEX idx_module_normalized_source ON module (normalized_source)</sql>
+        <createIndex tableName="module" indexName="idx_module_normalized_source">
+            <column name="normalized_source"/>
+        </createIndex>
     </changeSet>
 </databaseChangeLog>

@@ -99,10 +99,9 @@ public class ModuleRefreshTransactions {
         if (normalizedSource == null) {
             return List.of();
         }
-        // A database collation can consider distinct URLs equal. Check just the indexed candidates,
-        // and keep the literal, case-sensitive tag prefix comparison independent of the collation.
+        // The digest narrows the candidates. Verify the URL and the case-sensitive tag prefix in Java.
         return moduleRepository.findTagTargets(RepoUrlNormalizer.lookupKey(normalizedSource)).stream()
-                .filter(row -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize((String) row[1])))
+                .filter(row -> RepoUrlNormalizer.matchesSource(normalizedSource, (String) row[1]))
                 .filter(row -> row[2] == null || ((String) row[2]).isEmpty() || tag.startsWith((String) row[2]))
                 .map(row -> (UUID) row[0])
                 .toList();
@@ -128,7 +127,7 @@ public class ModuleRefreshTransactions {
         return moduleRepository.findByNormalizedSourceAndVcsTypes(RepoUrlNormalizer.lookupKey(normalizedSource),
                 WEBHOOK_VCS_TYPES).stream()
                 .filter(ModuleRefreshTransactions::canRegisterWebhook)
-                .filter(m -> normalizedSource.equalsIgnoreCase(RepoUrlNormalizer.normalize(m.getSource())))
+                .filter(m -> RepoUrlNormalizer.matchesSource(normalizedSource, m.getSource()))
                 .toList();
     }
 

@@ -1,6 +1,7 @@
 package io.terrakube.api;
 
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
+import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.rs.module.Module;
 import org.hamcrest.Matchers;
@@ -112,7 +113,7 @@ class ModuleTests extends ServerApplicationTests {
                 .body("data.attributes.nextRefresh", Matchers.nullValue())
                 .body("data.attributes", Matchers.not(Matchers.hasKey("normalizedSource")));
         assertThat(moduleRepository.findById(UUID.fromString(moduleId)).orElseThrow().getNormalizedSource())
-                .isEqualTo("https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage");
+                .isEqualTo(RepoUrlNormalizer.lookupKey("https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage"));
     }
 
     @Test
@@ -124,7 +125,8 @@ class ModuleTests extends ServerApplicationTests {
 
         Module stored = moduleRepository.findById(id).orElseThrow();
         assertThat(stored.getNextRefresh()).isNull();
-        assertThat(stored.getNormalizedSource()).isEqualTo("https://git.example.test/acme/network-v2");
+        assertThat(stored.getNormalizedSource())
+                .isEqualTo(RepoUrlNormalizer.lookupKey("https://git.example.test/acme/network-v2"));
     }
 
     @Test

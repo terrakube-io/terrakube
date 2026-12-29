@@ -47,7 +47,7 @@ public class ModuleSourceMigration implements CustomTaskChange {
                 lastId = result.getString("id");
                 String source = result.getString("pending_source");
                 if (source != null) {
-                    update.setString(1, RepoUrlNormalizer.lookupKey(RepoUrlNormalizer.normalize(source)));
+                    update.setString(1, RepoUrlNormalizer.sourceLookupKey(source));
                     update.setString(2, lastId);
                     update.addBatch();
                     pending = true;
