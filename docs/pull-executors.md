@@ -71,8 +71,11 @@ disable it. Run a fixed replica count until scale-in is coordinated with drainin
 Unclaimed offers expire after 30 seconds. An accepted attempt missing its 90-second
 lease becomes ORPHANED and blocks further dispatch for its workspace. An expired
 lease invalidates API authority but cannot cancel external infrastructure operations.
-Stop the old worker, inspect provider activity and state, and cancel any unfinished
-job before using **Release hold**. Never approve a replacement apply based on a
+Revoke the old runner and replace the entire Pod. Confirm the old worker has
+stopped, inspect provider activity and state, and cancel any unfinished job
+before using **Release hold**. A supervisor with a stale assignment fails closed
+on a rejected report. Restarting just that container preserves the assignment
+in the Pod volume and can cause a restart loop. Never approve a replacement apply based on a
 timeout alone. Drain workers and reconcile all holds before changing the Agent,
 disabling pull or rolling back any API replica. Leave additive database changes in place.
 

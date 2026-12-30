@@ -8,6 +8,8 @@ import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.security.KeyPairGenerator;
@@ -20,6 +22,23 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class PullIdentityTest {
+    @Test
+    void retryAfterLostRegistrationResponseRecoversOfflineButCannotUndoAdminActions() {
+        var db = new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1"));
+        db.execute("create table pull_authority(agent_id varchar, enrollment varchar)");
+        db.execute("create table pull_runner(agent_id varchar, runner_id varchar, key_hash varchar, runner_state varchar)");
+        db.update("insert into pull_authority values ('agent',?)", PullIdentity.digest("credential"));
+        db.update("insert into pull_runner values ('agent','runner',?,'OFFLINE')", PullIdentity.digest("key"));
+        var identity = spy(new PullIdentity(db, null));
+        doReturn("").when(identity).verify("proof", "key", PullIdentity.digest("key"), "register");
+        assertEquals("runner", identity.register("credential", "key", "proof"));
+        for (String state : java.util.List.of("DRAINING", "REVOKED")) {
+            db.update("update pull_runner set runner_state=?", state);
+            assertThrows(ResponseStatusException.class, () -> identity.register("credential", "key", "proof"));
+        }
+    }
+
     @Test
     void proofBindsRunnerOperationAndArgumentAndCanOnlyBeConsumedOnce() throws Exception {
         var redis = mock(StringRedisTemplate.class);

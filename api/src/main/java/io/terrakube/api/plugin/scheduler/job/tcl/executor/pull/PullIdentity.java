@@ -74,7 +74,7 @@ public class PullIdentity {
         verify(proof, key, hash, "register");
         if (db.update("update pull_authority set enrollment=enrollment where agent_id=? and enrollment=?",
                 agent, digest(credential)) != 1) throw denied();
-        var existing = db.queryForList("select runner_id from pull_runner where agent_id=? and key_hash=? and runner_state='ACTIVE'",
+        var existing = db.queryForList("select runner_id from pull_runner where agent_id=? and key_hash=? and runner_state in ('ACTIVE','OFFLINE')",
                 String.class, agent, hash);
         if (!existing.isEmpty()) return existing.getFirst();
         if (!db.queryForList("select runner_id from pull_runner where key_hash=?", String.class, hash).isEmpty()) {
