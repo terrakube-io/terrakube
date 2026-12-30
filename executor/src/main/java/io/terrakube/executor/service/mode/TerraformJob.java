@@ -72,6 +72,7 @@ public class TerraformJob {
     private List<Map<String, Object>> jobDiagnostics;
     private List<PolicyContext> policyList;
     private List<PolicyExemptionContext> policyExemptionList;
+    private List<PolicyExemptionContext> resourcePolicyExemptionList;
     private Long deliveryRevision;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Long executionDurationMs;

@@ -39,7 +39,7 @@ export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false,
   const [exemptionsLoading, setExemptionsLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
-  const [editingExemption, setEditingExemption] = useState<any | null>(null);
+  const [editingExemption, setEditingExemption] = useState<ExemptionRecord | null>(null);
 
   const loadExemptions = () => {
     if (!organizationId) return;
@@ -94,6 +94,7 @@ export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false,
         return {
           id: item.id,
           ruleId: attrs.ruleId || "",
+          resourceAddress: attrs.resourceAddress,
           policySetId: psId,
           policySetName: includedMap["policy_set"]?.[psId]?.name || psId || "Policy Set",
           ticketReference: attrs.ticketReference || "",
@@ -262,21 +263,7 @@ export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false,
             workspaceId: workspaceId,
             workspaceName: workspace?.attributes?.name,
           }}
-          initialData={
-            editingExemption
-              ? {
-                  id: editingExemption.id,
-                  policySetId: editingExemption.policySetId,
-                  ruleId: editingExemption.ruleId,
-                  scopeType: editingExemption.scopeType,
-                  workspaceId: editingExemption.workspaceId,
-                  projectId: editingExemption.projectId,
-                  ticketReference: editingExemption.ticketReference,
-                  justification: editingExemption.justification,
-                  expiresAt: editingExemption.expiresAt,
-                }
-              : undefined
-          }
+          initialData={editingExemption ?? undefined}
           organizationId={organizationId}
           onCancel={() => setModalVisible(false)}
           onSuccess={() => {

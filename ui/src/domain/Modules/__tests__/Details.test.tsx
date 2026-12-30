@@ -422,6 +422,25 @@ describe("ModuleDetails version refresh", () => {
     await act(async () => finish(stale));
     expect(usage).toHaveTextContent("no longer served by the registry");
     expect(screen.getByText("Not available because this version was removed from the registry.")).toBeInTheDocument();
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, status: "removed" } }, preview];
+    await advance(4_000);
+    expect(screen.getByRole("button", { name: "View " + preview.attributes.version })).toBeEnabled();
+    expect(usage).toHaveTextContent("no longer served by the registry");
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps polling after a status save without scheduling another check", async () => {
+    await check();
+    await changeStatus(true);
+    await advance(100);
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Checking versions…" })).toBeDisabled();
+
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, status: "removed" } }, preview];
+    await complete();
+    expect(screen.getByRole("button", { name: "View " + preview.attributes.version })).toBeEnabled();
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("no longer served by the registry");
+    expect(mockPost).toHaveBeenCalledTimes(1);
   });
 
   it("waits for a new check and reloads once, then offers a new preview without switching versions", async () => {
@@ -597,6 +616,28 @@ describe("ModuleDetails version refresh", () => {
     expect(mockDetails).toHaveBeenCalledTimes(2);
   });
 
+  it("restores the selected submodule after retrying a moved tag", async () => {
+    mockDetails.mockResolvedValue({ data: { ...emptyDetails, submodules: ["private"] } });
+    await check();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Submodule" }));
+    await click(screen.getByText("modules/private"));
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, commit: "updated" } }];
+    mockDetails.mockRejectedValueOnce(new Error("Registry unavailable"));
+    await complete();
+
+    const usage = screen.getByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("acme/network/aws//modules/private");
+    expect(screen.getByRole("button", { name: "Copy module address" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Copy configuration" })).toBeDisabled();
+    await click(screen.getByRole("button", { name: "Retry module details" }));
+    expect(screen.getByRole("button", { name: "Copy module address" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Copy configuration" })).toBeEnabled();
+    expect(mockDetails.mock.calls.at(-2)?.[1].params).toBeUndefined();
+    expect(mockDetails.mock.calls.at(-1)?.[1].params).toEqual({ submodule: "private" });
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("acme/network/aws//modules/private");
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the submodule only if the updated archive still contains it", async () => {
     mockDetails.mockResolvedValue({ data: { ...emptyDetails, submodules: ["private"] } });
     await check();
@@ -612,6 +653,7 @@ describe("ModuleDetails version refresh", () => {
     await complete(2_000, completed + 1);
     expect(screen.getByRole("region", { name: "Usage" })).not.toHaveTextContent("//modules/private");
     expect(screen.queryByRole("combobox", { name: "Submodule" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy configuration" })).toBeEnabled();
   });
 
   it("shows a repository error and clears it after a successful retry", async () => {

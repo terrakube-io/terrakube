@@ -821,6 +821,9 @@ public class PrCommentService {
                                 if (ev.hasNonNull("ruleId")) {
                                     details.append("Rule: `").append(ev.get("ruleId").asText()).append("`");
                                 }
+                                String restriction = text(ev, "resourceAddress", "");
+                                details.append("<br/>Scope: ").append(restriction.isBlank()
+                                        ? "All resources" : "`" + restriction.replace("`", "&#96;") + "`");
                                 if (ev.hasNonNull("ticketReference")) {
                                     details.append("<br/>Ticket: **").append(ev.get("ticketReference").asText()).append("**");
                                 }

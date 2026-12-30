@@ -7,11 +7,14 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyExemptionContext;
 
 import io.terrakube.common.credentials.AwsWebIdentity;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Builder(toBuilder = true)
 @NoArgsConstructor
@@ -71,7 +74,10 @@ public class ExecutorContext {
     @ToString.Exclude
     private HashMap<String, String> hclVariables;
     private List<io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyContext> policyList;
-    private List<io.terrakube.api.plugin.scheduler.job.tcl.executor.model.PolicyExemptionContext> policyExemptionList;
+    private List<PolicyExemptionContext> policyExemptionList;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private List<PolicyExemptionContext> resourcePolicyExemptionList;
+
     @ToString.Exclude
     private String workspaceToken;
     // API-only dispatch handle, removed before returning the encrypted claim.
@@ -81,5 +87,14 @@ public class ExecutorContext {
     private String executorServiceToken;
     private Long executorServiceTokenExpiresAtEpochSeconds;
     private boolean useApiStorageStreaming;
-}
 
+    // Older executors treat every entry in policyExemptionList as a rule-wide waiver.
+    public void assignPolicyExemptions(List<PolicyExemptionContext> exemptions) {
+        var scoped = Objects.requireNonNullElse(exemptions, List.<PolicyExemptionContext>of()).stream()
+                .filter(Objects::nonNull)
+                .collect(Collectors.partitioningBy(
+                        e -> e.getResourceAddress() != null && !e.getResourceAddress().isBlank()));
+        policyExemptionList = scoped.get(false);
+        resourcePolicyExemptionList = scoped.get(true);
+    }
+}

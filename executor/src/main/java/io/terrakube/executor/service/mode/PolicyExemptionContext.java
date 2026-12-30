@@ -19,6 +19,7 @@ public class PolicyExemptionContext {
     private String exemptionId;
     private String policySetId;
     private String ruleId;
+    private String resourceAddress;
     private String ticketReference;
     private String justification;
     private Date expiresAt;

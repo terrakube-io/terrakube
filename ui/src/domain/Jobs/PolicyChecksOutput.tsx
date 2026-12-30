@@ -46,6 +46,7 @@ type FlattenedRule = {
   enforcementLevel: string;
   ruleId: string;
   address: string;
+  resourceAddress?: string | null;
   severityType: "hard" | "soft" | "exempted" | "warning" | "passed";
   message?: string;
   ticketReference?: string;
@@ -116,6 +117,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
     [workspaceId, workspaceName]
   );
 
+  const selectedAddress = selectedExemptionRule?.address.trim();
+  const resourceAddress =
+    selectedAddress && !["-", "global", "resource", "null"].includes(selectedAddress.toLowerCase())
+      ? selectedAddress
+      : undefined;
   const exemptionInitialData = useMemo(
     () =>
       selectedExemptionRule
@@ -124,13 +130,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
             ruleId: selectedExemptionRule.ruleId,
             scopeType: (workspaceId ? "WORKSPACE" : "ORGANIZATION") as "WORKSPACE" | "ORGANIZATION",
             workspaceId,
-            justification:
-              selectedExemptionRule.address && selectedExemptionRule.address !== "-"
-                ? `Exemption approved for resource ${selectedExemptionRule.address}`
-                : "",
+            resourceAddress,
+            justification: resourceAddress ? `Exemption approved for resource ${resourceAddress}` : "",
           }
         : undefined,
-    [selectedExemptionRule, workspaceId]
+    [selectedExemptionRule, workspaceId, resourceAddress]
   );
 
   const handleOpenExemptionModal = (rule: FlattenedRule) => {
@@ -232,6 +236,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
               enforcementLevel: enf,
               ruleId: ev.ruleId,
               address: ev.address || "-",
+              resourceAddress: ev.resourceAddress,
               severityType: "exempted",
               message: ev.message,
               ticketReference: ev.ticketReference,
@@ -751,6 +756,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
                       {rule.ticketReference && <Tag icon={<LinkOutlined />}>Ticket: {rule.ticketReference}</Tag>}
                       {renderExpirationBadge(rule.expiresAt)}
                     </div>
+                    <p className="policy-exemption-details">{rule.resourceAddress || "All resources"}</p>
                     {rule.justification && (
                       <p className="policy-exemption-details">&ldquo;{rule.justification}&rdquo;</p>
                     )}

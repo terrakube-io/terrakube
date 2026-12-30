@@ -4068,7 +4068,7 @@
   "description" : "List policy exemptions with optional exact filters and pagination.",
   "path" : "/organization/{organizationId}/policyExemption",
   "type" : "policy_exemption",
-  "fields" : [ "ruleId", "expiresAt" ],
+  "fields" : [ "ruleId", "resourceAddress", "expiresAt" ],
   "filters" : [ ],
   "collection" : true,
   "input" : {
@@ -4110,6 +4110,13 @@
             "id" : {
               "type" : "string"
             },
+            "resourceAddress" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
             "ruleId" : {
               "type" : "string"
             }
@@ -4128,7 +4135,7 @@
   "description" : "Get one policy exemption.",
   "path" : "/policy_exemption/{policy_exemptionId}",
   "type" : "policy_exemption",
-  "fields" : [ "ruleId", "expiresAt" ],
+  "fields" : [ "ruleId", "resourceAddress", "expiresAt" ],
   "filters" : [ ],
   "collection" : false,
   "input" : {
@@ -4154,6 +4161,13 @@
       },
       "id" : {
         "type" : "string"
+      },
+      "resourceAddress" : {
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "null"
+        } ]
       },
       "ruleId" : {
         "type" : "string"

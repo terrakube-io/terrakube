@@ -345,7 +345,7 @@ public class ExecutorService {
                 && TclService.isDriftCheckFlow(job.getTcl());
         if (policyResolutionService != null && !observation) {
             executorContext.setPolicyList(policyResolutionService.resolvePoliciesForJob(job));
-            executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
+            executorContext.assignPolicyExemptions(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
         executorContext.setUseApiStorageStreaming(

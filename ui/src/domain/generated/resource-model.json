@@ -2519,6 +2519,14 @@
           "optional": false
         },
         {
+          "name": "resourceAddress",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": false
+        },
+        {
           "name": "ruleId",
           "type": {
             "kind": "string"
