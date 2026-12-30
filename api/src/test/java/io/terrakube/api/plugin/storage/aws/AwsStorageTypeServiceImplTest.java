@@ -291,18 +291,26 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
-    void testDeleteModuleStorage() {
-        S3Object s3Object = S3Object.builder().key("registry/org/mod/prov/file1").build();
-        ListObjectsV2Response listResponse = ListObjectsV2Response.builder()
-                .contents(Collections.singletonList(s3Object))
-                .build();
-        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(listResponse);
+    void deletingAModuleRemovesAllPagesUnderItsExactProviderPrefix() {
+        String prefix = "registry/org/mod/aws/";
+        String[] firstPage = java.util.stream.IntStream.range(0, 1000)
+                .mapToObj(i -> prefix + "1.0." + i + "/module.zip").toArray(String[]::new);
+        String last = prefix + "2.0.0/row/commit/folder/module.zip";
+        var firstRequest = ListObjectsV2Request.builder().bucket(bucketName).prefix(prefix).build();
+        var nextRequest = firstRequest.toBuilder().continuationToken("next").build();
+        when(s3Client.listObjectsV2(firstRequest)).thenReturn(page(true, "next", firstPage));
+        when(s3Client.listObjectsV2(nextRequest)).thenReturn(page(false, null, last));
+        when(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
 
-        awsStorageTypeService.deleteModuleStorage("org", "mod", "prov");
+        awsStorageTypeService.deleteModuleStorage("org", "mod", "aws");
 
-        verify(s3Client).deleteObject(argThat((DeleteObjectRequest request) ->
-                request.key().equals("registry/org/mod/prov/file1")
-        ));
+        verify(s3Client).listObjectsV2(firstRequest);
+        verify(s3Client).listObjectsV2(nextRequest);
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) ->
+                bucketName.equals(request.bucket()) && deletesExactly(request, firstPage)));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) ->
+                bucketName.equals(request.bucket()) && deletesExactly(request, last)));
+        verifyNoMoreInteractions(s3Client);
     }
 
     @Test
