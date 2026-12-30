@@ -89,3 +89,9 @@ The fixture used terraform_data, with no cloud account. Both CLI workspaces unlo
 after destroy. Database inspection found no duplicate accepted step and no push
 assignment in the pull table. The legacy plan used a separate release with its own
 credentials in tk-legacy. Both transports completed another plan after restoration.
+
+The post-review rerun on application a8ed84fc7 and chart 19a0425 used a fresh
+Agent. Plans 78 and 79 verified offline pickup and push availability. Runs
+80–82 and 86–88 exercised the pool before and after replacing a Pod.
+[The replacement runner and its peers accepted three simultaneous destroy jobs](pull-executors/after-review.png).
+The independent push controls completed runs 83–85 and the UI approval flow completed run 89.

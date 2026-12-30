@@ -260,7 +260,7 @@ output "label" { value = terraform_data.example.output }
   await page.reload();
   await page.getByRole("button", { name: "Manage runners" }).last().click();
   await expect(modal.getByRole("row")).toHaveCount(4);
-  await page.screenshot({ animations: "disabled", path: join(dir, "runners.png") });
+  await modal.screenshot({ animations: "disabled", path: join(dir, "runners.png") });
   await modal.getByRole("button", { name: "Close" }).click();
   const slots = await Promise.all(["slot1", "slot2", "slot3"].map(workspace));
   let generation = 0;
@@ -276,7 +276,7 @@ output "label" { value = terraform_data.example.output }
       .toBe(3);
     await page.getByRole("button", { name: "Manage runners" }).last().click();
     await expect(modal.getByText("ACCEPTED", { exact: true })).toHaveCount(3);
-    await page.screenshot({
+    await modal.screenshot({
       animations: "disabled",
       path: join(dir, "concurrency-" + generation + ".png"),
     });
