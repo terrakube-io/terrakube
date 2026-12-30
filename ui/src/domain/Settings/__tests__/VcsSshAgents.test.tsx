@@ -491,6 +491,22 @@ describe("VCS providers", () => {
     );
     expect(axiosInstance.delete).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["https://git.example.test", /Changing the HTTPS URL clears the secret\. Save that URL first/],
+    [null, /Leave blank to keep the current secret\./],
+  ] as const)("explains secret handling when editing the OAuth endpoint %s", async (endpoint, guidance) => {
+    get.mockImplementation((url: string) =>
+      Promise.resolve({ data: { data: url.endsWith("/vcs/v1") ? provider({ endpoint }) : [] } })
+    );
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    expect(await screen.findByDisplayValue("corp-github")).toBeVisible();
+    expect(screen.getByText(guidance)).toBeVisible();
+  });
 });
 
 describe("VCS provider delete", () => {

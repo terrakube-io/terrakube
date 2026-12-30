@@ -193,7 +193,11 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
           name="clientSecret"
           label={getSecretIdName(vcsTypeExtended, connectionType)}
           hidden={secretHidden}
-          extra="Leave blank to keep the current secret."
+          extra={
+            fixedUrls
+              ? "Leave blank to keep the current secret."
+              : "Changing the HTTPS URL clears the secret. Save that URL first, then enter a new secret. Otherwise, leave blank to keep it. Reconnect after changing either URL."
+          }
         >
           <Input.Password className="resource-mono" autoComplete="new-password" />
         </Form.Item>
