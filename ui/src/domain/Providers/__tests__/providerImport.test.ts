@@ -1,5 +1,5 @@
 import { axiosAuxiliary } from "@/config/axiosConfig";
-import { importProvider, listProvidersForImport, UnconfirmedImport } from "../providerService";
+import { getPublicProvider, importProvider, listProvidersForImport, UnconfirmedImport } from "../providerService";
 
 jest.mock("@/config/axiosConfig", () => ({
   __esModule: true,
@@ -113,10 +113,19 @@ describe("provider imports", () => {
     expect(post.mock.calls[0][1]["atomic:operations"][2].data.attributes.asciiArmor).toBe("public-key");
   });
 
+  it("keeps a failed lookup of the selected version's metadata local to the provider page", async () => {
+    get.mockRejectedValueOnce(new Error("503"));
+    await expect(getPublicProvider("vendor", "example", "2.0.0")).rejects.toThrow("503");
+    expect(get).toHaveBeenCalledWith(expect.stringMatching(/\/registry\/v1\/providers\/vendor\/example\/2\.0\.0$/), {
+      auxClass: "provider-import",
+      timeout: 15000,
+    });
+  });
+
   it("looks up an unconfirmed commit without a global backend error", async () => {
     get.mockRejectedValueOnce(new Error("503"));
     await expect(listProvidersForImport("org-1")).rejects.toThrow("503");
-    expect(get).toHaveBeenCalledWith("organization/org-1/provider", { auxClass: "provider-import" });
+    expect(get).toHaveBeenCalledWith("organization/org-1/provider", { auxClass: "provider-import", timeout: 15000 });
   });
 
   it("does not start an import when none of the advertised platforms are supported", async () => {

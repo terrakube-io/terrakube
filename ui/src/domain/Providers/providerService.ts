@@ -373,7 +373,11 @@ export const getPublicProvider = async (
   const path =
     `/registry/v1/providers/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}` +
     (version ? `/${encodeURIComponent(version)}` : "");
-  const response = await axiosRegistry.get(path);
+  // The selected release's date and source are optional. A registry outage must
+  // leave the version picker and any import confirmation on screen.
+  const response = version
+    ? await axiosAuxiliary.get(apiUrl(path), { auxClass: "provider-import", timeout: 15000 })
+    : await axiosRegistry.get(path);
   return response.data;
 };
 
@@ -470,7 +474,10 @@ const ATOMIC_CONTENT_TYPE = 'application/vnd.api+json;ext="https://jsonapi.org/e
 export class UnconfirmedImport extends Error {}
 
 export const listProvidersForImport = async (orgId: string): Promise<{ data: ProviderModel[] }> => {
-  const response = await axiosAuxiliary.get(`organization/${orgId}/provider`, { auxClass: "provider-import" });
+  const response = await axiosAuxiliary.get(`organization/${orgId}/provider`, {
+    auxClass: "provider-import",
+    timeout: 15000,
+  });
   return response.data;
 };
 

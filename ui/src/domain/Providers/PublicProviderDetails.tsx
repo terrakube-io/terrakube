@@ -8,13 +8,8 @@ import { copyValue } from "@/modules/utils/clipboard";
 import { relativeTime } from "@/modules/utils/dates";
 import { formatCount } from "@/modules/utils/formatCount";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
-import {
-  compareDefaultVersions,
-  isPrerelease,
-  registryHostname,
-  versionLabel,
-  versionSelectProps,
-} from "../Modules/registryHelpers";
+import { compareDefaultVersions, isPrerelease, versionLabel, versionSelectProps } from "../Modules/registryHelpers";
+import { providerConfiguration } from "./providerConfiguration";
 import {
   getProviderVersions,
   getPublicProvider,
@@ -25,6 +20,7 @@ import {
 } from "./providerService";
 import { ProviderModel, TerraformRegistryProviderDetails, TerraformRegistryProviderVersions } from "./types";
 import { isProviderVersion } from "./versionInfo";
+import "../Modules/Module.css";
 import "./PublicProviderDetails.css";
 
 type Props = {
@@ -42,6 +38,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { permissions } = useOrgPermissions();
+  const [copyNotice, copyContext] = message.useMessage();
 
   const [latest, setLatest] = useState<TerraformRegistryProviderDetails>();
   const [details, setDetails] = useState<TerraformRegistryProviderDetails>();
@@ -121,18 +118,12 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
   );
 
   const selected = versions?.versions.find((v) => v.version === selectedVersion);
-  const snippet = `terraform {
-  required_providers {
-    ${name} = {
-      source  = "${registryHostname()}/${organizationName.toLowerCase()}/${name}"
-      version = "${selectedVersion ?? ""}"
-    }
-  }
-}`;
+  const configuration = providerConfiguration(organizationName, name, selectedVersion);
 
   const handleImport = async () => {
     if (
       !orgid ||
+      !organizationName ||
       !namespace ||
       !name ||
       !selectedVersion ||
@@ -204,6 +195,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
         { label: `${namespace}/${name}` },
       ]}
     >
+      {copyContext}
       {latest && (
         <div className="public-provider">
           <header className="public-provider-header">
@@ -233,7 +225,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
                 <Button
                   type="primary"
                   icon={<PlusOutlined aria-hidden="true" />}
-                  disabled={!selectedVersion || !permissions.manageProvider}
+                  disabled={!organizationName || !selectedVersion || !permissions.manageProvider}
                   onClick={() => {
                     setImportError(undefined);
                     setConfirmOpen(true);
@@ -292,6 +284,10 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
 
           {!selectedVersion ? (
             <Alert type="info" showIcon title="No supported platform packages are available for this provider." />
+          ) : !configuration ? (
+            <Typography.Paragraph type="secondary" role="status">
+              The provider address will appear once the organization name loads.
+            </Typography.Paragraph>
           ) : (
             <section className="public-provider-section">
               <Typography.Title level={4}>Usage instructions</Typography.Title>
@@ -299,13 +295,13 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
                 After you add the provider, use this snippet in your Terraform configuration and run{" "}
                 <Typography.Text code>terraform init</Typography.Text>.
               </Typography.Paragraph>
-              <pre className="public-provider-snippet">{snippet}</pre>
+              <pre className="public-provider-snippet">{configuration.snippet}</pre>
               <Button
                 icon={<CopyOutlined aria-hidden="true" />}
                 onClick={() =>
-                  copyValue(snippet).then(
-                    () => message.success("Configuration copied"),
-                    () => message.error("Could not copy the configuration")
+                  copyValue(configuration.snippet).then(
+                    () => copyNotice.success({ key: "copy", content: "Configuration copied" }),
+                    () => copyNotice.error({ key: "copy", content: "Could not copy the configuration" })
                   )
                 }
               >
@@ -318,7 +314,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
 
       <Modal
         title={`Add provider to ${organizationName}`}
-        open={confirmOpen}
+        open={confirmOpen && !!organizationName}
         onCancel={importing ? undefined : () => setConfirmOpen(false)}
         closable={!importing}
         mask={{ closable: !importing }}

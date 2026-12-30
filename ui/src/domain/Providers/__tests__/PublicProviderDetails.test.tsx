@@ -50,11 +50,14 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-function openProvider() {
+function openProvider(organizationName = "Acme", name = "example") {
   render(
-    <MemoryRouter initialEntries={["/acme/vendor/example"]}>
+    <MemoryRouter initialEntries={[`/acme/vendor/${name}`]}>
       <Routes>
-        <Route path="/:orgid/:namespace/:name" element={<PublicProviderDetails organizationName="Acme" />} />
+        <Route
+          path="/:orgid/:namespace/:name"
+          element={<PublicProviderDetails organizationName={organizationName} />}
+        />
         <Route path="/organizations/acme/registry/providers/saved" element={<div>Imported provider</div>} />
       </Routes>
     </MemoryRouter>
@@ -70,6 +73,20 @@ async function confirmImport() {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
   });
 }
+
+it("withholds import and the source address until the organization name loads", async () => {
+  openProvider("");
+  expect(await screen.findByRole("button", { name: "Add to Terrakube" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/8443\s*\/\//)).not.toBeInTheDocument();
+});
+
+it("uses a valid local name for an imported provider starting with a digit", async () => {
+  openProvider("Acme", "1password");
+  const snippet = await screen.findByText(/registry.example.test:8443\/acme\/1password/);
+  expect(snippet).toHaveTextContent("provider-1password = {");
+  expect(snippet).toHaveTextContent('version = "2.0.0"');
+});
 
 it("explains partial imports before saving the newest supported stable release", async () => {
   openProvider();

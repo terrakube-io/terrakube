@@ -111,13 +111,13 @@ const hostedProvider = {
   ],
 };
 
-const renderPage = () =>
+const renderPage = (organizationName = "acme") =>
   render(
     <MemoryRouter initialEntries={["/organizations/org-1/registry/providers/p1"]}>
       <Routes>
         <Route
           path="/organizations/:orgid/registry/providers/:providerid"
-          element={<ProviderDetails organizationName="acme" />}
+          element={<ProviderDetails organizationName={organizationName} />}
         />
         <Route path="/organizations/:orgid/registry" element={<div>Registry page</div>} />
       </Routes>
@@ -202,6 +202,26 @@ describe("ProviderDetails for a hosted provider", () => {
     const section = await screen.findByRole("region", { name: "Versions" });
     return within(section).getByText(version).closest("tr")!;
   };
+
+  it("withholds the address and configuration until the organization name loads", async () => {
+    renderPage("");
+    await screen.findByRole("region", { name: "Usage" });
+    expect(screen.queryByRole("button", { name: "Copy provider address" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/\/internal/)).not.toBeInTheDocument();
+  });
+
+  it("copies a valid local name without changing the source of a provider starting with a digit", async () => {
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...hostedProvider,
+      data: { ...hostedProvider.data, attributes: { ...hostedProvider.data.attributes, name: "1password" } },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Copy configuration" }));
+    expect(copyValue).toHaveBeenCalledWith(
+      expect.stringContaining('provider-1password = {\n      source  = "terrakube-registry.test/acme/1password"')
+    );
+  });
 
   it("shows platforms, size, publisher, publish time, status, and signing key for each version", async () => {
     renderPage();
