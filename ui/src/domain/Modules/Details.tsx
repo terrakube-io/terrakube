@@ -1,5 +1,18 @@
 import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined, ShareAltOutlined } from "@ant-design/icons";
-import { Alert, Button, Dropdown, Grid, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  ConfigProvider,
+  Dropdown,
+  Grid,
+  message,
+  Select,
+  Spin,
+  Table,
+  Tabs,
+  Tooltip,
+  Typography,
+} from "antd";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
@@ -96,9 +109,16 @@ const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
 const machineValue = (value: string | null) =>
   value ? <code className="registry-mono registry-pre">{value}</code> : <span aria-label="none">—</span>;
 
+// The menu, drawer and dialogs render outside the module page.
+const moduleOverlay = { className: "registry-module-controls" };
+
 export const ModuleDetails = ({ organizationName }: Props) => {
   const { orgid, id } = useParams<Params>();
-  return <ModuleView key={`${orgid}/${id}`} organizationName={organizationName} orgid={orgid!} id={id!} />;
+  return (
+    <ConfigProvider drawer={moduleOverlay} dropdown={moduleOverlay} modal={moduleOverlay}>
+      <ModuleView key={`${orgid}/${id}`} organizationName={organizationName} orgid={orgid!} id={id!} />
+    </ConfigProvider>
+  );
 };
 
 const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
@@ -467,7 +487,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                 </span>
               )}
             </div>
-            <div className="registry-detail-actions">
+            <div className="registry-detail-actions registry-module-controls">
               <Select
                 {...versionSelectProps}
                 className="registry-detail-version"
