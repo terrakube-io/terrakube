@@ -587,10 +587,8 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
             message={
               <>
                 This deletes version <strong>{deleteVersionTarget?.versionNumber}</strong> with its packages, checksums
-                file, signature, and documentation. Workspaces that use this version will fail at <code>init</code>;
-                consider deprecating it first. If this version number is published again with different content,
-                configurations whose lock file recorded the old checksums fail until they update their lock file (
-                <code>terraform init -upgrade</code>).
+                file, signature, and documentation. Workspaces pinned to this version may fail at <code>init</code>.
+                Consider deprecating it first. Keep the lock file. Publish changed packages under a new version.
               </>
             }
             onConfirm={() => {

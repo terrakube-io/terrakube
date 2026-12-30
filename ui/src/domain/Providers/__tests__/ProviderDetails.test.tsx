@@ -347,7 +347,9 @@ describe("ProviderDetails for a hosted provider", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(/fail at\s+init/);
-    expect(dialog).toHaveTextContent(/lock file/);
+    expect(dialog).toHaveTextContent("Keep the lock file");
+    expect(dialog).toHaveTextContent("Publish changed packages under a new version");
+    expect(dialog).not.toHaveTextContent("init -upgrade");
     expect(deleteVersion).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText("Type the name to confirm"), { target: { value: "1.1.0" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete version" }));
