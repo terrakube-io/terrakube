@@ -220,6 +220,21 @@ describe("WorkspaceTabs", () => {
     expect(screen.getAllByRole("tab")[0]).toHaveAttribute("aria-selected", "true");
   });
 
+  it("keeps the active tab after a reload when another one shows the same page", async () => {
+    const first = setup(list);
+    await screen.findByText("workspace list");
+    fireEvent.click(screen.getByRole("button", { name: /add tab/i }));
+    await waitFor(() => expect(screen.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true"));
+    first.unmount();
+
+    setup(list);
+
+    await within(visible()).findByText("workspace list");
+    expect(screen.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true");
+    const saved = JSON.parse(sessionStorage.getItem("terrakube.workspaceTabs.org-1")!);
+    expect(saved.activeKey).toBe(saved.tabs[1].key);
+  });
+
   it("returns to where each tab was scrolled, and opens a new one at the top", async () => {
     setup(wsA);
     await screen.findByText(`overview ${wsA}`);

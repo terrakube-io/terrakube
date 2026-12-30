@@ -126,7 +126,10 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
     const entryTab = entryTabs.current.get(location.key);
     const shown =
       navigationType === "POP"
-        ? (tabs.find((tab) => tab.key === entryTab) ?? tabs.find((tab) => tab.path === url))
+        ? (tabs.find((tab) => tab.key === entryTab) ??
+          // An entry from before a reload: the tab on screen if it shows the page, or else the first one that does.
+          tabs.find((tab) => tab.key === activeKey && tab.path === url) ??
+          tabs.find((tab) => tab.path === url))
         : undefined;
     const tabKey = shown?.key ?? activeKey;
     entryTabs.current.set(location.key, tabKey);
