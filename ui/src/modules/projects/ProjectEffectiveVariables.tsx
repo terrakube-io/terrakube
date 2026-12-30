@@ -93,7 +93,7 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
         onSearch={searchSoon}
         aria-label="Workspace"
         placeholder="Choose a workspace"
-        style={{ minWidth: 280, marginBottom: 12 }}
+        style={{ width: 280, maxWidth: "100%", marginBottom: 12 }}
         value={workspaceId}
         onChange={setWorkspaceId}
         options={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))}
@@ -111,12 +111,14 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
           }
         />
       )}
+      {rows && rows.length > 0 && <p className="project-table-scroll-hint">Scroll horizontally to see sources.</p>}
       {!workspaceId ? null : rows === null && !failed ? (
         <Skeleton active paragraph={{ rows: 3 }} />
       ) : (
         rows && (
           <Table<EffectiveVariable>
             size="small"
+            scroll={{ x: "100%" }}
             rowKey={(row) => `${row.category}:${row.key}`}
             dataSource={rows}
             pagination={false}

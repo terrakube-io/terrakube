@@ -2,6 +2,52 @@ import { test, expect } from "@playwright/test";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
+// The simple-governance demo project is also used by workspace-compact.spec.ts.
+const project =
+  "/organizations/70000000-0000-0000-0000-000000000001/projects/70000000-0000-0000-0000-000000000020";
+
+for (const width of [320, 390]) {
+  test(`project settings, access and variables fit a ${width}px phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const pageWidth = () =>
+      page.evaluate(() => document.documentElement.scrollWidth);
+
+    await page.goto(`${project}/settings`);
+    await expect(
+      page.getByRole("button", { name: "Apply to existing workspaces" }),
+    ).toBeVisible();
+    expect(await pageWidth()).toBeLessThanOrEqual(width);
+
+    const gaps = await page.locator(".project-page-actions").evaluate((row) => {
+      const title = document.querySelector(".page-wrapper-title")!;
+      const settings = document.querySelector(".project-settings-panel")!;
+      const actions = row.getBoundingClientRect();
+      return {
+        above:
+          actions.top - title.parentElement!.getBoundingClientRect().bottom,
+        below: settings.getBoundingClientRect().top - actions.bottom,
+      };
+    });
+    expect(gaps.above).toBeGreaterThanOrEqual(8);
+    expect(gaps.below).toBeGreaterThanOrEqual(12);
+
+    await page
+      .getByRole("button", { name: "Your access in this project" })
+      .click();
+    await expect(page.locator(".access-chip-panel")).toBeVisible();
+    expect(await pageWidth()).toBeLessThanOrEqual(width);
+
+    await page.goto(`${project}/variables`);
+    await expect(page.getByLabel("Collection to attach")).toBeVisible();
+    await expect(page.getByLabel("Workspace", { exact: true })).toBeVisible();
+    // The tables can scroll independently. The page itself must stay in view.
+    await expect(page.locator(".project-settings-panel table")).toBeVisible();
+    expect(await pageWidth()).toBeLessThanOrEqual(width);
+  });
+}
+
 test("settings stay usable at phone width with the navigation in a drawer", async ({
   page,
 }) => {

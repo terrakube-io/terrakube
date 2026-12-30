@@ -36,6 +36,24 @@
   width: 100%;
 }
 
+.project-settings-panel .ant-form-item-explain {
+  overflow-wrap: anywhere;
+}
+
+/* A project name can also be a long, unbroken breadcrumb. */
+.page-wrapper:has(.project-page-actions)
+  :is(.page-wrapper-title, .page-wrapper-title + .ant-typography, .page-wrapper-crumbs .ant-breadcrumb-link) {
+  overflow-wrap: anywhere;
+}
+
+.page-wrapper-inner > .ant-flex:has(> .page-wrapper-actions > .project-page-actions) {
+  row-gap: 12px;
+}
+
+.project-page-actions.ant-space {
+  margin-bottom: 16px;
+}
+
 /* General settings: delete section. */
 /* A danger zone: boxed and in the error colour, so it does not read as one more setting. */
 .project-delete-section {
@@ -453,8 +471,60 @@ a.project-card-name::after {
   justify-content: flex-end;
 }
 
+.project-table-scroll-hint {
+  display: none;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--tk-text-secondary);
+}
+
+.project-collections-table .ant-btn-link {
+  scroll-margin-inline: 4px;
+}
+
+/* Ant shows a start or end shadow only while there are more columns to scroll to. */
+.project-table-scroll-hint:has(
+  + .ant-table-wrapper :is(.ant-table-fix-start-shadow-show, .ant-table-fix-end-shadow-show)
+) {
+  display: block;
+}
+
 .project-effective-variables {
   margin-top: 32px;
+  overflow-wrap: anywhere;
+}
+
+/* Keep actions and sources within reach even when names or values have no spaces. */
+.project-collections-table .ant-table-cell:first-child,
+.project-effective-variables .ant-table-cell {
+  max-width: min(44ch, 62vw);
+}
+
+.project-effective-variables .ant-table-cell {
+  vertical-align: top;
+}
+
+.project-effective-variables .ant-table-cell a {
+  display: inline-block;
+  max-width: 100%;
+  min-height: 24px;
+}
+
+.project-effective-variables .ant-table-cell .ant-typography {
+  white-space: nowrap;
+}
+
+@media (max-width: 575.98px) {
+  /* Include the cells Ant uses to measure column widths. */
+  .project-collections-table.ant-table-wrapper .ant-table :is(th, td),
+  .project-effective-variables .ant-table-wrapper .ant-table.ant-table-small .ant-table-cell {
+    padding-inline: 4px;
+  }
+
+  .project-collections-table .ant-btn-link {
+    padding-inline: 0;
+    border-inline-width: 0;
+  }
 }
 
 /* Click-through numbers, descriptions and the results summary. */

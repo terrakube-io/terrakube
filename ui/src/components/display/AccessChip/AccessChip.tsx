@@ -46,7 +46,7 @@ export default function AccessChip({ scope, level, teams, items }: Props) {
   );
 
   return (
-    <Popover trigger="click" placement="bottomRight" title={title} content={content}>
+    <Popover trigger="click" placement="bottom" title={title} content={content}>
       <Button icon={<SafetyOutlined />} className="access-chip" aria-label={title}>
         {accessLevelLabel(level)}
         {teams.length > 0 && <span className="access-chip-via"> · {throughLabel(teams)}</span>}

@@ -55,11 +55,20 @@ describe("projectCapabilities", () => {
     expect(allowed(projectCapabilities(project({ manageJob: true }), false))["Plan runs"]).toBe(true);
   });
 
-  it("lets Manage Workspaces in the organization create workspaces and edit the project", () => {
+  it("keeps project administration separate from permission to delete a project", () => {
+    const admin = project({ accessLevel: "admin", manageProject: true, manageWorkspace: true });
+    const result = allowed(projectCapabilities(admin, false));
+
+    expect(result["Edit the project and manage team access"]).toBe(true);
+    expect(result["Delete the project"]).toBe(false);
+  });
+
+  it("lets Manage Workspaces in the organization create workspaces and edit or delete the project", () => {
     const result = allowed(projectCapabilities(project(), true));
 
     expect(result["Create and manage workspaces"]).toBe(true);
-    expect(result["Edit the project, manage its access and delete it"]).toBe(true);
+    expect(result["Edit the project and manage team access"]).toBe(true);
+    expect(result["Delete the project"]).toBe(true);
   });
 });
 
