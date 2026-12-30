@@ -103,6 +103,7 @@ function ViewMenu({ currentQuery, onApply, scope }: Omit<Props, "orgid"> & { sco
       <Dropdown
         trigger={["click"]}
         menu={{
+          className: "projects-saved-view-menu",
           items,
           selectedKeys: activeView ? [`${VIEW_PREFIX}${activeView.name}`] : [],
           onClick: ({ key, domEvent }) => {
@@ -129,6 +130,7 @@ function ViewMenu({ currentQuery, onApply, scope }: Omit<Props, "orgid"> & { sco
         </Button>
       </Dropdown>
       <Modal
+        className="projects-saved-view-dialog"
         title="Save this view"
         open={saveOpen}
         onCancel={closeSave}
@@ -160,6 +162,7 @@ function ViewMenu({ currentQuery, onApply, scope }: Omit<Props, "orgid"> & { sco
         </Flex>
       </Modal>
       <Modal
+        className="projects-saved-view-dialog"
         title="Delete a saved view"
         open={managedViews.length > 0}
         onCancel={closeManage}

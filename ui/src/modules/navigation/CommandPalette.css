@@ -25,7 +25,14 @@
   overflow-wrap: anywhere;
 }
 
+.command-palette .ant-input:focus-visible {
+  outline-color: var(--tk-link);
+}
+
+/* Focus stays in the search box. Keep the active option visible inside the scrolling list. */
 .command-palette-item-active {
+  outline: 2px solid var(--tk-link);
+  outline-offset: -2px;
   background: var(--ant-color-primary-bg, #f0f0ff);
 }
 
