@@ -132,6 +132,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module stored = reload(module);
         assertThat(stored.getNextRefresh().getTime()).isEqualTo(currentLease.getTime());
         assertThat(stored.getLastRefresh()).isNull();
+        assertThat(stored.getRefreshRevision()).isZero();
         assertThat(stored.getLastRefreshError()).isNull();
         assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).isEmpty();
     }
@@ -181,6 +182,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         transactions.recordFailure(module.getId(), lease, "auth: https://git.example.test/acme/network.git: not authorized");
 
         Module failed = reload(module);
+        assertThat(failed.getRefreshRevision()).isOne();
         assertThat(failed.getLastRefreshError()).isEqualTo("auth: https://git.example.test/acme/network.git: not authorized");
         assertThat(secondsBetween(failed.getLastRefresh(), failed.getNextRefresh())).isBetween(51 * 60L, 69 * 60L);
 
@@ -190,6 +192,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         transactions.recordSuccess(module.getId(), retryLease, canonical("v1.0.0"), refs("v1.0.0"));
 
         assertThat(reload(module).getLastRefreshError()).isNull();
+        assertThat(reload(module).getRefreshRevision()).isEqualTo(2);
     }
 
     @Test
@@ -382,10 +385,73 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Date now = nowSeconds();
         Module module = seed(plusMinutes(now, 60));
 
-        transactions.markDue(module.getId());
+        assertThat(transactions.markDue(module.getId(), DEMO_ORGANIZATION_ID)).hasValue(0);
 
         assertThat(reload(module).getNextRefresh()).isNull();
         assertThat(moduleRepository.findDueIds(now, PageRequest.of(0, 1000))).contains(module.getId());
+    }
+
+    @Test
+    void syncReturnsTheLastCommittedRefreshAndInvalidatesAnEarlierLease() {
+        Date now = nowSeconds();
+        Module module = seed(null);
+        Date lease = plusMinutes(now, 5);
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
+        transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
+        long completed = reload(module).getLastRefresh().getTime();
+
+        assertThat(transactions.markDue(module.getId(), UUID.randomUUID())).isEmpty();
+        assertThat(reload(module).getNextRefresh()).isNotNull();
+        assertThat(transactions.markDue(module.getId(), DEMO_ORGANIZATION_ID)).hasValue(1);
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
+        assertThat(transactions.markDue(module.getId(), DEMO_ORGANIZATION_ID)).hasValue(1);
+        transactions.recordFailure(module.getId(), lease, "late failure");
+        Module queued = reload(module);
+        assertThat(queued.getRefreshRevision()).isOne();
+        assertThat(queued.getLastRefresh().getTime()).isEqualTo(completed);
+        assertThat(queued.getLastRefreshError()).isNull();
+        assertThat(queued.getNextRefresh()).isNull();
+    }
+
+    @Test
+    void completionsAdvanceEvenWhenReplicaClocksRepeatOrGoBackwards() {
+        Date now = nowSeconds();
+        Date lease = plusMinutes(now, 5);
+        Module module = seed(lease);
+        UUID id = module.getId();
+        transactions.recordSuccess(id, lease, Map.of(), Map.of());
+        Date first = reload(module).getLastRefresh();
+
+        // Pass the replica's clock directly to the guarded write, without racing the wall clock.
+        TransactionTemplate writer = new TransactionTemplate(transactionManager);
+        long revision = 1;
+        for (Date completed : List.of(first, plusMinutes(first, -1))) {
+            assertThat(transactions.markDue(id, DEMO_ORGANIZATION_ID)).hasValue(revision);
+            assertThat(transactions.claim(id, lease, now)).isTrue();
+            writer.executeWithoutResult(status -> assertThat(moduleRepository.recordFailure(
+                    id, lease, plusMinutes(now, 60), completed, "same failure")).isOne());
+
+            Module stored = reload(module);
+            assertThat(stored.getLastRefresh().getTime()).isEqualTo(completed.getTime());
+            revision++;
+            assertThat(stored.getRefreshRevision()).isEqualTo(revision);
+        }
+    }
+
+    @Test
+    void rolledBackRefreshDoesNotAdvanceTheRevision() {
+        Date lease = plusMinutes(nowSeconds(), 5);
+        Module module = seed(lease);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
+            assertThat(moduleRepository.refreshRevisionAtSync(module.getId())).isOne();
+            status.setRollbackOnly();
+        });
+
+        Module stored = reload(module);
+        assertThat(stored.getRefreshRevision()).isZero();
+        assertThat(stored.getLastRefresh()).isNull();
+        assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).isEmpty();
     }
 
     @Test
@@ -398,6 +464,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         transactions.releaseLeases(List.of(module.getId()), lease);
 
         Module stored = reload(module);
+        assertThat(stored.getRefreshRevision()).isZero();
         assertThat(stored.getNextRefresh().getTime()).isLessThanOrEqualTo(System.currentTimeMillis());
         assertThat(moduleRepository.findDueIds(nowSeconds(), PageRequest.of(0, 1000))).contains(module.getId());
     }

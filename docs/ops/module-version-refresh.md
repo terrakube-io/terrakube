@@ -61,14 +61,30 @@ it as a warning until a read succeeds.
 
 ## Checking for new versions now
 
-The module page has a **Check for new versions** action for users who can manage modules. It calls:
+Choose **Check for new versions** on a module you manage. You can keep reading the current
+version while the poller checks the repository. When the check finds a new release,
+choose **View** to open it. If the page stops waiting, check **Last checked** before retrying.
+The registry can take a little longer to serve a new release.
+
+![Version 1.3.2 stays selected while the new 1.3.3 release is available to view](../images/registry/module-refresh.png)
+
+The action queues a refresh through the API.
 
 ```text
 POST /module/v1/organization/{organizationId}/module/{moduleId}/sync
 ```
 
-The API answers `202 Accepted` and marks the module due; the next poll (within a few seconds) reads it. It
-requires the "manage modules" permission in the module's organization, and internal tokens are refused.
+The API answers `202 Accepted` and marks the module due for the next poll. The caller needs
+permission to manage modules in the publishing organisation. Internal tokens are refused.
+
+The response includes the module's `refreshRevision` when the API queues the check.
+Each completed check advances it, including a failure. The page waits for a higher
+revision before loading the result. Two checks can finish in the same second, so
+`lastRefresh` is only used to display the time.
+
+During an upgrade, update the API replicas before the UI. If an older API returns an
+empty response or finishes the check without advancing the revision, reload the
+module page to see the result.
 
 ## Tag webhooks
 

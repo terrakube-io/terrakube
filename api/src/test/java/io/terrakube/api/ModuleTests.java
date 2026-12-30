@@ -112,6 +112,7 @@ class ModuleTests extends ServerApplicationTests {
                 .assertThat()
                 .statusCode(HttpStatus.OK.value())
                 .body("data.attributes.nextRefresh", Matchers.nullValue())
+                .body("data.attributes.refreshRevision", IsEqual.equalTo(0))
                 .body("data.attributes", Matchers.not(Matchers.hasKey("normalizedSource")));
         assertThat(moduleRepository.findById(UUID.fromString(moduleId)).orElseThrow().getNormalizedSource())
                 .isEqualTo(RepoUrlNormalizer.lookupKey("https://github.com/terrakube-io/terraform-azurerm-terrakube-cloud-storage"));
@@ -168,6 +169,7 @@ class ModuleTests extends ServerApplicationTests {
         UUID id = claimedModule();
 
         assertThat(patchModule(id, "{\"lastRefreshError\": \"forged\"}")).isEqualTo(HttpStatus.FORBIDDEN.value());
+        assertThat(patchModule(id, "{\"refreshRevision\": 42}")).isEqualTo(HttpStatus.FORBIDDEN.value());
         assertThat(patchModule(id, "{\"nextRefresh\": null}")).isEqualTo(HttpStatus.FORBIDDEN.value());
 
         assertThat(moduleRepository.findById(id).orElseThrow().getLastRefreshError()).isNull();
