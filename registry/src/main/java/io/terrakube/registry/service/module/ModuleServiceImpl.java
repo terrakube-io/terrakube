@@ -323,7 +323,8 @@ public class ModuleServiceImpl implements ModuleService {
     private void requireUnchanged(String organizationName, String moduleName, String providerName, VersionRow row) {
         VersionRow current = loadVersion(organizationName, moduleName, providerName, row.version());
         if (current == null || current.removed() || !current.archiveKey().equals(row.archiveKey())
-                || !Objects.equals(current.status(), row.status())) {
+                || !Objects.equals(current.status(), row.status())
+                || !Objects.equals(current.gitTag(), row.gitTag())) {
             throw new VersionChangedException();
         }
     }

@@ -76,6 +76,7 @@ class ModuleServiceImplMovedTagTest {
     private String row = UUID.randomUUID().toString();
     private String commit;
     private String status = "active";
+    private String gitTag = "v1.0.0";
     private String folder;
 
     /** One registry process: caches and a storage client of its own. */
@@ -157,7 +158,7 @@ class ModuleServiceImplMovedTagTest {
         when(api.search(any())).thenAnswer(invocation -> {
             synchronized (this) {
                 return row == null ? response("org", "module", folder)
-                        : response("org", "module", folder, version(row, commit, status));
+                        : response("org", "module", folder, version(row, commit, status, gitTag));
             }
         });
     }
@@ -288,6 +289,27 @@ class ModuleServiceImplMovedTagTest {
     }
 
     @Test
+    void aRenamedTagAtTheSameCommitIsClonedUnderItsNewNameOnAColdDownload() throws Exception {
+        // v1.0.0 at a commit, downloaded and stored under that commit.
+        refresh(commitAndTag("one"));
+        assertThat(first.download()).isEqualTo("one");
+
+        // The stored archive is gone (a cleanup deleted it), but the version cache still holds the row with the old
+        // tag: the next download is cold and resolves from that stale row.
+        Files.delete(archives().get(0));
+        assertThat(archives()).isEmpty();
+
+        // The tag is renamed to 1.0.0 at the same commit. The commit, and so the archive key, do not change, but the
+        // old tag v1.0.0 no longer exists. The API now reports the new tag.
+        renameTag("v1.0.0", "1.0.0");
+        gitTag = "1.0.0";
+
+        // A cold download must re-resolve to the new tag rather than clone the deleted v1.0.0. Without the gitTag
+        // check in requireUnchanged, the stale cached row packs v1.0.0 and the clone fails.
+        assertThat(first.download()).isEqualTo("one");
+    }
+
+    @Test
     void aDeprecatedVersionWithoutATagKeepsTheArchiveOfAnEarlierRelease() throws Exception {
         String tagged = commitAndTag("old");
         refresh(tagged);
@@ -355,6 +377,14 @@ class ModuleServiceImplMovedTagTest {
     private void deleteTag() throws Exception {
         try (Git git = Git.open(repository.toFile())) {
             git.tagDelete().setTags("v1.0.0").call();
+        }
+    }
+
+    /** Tags the current commit under a new name and removes the old tag, so the commit is unchanged. */
+    private void renameTag(String from, String to) throws Exception {
+        try (Git git = Git.open(repository.toFile())) {
+            git.tag().setName(to).setAnnotated(false).setSigned(false).call();
+            git.tagDelete().setTags(from).call();
         }
     }
 

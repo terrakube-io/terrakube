@@ -12,7 +12,11 @@ final class ModuleVersionResponses {
     }
 
     static RegistryModuleClient.Version version(String id, String commit, String status) {
-        return new RegistryModuleClient.Version(id, "1.0.0", commit, "v1.0.0", status);
+        return version(id, commit, status, "v1.0.0");
+    }
+
+    static RegistryModuleClient.Version version(String id, String commit, String status, String gitTag) {
+        return new RegistryModuleClient.Version(id, "1.0.0", commit, gitTag, status);
     }
 
     static RegistryModuleClient.SearchResponse response(String organization, String module, String folder,

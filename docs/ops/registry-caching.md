@@ -42,10 +42,11 @@ expiry alone. These settings do not affect authorization or client-side caches.
 ## Moving a Git tag
 
 Treat a published version as immutable. If a tag moves, the next successful
-module refresh can record the new commit and notify the registry. The three-second
-poll updates in-memory lookups only. It does not replace a ZIP already stored
-under the organisation, module, provider and version. A fresh download or a
-newly parsed README can still come from that ZIP, even after the cache expires.
+module refresh records the new commit and notifies the registry. The archive is
+stored under the version's commit, so once a download has packed the new commit,
+that is what is served; the archive under the old commit is no longer used, and a
+Quartz job of the API deletes it. See [When a tag moves](#when-a-tag-moves) below
+for the timing and the edge cases.
 
 Publish a new version and update the version constraint to distribute a fix.
 For example, publish `1.0.1` instead of moving `v1.0.0`.
