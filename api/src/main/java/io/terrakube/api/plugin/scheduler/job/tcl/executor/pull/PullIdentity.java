@@ -61,7 +61,7 @@ public class PullIdentity {
             String argument = claims.getStringClaim("argument");
             if (argument == null || argument.length() > 1024) throw denied();
             return argument;
-        } catch (Exception invalid) {
+        } catch (Exception _) {
             throw denied();
         }
     }
@@ -91,7 +91,7 @@ public class PullIdentity {
     record Command(Runner runner, String argument) { }
 
     Command authenticate(UUID id, String action, String proof) {
-        return db.query("select agent_id,verify_key from pull_runner where runner_id=? and runner_state in ('ACTIVE','DRAINING')",
+        return db.query("select agent_id,verify_key from pull_runner where runner_id=? and runner_state in ('ACTIVE','DRAINING','OFFLINE')",
                 (rs, row) -> new Command(new Runner(id.toString(), rs.getString(1)),
                         verify(proof, rs.getString(2), id.toString(), action)), id.toString())
                 .stream().findFirst().orElseThrow(PullIdentity::denied);

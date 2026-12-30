@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Date;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,8 +55,12 @@ public class PullExecutorService {
     public boolean available(Agent agent, String step) {
         if (!enabled()) return false;
         String id = agent.getId().toString();
+        return available(id, step, agent.getMaxConcurrency());
+    }
+
+    private boolean available(String id, String step, int limit) {
         return count("select count(*) from pull_assignment where step_id=? and " + LIVE, step) == 0
-                && count("select count(*) from pull_assignment where agent_id=? and " + LIVE, id) < agent.getMaxConcurrency()
+                && count("select count(*) from pull_assignment where agent_id=? and " + LIVE, id) < limit
                 && count("select count(*) " + WAITING, id, System.currentTimeMillis()) > 0;
     }
 
@@ -88,8 +92,10 @@ public class PullExecutorService {
     @Transactional
     public void send(Agent agent, ExecutorContext context) {
         String id = agent.getId().toString();
-        if (db.update("update pull_authority set agent_id=agent_id where agent_id=?", id) != 1
-                || !available(agent, context.getStepId())) return;
+        if (db.update("update pull_authority set agent_id=agent_id where agent_id=?", id) != 1) return;
+        Integer limit = db.queryForObject("select max_concurrency from agent where id=? and dispatch_mode='PULL'",
+                Integer.class, id);
+        if (!enabled() || limit == null || !available(id, context.getStepId(), limit)) return;
         long now = System.currentTimeMillis();
         var slots = db.query("select runner_id,poll_id,response_key " + WAITING + " order by poll_until",
                 (rs, n) -> new Slot(rs.getString(1), rs.getString(2), rs.getString(3)), id, now);
@@ -115,8 +121,8 @@ public class PullExecutorService {
         EnvelopeCrypto.parseAndValidateRsaPublicKey(key);
         long now = System.currentTimeMillis();
         if (db.update("""
-                update pull_runner set poll_id=?,response_key=?,poll_until=?,last_seen=?
-                where runner_id=? and runner_state='ACTIVE' and poll_until<=?
+                update pull_runner set poll_id=?,response_key=?,poll_until=?,last_seen=?,runner_state='ACTIVE'
+                where runner_id=? and runner_state in ('ACTIVE','OFFLINE') and poll_until<=?
                 and not exists (select 1 from pull_assignment where runner_id=? and phase in ('OFFERED','ACCEPTED','ORPHANED'))
                 """, poll, key, now+29000, now, runner.id(), now, runner.id()) != 1) throw conflict();
         scheduler.getObject().wakeAgent(runner.agent());
@@ -145,7 +151,7 @@ public class PullExecutorService {
         ExecutorContext context;
         try {
             context = mapper.readValue(encryption.decrypt(assignment.payload()), ExecutorContext.class);
-        } catch (JsonProcessingException e) {
+        } catch (JsonProcessingException _) {
             throw conflict();
         }
         int jobId = Integer.parseInt(context.getJobId());
@@ -159,7 +165,7 @@ public class PullExecutorService {
                 where offer_id=? and phase='OFFERED' and deadline_ms>?
                 """, now + 90000, offer, System.currentTimeMillis()) != 1) throw conflict();
         if (job.getStatus() != JobStatus.rejected
-                && jobs.markDispatched(jobId, UUID.fromString(context.getStepId()), new Date()) != 1) throw conflict();
+                && jobs.markDispatched(jobId, UUID.fromString(context.getStepId()), java.util.Date.from(Instant.now())) != 1) throw conflict();
         var result = claims.getObject().hydrate(context, EnvelopeCrypto.parseAndValidateRsaPublicKey(assignment.responseKey()), offer);
         if (result.getBody() == null) throw conflict();
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
@@ -169,7 +175,7 @@ public class PullExecutorService {
                         log.info("Pull accepted job={} step={} runner={} attempt={}", jobId, context.getStepId(), runner.id(), offer);
                         try {
                             scheduler.getObject().onDispatched(jobId);
-                        } catch (RuntimeException ignored) {
+                        } catch (RuntimeException _) {
                             log.warn("Queue wake failed after pull claim for job {}, waiting for scheduler", jobId);
                         }
                     }
@@ -186,7 +192,8 @@ public class PullExecutorService {
                 where a.offer_id=? and a.runner_id=? and (j.status in ('completed','noChanges','rejected','cancelled','failed')
                 or s.status in ('completed','noChanges','rejected','cancelled','failed'))
                 """, id, runner.id()) == 1;
-        String phase = complete ? (confirmed ? "FINISHED" : "ORPHANED") : "ACCEPTED";
+        String phase = "ACCEPTED";
+        if (complete) phase = confirmed ? "FINISHED" : "ORPHANED";
         if (db.update("""
                 update pull_assignment set deadline_ms=?,phase=? where offer_id=? and runner_id=?
                 and phase='ACCEPTED' and deadline_ms>?

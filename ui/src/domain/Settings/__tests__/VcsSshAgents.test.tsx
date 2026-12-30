@@ -938,3 +938,26 @@ describe("Pull agent settings", () => {
     );
   });
 });
+
+it("keeps the one-time enrollment response when a runner drains during rotation", async () => {
+  mockResourceGet.mockImplementation(async (url: string) => {
+    if (url.endsWith("/runners")) return { data: [{ id: "runner", state: "ACTIVE", lastSeen: Date.now() }] };
+    if (url.endsWith("/capabilities")) return { data: { pull: true } };
+    return { data: { data: [{ id: "agent", attributes: { name: "pool", dispatchMode: "PULL", maxConcurrency: 1 } }] } };
+  });
+  let finish!: () => void;
+  const rotation = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  jest.mocked(axiosInstance.post).mockImplementationOnce(async () => {
+    await rotation;
+    return { data: { token: "one-time-example" } };
+  });
+  renderAt("/organizations/org-1/settings/agents", "/organizations/:orgid/settings/agents", <AgentSettings />);
+  fireEvent.click(await screen.findByRole("button", { name: "Manage runners" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Generate enrollment token" }));
+  fireEvent.click(await screen.findByRole("button", { name: "OK" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Drain" }));
+  await act(async () => finish());
+  expect(await screen.findByText("one-time-example")).toBeInTheDocument();
+});

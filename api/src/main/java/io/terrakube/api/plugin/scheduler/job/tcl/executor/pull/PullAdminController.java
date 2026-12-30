@@ -20,6 +20,7 @@ import java.util.UUID;
 @RequestMapping("/agents/v1")
 @RequiredArgsConstructor
 public class PullAdminController {
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final AuthenticatedUser users;
     private final JdbcTemplate db;
     private final AgentRepository agents;
@@ -45,7 +46,7 @@ public class PullAdminController {
         String hash = null;
         if (action.equals("rotate")) {
             byte[] raw = new byte[32];
-            new SecureRandom().nextBytes(raw);
+            RANDOM.nextBytes(raw);
             token = "tkr_" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
             hash = PullIdentity.digest(token);
         }

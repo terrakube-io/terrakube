@@ -70,8 +70,12 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class ExecutorService {
-    @org.springframework.beans.factory.annotation.Autowired
     private io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+
+    @Autowired
+    void setPullExecutorService(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull) {
+        this.pull = pull;
+    }
 
 
     private static final String EPHEMERAL_EXECUTOR_FLAG = "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR";

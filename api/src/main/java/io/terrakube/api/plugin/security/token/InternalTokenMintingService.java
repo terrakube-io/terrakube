@@ -94,15 +94,20 @@ public class InternalTokenMintingService {
             case "service", "reject" -> executorServiceTokenTtlMinutes;
             default -> throw new IllegalArgumentException("Unknown token purpose");
         };
-        return sign(minutes, org, workspace, job, step, purpose, deadline, attempt);
+        return sign(minutes, org, workspace, job, step, new Scope(purpose, deadline, attempt));
     }
 
     private MintedToken sign(int ttlMinutes, String organizationId, String workspaceId, String jobId, String stepId) {
-        return sign(ttlMinutes, organizationId, workspaceId, jobId, stepId, null, Long.MAX_VALUE, null);
+        return sign(ttlMinutes, organizationId, workspaceId, jobId, stepId, new Scope(null, Long.MAX_VALUE, null));
     }
 
+    private record Scope(String purpose, long deadline, String attempt) {}
+
     private MintedToken sign(int ttlMinutes, String organizationId, String workspaceId, String jobId,
-                             String stepId, String purpose, long deadline, String attempt) {
+                             String stepId, Scope scope) {
+        String purpose = scope.purpose();
+        long deadline = scope.deadline();
+        String attempt = scope.attempt();
         Instant now = Instant.now();
         Instant expiresAt = Instant.ofEpochSecond(Math.min(deadline, now.plus(ttlMinutes, ChronoUnit.MINUTES).getEpochSecond()));
         if (!expiresAt.isAfter(now)) throw new IllegalArgumentException("Execution expired");

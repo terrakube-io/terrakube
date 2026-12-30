@@ -17,6 +17,7 @@ import java.util.UUID;
 
 @Slf4j
 public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
+    private static final String INVALID_TOKEN = "invalid_token";
 
     private final StepRepository stepRepository;
 
@@ -29,7 +30,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
     public OAuth2TokenValidatorResult validate(Jwt token) {
         if (token.hasClaim("pullAttempt") && stepRepository.countActivePullAttempt(token.getClaimAsString("pullAttempt"),
                 token.getClaimAsString("stepId"), System.currentTimeMillis()) != 1) {
-            return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Inactive pull assignment", null));
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Inactive pull assignment", null));
         }
         InternalTokenType tokenType = InternalTokenClassifier.classify(token.getClaims());
         if (tokenType != InternalTokenType.WORKSPACE_EXECUTOR) {
@@ -39,7 +40,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
         String stepId = extractStepId(token);
         if (stepId == null || stepId.isBlank()) {
             log.warn("WORKSPACE_EXECUTOR token rejected: missing stepId claim and step in jti");
-            return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Missing stepId in runner token", null));
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Missing stepId in runner token", null));
         }
 
         UUID stepUuid;
@@ -47,14 +48,14 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
             stepUuid = UUID.fromString(stepId);
         } catch (IllegalArgumentException e) {
             log.warn("WORKSPACE_EXECUTOR token rejected: malformed stepId: {}", stepId);
-            return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Malformed stepId in runner token", null));
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Malformed stepId in runner token", null));
         }
 
         try {
             Optional<Step> stepOptional = stepRepository.findById(stepUuid);
             if (stepOptional.isEmpty()) {
                 log.warn("WORKSPACE_EXECUTOR token rejected: step {} does not exist", stepUuid);
-                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Step not found for runner token", null));
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Step not found for runner token", null));
             }
 
             if (token.hasClaim("executorPurpose")) {
@@ -65,13 +66,13 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
                         || job.getStatus() == null
                         || !io.terrakube.api.plugin.security.token.ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus())
                         || !String.valueOf(job.getId()).equals(token.getClaimAsString("jobId"))) {
-                    return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
+                    return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN));
                 }
             }
             JobStatus status = stepOptional.get().getStatus();
             if (isTerminalStatus(status)) {
                 log.warn("WORKSPACE_EXECUTOR token rejected: step {} is in terminal status {}", stepUuid, status);
-                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Runner token is revoked: step is in terminal state (" + status + ")", null));
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Runner token is revoked: step is in terminal state (" + status + ")", null));
             }
 
             log.debug("WORKSPACE_EXECUTOR token validated successfully: step {} is in active status {}", stepUuid, status);

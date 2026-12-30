@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import static io.terrakube.executor.service.mode.pull.PullSupervisor.BUS;
 
+@lombok.extern.slf4j.Slf4j
 @Component
 @ConditionalOnProperty(name="ExecutorPullRole", havingValue="worker")
 @RequiredArgsConstructor
@@ -34,7 +35,7 @@ public class PullWorker {
             try {
                 while (!Thread.currentThread().isInterrupted()) work();
             } catch (Exception e) {
-                System.err.println("Pull worker stopped: " + e.getClass().getSimpleName());
+                log.error("Pull worker stopped: {}", e.getClass().getSimpleName());
                 System.exit(1);
             }
         });
@@ -44,10 +45,11 @@ public class PullWorker {
         if (!gate.tryAcquire()) throw new IllegalStateException("Worker busy");
         KeyPair key = PullSupervisor.generate();
         PullSupervisor.publish(BUS.resolve("ready"), Base64.getEncoder().encodeToString(key.getPublic().getEncoded()));
-        while (!Files.exists(BUS.resolve("start"))) Thread.sleep(250);
-        UUID id = UUID.fromString(Files.readString(BUS.resolve("start")));
+        var start = BUS.resolve("start");
+        while (!Files.exists(start)) Thread.sleep(250);
+        UUID id = UUID.fromString(Files.readString(start));
         Files.delete(BUS.resolve("ready"));
-        Files.delete(BUS.resolve("start"));
+        Files.delete(start);
         var envelope = mapper.readValue(Files.readString(BUS.resolve("context")), ExecutorClaimClient.EncryptedEnvelope.class);
         Files.delete(BUS.resolve("context"));
         TerraformJob job = mapper.readValue(ExecutorClaimClient.decryptEnvelope(envelope,key.getPrivate()), TerraformJob.class);

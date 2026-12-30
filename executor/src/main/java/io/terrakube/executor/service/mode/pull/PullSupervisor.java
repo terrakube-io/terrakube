@@ -22,14 +22,19 @@ import java.security.PrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
 import java.util.Base64;
-import java.util.Date;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
+import java.security.SecureRandom;
+import java.security.GeneralSecurityException;
+import java.io.IOException;
+import com.nimbusds.jose.JOSEException;
 
 /** Runs separately from the Spring worker. Only the enrollment init container sees the enrollment Secret. */
+@lombok.extern.slf4j.Slf4j
 public final class PullSupervisor {
+    private static final SecureRandom JITTER = new SecureRandom();
     static final Path BUS = Path.of("/run/terrakube-work");
     private static final Path IDENTITY = Path.of("/run/terrakube-id");
     private final ObjectMapper json = new ObjectMapper();
@@ -44,29 +49,29 @@ public final class PullSupervisor {
                 || endpoint.getQuery() != null || endpoint.getFragment() != null) throw new IllegalArgumentException("HTTPS required");
     }
 
-    static KeyPair generate() throws Exception {
+    static KeyPair generate() throws java.security.NoSuchAlgorithmException {
         var generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         return generator.generateKeyPair();
     }
 
-    static void publish(Path file, String content) throws Exception {
+    static void publish(Path file, String content) throws IOException {
         Path temp = Files.createTempFile(file.getParent(), "pending", ".tmp");
         Files.writeString(temp, content);
         Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    static String proof(PrivateKey key, String subject, String action, String argument) throws Exception {
-        long now = System.currentTimeMillis();
+    static String proof(PrivateKey key, String subject, String action, String argument) throws JOSEException {
+        Instant now = Instant.now();
         var token = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), new JWTClaimsSet.Builder()
                 .subject(subject).audience("terrakube-pull-v1").jwtID(UUID.randomUUID().toString())
-                .issueTime(new Date(now)).expirationTime(new Date(now + 60000))
+                .issueTime(java.util.Date.from(now)).expirationTime(java.util.Date.from(now.plusSeconds(60)))
                 .claim("action", action).claim("argument", argument).build());
         token.sign(new RSASSASigner(key));
         return token.serialize();
     }
 
-    public void enroll() throws Exception {
+    public void enroll() throws GeneralSecurityException, IOException, InterruptedException, JOSEException {
         Path pair = IDENTITY.resolve("key");
         if (!Files.exists(pair)) {
             var keys = generate();
@@ -86,52 +91,64 @@ public final class PullSupervisor {
         publish(IDENTITY.resolve("id"), UUID.fromString(json.readTree(response.body()).path("id").asText()).toString());
     }
 
-    private void loadKey() throws Exception {
+    private void loadKey() throws GeneralSecurityException, IOException {
         byte[] pkcs8 = Base64.getDecoder().decode(Files.readAllLines(IDENTITY.resolve("key")).getFirst());
         key = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
     }
 
-    private HttpResponse<String> post(String action, String argument) throws Exception {
+    private HttpResponse<String> post(String action, String argument) throws IOException, InterruptedException, JOSEException {
         return client.send(HttpRequest.newBuilder(endpoint.resolve("work/" + action)).timeout(Duration.ofSeconds(40))
                 .header("X-Runner", runner).header("X-Proof", proof(key, runner, action, argument))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    public void supervise() throws Exception {
+    public void supervise() throws GeneralSecurityException, IOException, InterruptedException, JOSEException {
         loadKey();
         runner = Files.readString(IDENTITY.resolve("id"));
-        System.out.println("Pull runner " + runner + " ready");
+        log.info("Pull runner {} ready", runner);
         while (!Thread.currentThread().isInterrupted()) {
             try {
                 cycle();
-            } catch (java.io.IOException failure) {
-                System.err.println("Pull transport unavailable, retrying");
-                Thread.sleep(ThreadLocalRandom.current().nextLong(2000, 6000));
+            } catch (IOException _) {
+                log.warn("Pull transport unavailable, retrying");
+                Thread.sleep(JITTER.nextLong(2000, 6000));
             }
         }
     }
 
-    private void cycle() throws Exception {
+    private void cycle() throws IOException, InterruptedException, JOSEException {
         Path active = IDENTITY.resolve("active");
         if (Files.exists(active)) {
-            String offer = Files.readString(active);
-            Path done = BUS.resolve("done-" + offer);
-            boolean finished = Files.exists(done);
-            Path pulse = BUS.resolve("live-" + offer);
-            Path activity = Files.exists(pulse) ? pulse : active;
-            if (!finished && System.currentTimeMillis() - Files.getLastModifiedTime(activity).toMillis() > 30000) {
-                throw new IllegalStateException("Worker lost, leaving assignment for reconciliation");
-            }
-            if (post(finished ? "complete" : "heartbeat", offer).statusCode() != 200) {
-                throw new IllegalStateException("Lost assignment ownership");
-            }
-            if (finished) {
-                Files.delete(active);
-                Files.deleteIfExists(pulse);
-                Files.delete(done);
-            } else Thread.sleep(10000);
-            return;
+            report(active);
+        } else {
+            request(active);
         }
+    }
+
+    private void report(Path active) throws IOException, InterruptedException, JOSEException {
+        String offer = Files.readString(active);
+        Path done = BUS.resolve("done-" + offer);
+        boolean finished = Files.exists(done);
+        Path pulse = BUS.resolve("live-" + offer);
+        Path activity = Files.exists(pulse) ? pulse : active;
+        if (!finished && System.currentTimeMillis() - Files.getLastModifiedTime(activity).toMillis() > 30000) {
+            throw new IllegalStateException("Worker lost, leaving assignment for reconciliation");
+        }
+        int status = post(finished ? "complete" : "heartbeat", offer).statusCode();
+        if (status == 429 || status >= 500) {
+            throw new IOException("Assignment report temporarily unavailable");
+        }
+        if (status != 200) {
+            throw new IllegalStateException("Lost assignment ownership");
+        }
+        if (finished) {
+            Files.delete(active);
+            Files.deleteIfExists(pulse);
+            Files.delete(done);
+        } else Thread.sleep(10000);
+    }
+
+    private void request(Path active) throws IOException, InterruptedException, JOSEException {
         Path ready = BUS.resolve("ready");
         if (!Files.exists(ready)) {
             Thread.sleep(500);

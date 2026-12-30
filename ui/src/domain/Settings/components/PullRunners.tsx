@@ -33,11 +33,12 @@ export function PullRunners({ id }: { id: string }) {
     };
   }, [open, base]);
   const manage = async (path: string) => {
-    const request = ++generation.current;
+    const enrollment = path.startsWith("enrollment/");
+    const request = enrollment ? ++generation.current : generation.current;
     try {
       const { data } = await axiosInstance.post(`${base}/${path}`);
       if (request !== generation.current) return;
-      setSecret(data?.token ?? "");
+      if (enrollment) setSecret(data?.token ?? "");
       message.success("Agent updated");
     } catch {
       message.error("Could not update this agent. Check your permissions.");

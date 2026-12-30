@@ -254,8 +254,7 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
 
-    @org.springframework.beans.factory.annotation.Autowired
-    private io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+    private final io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
 
     private boolean doRunExecution(Job job, boolean refreshWorkspace) {
         int jobId = job.getId();

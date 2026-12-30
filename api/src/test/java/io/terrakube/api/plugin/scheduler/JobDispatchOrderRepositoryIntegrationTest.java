@@ -92,7 +92,25 @@ class JobDispatchOrderRepositoryIntegrationTest {
     @Autowired
     private GlobalVarRepository globalVarRepository;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     private Organization organization;
+
+    @Test
+    void orphanedWorkspaceDoesNotBlockAnotherWorkspaceOnTheSameQueue() {
+        Workspace held = newWorkspace();
+        Job older = newJob(held, JobStatus.pending);
+        Job newer = newJob(newWorkspace(), JobStatus.pending);
+        jobRepository.flush();
+        jdbc.update("""
+                insert into pull_assignment (offer_id,agent_id,runner_id,job_id,step_id,workspace_id,
+                    phase,deadline_ms,response_key,poll_id) values ('test','agent','runner',?,'step',?,'ORPHANED',0,'key','poll')
+                """, older.getId(), held.getId().toString());
+        assertThat(jobRepository.isJobNextInDispatchOrder(newer.getId())).isTrue();
+        assertThat(jobRepository.findNextDispatchableJobId()).isEqualTo(newer.getId());
+        assertThat(jobRepository.findPerTargetQueueHeadExecutableJobIds()).contains(newer.getId()).doesNotContain(older.getId());
+    }
 
     @BeforeEach
     void setup() {
