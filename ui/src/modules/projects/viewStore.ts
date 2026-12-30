@@ -32,11 +32,14 @@ export function loadViews(scope: ViewScope): SavedView[] {
   }
 }
 
-function persist(scope: ViewScope, views: SavedView[]) {
+type ViewChange = { views: SavedView[]; changed: SavedView } | { views: SavedView[]; error: string };
+
+function persist(scope: ViewScope, views: SavedView[], changed: SavedView): ViewChange {
   try {
     localStorage.setItem(viewStorageKey(scope), JSON.stringify(views));
+    return { views, changed };
   } catch {
-    // Private mode or a full quota: the view simply is not kept.
+    return { views: loadViews(scope), error: "This browser could not save the change." };
   }
 }
 
@@ -50,16 +53,21 @@ export function validateViewName(name: string, views: SavedView[]): string | nul
   return null;
 }
 
-export function addView(scope: ViewScope, name: string, query: string): SavedView[] {
+export function addView(scope: ViewScope, name: string, query: string): ViewChange {
   const views = loadViews(scope);
-  if (validateViewName(name, views)) return views;
-  const next = [...views, { name: name.trim(), query }];
-  persist(scope, next);
-  return next;
+  const error = validateViewName(name, views);
+  if (error) return { views, error };
+  const added = { name: name.trim(), query };
+  return persist(scope, [...views, added], added);
 }
 
-export function removeView(scope: ViewScope, name: string): SavedView[] {
-  const next = loadViews(scope).filter((view) => view.name !== name);
-  persist(scope, next);
-  return next;
+export function removeView(scope: ViewScope, name: string): ViewChange {
+  const views = loadViews(scope);
+  const removed = views.find((view) => view.name === name);
+  if (!removed) return { views, error: "This view is no longer saved." };
+  return persist(
+    scope,
+    views.filter((view) => view !== removed),
+    removed
+  );
 }

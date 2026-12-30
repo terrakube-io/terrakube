@@ -24,7 +24,10 @@ describe("saved views", () => {
 
     expect(loadViews(scope("org-a"))).toEqual([{ name: "Failing", query: "chip=attention" }]);
     expect(loadViews(scope("org-b"))).toEqual([{ name: "Stale", query: "chip=stale" }]);
-    expect(removeView(scope("org-a"), "Failing")).toEqual([]);
+    expect(removeView(scope("org-a"), "Failing")).toEqual({
+      views: [],
+      changed: { name: "Failing", query: "chip=attention" },
+    });
     expect(loadViews(scope("org-b"))).toHaveLength(1);
   });
 
@@ -40,7 +43,7 @@ describe("saved views", () => {
 
   it("does not add a view that fails validation", () => {
     addView(scope("org"), "Failing", "chip=attention");
-    expect(addView(scope("org"), "FAILING", "chip=stale")).toHaveLength(1);
+    expect(addView(scope("org"), "FAILING", "chip=stale").views).toHaveLength(1);
   });
 
   it("survives corrupt storage and strips unknown keys on load", () => {

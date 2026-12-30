@@ -53,6 +53,22 @@ describe("SavedViews", () => {
     expect(await screen.findByText("A view with this name exists.")).toBeInTheDocument();
   });
 
+  it("leaves a view open to retry if this browser cannot save it", async () => {
+    render(<SavedViews orgid="org" currentQuery="q=orders" onApply={jest.fn()} />);
+    const storage = jest.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("No space", "QuotaExceededError");
+    });
+    try {
+      await saveAs("Orders");
+      expect(await screen.findByText("This browser could not save the change.")).toBeInTheDocument();
+      expect(screen.getByLabelText("View name")).toHaveValue("Orders");
+      fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+      expect(screen.getByRole("button", { name: "View: Orders" })).toBeInTheDocument();
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
   it("deletes a view without applying it", async () => {
     const onApply = jest.fn();
     render(<SavedViews orgid="org" currentQuery="chip=attention" onApply={onApply} />);
@@ -116,6 +132,83 @@ describe("SavedViews", () => {
     fireEvent.click(undo);
     expect(loadViews(scope)).toEqual([{ name: "Orders", query: "q=orders" }]);
     expect(screen.queryByText(/Could not restore Orders/)).not.toBeInTheDocument();
+  });
+
+  const openTwoViews = async () => {
+    const scope = { orgid: "org", account: JSON.stringify([mockProfile.iss, mockProfile.sub]) };
+    addView(scope, "Orders", "q=old");
+    addView(scope, "Payments", "q=card");
+    render(<SavedViews orgid={scope.orgid} currentQuery="" onApply={jest.fn()} />);
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete a view/ }));
+    await screen.findByRole("button", { name: "Delete view Orders" });
+    return scope;
+  };
+
+  it("keeps Undo on a deleted row when a different deletion picks up a reused name", async () => {
+    const scope = await openTwoViews();
+    const orders = screen.getByRole("button", { name: "Delete view Orders" });
+    fireEvent.click(orders);
+    addView(scope, "Orders", "q=new");
+    fireEvent.click(screen.getByRole("button", { name: "Delete view Payments" }));
+
+    expect(orders).toHaveAccessibleName("Undo");
+    fireEvent.click(orders);
+    expect(await screen.findByText(/Could not restore Orders/)).toBeInTheDocument();
+    expect(orders).toHaveAccessibleName("Undo");
+    expect(loadViews(scope)).toEqual([{ name: "Orders", query: "q=new" }]);
+  });
+
+  it("restores the query that was deleted even if it changed while the dialog was open", async () => {
+    const scope = await openTwoViews();
+    removeView(scope, "Orders");
+    addView(scope, "Orders", "q=new");
+    fireEvent.click(screen.getByRole("button", { name: "Delete view Payments" }));
+    const orders = screen.getByRole("button", { name: "Delete view Orders" });
+    fireEvent.click(orders);
+
+    expect(loadViews(scope)).toEqual([]);
+    fireEvent.click(orders);
+    expect(loadViews(scope)).toEqual([{ name: "Orders", query: "q=new" }]);
+    expect(screen.getByRole("button", { name: "Undo" })).toHaveAccessibleDescription("Deleted Payments");
+  });
+
+  it("does not offer to restore a view already removed in another tab", async () => {
+    const scope = await openTwoViews();
+    removeView(scope, "Orders");
+    fireEvent.click(screen.getByRole("button", { name: "Delete view Orders" }));
+
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Could not delete Orders/)).toBeInTheDocument();
+    expect(loadViews(scope)).toEqual([{ name: "Payments", query: "q=card" }]);
+  });
+
+  it("keeps the same action after failed storage writes and allows a retry", async () => {
+    const scope = await openTwoViews();
+    const orders = screen.getByRole("button", { name: "Delete view Orders" });
+    const storage = jest.spyOn(Storage.prototype, "setItem");
+    const full = () => {
+      throw new DOMException("No space", "QuotaExceededError");
+    };
+    try {
+      storage.mockImplementationOnce(full);
+      fireEvent.click(orders);
+      expect(screen.getByText(/Could not delete Orders/)).toBeInTheDocument();
+      expect(orders).toHaveAccessibleName("Delete view Orders");
+      expect(loadViews(scope)).toHaveLength(2);
+      fireEvent.click(orders);
+
+      storage.mockImplementationOnce(full);
+      fireEvent.click(orders);
+      expect(screen.getByText(/Could not restore Orders/)).toBeInTheDocument();
+      expect(orders).toHaveAccessibleName("Undo");
+      expect(loadViews(scope)).toHaveLength(1);
+      fireEvent.click(orders);
+      expect(orders).toHaveAccessibleName("Delete view Orders");
+      expect(loadViews(scope)).toContainEqual({ name: "Orders", query: "q=old" });
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it("names the applied view on the button, and goes back to the count once the list differs from it", async () => {
