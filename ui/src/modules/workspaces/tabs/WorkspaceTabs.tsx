@@ -1,5 +1,15 @@
 import { Tabs } from "antd";
-import { Suspense, useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import {
   matchRoutes,
   useLocation,
@@ -7,13 +17,20 @@ import {
   useNavigationType,
   useParams,
   useRoutes,
+  type NavigateOptions,
   type RouteObject,
 } from "react-router-dom";
 import ErrorBoundary from "@/components/feedback/ErrorBoundary/ErrorBoundary";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import { pageKey } from "@/domain/Home/pageKey";
 import { WorkspaceTabContext } from "./WorkspaceTabContext";
-import { initialWorkspaceTabs, openWorkspaceTab, writeWorkspaceTabs, type StoredTabs } from "./workspaceTabsStore";
+import {
+  initialWorkspaceTabs,
+  moveWorkspaceTab,
+  openWorkspaceTab,
+  writeWorkspaceTabs,
+  type StoredTabs,
+} from "./workspaceTabsStore";
 import "./WorkspaceTabs.css";
 
 type Props = {
@@ -31,6 +48,7 @@ type PaneProps = {
   routes: RouteObject[];
   onTitle: (tabKey: string, title: string) => void;
   onManageState: (tabKey: string, manageState: boolean) => void;
+  onNavigate: (tabKey: string, to: string, options?: NavigateOptions) => void;
 };
 
 // A page that is still loading names itself "..." (or nothing): the tab keeps the name it had, so a restored tab
@@ -38,15 +56,26 @@ type PaneProps = {
 const isPlaceholder = (title: string) => /^[.\s]*$/.test(title);
 
 /** One tab: the section's pages rendered at the tab's own URL, so it keeps loading while another tab is shown. */
-function WorkspaceTabPane({ tabKey, path, basePath, active, crumbSlot, routes, onTitle, onManageState }: PaneProps) {
+function WorkspaceTabPane({
+  tabKey,
+  path,
+  basePath,
+  active,
+  crumbSlot,
+  routes,
+  onTitle,
+  onManageState,
+  onNavigate,
+}: PaneProps) {
   const tab = useMemo(
     () => ({
       active,
       crumbSlot,
       setTitle: (title: string) => onTitle(tabKey, title),
       setManageState: (manageState: boolean) => onManageState(tabKey, manageState),
+      navigate: (to: string, options?: NavigateOptions) => onNavigate(tabKey, to, options),
     }),
-    [active, crumbSlot, tabKey, onTitle, onManageState]
+    [active, crumbSlot, tabKey, onTitle, onManageState, onNavigate]
   );
   const element = useRoutes(routes, path);
   // Same rule as the app's pages: another workspace in this tab starts fresh, another tab of the same workspace does not.
@@ -81,15 +110,32 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
   const [manageStates, setManageStates] = useState<Record<string, boolean>>({});
   const [crumbSlot, setCrumbSlot] = useState<HTMLDivElement | null>(null);
 
+  // The tabs as last rendered, for a request that finishes later. Null once the section is left.
+  const latest = useRef<StoredTabs | null>(null);
+  useLayoutEffect(() => {
+    latest.current = state;
+    return () => {
+      latest.current = null;
+    };
+  }, [state]);
+
+  // The tab each history entry was opened in. A hidden tab can move on after a request, so its path no longer tells.
+  const entryTabs = useRef(new Map<string, string>());
   useEffect(() => {
+    const { tabs, activeKey } = latest.current!;
+    const entryTab = entryTabs.current.get(location.key);
+    const shown =
+      navigationType === "POP"
+        ? (tabs.find((tab) => tab.key === entryTab) ?? tabs.find((tab) => tab.path === url))
+        : undefined;
+    const tabKey = shown?.key ?? activeKey;
+    entryTabs.current.set(location.key, tabKey);
     setState((current) => {
-      const active = current.tabs.find((tab) => tab.key === current.activeKey);
-      if (!active || active.path === url) return current;
-      const shown = navigationType === "POP" ? current.tabs.find((tab) => tab.path === url) : undefined;
-      if (shown) return { ...current, activeKey: shown.key };
-      return { ...current, tabs: current.tabs.map((tab) => (tab === active ? { ...tab, path: url } : tab)) };
+      const target = current.tabs.find((tab) => tab.key === tabKey);
+      if (!target || (current.activeKey === tabKey && target.path === url)) return current;
+      return { tabs: moveWorkspaceTab(current.tabs, tabKey, url), activeKey: tabKey };
     });
-  }, [url, navigationType]);
+  }, [url, location.key, navigationType]);
 
   useEffect(() => writeWorkspaceTabs(orgid!, state), [orgid, state]);
 
@@ -111,6 +157,18 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
     (tabKey: string, manageState: boolean) =>
       setManageStates((current) => (current[tabKey] === manageState ? current : { ...current, [tabKey]: manageState })),
     []
+  );
+
+  const onNavigate = useCallback(
+    (tabKey: string, to: string, options?: NavigateOptions) => {
+      if (!latest.current?.tabs.some((tab) => tab.key === tabKey)) return;
+      if (latest.current.activeKey === tabKey) {
+        navigate(to, options);
+      } else {
+        setState((current) => ({ ...current, tabs: moveWorkspaceTab(current.tabs, tabKey, to) }));
+      }
+    },
+    [navigate]
   );
 
   const show = (tabKey: string, tabs = state.tabs, replace = false) => {
@@ -165,6 +223,7 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
               routes={routes}
               onTitle={onTitle}
               onManageState={onManageState}
+              onNavigate={onNavigate}
             />
           ),
         }))}

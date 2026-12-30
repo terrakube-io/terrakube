@@ -237,6 +237,17 @@ describe("WorkspaceTabs", () => {
     expect(tabNames()).toEqual(["workspace ws-a", "workspace ws-b"]);
   });
 
+  it("clears the old workspace's name when the tab moves to a workspace that does not load", async () => {
+    const { go } = setup(wsA);
+    await screen.findByText(`overview ${wsA}`);
+    expect(tabNames()).toEqual(["workspace ws-a"]);
+
+    await go(`${wsB}/loading`);
+
+    expect(await within(visible()).findByText("loading")).toBeInTheDocument();
+    expect(tabNames()).toEqual(["Workspaces"]);
+  });
+
   it("does not show the old workspace's name on a tab that opens on another page", async () => {
     sessionStorage.setItem(
       "terrakube.workspaceTabs.org-1",

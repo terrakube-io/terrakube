@@ -39,7 +39,14 @@ const crumbs = [{ label: "acme", path: "/organizations/org-1/workspaces" }, { la
 function renderInTab(tab: Partial<WorkspaceTab>) {
   const slot = document.createElement("div");
   document.body.appendChild(slot);
-  const value: WorkspaceTab = { active: true, crumbSlot: slot, setTitle: jest.fn(), setManageState: jest.fn(), ...tab };
+  const value: WorkspaceTab = {
+    active: true,
+    crumbSlot: slot,
+    setTitle: jest.fn(),
+    setManageState: jest.fn(),
+    navigate: jest.fn(),
+    ...tab,
+  };
   render(
     <MemoryRouter initialEntries={["/organizations/org-1/workspaces"]}>
       <WorkspaceTabContext.Provider value={value}>
