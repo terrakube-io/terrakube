@@ -16,6 +16,7 @@ import {
   isPrerelease,
   moduleBlockLabel,
   providerIcon,
+  REGISTRY_ADDRESS_MISSING,
   registryHostname,
   renderRegistryAddress,
   versionLabel,
@@ -77,7 +78,7 @@ type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
 type ModuleAction = "share" | "status" | "delete";
 
-type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
+type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending" | "unconfigured";
 
 // CacheConfig keeps removed versions for 30 seconds. Check at 1, 3, 7, 15 and 31 seconds.
 const RESTORE_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
@@ -86,6 +87,7 @@ const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
   loading: <Spin />,
   restoring: <span role="status">Restoring module details…</span>,
   pending: "Available after the first version is published.",
+  unconfigured: null,
   failed: "The module details could not be loaded.",
   removed: "Not available because this version was removed from the registry.",
 };
@@ -99,6 +101,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 };
 
 const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
+  const registryHost = registryHostname("");
   const modulePath = `organization/${encodeURIComponent(orgid)}/module/${encodeURIComponent(id)}`;
   const currentSelection = useRef<{ item: ModuleVersionItem; path: string } | undefined>(undefined);
   const detailsRequest = useRef<AbortController | undefined>(undefined);
@@ -198,10 +201,10 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     setVersion(selected);
     setSubmodule(selected && item?.status !== "removed" ? preferredSubmodule : "");
     setSubmodules([]);
-    if (!selected || item?.status === "removed") {
+    if (!selected || item?.status === "removed" || !registryHost) {
       detailsRequest.current?.abort();
       setDetails(null);
-      setDetailsState(selected ? "removed" : "pending");
+      setDetailsState(!selected ? "pending" : item?.status === "removed" ? "removed" : "unconfigured");
       return;
     }
     loadModuleDetails(path, selected, { preferredSubmodule, restoring });
@@ -344,11 +347,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     read(0);
   };
 
-  const registryHost = registryHostname();
   const attributes = module?.attributes;
-  const address = attributes
-    ? `${registryHost}/${attributes.registryPath}${submodule ? `//modules/${submodule}` : ""}`
-    : "";
+  const address =
+    attributes && registryHost
+      ? `${registryHost}/${attributes.registryPath}${submodule ? `//modules/${submodule}` : ""}`
+      : "";
   const snippet = `module "${moduleBlockLabel(submodule || moduleName)}" {
   source  = "${address}"
   version = "${version}"
@@ -429,17 +432,19 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
             </span>
             <div className="registry-detail-title">
               <Typography.Title level={2}>{moduleName}</Typography.Title>
-              <span className="registry-detail-address">
-                {renderRegistryAddress(address)}
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CopyOutlined />}
-                  aria-label="Copy module address"
-                  disabled={verifyingSubmodule}
-                  onClick={() => copy(address, "Module address")}
-                />
-              </span>
+              {address && (
+                <span className="registry-detail-address">
+                  {renderRegistryAddress(address)}
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CopyOutlined />}
+                    aria-label="Copy module address"
+                    disabled={verifyingSubmodule}
+                    onClick={() => copy(address, "Module address")}
+                  />
+                </span>
+              )}
             </div>
             <div className="registry-detail-actions">
               <Select
@@ -562,6 +567,8 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                     Version {version} is no longer served by the registry.
                     {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
                   </Typography.Paragraph>
+                ) : !registryHost ? (
+                  <Typography.Paragraph type="secondary">{REGISTRY_ADDRESS_MISSING}</Typography.Paragraph>
                 ) : (
                   <>
                     <Typography.Paragraph type="secondary">
@@ -600,7 +607,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                 )}
               </section>
 
-              <section className="registry-section">
+              <section className="registry-section" hidden={!registryHost}>
                 {narrow && submoduleSelect}
                 <Tabs
                   className="registry-tabs"

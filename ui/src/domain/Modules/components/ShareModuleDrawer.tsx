@@ -5,7 +5,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { axiosAuxiliary } from "@/config/axiosConfig";
 import { isOrgId } from "@/config/orgId";
 import type { ModuleModel, ModuleVersionAttributes } from "../../types";
-import { moduleBlockLabel, registryHostname, renderRegistryAddress } from "../registryHelpers";
+import {
+  moduleBlockLabel,
+  REGISTRY_ADDRESS_MISSING,
+  registryHostname,
+  renderRegistryAddress,
+} from "../registryHelpers";
 import "./ShareModuleDrawer.css";
 
 type Grant = { id: string; type: "module_share"; attributes: { consumerId: string } };
@@ -145,7 +150,8 @@ const revocation = "Revoking access stops new downloads. Previously downloaded c
 
 export default function ShareModuleDrawer({ organizationId, module, versions, onCopy, onClose }: Props) {
   const { registryPath, tagPrefix } = module.attributes;
-  const address = `${registryHostname()}/${registryPath}`;
+  const host = registryHostname("");
+  const address = host ? `${host}/${registryPath}` : registryPath;
   const path = `organization/${encodeURIComponent(organizationId)}/module/${encodeURIComponent(module.id)}/share`;
   const inputId = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -311,7 +317,7 @@ export default function ShareModuleDrawer({ organizationId, module, versions, on
             </section>
             <section aria-label="Install in the receiving organization">
               <Typography.Text strong>Install in the receiving organization</Typography.Text>
-              {version && validPath ? (
+              {host && version && validPath ? (
                 <>
                   <pre className="registry-snippet">{snippet}</pre>
                   <Button icon={<CopyOutlined aria-hidden="true" />} onClick={() => onCopy(snippet)}>
@@ -320,7 +326,9 @@ export default function ShareModuleDrawer({ organizationId, module, versions, on
                 </>
               ) : (
                 <div>
-                  <Typography.Text type="secondary">No active stable release is available to copy.</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {host ? "No active stable release is available to copy." : REGISTRY_ADDRESS_MISSING}
+                  </Typography.Text>
                 </div>
               )}
             </section>

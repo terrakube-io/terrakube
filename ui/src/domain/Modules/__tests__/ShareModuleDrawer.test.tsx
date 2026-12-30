@@ -148,6 +148,24 @@ it("keeps a private module private until the manager confirms the exact recipien
   expect(screen.getByLabelText("Organization ID")).toHaveValue("");
 });
 
+it("allows revocation without a configured registry address and hides the install example", async () => {
+  const previous = window._env_;
+  window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "" };
+  try {
+    client.get.mockResolvedValue(shared);
+    render(<ShareModuleDrawer {...props} />);
+    expect(await screen.findByText(/configure the registry address/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Revoke access for/ }));
+    const modal = await confirmation("Revoke module access?");
+    expect(modal).toHaveTextContent("platform/network/aws");
+    expect(screen.queryByText(/registry\.example\.com/)).not.toBeInTheDocument();
+    expect(within(modal).getByRole("button", { name: "Revoke access" })).toBeEnabled();
+  } finally {
+    window._env_ = previous;
+  }
+});
+
 it("does not submit after cancelling a share", async () => {
   render(<ShareModuleDrawer {...props} />);
   await screen.findByLabelText("Organization ID");
