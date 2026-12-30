@@ -24,11 +24,13 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.stereotype.Service;
 
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 
 @Slf4j
 @Service
@@ -142,12 +144,35 @@ public class ModuleAuthorizationService {
     }
 
     boolean hasLiveMembership(CallerClassification caller, String consumerId) {
+        return hasLiveMembership(caller, consumerId, null);
+    }
+
+    boolean hasLiveMembership(CallerClassification caller, String consumerId,
+                              UnaryOperator<Response<List<Team>>> completeTeams) {
         if (caller.getCallerType() == CallerType.WORKSPACE_EXECUTOR
                 && !consumerId.equals(caller.getOrganizationId())) {
             return false;
         }
-        return TerrakubeCallerClassifier.isAuthorizedForOrganization(
-                caller, consumerId, instanceOwner, terrakubeClient);
+        TerrakubeClient client = completeTeams == null ? terrakubeClient : (TerrakubeClient) Proxy.newProxyInstance(
+                TerrakubeClient.class.getClassLoader(), new Class<?>[]{TerrakubeClient.class},
+                (proxy, method, args) -> {
+                    if ("getAllTeams".equals(method.getName())) {
+                        if (!consumerId.equals(args[0])) {
+                            throw ModuleVersions.incomplete();
+                        }
+                        return completeTeams.apply(terrakubeClient.getAllTeams(consumerId));
+                    }
+                    return invokeClient(method, args);
+                });
+        return TerrakubeCallerClassifier.isAuthorizedForOrganization(caller, consumerId, instanceOwner, client);
+    }
+
+    private Object invokeClient(Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(terrakubeClient, args);
+        } catch (InvocationTargetException e) {
+            throw e.getTargetException();
+        }
     }
 
     private String resolveOrganizationId(String organizationName) {
@@ -220,11 +245,7 @@ public class ModuleAuthorizationService {
                             return fresh;
                         }
                         default -> {
-                            try {
-                                return method.invoke(terrakubeClient, args);
-                            } catch (InvocationTargetException e) {
-                                throw e.getTargetException();
-                            }
+                            return invokeClient(method, args);
                         }
                     }
                 }

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import ProviderDocs from "../docs/ProviderDocs";
 import { getDocumentation, getDocumentationPage, getProvider } from "../providerService";
 import { DocsNavEntry } from "../types";
@@ -57,6 +57,7 @@ const renderDocs = (path: string) =>
       <Routes>
         <Route path={docsRoute} element={<ProviderDocs organizationName="acme" />} />
       </Routes>
+      <Link to="/organizations/org-1/registry/providers/p2/docs">Switch provider</Link>
       <Location />
     </MemoryRouter>
   );
@@ -86,6 +87,7 @@ describe("ProviderDocs", () => {
         }),
         version("v110", "1.1.0", { documentation: "d110" }),
         version("v120", "1.2.0", { verified: false }),
+        version("v200", "2.0.0-rc.2"),
         version("v090", "0.9.0"),
       ])
     );
@@ -122,10 +124,35 @@ describe("ProviderDocs", () => {
     );
   });
 
+  it("ignores a previous provider's delayed response after navigation", async () => {
+    let resolveFirst!: (value: ReturnType<typeof provider>) => void;
+    (getProvider as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      })
+    );
+    renderDocs(base);
+    fireEvent.click(screen.getByRole("link", { name: "Switch provider" }));
+    await screen.findByRole("heading", { name: "index of v110" });
+    await act(async () => resolveFirst(provider([version("old", "9.9.9")])));
+    expect(getDocumentation).not.toHaveBeenCalledWith("org-1", "p2", "old");
+    expect(screen.getByRole("heading", { name: "index of v110" })).toBeInTheDocument();
+  });
+
   it("opens the first page when the version has no overview", async () => {
     renderDocs(`${base}/1.0.0`);
     expect(await screen.findByRole("heading", { name: "widget of v100" })).toBeInTheDocument();
     expect(getDocumentationPage).toHaveBeenCalledWith("org-1", "p1", "v100", "d100", "resource", "widget");
+  });
+
+  it("lets readers explicitly choose a prerelease without changing the default", async () => {
+    renderDocs(base);
+    expect(await screen.findByRole("heading", { name: "index of v110" })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    fireEvent.click(
+      await screen.findByText("2.0.0-rc.2 (prerelease)", { selector: ".ant-select-item-option-content" })
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent(`${base}/2.0.0-rc.2`);
   });
 
   it("switches version: the address, the navigation, and the page change", async () => {

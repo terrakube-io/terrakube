@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.BiPredicate;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 
 /**
@@ -151,8 +151,9 @@ public class SharedModuleAccess {
                 // A runner already names its consuming organisation. Never probe unrelated grants.
                 String consumer = caller.getCallerType() == CallerType.WORKSPACE_EXECUTOR
                         ? "consumerId==" + UUID.fromString(caller.getOrganizationId()) : null;
-                return select(address, filter, consumer,
-                        (catalog, grant) -> authorization.hasLiveMembership(caller, grant.consumerId().toString()))
+                var membership = new SharedModuleMembership(client, caller.getEffectiveGroups(),
+                        (grant, teams) -> authorization.hasLiveMembership(caller, grant.consumerId().toString(), teams));
+                return select(address, filter, consumer, (catalog, grants) -> membership.find(grants))
                         .map(selection -> releases(selection, version));
             });
         } catch (RuntimeException ex) {
@@ -165,7 +166,7 @@ public class SharedModuleAccess {
 
     // Stop as soon as a live membership or an opaque ticket binding matches. Do not retain the decision.
     private Optional<Selection> select(Address address, String filter, String grantFilter,
-                                       BiPredicate<Catalog, Grant> eligible) {
+                                       BiFunction<Catalog, List<Grant>, Optional<Grant>> eligible) {
         var seen = new HashSet<UUID>();
         var grants = new ModuleVersions.Pages();
         Catalog first = null;
@@ -182,16 +183,15 @@ public class SharedModuleAccess {
                 throw ModuleVersions.incomplete();
             }
             boolean more = grantFilter == null && grants.advance(catalog.module().share());
-            for (var grant : catalog.grants()) {
+            var candidates = catalog.grants();
+            for (var grant : candidates) {
                 if (!seen.add(grant.id())) {
                     throw ModuleVersions.incomplete();
                 }
-                if (eligible.test(catalog, grant)) {
-                    return Optional.of(new Selection(catalog, grant));
-                }
             }
-            if (!more) {
-                return Optional.empty();
+            var matched = eligible.apply(catalog, candidates);
+            if (matched.isPresent() || !more) {
+                return matched.map(grant -> new Selection(catalog, grant));
             }
         }
     }
@@ -240,8 +240,8 @@ public class SharedModuleAccess {
         try {
             String selector = grantId == null ? null : "id==" + grantId;
             return select(address, "version==" + version + ";status!=removed", selector,
-                    (catalog, grant) -> only(catalog.releases(version))
-                            .map(row -> catalog.bind(grant, row).binding().equals(binding)).orElse(false))
+                    (catalog, grants) -> only(catalog.releases(version)).flatMap(row -> grants.stream()
+                            .filter(grant -> catalog.bind(grant, row).binding().equals(binding)).findFirst()))
                     .flatMap(selection -> only(releases(selection, version)));
         } catch (RuntimeException ex) {
             log.warn("Unable to recheck a shared module ticket for {}", address);

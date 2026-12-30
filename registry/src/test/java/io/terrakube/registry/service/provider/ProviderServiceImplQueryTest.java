@@ -39,10 +39,16 @@ class ProviderServiceImplQueryTest {
         providerService.getFileInformation("my-org", "random", "3.0.1", "linux", "amd64");
 
         assertThat(request.getAllValues()).hasSize(3).allSatisfy(sent -> {
-            assertThat(sent.query()).doesNotContain("my-org").doesNotContain("random").doesNotContain("accessToken");
+            assertThat(sent.query()).contains("imported").doesNotContain("my-org", "random", "accessToken");
             assertThat(sent.variables())
                     .containsEntry("organizationFilter", "name==my-org")
                     .containsEntry("providerFilter", "name==random");
+        });
+        assertThat(request.getAllValues().subList(0, 2)).allSatisfy(sent -> {
+            assertThat(sent.query()).contains("sort: \"id\"", "after: $after", "hasNextPage", "totalRecords", "missingKey:")
+                    .containsPattern("(?m)^\\s*implementation\\s*\\{")
+                    .doesNotContain("keyId", "downloadUrl", "trustSignature")
+                    .doesNotContainPattern("(?m)^\\s*asciiArmor\\s*$");
         });
         assertThat(request.getAllValues().get(2).variables())
                 .containsEntry("versionFilter", "versionNumber==3.0.1;status!=removed")
@@ -60,6 +66,6 @@ class ProviderServiceImplQueryTest {
     }
 
     private static SearchResponse emptyProviderSearch() {
-        return new SearchResponse(new SearchData(new Connection<>(List.of())));
+        return new SearchResponse(new SearchData(new Connection<>(List.of(), null)));
     }
 }

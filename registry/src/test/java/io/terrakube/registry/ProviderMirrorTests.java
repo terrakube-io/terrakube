@@ -74,9 +74,16 @@ class ProviderMirrorTests extends OpenRegistryApplicationTests {
     }
 
     @Test
-    void unknownProviderIs404() {
+    void missingProviderIndexAndArchiveRemainNotFound() {
         assertThat(given().get("/terraform/providers/mirror/v1/simple/" + HOST + "/acme/none/index.json").statusCode()).isEqualTo(404);
-        assertThat(given().get(base() + "/9.9.9.json").statusCode()).isEqualTo(404);
         assertThat(given().get(base() + "/9.9.9/linux_amd64.zip").statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void missingVersionReportsNoAvailablePlatforms() {
+        Response response = given().get(base() + "/9.9.9.json");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(response.jsonPath().getMap("archives")).isEmpty();
     }
 }

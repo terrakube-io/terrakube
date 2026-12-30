@@ -72,6 +72,18 @@ Run `terraform init` or `tofu init` in a new working directory. Try the same
 configuration with an identity outside both organisations to confirm that the
 module stays private. Sharing does not add a copy to the recipient's catalogue.
 
+## Troubleshoot a denied install
+
+Check the grant, the receiving organisation's status and the caller's current
+team or workspace access. The registry checks membership again for each request.
+A team outside the first 500 results is looked up by ID in its own organisation.
+A group name alone cannot grant access.
+
+If the directory changed during a check, retry once it has settled. The registry
+rejects incomplete results. It stops after 100,000 rows per paged relationship,
+400 directory queries or nine membership checks per request. If an install still
+fails, look for `Unable to confirm shared module access` in the registry log.
+
 ## Revoke access
 
 Send a `DELETE` to the collection path followed by `/{grantId}` and check for

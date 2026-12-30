@@ -12,6 +12,9 @@ import org.apache.commons.io.FilenameUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import javax.crypto.SecretKey;
 import java.io.File;
@@ -26,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class WorkspaceSecurityTest {
 
     private static final String SECRET = Base64.getUrlEncoder().withoutPadding().encodeToString(
@@ -34,9 +38,11 @@ class WorkspaceSecurityTest {
 
     private WorkspaceSecurityImpl workspaceSecurity;
     private File terraformrcFile;
+    private String originalHome;
 
     @BeforeEach
-    void setUp() {
+    void setUp(@TempDir File home) {
+        originalHome = System.setProperty("user.home", home.getAbsolutePath());
         RestClientProperties clientProperties = new RestClientProperties();
         workspaceSecurity = new WorkspaceSecurityImpl(
                 clientProperties,
@@ -53,9 +59,7 @@ class WorkspaceSecurityTest {
 
     @AfterEach
     void tearDown() {
-        if (terraformrcFile.exists()) {
-            FileUtils.deleteQuietly(terraformrcFile);
-        }
+        System.setProperty("user.home", originalHome);
     }
 
     @Test
@@ -200,12 +204,36 @@ class WorkspaceSecurityTest {
     }
 
     @Test
-    void anUnknownOrganizationNameWritesNoMirrorBlockAndStillWritesCredentials() throws Exception {
-        mirrorSecurity("registry.example.com", "", true, "")
+    void anUnknownOrganizationNameAllowsDirectInstallationOnlyWhenConfigured() throws Exception {
+        mirrorSecurity("registry.example.com", "", false, "")
                 .addTerraformCredentials("org-1", null, "ws-1", "job-1", "step-1");
         String content = FileUtils.readFileToString(terraformrcFile, StandardCharsets.UTF_8);
         assertTrue(content.contains("credentials \"registry.example.com\""), content);
         assertFalse(content.contains("provider_installation"), content);
+    }
+
+    @Test
+    void mirrorOnlyRejectsAnUnknownOrganizationBeforeWritingCredentials() {
+        var security = mirrorSecurity("registry.example.com", "", true, "");
+        assertThrows(IllegalStateException.class,
+                () -> security.addTerraformCredentials("org-1", null, "ws-1", "job-1", "step-1"));
+        assertFalse(terraformrcFile.exists());
+
+        var job = new io.terrakube.executor.service.mode.TerraformJob();
+        job.setOrganizationName(" ");
+        var manager = org.mockito.Mockito.mock(ExecutorTokenManager.class);
+        security.setExecutorTokenManager(manager);
+        security.setBootstrapAuthEnabled(true);
+        assertThrows(IllegalStateException.class, () -> security.initCredentials(job));
+        org.mockito.Mockito.verifyNoInteractions(manager);
+    }
+
+    @Test
+    void mirrorOnlyStopsSetupIfTheConfigCannotBeWritten() {
+        assertTrue(terraformrcFile.mkdir());
+        var security = mirrorSecurity("registry.example.com", "", true, "");
+        assertThrows(IllegalStateException.class,
+                () -> security.addTerraformCredentials("org-1", "acme", "ws-1", "job-1", "step-1"));
     }
 
     @Test

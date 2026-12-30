@@ -1,5 +1,7 @@
 package io.terrakube.registry.service.module;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
@@ -17,6 +19,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -49,13 +52,17 @@ class ModuleServiceImplDownloadCountTest {
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(response);
     }
 
-    // A fresh module per GET, as the API returns: the flush writes the new total into the module it read.
     private void moduleExists() {
+        moduleExists(4);
+    }
+
+    private void moduleExists(int count) {
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenAnswer(invocation -> {
             Module module = new Module();
+            module.setType("module");
             module.setId("module-id");
             ModuleAttributes attributes = new ModuleAttributes();
-            attributes.setDownloadQuantity(4);
+            attributes.setDownloadQuantity(count);
             module.setAttributes(attributes);
             Response<List<Module>> response = new Response<>();
             response.setData(List.of(module));
@@ -87,6 +94,30 @@ class ModuleServiceImplDownloadCountTest {
     }
 
     @Test
+    void patchesOnlyTheCountWithoutResendingRelationshipsOrChangingTheReadModel() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
+        Module read = mapper.readValue("""
+                {"type":"module","id":"module-id",
+                 "attributes":{"downloadQuantity":4,"source":"https://example.test/old.git","folder":"old"},
+                 "relationships":{"organization":{"data":{"type":"organization","id":"org-id"}},
+                                  "vcs":{"data":{"type":"vcs","id":"old-vcs"}},
+                                  "ssh":{"data":null},"version":{"data":[]}}}
+                """, Module.class);
+        moduleExists(List.of(read));
+        download(2);
+
+        moduleService.flushDownloadCounts();
+
+        ArgumentCaptor<ModuleRequest> request = ArgumentCaptor.forClass(ModuleRequest.class);
+        verify(terrakubeClient).updateModule(request.capture(), eq("org-id"), eq("module-id"));
+        assertEquals(mapper.readTree("""
+                {"data":{"type":"module","id":"module-id","attributes":{"downloadQuantity":6}}}
+                """), mapper.valueToTree(request.getValue()));
+        assertEquals(4, read.getAttributes().getDownloadQuantity());
+        assertEquals("old-vcs", read.getRelationships().getVcs().getData().getId());
+    }
+
+    @Test
     void flushWithoutDownloadsCallsNothing() {
         moduleExists();
         download(1);
@@ -106,10 +137,12 @@ class ModuleServiceImplDownloadCountTest {
         download(3);
         moduleService.flushDownloadCounts();
 
+        // Another replica wrote a newer total while this one was waiting to retry.
+        moduleExists(11);
         download(2);
         moduleService.flushDownloadCounts();
 
-        assertEquals(9, patchedDownloadQuantity(2));
+        assertEquals(16, patchedDownloadQuantity(2));
     }
 
     @Test

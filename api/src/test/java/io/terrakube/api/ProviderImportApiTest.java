@@ -28,6 +28,7 @@ import reactor.core.publisher.Mono;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -339,11 +340,28 @@ class ProviderImportApiTest extends ProviderHostedTestBase {
     }
 
     @Test
+    void importedPlatformsIgnoreBlankKeysButKeepIndentedKeys() {
+        var provider = importedProvider();
+        var version = version(provider, "1.0.0");
+        // A non-breaking space is not blank according to String.isBlank().
+        var keys = Map.of("empty", "", "formfeed", "\f", "vertical", "\u000b", "mixed", "\r \u001c\t\u2003\n",
+                "ideographic", "\u3000", "indented", "\u2003\tpublic-key", "nonbreaking", "\u00a0");
+        keys.forEach((arch, key) -> {
+            var row = platform(version, "linux", arch);
+            row.setAsciiArmor(key);
+            implementationRepository.save(row);
+        });
+
+        assertThat(versionRepository.importedPlatforms(provider.getId()))
+                .extracting(row -> row.arch()).containsExactlyInAnyOrder("indented", "nonbreaking");
+    }
+
+    @Test
     void repairsOnlyTheMissingKeyOfTheSamePackageAndDoesNotKeepDownloadingIt() {
         var provider = importedProvider();
         var version = version(provider, "1.0.0");
         var stored = platform(version, "linux", "amd64");
-        stored.setAsciiArmor("  \t\r\n ");
+        stored.setAsciiArmor("\f \t\r\n\u000b\u2003 ");
         implementationRepository.saveAndFlush(stored);
         var calls = new CopyOnWriteArrayList<String>();
         WebClient client = WebClient.builder().exchangeFunction(request -> {

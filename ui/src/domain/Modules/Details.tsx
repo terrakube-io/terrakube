@@ -1,6 +1,6 @@
 import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined } from "@ant-design/icons";
 import { Alert, Button, Dropdown, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
@@ -10,8 +10,17 @@ import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
 import { apiUrl } from "../../config/apiUrls";
 import { ModuleModel, ModuleVersionAttributes, VcsType } from "../types";
-import { compareVersions } from "../Workspaces/Workspaces";
-import { providerIcon, registryHostname } from "./registryHelpers";
+import {
+  compareDefaultVersions,
+  isModuleVersion,
+  isPrerelease,
+  moduleBlockLabel,
+  providerIcon,
+  registryHostname,
+  renderRegistryAddress,
+  versionLabel,
+  versionSelectProps,
+} from "./registryHelpers";
 import "./Module.css";
 import VcsLogo from "@/components/display/VcsLogo";
 import { relativeTime } from "@/modules/utils/dates";
@@ -65,10 +74,15 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type DetailsState = "loading" | "ready" | "failed" | "removed";
+type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
+
+// CacheConfig keeps removed versions for 30 seconds. Check at 1, 3, 7, 15 and 31 seconds.
+const RESTORE_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
 
 const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
   loading: <Spin />,
+  restoring: <span role="status">Restoring module details…</span>,
+  pending: "Available after the first version is published.",
   failed: "The module details could not be loaded.",
   removed: "Not available because this version was removed from the registry.",
 };
@@ -87,6 +101,8 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   const [vcsProvider, setVCSProvider] = useState<VcsType>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const currentVersionId = useRef<string | undefined>(undefined);
+  const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [details, setDetails] = useState<ModuleDetails | null>(null);
   const [detailsState, setDetailsState] = useState<DetailsState>("loading");
   const [submodules, setSubmodules] = useState<string[]>([]);
@@ -95,13 +111,15 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   const { permissions } = useOrgPermissions();
 
   const selectedVersion = allVersions.find((v) => v.version === version);
-  const versionsNewestFirst = [...allVersions].sort((a, b) => compareVersions(b.version, a.version));
-  const upgradeTo = recommendedVersion(versionsNewestFirst)?.version;
+  const upgradeTo = recommendedVersion(allVersions.filter((v) => !isPrerelease(v.version)))?.version;
   // Removed versions go last, as in the version menus elsewhere.
   const versionOptions = [
-    ...versionsNewestFirst.filter((v) => v.status !== "removed"),
-    ...versionsNewestFirst.filter((v) => v.status === "removed"),
-  ].map((v) => ({ value: v.version, label: v.version + versionStatusSuffix(v) }));
+    ...allVersions.filter((v) => v.status !== "removed"),
+    ...allVersions.filter((v) => v.status === "removed"),
+  ].map((v) => ({
+    value: v.version,
+    label: versionLabel(v.version) + versionStatusSuffix(v),
+  }));
 
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
     if (!selectedVersion) return;
@@ -112,6 +130,14 @@ export const ModuleDetails = ({ organizationName }: Props) => {
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
       setAllVersions((versions) => versions.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
+      const availabilityChanged = (selectedVersion.status === "removed") !== (status.status === "removed");
+      if (module && availabilityChanged && currentVersionId.current === selectedVersion.id) {
+        if (status.status === "removed") {
+          showVersion(module.attributes.registryPath, selectedVersion.version, [{ ...selectedVersion, ...status }]);
+        } else {
+          loadModuleDetails(module.attributes.registryPath, selectedVersion.version, { restoring: true });
+        }
+      }
       setVersionStatusOpen(false);
       message.success(versionStatusChangeMessage(selectedVersion.version, status, "module"));
     } catch (err) {
@@ -121,12 +147,15 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
   // Removed versions are no longer served by the registry, so there is nothing to load for them.
   const showVersion = (path: string, selected: string, versions: ModuleVersionItem[]) => {
+    const item = versions.find((v) => v.version === selected);
+    currentVersionId.current = item?.id;
     setVersion(selected);
     setSubmodule("");
-    if (versions.find((v) => v.version === selected)?.status === "removed") {
+    setSubmodules([]);
+    if (!selected || item?.status === "removed") {
+      detailsRequest.current?.abort();
       setDetails(null);
-      setSubmodules([]);
-      setDetailsState("removed");
+      setDetailsState(selected ? "removed" : "pending");
       return;
     }
     loadModuleDetails(path, selected);
@@ -134,7 +163,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
   const onSelectSubmodule = (name: string) => {
     setSubmodule(name);
-    loadModuleDetails(module!.attributes.registryPath, version, name);
+    loadModuleDetails(module!.attributes.registryPath, version, { submodule: name });
   };
 
   // The API only marks the module due; the refresh poller reads its tags within a minute.
@@ -158,46 +187,65 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   };
 
   useEffect(() => {
+    const request = new AbortController();
     setLoading(true);
     setError(null);
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid!);
     axiosInstance
-      .get(`organization/${orgid}/module/${id}?include=vcs,version`)
+      .get(`organization/${orgid}/module/${id}?include=vcs,version`, { signal: request.signal })
       .then((response) => {
+        if (request.signal.aborted) return;
         setModule(response.data.data);
         setModuleName(response.data.data.attributes.name);
         const versions = setModuleInclude(response.data.included, setVCSProvider, setAllVersions);
-        showVersion(
-          response.data.data.attributes.registryPath,
-          defaultVersion(response.data.data.attributes.latestVersion, versions),
-          versions
-        );
+        showVersion(response.data.data.attributes.registryPath, defaultVersion(versions), versions);
       })
       .catch((err) => {
-        setError(getErrorMessage(err));
+        if (!request.signal.aborted) setError(getErrorMessage(err));
       })
       .finally(() => {
-        setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       });
+    return () => {
+      request.abort();
+      currentVersionId.current = undefined;
+      detailsRequest.current?.abort();
+    };
   }, [orgid, id]);
 
   // The registry unpacks the module archive and parses the HCL; the browser only renders the result.
-  const loadModuleDetails = (path: string, version: string, submodule = "") => {
+  const loadModuleDetails = (path: string, version: string, { submodule = "", restoring = false } = {}) => {
+    detailsRequest.current?.abort();
+    const request = new AbortController();
+    detailsRequest.current = request;
     setDetails(null);
-    setDetailsState("loading");
-    axiosInstance
-      .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
-        params: submodule ? { submodule } : undefined,
-      })
-      .then((resp) => {
-        setDetails(resp.data);
-        setDetailsState("ready");
-        if (submodule === "") setSubmodules(resp.data.submodules);
-      })
-      .catch((err) => {
-        console.error("Error loading module details:", err);
-        setDetailsState("failed");
-      });
+    setDetailsState(restoring ? "restoring" : "loading");
+    let retry: ReturnType<typeof setTimeout>;
+    request.signal.addEventListener("abort", () => clearTimeout(retry), { once: true });
+    const read = (attempt: number) => {
+      if (request.signal.aborted) return;
+      axiosInstance
+        .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
+          signal: request.signal,
+          params: submodule ? { submodule } : undefined,
+        })
+        .then((resp) => {
+          if (request.signal.aborted) return;
+          setDetails(resp.data);
+          setDetailsState("ready");
+          if (submodule === "") setSubmodules(resp.data.submodules);
+        })
+        .catch((error) => {
+          if (request.signal.aborted) return;
+          const delay = RESTORE_RETRY_MS[attempt];
+          if (restoring && error?.response?.status === 404 && delay) {
+            retry = setTimeout(() => read(attempt + 1), delay);
+          } else {
+            setDetailsState("failed");
+          }
+        });
+    };
+    read(0);
   };
 
   const registryHost = registryHostname();
@@ -205,7 +253,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   const address = attributes
     ? `${registryHost}/${attributes.registryPath}${submodule ? `//modules/${submodule}` : ""}`
     : "";
-  const snippet = `module "${submodule || moduleName}" {
+  const snippet = `module "${moduleBlockLabel(submodule || moduleName)}" {
   source  = "${address}"
   version = "${version}"
 
@@ -255,7 +303,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
             <div className="registry-detail-title">
               <Typography.Title level={2}>{moduleName}</Typography.Title>
               <span className="registry-detail-address">
-                <code>{address}</code>
+                {renderRegistryAddress(address)}
                 <Button
                   type="text"
                   size="small"
@@ -267,12 +315,13 @@ export const ModuleDetails = ({ organizationName }: Props) => {
             </div>
             <div className="registry-detail-actions">
               <Select
-                aria-label="Version"
+                {...versionSelectProps}
                 className="registry-detail-version"
-                value={version}
+                value={version || undefined}
+                disabled={!versionOptions.length}
+                placeholder="No versions"
                 onChange={(v) => showVersion(attributes.registryPath, v, allVersions)}
                 options={versionOptions}
-                showSearch
               />
               <Dropdown
                 trigger={["click"]}
@@ -341,7 +390,11 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                 <Typography.Title level={3} id="module-usage">
                   Usage
                 </Typography.Title>
-                {selectedVersion?.status === "removed" ? (
+                {!selectedVersion ? (
+                  <Typography.Paragraph type="secondary">
+                    No versions published. Push a matching version tag and check for new versions.
+                  </Typography.Paragraph>
+                ) : selectedVersion.status === "removed" ? (
                   <Typography.Paragraph type="secondary">
                     Version {version} is no longer served by the registry.
                     {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
@@ -349,13 +402,19 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                 ) : (
                   <>
                     <Typography.Paragraph type="secondary">
-                      Add this block to your configuration and set the module&apos;s inputs.
+                      {isPrerelease(version)
+                        ? "Prerelease. Keep the exact version below when testing this module."
+                        : "Add this block to your configuration and set the module’s inputs."}
                       {selectedVersion?.status === "deprecated" && upgradeTo && upgradeTo !== version
                         ? ` Version ${version} is deprecated; consider version ${upgradeTo}.`
                         : ""}
                     </Typography.Paragraph>
                     <pre className="registry-snippet">{snippet}</pre>
-                    <Button type="primary" icon={<CopyOutlined />} onClick={() => copy(snippet, "Configuration")}>
+                    <Button
+                      type="primary"
+                      icon={<CopyOutlined aria-hidden="true" />}
+                      onClick={() => copy(snippet, "Configuration")}
+                    >
                       Copy configuration
                     </Button>
                     <details className="registry-hint">
@@ -509,7 +568,7 @@ export const ModuleDetails = ({ organizationName }: Props) => {
               <ul className="registry-rail-facts">
                 <li>
                   <span className="registry-rail-label">Version</span>
-                  <code>{version}</code>
+                  <code>{version || "Pending"}</code>
                 </li>
                 {selectedVersion?.gitTag && (
                   <li>
@@ -646,18 +705,16 @@ function setModuleInclude(
     if (element.type === "vcs") {
       setVCSProvider(element.attributes.vcsType);
     }
-    if (element.type === "module_version") {
+    if (element.type === "module_version" && isModuleVersion(element.attributes?.version)) {
       versions.push({ id: element.id, ...element.attributes });
     }
   });
+  versions.sort((a, b) => compareDefaultVersions(a.version, b.version));
   setAllVersions(versions);
   return versions;
 }
 
-// latestVersion is only recalculated by the module refresh job, so it can still point at a version
-// that was removed since then. Show the recommended version that is still served instead.
-function defaultVersion(latestVersion: string, versions: ModuleVersionItem[]): string {
-  if (versions.find((v) => v.version === latestVersion)?.status !== "removed") return latestVersion;
-  const newestFirst = [...versions].sort((a, b) => compareVersions(b.version, a.version));
-  return recommendedVersion(newestFirst)?.version ?? latestVersion;
+// A prior API may still name a removed or preview version as latest. Use the current rows.
+function defaultVersion(versions: ModuleVersionItem[]): string {
+  return (versions.find((v) => v.status !== "removed") ?? versions[0])?.version ?? "";
 }
