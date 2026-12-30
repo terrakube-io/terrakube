@@ -12,6 +12,15 @@ The JSON:API `policy_exemption` attribute `resourceAddress` accepts up to 512 ch
 
 When both a resource waiver and a broader waiver match, run details and PR comments use the specific waiver’s ticket. The MCP tools `list_policy_exemptions` and `get_policy_exemption` return the nullable `resourceAddress`.
 
+## Review existing exemptions before upgrading from 2.34.4
+
+**Review project and organization exemptions before the first API replica is upgraded.** The 2.34.4 resolver could skip both scopes. An existing exemption can start applying again as soon as an upgraded API replica dispatches a run. An old exemption covers all resources matched by the rule, even if its justification names a single resource.
+
+1. In each organization, open **Settings → Policy sets → Exemptions**. Clear the search, select **All policy sets** and **All statuses**, and review **Organization-wide** and **Project** separately. Include permanent and soon-to-expire entries.
+2. To reconcile the list, use an authorized account to read `GET /api/v1/organization/{organizationId}/policyExemption?include=policySet,workspace,project`. Record each exemption ID, policy set, `ruleId`, ticket, justification, scope and `expiresAt`. Check entries with no expiry or a future expiry.
+3. **The UI and organization response can stop at 500 entries.** At that limit, check every policy set with `GET /api/v1/policy_set/{policySetId}/exemptions?include=workspace,project`. If a set reaches 500, repeat the request for each rule in the policy inventory, appending a filter such as `&filter[policy_exemption]=ruleId==owner`. Reconcile by exemption ID. Pause the upgrade if a rule still reaches 500 or you cannot account for every scope and entry.
+4. Ask policy owners to confirm which exemptions should still apply across those workspaces. Use **Revoke exemption** for entries that are no longer approved. If a narrower replacement is needed, wait until all API replicas and executors are upgraded before creating it. Rerun a representative plan and check the exemption tickets and remaining violations under **Policy checks**.
+
 ## Deployment and rollback
 
 Upgrade long-running executors and ephemeral executor images first, then all API replicas and the UI. **Wait until every API replica is upgraded before creating restricted exemptions.** This is an operational requirement. The API does not enforce a rollout gate. Older APIs can read a restricted database row as a rule-wide exemption. New APIs send restricted exemptions separately so older executors cannot accidentally apply them to the entire rule.

@@ -24,9 +24,17 @@ public interface PolicyExemptionRepository extends JpaRepository<PolicyExemption
 
     long countByProject(Project project);
 
-    @Query("SELECT pe FROM policy_exemption pe WHERE pe.organization = :org " +
-           "AND (pe.expiresAt IS NULL OR pe.expiresAt > :now) " +
-           "AND (pe.workspace = :workspace OR (pe.project IS NOT NULL AND pe.project = :project) OR (pe.workspace IS NULL AND pe.project IS NULL))")
+    // Workspace filters out soft-deleted rows. Keep exemptions without a workspace in the result,
+    // and check the stored foreign key so a deleted workspace never looks like an organization scope.
+    @Query("""
+            SELECT pe FROM policy_exemption pe
+            LEFT JOIN pe.workspace w
+            WHERE pe.organization = :org
+              AND (pe.expiresAt IS NULL OR pe.expiresAt > :now)
+              AND (w = :workspace
+                   OR (pe.project IS NOT NULL AND pe.project = :project)
+                   OR (fk(pe.workspace) IS NULL AND pe.project IS NULL))
+            """)
     List<PolicyExemption> findActiveExemptionsForWorkspace(
             @Param("org") Organization org,
             @Param("workspace") Workspace workspace,
