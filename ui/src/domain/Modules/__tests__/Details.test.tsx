@@ -137,6 +137,132 @@ describe("ModuleDetails version refresh", () => {
     }
   );
 
+  it("requests only the fields used by the module, VCS badge and version list", async () => {
+    renderPage();
+    await screen.findByRole("region", { name: "Usage" });
+
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet.mock.calls[0][1].params).toEqual({
+      "fields[module]":
+        "name,description,provider,source,tagPrefix,folder,downloadQuantity,registryPath,latestVersion,createdDate,updatedDate,lastRefresh,lastRefreshError,refreshRevision",
+      "fields[module_version]": "version,commit,gitTag,status,deprecationMessage,previewBranch,previewSha256",
+      "fields[vcs]": "vcsType",
+    });
+  });
+
+  const oldModule =
+    "Invalid value: module does not contain the fields: [lastRefresh, lastRefreshError, refreshRevision]";
+  const oldVersion = "Invalid value: module_version does not contain the fields: [previewBranch, previewSha256]";
+  const elideError = (status: number, detail: string, method = "get") => ({
+    isAxiosError: true,
+    config: { method },
+    message: "Failed to load the module",
+    response: { status, data: { errors: [{ detail }] } },
+  });
+
+  it.each([oldModule, oldVersion])("falls back to the existing read once on an older API (%s)", async (detail) => {
+    mockGet.mockRejectedValueOnce(elideError(400, detail));
+    renderPage();
+
+    await screen.findByRole("region", { name: "Usage" });
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    const [[url, request], [retry, fallback]] = mockGet.mock.calls;
+    expect(request.params["fields[module_version]"]).toContain("gitTag");
+    expect(retry).toEqual(url);
+    expect(fallback.signal).toBe(request.signal);
+    expect(fallback.params).toBeUndefined();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [400, "Invalid request"],
+    [401, oldModule],
+    [403, oldModule],
+    [429, oldVersion],
+    [503, oldModule],
+  ] as const)("does not retry a %i unrelated to the field list", async (status, detail) => {
+    mockGet.mockRejectedValueOnce(elideError(status, detail));
+    renderPage();
+    expect(await screen.findByText("Failed to load the module")).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockDetails).not.toHaveBeenCalled();
+  });
+
+  it("stops if the compatibility read also fails", async () => {
+    mockGet.mockRejectedValueOnce(elideError(400, oldModule)).mockRejectedValueOnce(elideError(400, oldVersion));
+    renderPage();
+    expect(await screen.findByText("Failed to load the module")).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockDetails).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a read cancelled during navigation", async () => {
+    let fail!: (reason: unknown) => void;
+    mockGet.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        })
+    );
+    const view = renderPage();
+    view.unmount();
+    await act(async () => fail(elideError(400, oldVersion)));
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the same fields and the refresh deadline when the version check completes", async () => {
+    await check();
+    await complete();
+    const [, first] = mockGet.mock.calls[0];
+    const [, refreshed] = mockGet.mock.calls[1];
+    expect(refreshed.params).toEqual(first.params);
+    expect(refreshed.params["fields[module]"]).toContain("refreshRevision");
+    expect(refreshed.auxClass).toBe("module-refresh");
+    expect(refreshed.timeout).toBe(10_000);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("can refresh against a replica without previews without queueing another sync", async () => {
+    await check();
+    mockGet.mockRejectedValueOnce(elideError(400, oldVersion));
+    await complete();
+
+    expect(screen.getByRole("status")).toHaveTextContent("No version changes.");
+    expect(mockGet).toHaveBeenCalledTimes(3);
+    expect(mockGet.mock.calls[2][1].params).toBeUndefined();
+    expect(mockGet.mock.calls[2][1].signal).toBe(mockGet.mock.calls[1][1].signal);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["poll", "snapshot"])("keeps the current version if an older API handles the %s", async (request) => {
+    await check();
+    if (request === "poll") {
+      mockStatus.mockRejectedValueOnce(
+        elideError(400, "Invalid value: module does not contain the fields: [refreshRevision]")
+      );
+    } else {
+      mockGet.mockRejectedValueOnce(elideError(400, oldModule));
+    }
+    mockIncluded = [];
+    await complete();
+    await advance(90_000);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Version check queued. Reload the page");
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent('version = "1.0.0"');
+    expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(request === "poll" ? 1 : 2);
+  });
+
+  it("does not report a failed sync request as queued", async () => {
+    mockPost.mockRejectedValueOnce(elideError(400, oldModule, "post"));
+    await check();
+    expect(screen.getByRole("status")).toHaveTextContent("Could not check versions.");
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockStatus).not.toHaveBeenCalled();
+  });
+
   it("warns about the whole module when deleting from a submodule", async () => {
     window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "https://registry.example.test:8443" };
     mockDetails.mockResolvedValue({ data: { ...emptyDetails, submodules: ["private"] } });
@@ -600,6 +726,21 @@ describe("ModuleDetails version refresh", () => {
     const usage = screen.getByRole("region", { name: "Usage" });
     expect(usage).toHaveTextContent("Version 1.0.0 is no longer served by the registry.");
     expect(usage).not.toHaveTextContent("Copy configuration");
+    expect(mockDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates the version menu and stable recommendation when a refresh changes only status", async () => {
+    const older = { id: "older", type: "module_version", attributes: { version: "0.9.0" } };
+    mockIncluded = [stable, preview, older];
+    await check();
+    mockIncluded = [{ ...stable, attributes: { ...stable.attributes, status: "removed" } }, preview, older];
+    await complete();
+
+    const usage = screen.getByRole("region", { name: "Usage" });
+    expect(usage).toHaveTextContent("Use version 0.9.0 instead.");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Version" }));
+    const option = await screen.findByText("1.0.0 (removed)", { selector: ".ant-select-item-option-content" });
+    await waitFor(() => expect(option).toBeVisible());
     expect(mockDetails).toHaveBeenCalledTimes(1);
   });
 
