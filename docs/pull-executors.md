@@ -68,3 +68,24 @@ Stop the old worker, inspect provider activity and state, and cancel any unfinis
 job before using **Release hold**. Never approve a replacement apply based on a
 timeout alone. Drain workers and reconcile all holds before changing the Agent,
 disabling pull or rolling back any API replica. Leave additive database changes in place.
+
+## Minikube verification
+
+The [repeatable test](../e2e/minikube/pull-agent-cross-namespace.spec.ts) used
+Terraform 1.16.1, Minikube 1.38.1, kubectl 1.35.12, Helm 4.3.3 and branch images.
+It ran on a single cluster with Calico. This tests namespace isolation and
+outbound HTTPS. Cross-cluster connectivity and untrusted tenant isolation
+require separate verification.
+
+| Observation | Evidence |
+|---|---|
+| Two API replicas and the push control in terrakube, three two-container Pods in terrakube-pull, no remote Service or Ingress | [Rendered kubectl output](pull-executors/namespaces.png) |
+| Run 49 waited for a runner while push run 50 completed, then finished without resubmission | [CLI plan](pull-executors/pull-run.png) |
+| Concurrent applies 53–55, replacement of one idle Pod, then applies 56–58 and destroys 59–61. The old runner had one unclaimed offer expire. Its replacement accepted work | [Three assignments after replacement](pull-executors/busy.png) |
+| CLI workflow with approval, no changes, discarded apply and destroy | [Pull run 62](pull-executors/pull-apply.png) and [push run 67](pull-executors/push-apply.png) |
+| Additional UI push control with explicit approval, followed by teardown | [Run 73 awaiting approval](pull-executors/push-approval.png) |
+
+The fixture used terraform_data, with no cloud account. Both CLI workspaces unlocked
+after destroy. Database inspection found no duplicate accepted step and no push
+assignment in the pull table. The legacy plan used a separate release with its own
+credentials in tk-legacy. Both transports completed another plan after restoration.
