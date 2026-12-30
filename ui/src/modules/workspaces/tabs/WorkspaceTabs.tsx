@@ -139,6 +139,22 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
 
   useEffect(() => writeWorkspaceTabs(orgid!, state), [orgid, state]);
 
+  // Every tab scrolls in the app's one content area: remember where each was left, and start a new one at the top.
+  // antd shows the page of the chosen tab one render after `activeKey` changes; before that there is nothing to scroll.
+  const root = useRef<HTMLDivElement>(null);
+  const scrollTops = useRef(new Map<string, number>());
+  const [shownKey, setShownKey] = useState(state.activeKey);
+  useLayoutEffect(() => setShownKey(state.activeKey), [state.activeKey]);
+  useLayoutEffect(() => {
+    const scroller = root.current?.closest(".app-content-scroll");
+    if (!scroller) return;
+    const saved = scrollTops.current;
+    const save = () => saved.set(shownKey, scroller.scrollTop);
+    scroller.scrollTop = saved.get(shownKey) ?? 0;
+    scroller.addEventListener("scroll", save, { passive: true });
+    return () => scroller.removeEventListener("scroll", save);
+  }, [shownKey]);
+
   // The sidebar shows what the person can do in the workspace on screen, not in the one that last reloaded.
   useEffect(() => {
     setWorkspaceManageState(manageStates[state.activeKey] ?? false);
@@ -174,7 +190,8 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
   const show = (tabKey: string, tabs = state.tabs, replace = false) => {
     const tab = tabs.find((item) => item.key === tabKey)!;
     setState({ tabs, activeKey: tabKey });
-    if (tab.path !== url) navigate(tab.path, { replace });
+    // Also for a tab on the same page, so Back undoes the switch.
+    if (tabKey !== state.activeKey || tab.path !== url) navigate(tab.path, { replace });
   };
 
   const open = () => {
@@ -200,7 +217,7 @@ export default function WorkspaceTabs({ routes, setWorkspaceManageState }: Props
   };
 
   return (
-    <div className="workspace-tabs">
+    <div ref={root} className="workspace-tabs">
       <div ref={setCrumbSlot} className="workspace-tabs-crumbs" />
       <Tabs
         type="editable-card"

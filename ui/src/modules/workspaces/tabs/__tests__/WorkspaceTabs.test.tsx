@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { createMemoryRouter, Outlet, RouterProvider, useLocation, useParams, type RouteObject } from "react-router-dom";
 import { workspacePage, workspaceTabsPage } from "@/domain/Home/pageKey";
@@ -77,7 +77,11 @@ function setup(initial: string) {
     ],
     { initialEntries: [initial] }
   );
-  const view = render(<RouterProvider router={router} />);
+  const view = render(
+    <div className="app-content-scroll" data-testid="scroller">
+      <RouterProvider router={router} />
+    </div>
+  );
   return {
     router,
     unmount: view.unmount,
@@ -201,6 +205,45 @@ describe("WorkspaceTabs", () => {
     await back();
     expect(await within(visible()).findByText("workspace list")).toBeInTheDocument();
     expect(tabNames()).toEqual(["workspace ws-a", "Workspaces"]);
+  });
+
+  it("goes back to the first tab when both tabs show the same page", async () => {
+    const { go, back, url } = setup(wsA);
+    await go(list);
+    await within(visible()).findByText("workspace list");
+    fireEvent.click(screen.getByRole("button", { name: /add tab/i }));
+    await waitFor(() => expect(screen.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true"));
+
+    await back();
+
+    expect(url()).toBe(list);
+    expect(screen.getAllByRole("tab")[0]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("returns to where each tab was scrolled, and opens a new one at the top", async () => {
+    setup(wsA);
+    await screen.findByText(`overview ${wsA}`);
+    const scroller = screen.getByTestId("scroller");
+    // Like a browser: only the workspace page is long enough to scroll, and only once antd shows it.
+    let top = 0;
+    Object.defineProperty(scroller, "scrollTop", {
+      get: () => top,
+      set: (value: number) => {
+        const page = screen.getByRole("tabpanel");
+        const tall = page.textContent?.startsWith("overview") && !page.classList.contains("ant-tabs-content-hidden");
+        top = tall ? value : 0;
+      },
+    });
+    scroller.scrollTop = 1500;
+    fireEvent.scroll(scroller);
+
+    fireEvent.click(screen.getByRole("button", { name: /add tab/i }));
+    await within(visible()).findByText("workspace list");
+    expect(scroller.scrollTop).toBe(0);
+
+    fireEvent.click(tab("workspace ws-a"));
+    await within(visible()).findByText(`overview ${wsA}`);
+    expect(scroller.scrollTop).toBe(1500);
   });
 
   it("closes the oldest tab, but not the one being left, when a new tab would pass the cap", async () => {
