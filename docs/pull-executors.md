@@ -38,6 +38,13 @@ update remains separate from acceptance.
 
 ## Trust boundaries
 
+The init container and supervisor each call `GET /executor/v1/csrf` over HTTPS.
+They retain the secure host-only cookie and send the returned token in
+`X-XSRF-TOKEN` on POST requests. This works across API replicas without sticky
+sessions. The token alone grants no access to assignments. Registration still
+requires the enrollment secret and proof of key ownership. Work requests require
+a signed proof from an enrolled runner.
+
 The enrollment token is reusable and scoped to one Agent. Anyone who can read it can
 add a worker to that Agent. Rotate it under Agent settings, update the external Secret
 and verify a new Pod before replacing idle replicas. Revoking enrollment leaves existing

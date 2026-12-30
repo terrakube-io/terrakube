@@ -7,6 +7,7 @@ import jakarta.persistence.Table;
 import org.hibernate.annotations.Immutable;
 
 /** Read-only projection for the scheduler's JPQL queries. Ownership changes use conditional SQL. */
+@lombok.Getter
 @Entity
 @Immutable
 @Table(name = "pull_assignment")

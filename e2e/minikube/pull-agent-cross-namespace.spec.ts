@@ -110,7 +110,17 @@ test("pull-agent-cross-namespace", async ({ page, request }) => {
   const anonymous = await request.post(api + "/executor/v1/work/request", {
     headers: { "X-Runner": randomUUID(), "X-Proof": "invalid" },
   });
-  expect([401, 403]).toContain(anonymous.status());
+  expect(anonymous.status()).toBe(403);
+  const csrf = await request.get(api + "/executor/v1/csrf");
+  expect(csrf.status()).toBe(200);
+  const unknownRunner = await request.post(api + "/executor/v1/work/request", {
+    headers: {
+      "X-Runner": randomUUID(),
+      "X-Proof": "invalid",
+      "X-XSRF-TOKEN": (await csrf.json()).token,
+    },
+  });
+  expect(unknownRunner.status()).toBe(401);
   async function workspace(mode: string) {
     const name = mode + "-" + id;
     const ws = await request.post(root + "/workspace", {

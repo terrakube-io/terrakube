@@ -41,7 +41,7 @@ public class PullWorker {
         });
     }
 
-    private void work() throws Exception {
+    private void work() throws java.io.IOException, InterruptedException, java.security.NoSuchAlgorithmException {
         if (!gate.tryAcquire()) throw new IllegalStateException("Worker busy");
         KeyPair key = PullSupervisor.generate();
         PullSupervisor.publish(BUS.resolve("ready"), Base64.getEncoder().encodeToString(key.getPublic().getEncoded()));

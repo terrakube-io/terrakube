@@ -38,7 +38,10 @@ public final class PullSupervisor {
     static final Path BUS = Path.of("/run/terrakube-work");
     private static final Path IDENTITY = Path.of("/run/terrakube-id");
     private final ObjectMapper json = new ObjectMapper();
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final HttpClient client = HttpClient.newBuilder()
+            .cookieHandler(new java.net.CookieManager(null, java.net.CookiePolicy.ACCEPT_ORIGINAL_SERVER))
+            .connectTimeout(Duration.ofSeconds(5)).build();
+    private String csrfToken;
     private final URI endpoint;
     private PrivateKey key;
     private String runner;
@@ -71,6 +74,18 @@ public final class PullSupervisor {
         return token.serialize();
     }
 
+    private HttpRequest.Builder protectedRequest(String path) throws IOException, InterruptedException {
+        if (csrfToken == null) {
+            var response = client.send(HttpRequest.newBuilder(endpoint.resolve("csrf"))
+                    .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) throw new IOException("Could not initialize CSRF protection");
+            String token = json.readTree(response.body()).path("token").asText();
+            if (token.isBlank()) throw new IOException("Missing CSRF token");
+            csrfToken = token;
+        }
+        return HttpRequest.newBuilder(endpoint.resolve(path)).header("X-XSRF-TOKEN", csrfToken);
+    }
+
     public void enroll() throws GeneralSecurityException, IOException, InterruptedException, JOSEException {
         Path pair = IDENTITY.resolve("key");
         if (!Files.exists(pair)) {
@@ -83,7 +98,7 @@ public final class PullSupervisor {
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(
                 pub.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         String request = json.writeValueAsString(Map.of("publicKey",pub,"proof",proof(key,hash,"register","")));
-        var response = client.send(HttpRequest.newBuilder(endpoint.resolve("register")).timeout(Duration.ofSeconds(15))
+        var response = client.send(protectedRequest("register").timeout(Duration.ofSeconds(15))
                 .header("Content-Type","application/json").header("X-Enrollment", Files.readString(
                         Path.of("/run/terrakube-enroll/token")).strip()).POST(HttpRequest.BodyPublishers.ofString(request)).build(),
                 HttpResponse.BodyHandlers.ofString());
@@ -97,9 +112,14 @@ public final class PullSupervisor {
     }
 
     private HttpResponse<String> post(String action, String argument) throws IOException, InterruptedException, JOSEException {
-        return client.send(HttpRequest.newBuilder(endpoint.resolve("work/" + action)).timeout(Duration.ofSeconds(40))
+        var response = client.send(protectedRequest("work/" + action).timeout(Duration.ofSeconds(40))
                 .header("X-Runner", runner).header("X-Proof", proof(key, runner, action, argument))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 403) {
+            csrfToken = null;
+            throw new IOException("Refresh CSRF protection before retry");
+        }
+        return response;
     }
 
     public void supervise() throws GeneralSecurityException, IOException, InterruptedException, JOSEException {

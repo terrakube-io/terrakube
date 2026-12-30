@@ -25,6 +25,11 @@ public class PullController {
     record Waiter(String runner, DeferredResult<ResponseEntity<PullExecutorService.Offer>> result) {}
     record Registration(String publicKey, String proof) {}
 
+    @GetMapping("/csrf")
+    public ResponseEntity<Map<String, String>> csrf(org.springframework.security.web.csrf.CsrfToken token) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("token", token.getToken()));
+    }
+
     @GetMapping("/demand")
     public ResponseEntity<Map<String, Long>> demand(@RequestHeader("X-Metrics") String token) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.demand(token));
