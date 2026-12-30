@@ -9,12 +9,13 @@ Releases before this one used one job per module; see [Upgrading](#upgrading).
 
 1. Every 2 seconds, each replica selects the modules that are due: `next_refresh` is empty (new or changed
    modules) or in the past. Empty ones go first. Modules of disabled organizations are skipped.
-2. It claims each module by writing a lease expiry into `next_refresh`, as a conditional update. Only
-   one replica can claim a module, even when several poll at once, and each claims no more modules than
-   its refresh pool has room for. As pool threads free up, the next poll claims more.
+2. It claims each due module by writing a new `refresh_claim_id` and a lease expiry in `next_refresh`
+   in one conditional update. Only one replica can claim a module at a time. Each replica claims
+   as many modules as its refresh pool can take.
 3. A pool thread runs one `ls-remote` per module. No database transaction is open during the read.
-4. The result is written only if the module still holds the same lease. A refresh that outlived its
-   lease, or a module that was synced or changed meanwhile, writes nothing and is read again.
+4. The worker records a result only if the claim ID and expiry still match. Expiry allows a replica
+   to claim the module again. A new claim, a manual sync, a matching tag webhook or a source change
+   invalidates the previous worker's result, even if the next claim has the same expiry.
 
 A replica that dies during a refresh only delays its modules until their leases run out.
 
@@ -82,9 +83,10 @@ Each completed check advances it, including a failure. The page waits for a high
 revision before loading the result. Two checks can finish in the same second, so
 `lastRefresh` is only used to display the time.
 
-During an upgrade, update the API replicas before the UI. If an older API returns an
-empty response or finishes the check without advancing the revision, reload the
-module page to see the result.
+During an upgrade, update all API replicas before the UI. Older workers check only
+the expiry, so the claim ID protects every refresh once the last old worker stops.
+If an older API returns an empty response or finishes the check without advancing
+the revision, reload the module page to see the result.
 
 ## Tag webhooks
 

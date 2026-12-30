@@ -32,8 +32,8 @@ import lombok.extern.slf4j.Slf4j;
 // write is its own transaction. Keeping them short is the point: ls-remote runs
 // between loadTarget and the record* call with no transaction (and no pooled connection) held.
 //
-// Every date written to module is truncated to whole seconds: the result writes match the lease by
-// equality, and MSSQL datetime does not keep milliseconds exactly.
+// Lease writes match both the claim ID and the deadline. Store dates to whole seconds because
+// MSSQL datetime does not keep milliseconds exactly.
 @Slf4j
 @Service
 public class ModuleRefreshTransactions {
@@ -70,13 +70,13 @@ public class ModuleRefreshTransactions {
     }
 
     @Transactional
-    public boolean claim(UUID id, Date lease, Date now) {
-        return moduleRepository.claim(id, lease, now) == 1;
+    public boolean claim(UUID id, ModuleRefreshLease lease, Date now) {
+        return moduleRepository.claim(id, lease.expiry(), lease.id(), now) == 1;
     }
 
     @Transactional
-    public void releaseLeases(List<UUID> ids, Date lease) {
-        moduleRepository.releaseLeases(ids, lease, toSeconds(System.currentTimeMillis()));
+    public void releaseLeases(List<UUID> ids, ModuleRefreshLease lease) {
+        moduleRepository.releaseLeases(ids, lease.expiry(), lease.id(), toSeconds(System.currentTimeMillis()));
     }
 
     @Transactional
@@ -168,10 +168,10 @@ public class ModuleRefreshTransactions {
      * outlived it, or the module was synced or changed meanwhile and claimed again.
      */
     @Transactional
-    public void recordSuccess(UUID id, Date lease, Map<String, ModuleVersionNormalizer.NormalizedVersion> canonicalVersions,
+    public void recordSuccess(UUID id, ModuleRefreshLease lease, Map<String, ModuleVersionNormalizer.NormalizedVersion> canonicalVersions,
             Map<String, Ref> tags) {
         Date now = toSeconds(System.currentTimeMillis());
-        if (moduleRepository.markRefreshed(id, lease, now) == 0) {
+        if (moduleRepository.markRefreshed(id, lease.expiry(), lease.id(), now) == 0) {
             log.warn("Discarding stale refresh result for module {} - it was claimed again before this refresh finished",
                     id);
             return;
@@ -272,12 +272,12 @@ public class ModuleRefreshTransactions {
     }
 
     @Transactional
-    public void recordFailure(UUID id, Date lease, String error) {
+    public void recordFailure(UUID id, ModuleRefreshLease lease, String error) {
         Date now = toSeconds(System.currentTimeMillis());
         String cleaned = withoutUserInfo(error);
         String message = cleaned.length() <= MAX_ERROR_LENGTH ? cleaned : cleaned.substring(0, MAX_ERROR_LENGTH);
         Date next = moduleRefreshProperties.nextRefresh(now, null, true, ThreadLocalRandom.current()::nextDouble);
-        if (moduleRepository.recordFailure(id, lease, next, now, message) == 0) {
+        if (moduleRepository.recordFailure(id, lease.expiry(), lease.id(), next, now, message) == 0) {
             log.warn("Discarding stale refresh failure for module {} - it was claimed again before this refresh finished",
                     id);
         }

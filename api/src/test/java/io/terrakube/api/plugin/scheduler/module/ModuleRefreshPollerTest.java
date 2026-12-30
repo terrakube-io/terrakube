@@ -112,15 +112,15 @@ class ModuleRefreshPollerTest {
 
         subject.poll();
 
-        ArgumentCaptor<Date> lease = ArgumentCaptor.forClass(Date.class);
+        ArgumentCaptor<ModuleRefreshLease> lease = ArgumentCaptor.forClass(ModuleRefreshLease.class);
         ArgumentCaptor<Date> now = ArgumentCaptor.forClass(Date.class);
         verify(moduleRefreshTransactions).claim(eq(first), lease.capture(), now.capture());
         verify(moduleRefreshExecutor, times(2)).execute(any(Runnable.class));
         verify(moduleRefreshWorker).refresh(first, lease.getValue());
         verify(moduleRefreshWorker).refresh(second, lease.getValue());
         assertThat(now.getValue().getTime() % 1000).isZero();
-        assertThat(lease.getValue().getTime() - now.getValue().getTime()).isBetween(5 * 60_000L, 5 * 60_000L + 59_000L);
-        assertThat(lease.getValue().getTime() % 1000).isZero();
+        assertThat(lease.getValue().expiry().getTime() - now.getValue().getTime()).isBetween(5 * 60_000L, 5 * 60_000L + 59_000L);
+        assertThat(lease.getValue().expiry().getTime() % 1000).isZero();
     }
 
     @Test
@@ -152,7 +152,7 @@ class ModuleRefreshPollerTest {
 
         subject.poll();
 
-        ArgumentCaptor<Date> lease = ArgumentCaptor.forClass(Date.class);
+        ArgumentCaptor<ModuleRefreshLease> lease = ArgumentCaptor.forClass(ModuleRefreshLease.class);
         verify(moduleRefreshTransactions).claim(eq(first), lease.capture(), any());
         verify(moduleRefreshTransactions).releaseLeases(List.of(second, third), lease.getValue());
         verify(moduleRefreshExecutor, times(2)).execute(any(Runnable.class));

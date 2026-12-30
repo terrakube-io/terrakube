@@ -53,7 +53,7 @@ public class ModuleRefreshWorker {
         this.serverKeyDatabase = serverKeyDatabase;
     }
 
-    public void refresh(UUID moduleId, Date lease) {
+    public void refresh(UUID moduleId, ModuleRefreshLease lease) {
         ModuleRefreshTarget module = moduleRefreshTransactions.loadTarget(moduleId);
         if (module == null) {
             log.info("Skipping refresh of module {}: it or its organization no longer exists", moduleId);
@@ -90,7 +90,7 @@ public class ModuleRefreshWorker {
         moduleRefreshMetrics.recordResult("success", "none");
     }
 
-    private void recordFailure(UUID moduleId, Date lease, String cause, String message) {
+    private void recordFailure(UUID moduleId, ModuleRefreshLease lease, String cause, String message) {
         moduleRefreshMetrics.recordResult("failure", cause);
         moduleRefreshTransactions.recordFailure(moduleId, lease, cause + ": " + message);
     }

@@ -63,11 +63,9 @@ public class ModuleRefreshPoller {
     /** @return how many modules were claimed and queued */
     private int claimAndQueue(int free) {
         Date now = ModuleRefreshTransactions.toSeconds(System.currentTimeMillis());
-        // Writes match the lease by equality and dates are whole seconds, so two replicas claiming the same
-        // module in the same second (after a sync made it due again) would share a lease. A random extra
-        // 0-59 s makes that a 1-in-60 coincidence on top of a same-second one.
-        Date lease = new Date(now.getTime() + moduleRefreshProperties.getLeaseMinutes() * 60_000L
-                + ThreadLocalRandom.current().nextInt(60) * 1000L);
+        // Spread retries after a stopped replica. The deadline alone cannot identify a claim.
+        var lease = new ModuleRefreshLease(new Date(now.getTime() + moduleRefreshProperties.getLeaseMinutes() * 60_000L
+                + ThreadLocalRandom.current().nextInt(60) * 1000L));
         List<UUID> claimed = moduleRepository.findDueIds(now, PageRequest.of(0, free)).stream()
                 .filter(id -> moduleRefreshTransactions.claim(id, lease, now))
                 .toList();
@@ -90,7 +88,7 @@ public class ModuleRefreshPoller {
         return claimed.size();
     }
 
-    private void refresh(UUID moduleId, Date lease) {
+    private void refresh(UUID moduleId, ModuleRefreshLease lease) {
         try {
             moduleRefreshWorker.refresh(moduleId, lease);
         } catch (RuntimeException e) {

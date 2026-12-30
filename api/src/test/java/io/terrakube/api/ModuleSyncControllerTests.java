@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshLease;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.rs.module.Module;
@@ -58,7 +59,10 @@ class ModuleSyncControllerTests extends ServerApplicationTests {
 
     @Test
     void queuedResponseMatchesTheLastCommittedRevisionInElide(@Autowired ModuleRefreshTransactions transactions) {
-        transactions.recordFailure(moduleId, nextRefresh(), "test failure");
+        Date due = nextRefresh();
+        var lease = new ModuleRefreshLease(new Date(due.getTime() + 300_000L));
+        assertThat(transactions.claim(moduleId, lease, due)).isTrue();
+        transactions.recordFailure(moduleId, lease, "test failure");
         String path = "/organization/" + ORGANIZATION_ID + "/module/" + moduleId;
         String auth = "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS");
         given().header("Authorization", auth)
