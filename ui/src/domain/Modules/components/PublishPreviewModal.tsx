@@ -13,14 +13,16 @@ import "./PublishPreviewModal.css";
 
 type PreviewInput = { branch: string; commit: string; baseVersion: string; label: string };
 type Receipt = { version: string; branch: string; commit: string; sha256: string };
-type Published = Receipt & { created: boolean; warning?: string };
+type Published = Receipt & { created: boolean; rowId?: string; warning?: string };
+type Version = ModuleVersionAttributes & { id: string };
 type VersionRow = { id: string; type: string; attributes: ModuleVersionAttributes };
 
 type Props = {
   module: ModuleModel;
+  versions: Version[];
   organizationId: string;
   organizationName: string;
-  onPublished: (version: ModuleVersionAttributes & { id: string }) => void;
+  onPublished: () => (version: Version) => void;
   onCopy: (text: string) => void;
   onClose: () => void;
 };
@@ -28,6 +30,11 @@ type Props = {
 // Publishing disables the focused submit button, so move focus to the result when it mounts.
 function focusResult(label: HTMLSpanElement | null) {
   label?.focus();
+}
+
+// A fresh version check can remove the focused copy button while the receipt stays open.
+function focusWarning(label: HTMLSpanElement | null) {
+  if (document.activeElement === document.body) label?.focus();
 }
 
 function validation(check: (value: string) => boolean, message: string) {
@@ -70,18 +77,18 @@ async function readPublishedVersion(path: string, receipt: Receipt, signal: Abor
   if (!Array.isArray(data.data) || data.data.length !== 1) return;
   const [row] = data.data;
   if (row?.type !== "module_version" || typeof row.id !== "string" || !isOrgId(row.id) || !row.attributes) return;
-  const { version, commit, gitTag, status, previewBranch, previewSha256 } = row.attributes;
-  if (
-    gitTag != null ||
-    (status !== "active" && status !== "deprecated" && status !== "removed") ||
-    version !== receipt.version ||
-    commit !== receipt.commit ||
-    previewBranch !== receipt.branch ||
-    previewSha256 !== receipt.sha256
-  ) {
-    return;
-  }
-  return { ...row.attributes, id: row.id };
+  if (matchesReceipt(row.attributes, receipt)) return { ...row.attributes, id: row.id };
+}
+
+function matchesReceipt(row: ModuleVersionAttributes, receipt: Receipt) {
+  return (
+    row.gitTag == null &&
+    (row.status === "active" || row.status === "deprecated" || row.status === "removed") &&
+    row.version === receipt.version &&
+    row.commit === receipt.commit &&
+    row.previewBranch === receipt.branch &&
+    row.previewSha256 === receipt.sha256
+  );
 }
 
 function publicationWarning(row: ModuleVersionAttributes | null | undefined) {
@@ -93,6 +100,7 @@ function publicationWarning(row: ModuleVersionAttributes | null | undefined) {
 
 export default function PublishPreviewModal({
   module,
+  versions,
   organizationId,
   organizationName,
   onPublished,
@@ -140,10 +148,11 @@ export default function PublishPreviewModal({
       }
 
       // A failure to reload the list must never trigger a second publication.
+      const acceptVersion = onPublished();
       const row = await readPublishedVersion(path, data, signal).catch(() => null);
       if (signal.aborted) return;
-      if (row) onPublished(row);
-      setPublished({ ...data, created: status === 201, warning: publicationWarning(row) });
+      if (row) acceptVersion(row);
+      setPublished({ ...data, created: status === 201, rowId: row?.id, warning: publicationWarning(row) });
     } catch (error) {
       if (!signal.aborted) setError(publishError(error));
     } finally {
@@ -157,7 +166,12 @@ export default function PublishPreviewModal({
 
   if (published) {
     const host = registryHostname("");
-    const warning = published.warning ?? (!host ? REGISTRY_ADDRESS_MISSING : undefined);
+    // A version check can complete while this receipt stays open.
+    const current = versions.find((item) => item.id === published.rowId);
+    const warning =
+      published.warning ??
+      publicationWarning(current && matchesReceipt(current, published) ? current : undefined) ??
+      (!host ? REGISTRY_ADDRESS_MISSING : undefined);
     const snippet = `module "${moduleBlockLabel(module.attributes.name)}" {
   source  = "${host}/${module.attributes.registryPath}"
   version = "${published.version}"
@@ -179,7 +193,15 @@ export default function PublishPreviewModal({
         }
       >
         {warning ? (
-          <Alert type="warning" showIcon title={warning} />
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              <span ref={focusWarning} tabIndex={-1}>
+                {warning}
+              </span>
+            }
+          />
         ) : (
           <>
             <Typography.Paragraph>

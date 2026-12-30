@@ -211,9 +211,16 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     loadModuleDetails(path, selected, { preferredSubmodule, restoring });
   };
 
+  // A list requested before the publication is stale. A list requested afterwards
+  // can already contain a withdrawal, even if the verification read finishes last.
+  const beginPreviewVerification = () => {
+    const edit = ++versionEdits.current;
+    return (preview: ModuleVersionItem) => {
+      if (edit === versionEdits.current) addPreview(preview);
+    };
+  };
+
   const addPreview = (preview: ModuleVersionItem) => {
-    // A check that started before publication cannot replace the confirmed preview.
-    versionEdits.current += 1;
     setAllVersions((current) =>
       [...current.filter((item) => item.version !== preview.version), preview].sort((a, b) =>
         compareDefaultVersions(a.version, b.version)
@@ -247,6 +254,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
 
   const refreshVersions = (document: ModuleDocument): CheckResult => {
     const versions = applySnapshot(document);
+    versionEdits.current += 1;
     const { registryPath, lastRefreshError } = document.data.attributes;
     const current = versions.find((v) => v.version === version);
     if (!current || archiveChanged(current, selectedVersion) || registryPath !== module?.attributes.registryPath) {
@@ -363,10 +371,8 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   };
 
   const attributes = module?.attributes;
-  const address =
-    attributes && registryHost
-      ? `${registryHost}/${attributes.registryPath}${submodule ? `//modules/${submodule}` : ""}`
-      : "";
+  const rootAddress = attributes && registryHost ? `${registryHost}/${attributes.registryPath}` : "";
+  const address = rootAddress && submodule ? `${rootAddress}//modules/${submodule}` : rootAddress;
   const snippet = `module "${moduleBlockLabel(submodule || moduleName)}" {
   source  = "${address}"
   version = "${version}"
@@ -850,10 +856,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       {action === "preview" && module && (
         <PublishPreviewModal
           module={module}
+          versions={allVersions}
           organizationId={orgid}
           organizationName={organizationName}
           onClose={() => setAction(undefined)}
-          onPublished={addPreview}
+          onPublished={beginPreviewVerification}
           onCopy={(text) => copy(text, "Configuration")}
         />
       )}
@@ -883,9 +890,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
         confirmValue={moduleName}
         message={
           <>
-            This permanently deletes the <strong>{moduleName}</strong> module and all {allVersions.length} of its
-            versions from the {organizationName} registry. Configurations that use <code>{address}</code> fail on their
-            next init. This cannot be undone.
+            This permanently deletes the <strong>{moduleName}</strong> module
+            {allVersions.length === 1 && " and its only version"}
+            {allVersions.length > 1 && ` and all ${allVersions.length} versions`} from the {organizationName} registry.
+            Configurations that use {rootAddress ? <code>{rootAddress}</code> : "this module"} will fail when they next
+            download it. This cannot be undone.
           </>
         }
         onConfirm={onDelete}

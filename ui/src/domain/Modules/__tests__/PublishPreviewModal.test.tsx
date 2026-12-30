@@ -96,11 +96,12 @@ function renderModal() {
   return render(
     <PublishPreviewModal
       module={publisher}
+      versions={[{ id: preview.id, ...preview.attributes, status: "active" }]}
       organizationId="org-1"
       organizationName="acme"
       onClose={mockClose}
       onCopy={mockCopy}
-      onPublished={mockPublished}
+      onPublished={() => mockPublished}
     />
   );
 }
@@ -388,7 +389,8 @@ describe("Module details preview integration", () => {
     expect(finish).toEqual(expect.any(Function));
     await openPreview();
     await submit();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const result = within(screen.getByRole("dialog"));
+    expect(result.getByText("Preview published")).toBeInTheDocument();
     const details = within(screen.getByRole("complementary", { name: "Module details" }));
     expect(details.getByText("2")).toBeInTheDocument();
     await act(async () =>
@@ -400,6 +402,8 @@ describe("Module details preview integration", () => {
       })
     );
     expect(details.getByText("2")).toBeInTheDocument();
+    expect(result.getByRole("button", { name: "Copy configuration" })).toBeEnabled();
+    fireEvent.click(result.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("button", { name: "Checking versions…" })).toBeDisabled();
     mockVersion
       .mockResolvedValueOnce({ data: { data: { attributes: { refreshRevision: revision } } } })
@@ -415,6 +419,98 @@ describe("Module details preview integration", () => {
     expect(details.getByText("2")).toBeInTheDocument();
     expect(mockPost).toHaveBeenCalledTimes(2);
     await act(async () => jest.runOnlyPendingTimersAsync());
+  });
+
+  it.each(["before", "after"])("keeps a newer list that arrives %s the preview verification", async (order) => {
+    jest.useFakeTimers();
+    let verify!: (response: unknown) => void;
+    let refresh!: (response: unknown) => void;
+    mockPost.mockResolvedValueOnce({ status: 202, data: { refreshRevision: 0 } });
+    mockVersion
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            verify = resolve;
+          })
+      )
+      .mockResolvedValueOnce({ data: { data: { attributes: { refreshRevision: 1 } } } })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            refresh = resolve;
+          })
+      );
+    renderPage();
+    const check = await screen.findByRole("button", { name: "Check for new versions" });
+    await act(async () => {
+      fireEvent.click(check);
+    });
+    await openPreview();
+    await submit();
+    await act(async () => jest.advanceTimersByTimeAsync(2_000));
+    const active = { data: { data: [preview] } };
+    const removed = {
+      data: {
+        data: { ...publisher, attributes: { ...publisher.attributes, refreshRevision: 1 } },
+        included: [stable, { ...preview, attributes: { ...preview.attributes, status: "removed" } }],
+      },
+    };
+    if (order === "before") await act(async () => refresh(removed));
+    await act(async () => verify(active));
+    if (order === "after") await act(async () => refresh(removed));
+
+    const result = within(screen.getByRole("dialog"));
+    expect(result.getByRole("alert")).toHaveTextContent("removed");
+    expect(result.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { reason: "omitted", rows: [] },
+    { reason: "replaced", rows: [{ ...preview, id: "2a401bee-01b9-4525-9b35-160361a7cb59" }] },
+    { reason: "changed", rows: [{ ...preview, attributes: { ...preview.attributes, previewSha256: "e".repeat(64) } }] },
+    { reason: "retagged", rows: [{ ...preview, attributes: { ...preview.attributes, gitTag: "v1.4.0" } }] },
+    { reason: "moved", rows: [{ ...preview, attributes: { ...preview.attributes, commit: "f".repeat(40) } }] },
+    { reason: "renamed", rows: [{ ...preview, attributes: { ...preview.attributes, previewBranch: "other" } }] },
+    { reason: "removed", rows: [{ ...preview, attributes: { ...preview.attributes, status: "removed" } }] },
+    {
+      reason: "deprecated",
+      rows: [{ ...preview, attributes: { ...preview.attributes, status: "deprecated" } }],
+      focus: "Done",
+    },
+  ])("withdraws the open receipt's copy action when a fresh check finds it $reason", async ({ rows, focus }) => {
+    jest.useFakeTimers();
+    mockPost.mockResolvedValueOnce({ status: 202, data: { refreshRevision: 0 } });
+    renderPage();
+    const check = await screen.findByRole("button", { name: "Check for new versions" });
+    await act(async () => {
+      fireEvent.click(check);
+    });
+    await openPreview();
+    await submit();
+    const result = screen.getByRole("dialog");
+    expect(result).toHaveTextContent("Preview published");
+    const copy = within(result).getByRole("button", { name: "Copy configuration" });
+    expect(copy).toBeEnabled();
+    const control = focus ? within(result).getByRole("button", { name: focus }) : copy;
+    control.focus();
+    expect(control).toHaveFocus();
+    mockVersion
+      .mockResolvedValueOnce({ data: { data: { attributes: { refreshRevision: 1 } } } })
+      .mockResolvedValueOnce({
+        data: {
+          data: { ...publisher, attributes: { ...publisher.attributes, refreshRevision: 1 } },
+          included: [stable, ...rows],
+        },
+      });
+    await act(async () => jest.advanceTimersByTimeAsync(2_000));
+    const warning = within(result).getByRole("alert");
+    expect(warning).toHaveTextContent(/did not match|removed|deprecated/);
+    if (focus) expect(control).toHaveFocus();
+    else expect(within(warning).getByText(/did not match|removed/)).toHaveFocus();
+    expect(within(result).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+    expect(result).toHaveTextContent(receipt.sha256);
+    expect(mockPost).toHaveBeenCalledTimes(2);
   });
 
   it("adds the preview to the version picker without changing the chosen stable submodule", async () => {
