@@ -7,6 +7,7 @@ describe("PolicyExemptionTable", () => {
   const sampleExemptions: ExemptionRecord[] = [
     {
       id: "ex-1",
+      resourceAddress: "aws_s3_bucket.assets",
       ruleId: "aws_s3_no_public_bucket",
       policySetId: "ps-1",
       policySetName: "AWS Security Baseline",
@@ -49,6 +50,8 @@ describe("PolicyExemptionTable", () => {
     expect(screen.getByText("aws_s3_no_public_bucket")).toBeInTheDocument();
     expect(screen.getByText("require_cost_center_tag")).toBeInTheDocument();
     expect(screen.getByText("deny_open_ssh")).toBeInTheDocument();
+    expect(screen.getByText("aws_s3_bucket.assets")).toBeInTheDocument();
+    expect(screen.getAllByText("All resources")).toHaveLength(2);
     expect(screen.getByText("SEC-8842")).toBeInTheDocument();
     expect(screen.getByText("FIN-1234")).toBeInTheDocument();
     expect(screen.getByText("Permanent")).toBeInTheDocument();

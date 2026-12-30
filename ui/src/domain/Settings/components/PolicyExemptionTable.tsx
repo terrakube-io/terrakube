@@ -20,6 +20,7 @@ const { Text } = Typography;
 export type ExemptionRecord = {
   id: string;
   ruleId: string;
+  resourceAddress?: string | null;
   policySetId: string;
   policySetName: string;
   ticketReference: string;
@@ -144,6 +145,9 @@ export const PolicyExemptionTable: React.FC<PolicyExemptionTableProps> = ({
               />
             </Tooltip>
           </Flex>
+          <Text className="policy-mono" ellipsis={{ tooltip: record.resourceAddress }}>
+            {record.resourceAddress || "All resources"}
+          </Text>
           <Text type="secondary" className="policy-cell-secondary" ellipsis={{ tooltip: record.policySetName }}>
             {record.policySetName || "—"}
           </Text>

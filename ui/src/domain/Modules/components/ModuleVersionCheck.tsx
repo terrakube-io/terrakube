@@ -1,5 +1,5 @@
 import { Button, Typography } from "antd";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useState } from "react";
 import { axiosAuxiliary, getErrorMessage } from "../../../config/axiosConfig";
 import { apiUrl } from "../../../config/apiUrls";
 import type { ModuleModel, ModuleVersionAttributes, VcsType } from "../../types";
@@ -18,6 +18,7 @@ type Props = {
   path: string;
   selected: string;
   lastRevision?: number;
+  versionEdits: RefObject<number>;
   onView: (version: string) => void;
   onRefresh: (document: ModuleDocument) => CheckResult;
 };
@@ -27,7 +28,7 @@ function revision(value?: number) {
   return value;
 }
 
-export default function ModuleVersionCheck({ path, selected, lastRevision, onView, onRefresh }: Props) {
+export default function ModuleVersionCheck({ path, selected, lastRevision, versionEdits, onView, onRefresh }: Props) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<CheckResult>();
   // A user can change version or submodule while the background worker reads the repository.
@@ -87,8 +88,12 @@ export default function ModuleVersionCheck({ path, selected, lastRevision, onVie
         const completed = await readRevision();
         if (signal.aborted || completed <= before) continue;
 
+        // A status save can make this snapshot stale. Read it again on the next poll
+        // without interrupting the running check or sending another sync request.
+        const edits = versionEdits.current;
         const { data } = await axiosAuxiliary.get<ModuleDocument>(`${path}?include=vcs,version`, config);
         if (signal.aborted) return;
+        if (edits !== versionEdits.current) continue;
         if (revision(data.data.attributes.refreshRevision) < completed) throw new Error("Version data is out of date.");
         finish(applyRefresh(data));
         return;
@@ -100,7 +105,7 @@ export default function ModuleVersionCheck({ path, selected, lastRevision, onVie
       finish({ failed: true, message: "Could not check versions. " + getErrorMessage(error) });
     });
     return stop;
-  }, [checking, path, lastRevision]);
+  }, [checking, path, lastRevision, versionEdits]);
 
   const label = checking ? "Checking versions…" : "Check for new versions";
   const version = result?.version;

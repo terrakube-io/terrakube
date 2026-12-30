@@ -62,7 +62,7 @@ final class ReadCatalog {
             read("policy_override", "organization/job/policyEvaluation/override", "overriddenAt"),
             read("provider_documentation", "organization/provider/version/documentation", "pageCount totalBytes"),
             read("provider_documentation_page", "organization/provider/version/documentation/page", "title kind slug"),
-            read("policy_exemption", "organization/policyExemption", "ruleId expiresAt"),
+            read("policy_exemption", "organization/policyExemption", "ruleId resourceAddress expiresAt"),
             read("module", "organization/module", "name provider latestVersion").filter("name"),
             read("module_version", "organization/module/version", "version status"),
             read("provider", "organization/provider", "name registryNamespace").filter("name"),

@@ -421,8 +421,9 @@ a.registry-table-name {
     order: -1;
   }
 
-  .registry-tabs .ant-tabs-extra-content {
-    display: none;
+  .registry-submodule {
+    width: 100%;
+    margin-bottom: 8px;
   }
 }
 

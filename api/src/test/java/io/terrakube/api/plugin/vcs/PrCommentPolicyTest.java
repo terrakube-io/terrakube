@@ -124,6 +124,7 @@ class PrCommentPolicyTest {
                           {
                             "ruleId": "azure_apim_no_public_network",
                             "address": "azurerm_api_management.partner_gateway",
+                            "resourceAddress": "azurerm_api_management.partner_gateway",
                             "ticketReference": "SEC-8842",
                             "expiresAt": "2026-12-31T00:00:00.000Z",
                             "justification": "Approved third-party integration gateway for Partner Corp"
@@ -160,6 +161,7 @@ class PrCommentPolicyTest {
         assertTrue(summary.contains("🛡️ **EXEMPTED**"));
         assertTrue(summary.contains("`azurerm_api_management.partner_gateway`"));
         assertTrue(summary.contains("Rule: `azure_apim_no_public_network`"));
+        assertTrue(summary.contains("Scope: `azurerm_api_management.partner_gateway`"));
         assertTrue(summary.contains("Ticket: **SEC-8842**"));
         assertTrue(summary.contains("(Expires: 2026-12-31)"));
         assertTrue(summary.contains("_Approved third-party integration gateway for Partner Corp_"));
@@ -255,7 +257,7 @@ class PrCommentPolicyTest {
         String summary = prCommentService.renderPolicyGuardrailsSummary(job).orElseThrow();
 
         assertTrue(summary.contains(
-                "| `set\\|a` | 🛡️ **EXEMPTED** | `grants[\"WH\\|EXEMPT\"]` | Rule: `rule\\|x`<br/>_ok\\|fine_ |"));
+                "| `set\\|a` | 🛡️ **EXEMPTED** | `grants[\"WH\\|EXEMPT\"]` | Rule: `rule\\|x`<br/>Scope: All resources<br/>_ok\\|fine_ |"));
         assertTrue(summary.contains(
                 "| `set\\|a` | ❌ **FAILED** (Hard) | `grants[\"WH\\|ANALYST\"]` | Rule: `rule\\|y`<br/>a\\|b |"));
     }
@@ -346,7 +348,7 @@ class PrCommentPolicyTest {
         assertTrue(summary.contains("| `change-window` | ⚠️ **FAILED** (Soft) | `global` |"));
         // An exemption with a ticket but no expiry: the ticket is shown, the expiry is left out.
         assertTrue(summary.contains("| `change-window` | 🛡️ **EXEMPTED** | `example_resource.exempt` | "
-                + "Rule: `outside_change_window`<br/>Ticket: **CHG-123**<br/>apply outside the change window |"));
+                + "Rule: `outside_change_window`<br/>Scope: All resources<br/>Ticket: **CHG-123**<br/>apply outside the change window |"));
         // A null policySetName falls back to policySetId, and a null address to "-".
         assertTrue(summary.contains("| `policy-set-id` | ℹ️ Advisory | `-` | "
                 + "Rule: `tag_missing`<br/>resource has no owner tag |"));

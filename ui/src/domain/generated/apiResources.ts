@@ -978,6 +978,7 @@ export const API_FIELDS = literal({
       createdDate: f("createdDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
       expiresAt: f("expiresAt", { datetime: "rfc3339-seconds-utc" }, "nullable"),
       justification: f("justification", "string"),
+      resourceAddress: f("resourceAddress", "string", "nullable"),
       ruleId: f("ruleId", "string"),
       ticketReference: f("ticketReference", "string"),
       updatedBy: f("updatedBy", "string", "nullable"),

@@ -851,13 +851,14 @@ export type PolicyExemption = AttributeWrapped<PolicyExemptionAttributes>;
 
 export type PolicyExemptionAttributes = {
   ruleId: string;
-  resourceAddress: string;
+  resourceAddress?: string | null;
   ticketReference: string;
   justification: string;
   expiresAt: string;
 } & AuditFieldBase;
 
 export type PolicyViolationItem = {
+  resourceAddress?: string | null;
   ruleId: string;
   address?: string;
   message?: string;
