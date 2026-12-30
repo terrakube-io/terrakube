@@ -1,3 +1,7 @@
+.page-wrapper:has(.public-provider) .page-wrapper-crumbs .ant-breadcrumb-link {
+  overflow-wrap: anywhere;
+}
+
 .public-provider-header {
   display: flex;
   align-items: center;
@@ -35,6 +39,7 @@
 
 .public-provider-title h2.ant-typography {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .public-provider-tier {
@@ -62,7 +67,13 @@
 }
 
 .public-provider-version {
-  width: 240px;
+  width: min(100%, 320px);
+}
+
+.public-provider-packages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* Version facts: downloads, source and publish date side by side. */
@@ -94,6 +105,8 @@
   margin: 0 0 12px;
   padding: 16px;
   overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   border: 1px solid var(--tk-border-secondary);
   border-radius: 6px;
   background: var(--tk-fill-primary);
@@ -103,6 +116,15 @@
 }
 
 @media (max-width: 560px) {
+  .public-provider-header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .public-provider-header > .ant-btn {
+    width: 100%;
+  }
+
   .public-provider-facts {
     grid-template-columns: 1fr;
   }

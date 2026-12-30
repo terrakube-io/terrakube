@@ -28,7 +28,6 @@ import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import {
   isPrerelease,
   parseProviderDescription,
-  registryHostname,
   renderRegistryAddress,
   versionLabel,
   versionSelectProps,
@@ -42,6 +41,7 @@ import {
   updateVersionProtocols,
   updateVersionStatus,
 } from "./providerService";
+import { providerConfiguration } from "./providerConfiguration";
 import { ProviderModel } from "./types";
 import {
   isInstallableVersion,
@@ -87,6 +87,7 @@ export const ProviderDetails = ({ organizationName }: Props) => {
 
 const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) => {
   const navigate = useNavigate();
+  const [copyNotice, copyContext] = message.useMessage();
   const [provider, setProvider] = useState<ProviderModel | null>(null);
   const [versions, setVersions] = useState<VersionInfo[]>([]);
   const [selectedVersion, setSelectedVersion] = useState<string>("");
@@ -242,19 +243,12 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
     }
   };
 
-  const address = `${registryHostname()}/${organizationName.toLowerCase()}/${providerName}`;
-  const snippet = `terraform {
-  required_providers {
-    ${providerName} = {
-      source  = "${address}"${selectedVersion ? `\n      version = "${selectedVersion}"` : ""}
-    }
-  }
-}`;
+  const configuration = providerConfiguration(organizationName, providerName, selectedVersion);
 
   const copy = (text: string, what: string) =>
     copyValue(text).then(
-      () => message.success(`${what} copied`),
-      () => message.error(`Could not copy the ${what.toLowerCase()}`)
+      () => copyNotice.success({ key: "copy", content: `${what} copied` }),
+      () => copyNotice.error({ key: "copy", content: `Could not copy the ${what.toLowerCase()}` })
     );
 
   return (
@@ -272,6 +266,7 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
       ]}
       width="reading"
     >
+      {copyContext}
       {provider && (
         <div className="registry-detail">
           <header className="registry-detail-header">
@@ -283,16 +278,18 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
                 {providerName}
                 {hosted && <CustomProviderTag />}
               </Typography.Title>
-              <span className="registry-detail-address">
-                {renderRegistryAddress(address)}
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CopyOutlined />}
-                  aria-label="Copy provider address"
-                  onClick={() => copy(address, "Provider address")}
-                />
-              </span>
+              {configuration && (
+                <span className="registry-detail-address">
+                  {renderRegistryAddress(configuration.address)}
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CopyOutlined />}
+                    aria-label="Copy provider address"
+                    onClick={() => copy(configuration.address, "Provider address")}
+                  />
+                </span>
+              )}
             </div>
             <div className="registry-detail-actions">
               {hosted && (
@@ -379,7 +376,11 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
                 <Typography.Title level={3} id="provider-usage">
                   Usage
                 </Typography.Title>
-                {selected?.status === "removed" ? (
+                {!configuration ? (
+                  <Typography.Paragraph type="secondary" role="status">
+                    The provider address will appear once the organization name loads.
+                  </Typography.Paragraph>
+                ) : selected?.status === "removed" ? (
                   <Typography.Paragraph type="secondary">
                     Version {selected.versionNumber} is no longer served by the registry.
                     {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
@@ -409,11 +410,11 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
                         ? ` Version ${selected.versionNumber} is deprecated; consider version ${upgradeTo}.`
                         : ""}
                     </Typography.Paragraph>
-                    <pre className="registry-snippet">{snippet}</pre>
+                    <pre className="registry-snippet">{configuration.snippet}</pre>
                     <Button
                       type="primary"
                       icon={<CopyOutlined aria-hidden="true" />}
-                      onClick={() => copy(snippet, "Configuration")}
+                      onClick={() => copy(configuration.snippet, "Configuration")}
                     >
                       Copy configuration
                     </Button>
@@ -628,7 +629,8 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
         message={
           <>
             This permanently deletes <strong>{providerName}</strong> and all {versions.length} of its versions from the{" "}
-            {organizationName} registry. Configurations that require <code>{address}</code> fail on their next init.
+            {organizationName} registry. Configurations that require{" "}
+            <code>{configuration?.address ?? providerName}</code> fail on their next init.
             {hosted
               ? " Its uploaded files and documentation are deleted too. This cannot be undone."
               : provider?.attributes.imported
