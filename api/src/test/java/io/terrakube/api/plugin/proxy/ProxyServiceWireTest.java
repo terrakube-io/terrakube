@@ -47,7 +47,7 @@ class ProxyServiceWireTest {
         when(globalVarRepository.findByOrganization(any())).thenReturn(List.of());
         when(variableRepository.findByWorkspace(any())).thenReturn(Optional.empty());
         // block-private-destinations off: the target runs on the loopback address.
-        proxyService = new ProxyService(workspaceRepository, variableRepository, globalVarRepository,
+        proxyService = new ProxyService(workspaceRepository, mock(ProxyAccessService.class), variableRepository, globalVarRepository,
                 validator(false), new ObjectMapper());
     }
 
