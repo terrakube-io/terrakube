@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.RequestEntity;
@@ -66,7 +67,8 @@ class ProxySecurityTest {
         proxyAccessService = new ProxyAccessService(workspaceRepository, teamRepository, rbacService,
                 new DexGroupServiceImpl(null, null, null, federatedLookupService), INSTANCE_OWNER);
         proxyService = new ProxyService(workspaceRepository, proxyAccessService, variableRepository, globalVarRepository,
-                destinationUrlValidator, new ObjectMapper());
+                destinationUrlValidator, new ObjectMapper(), mock(PlatformTransactionManager.class),
+                mock(ProxyTransport.class), new ProxyRequestLimiter(4, 120, 12, 8, 240, 24));
     }
 
     @AfterEach

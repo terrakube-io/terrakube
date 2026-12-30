@@ -2,7 +2,6 @@ package io.terrakube.api.plugin.proxy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.terrakube.api.plugin.http.RestClientFactory;
 import io.terrakube.api.plugin.notification.sender.DestinationUrlValidator;
 import io.terrakube.api.repository.GlobalVarRepository;
 import io.terrakube.api.repository.VariableRepository;
@@ -17,7 +16,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -31,7 +31,9 @@ public class ProxyService {
 
     private static final Pattern VAR_PATTERN = Pattern.compile("\\{\\{var\\.(\\w+)\\}\\}");
 
-    private final RestClient restClient = RestClientFactory.builder(RestClientFactory.noRedirects()).build();
+    private final ProxyRequestLimiter limiter;
+    private final ProxyTransport transport;
+    private final TransactionTemplate variableRead;
     private final ObjectMapper objectMapper;
     private final WorkspaceRepository workspaceRepository;
     private final ProxyAccessService accessService;
@@ -60,7 +62,14 @@ public class ProxyService {
             VariableRepository variableRepository,
             GlobalVarRepository globalVarRepository,
             DestinationUrlValidator destinationUrlValidator,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            PlatformTransactionManager transactions,
+            ProxyTransport transport,
+            ProxyRequestLimiter limiter) {
+        this.limiter = limiter;
+        this.transport = transport;
+        this.variableRead = new TransactionTemplate(transactions);
+        this.variableRead.setReadOnly(true);
         this.workspaceRepository = workspaceRepository;
         this.accessService = accessService;
         this.variableRepository = variableRepository;
@@ -69,13 +78,18 @@ public class ProxyService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ResponseEntity<String> proxyRequest(RequestEntity<String> requestEntity, String targetUrl, String proxyHeadersJson, UUID workspaceId) {
+        return limiter.execute(workspaceId, () -> forward(requestEntity, targetUrl, proxyHeadersJson, workspaceId));
+    }
+
+    private ResponseEntity<String> forward(RequestEntity<String> requestEntity, String targetUrl,
+            String proxyHeadersJson, UUID workspaceId) {
         HttpMethod method = requestEntity.getMethod();
         HttpHeaders headers = new HttpHeaders();
 
         // 1. Fetch workspace variables into request-scoped map
-        Map<String, ResolvedVar> vars = fetchWorkspaceVars(workspaceId);
+        Map<String, ResolvedVar> vars = variableRead.execute(status -> fetchWorkspaceVars(workspaceId));
 
         // 2. Interpolate targetUrl allowing ONLY non-sensitive variables
         try {
@@ -124,13 +138,7 @@ public class ProxyService {
         }
 
         try {
-            RestClient.RequestBodySpec request = restClient.method(method)
-                    .uri(targetUrl)
-                    .header(HttpHeaders.ACCEPT, RestClientFactory.ACCEPT_FOR_STRING)
-                    .headers(requestHeaders -> requestHeaders.putAll(headers));
-            RestClientFactory.bodyOrEmpty(request, method, body);
-            ResponseEntity<String> response = request.retrieve().toEntity(String.class);
-            return ResponseEntity.status(response.getStatusCode()).body(response.getBody());
+            return transport.forward(method, targetUrl, headers, body);
         } catch (Exception e) {
             log.warn("Proxy forwarding failed: {}", e.getClass().getSimpleName());
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error forwarding request");
