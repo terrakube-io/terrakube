@@ -909,3 +909,32 @@ describe("Federated credentials", () => {
     ]);
   });
 });
+
+describe("Pull agent settings", () => {
+  it("sends capacity without a push URL when pull is available", async () => {
+    mockResourceGet.mockImplementation(async (url: string) =>
+      url.endsWith("/agents/v1/capabilities") ? { data: { pull: true } } : { data: { data: [] } }
+    );
+    renderAt("/organizations/org-1/settings/agents", "/organizations/:orgid/settings/agents", <AgentSettings />);
+    fireEvent.click((await screen.findAllByRole("button", { name: /Add an agent pool/ }))[0]);
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Outbound" } });
+    fireEvent.change(dialog.getByLabelText("Description"), { target: { value: "Private network" } });
+    fireEvent.click(await dialog.findByText("Pull"));
+    fireEvent.change(await dialog.findByRole("spinbutton"), { target: { value: "3" } });
+    expect(dialog.queryByLabelText("URL")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Add agent pool" }));
+    await waitFor(() =>
+      expect(axiosInstance.post).toHaveBeenCalledWith(
+        "organization/org-1/agent",
+        {
+          data: {
+            type: "agent",
+            attributes: { name: "Outbound", description: "Private network", dispatchMode: "PULL", maxConcurrency: 3 },
+          },
+        },
+        expect.anything()
+      )
+    );
+  });
+});
