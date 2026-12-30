@@ -123,6 +123,20 @@ describe("ModuleDetails version refresh", () => {
     jest.useRealTimers();
   });
 
+  it.each(["", "not-a-url", "ftp://registry.example.test"])(
+    "withholds module install details without a configured registry address (%s)",
+    async (address) => {
+      window._env_ = { ...previous, REACT_APP_REGISTRY_URI: address };
+      renderPage();
+      expect(await screen.findByRole("region", { name: "Usage" })).toHaveTextContent(/configure the registry address/);
+      expect(screen.queryByRole("tab", { name: "Readme" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Copy module address" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/registry\.example\.com/)).not.toBeInTheDocument();
+      expect(mockDetails).not.toHaveBeenCalled();
+    }
+  );
+
   it("uses a stable version even when an earlier API selected the preview", async () => {
     mockModuleAttributes.latestVersion = preview.attributes.version;
     mockIncluded = [preview, stable];
