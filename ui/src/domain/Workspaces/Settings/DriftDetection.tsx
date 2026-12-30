@@ -2,7 +2,8 @@ import { PlayCircleOutlined, SwapOutlined } from "@ant-design/icons";
 import { Alert, Button, Form, Input, Modal, Select, Space, Switch, Tag, Tooltip, Typography, message } from "antd";
 import cronstrue from "cronstrue";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { useTabNavigate } from "@/modules/workspaces/tabs/WorkspaceTabContext";
 import { RadioChoices } from "@/components/settings/RadioChoices";
 import { SettingsForm } from "@/components/settings/SettingsForm";
 import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
@@ -101,7 +102,7 @@ export const WorkspaceDriftDetection = ({
   const organizationId = workspace.relationships.organization.data.id;
   const { permissions: orgPermissions, loading: orgPermissionsLoading } = useOrgPermissions(organizationId);
   const manageWorkspace = workspaceManager || orgPermissions.superUser;
-  const navigate = useNavigate();
+  const navigate = useTabNavigate();
   const [form] = Form.useForm<DriftSettingsForm>();
   const [modal, modalContextHolder] = Modal.useModal();
   const [saving, setSaving] = useState(false);

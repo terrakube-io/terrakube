@@ -1,15 +1,18 @@
 import { FileJpgOutlined } from "@ant-design/icons";
 import { Dropdown } from "antd";
 import { toJpeg, toPng, toSvg } from "html-to-image";
+import type { RefObject } from "react";
 import { BsFiletypeJson, BsFiletypePng, BsFiletypeSvg } from "react-icons/bs";
 import { stateRequest } from "./stateRequestUrl";
 
 type Props = {
   stateUrl: string;
   manageState: boolean;
+  /** Holds this page's diagram: a hidden workspace tab can have another one mounted. */
+  diagramRef: RefObject<HTMLElement | null>;
 };
 
-export const DownloadState = ({ stateUrl, manageState }: Props) => {
+export const DownloadState = ({ stateUrl, manageState, diagramRef }: Props) => {
   function downloadImage(dataUrl: string, fileName: string) {
     const a = document.createElement("a");
     a.setAttribute("download", fileName);
@@ -21,7 +24,7 @@ export const DownloadState = ({ stateUrl, manageState }: Props) => {
     const imageWidth = 1024;
     const imageHeight = 768;
 
-    toPng(document.querySelector(".react-flow__renderer") as HTMLElement, {
+    toPng(diagramRef.current?.querySelector(".react-flow__renderer") as HTMLElement, {
       width: imageWidth,
       height: imageHeight,
       style: {
@@ -37,7 +40,7 @@ export const DownloadState = ({ stateUrl, manageState }: Props) => {
     const imageWidth = 1024;
     const imageHeight = 768;
 
-    toJpeg(document.querySelector(".react-flow__renderer") as HTMLElement, {
+    toJpeg(diagramRef.current?.querySelector(".react-flow__renderer") as HTMLElement, {
       backgroundColor: "white",
       width: imageWidth,
       height: imageHeight,
@@ -54,7 +57,7 @@ export const DownloadState = ({ stateUrl, manageState }: Props) => {
     const imageWidth = 1024;
     const imageHeight = 768;
 
-    toSvg(document.querySelector(".react-flow__renderer") as HTMLElement, {
+    toSvg(diagramRef.current?.querySelector(".react-flow__renderer") as HTMLElement, {
       width: imageWidth,
       height: imageHeight,
       style: {

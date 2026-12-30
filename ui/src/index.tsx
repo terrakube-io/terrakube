@@ -11,6 +11,7 @@ import type { User } from "oidc-client-ts";
 import { resolvePostLoginTarget } from "./config/basePath";
 import App from "./domain/Home/App";
 import { clearQueriesOnSignOut, queryClient } from "./modules/api/queryClient";
+import { clearWorkspaceTabsOnSignOut } from "./modules/workspaces/tabs/workspaceTabsStore";
 import "./index.css";
 
 // Get the root element from the DOM
@@ -29,6 +30,7 @@ const onSigninCallback = (user: User | undefined): void => {
 };
 
 clearQueriesOnSignOut(queryClient, mgr);
+clearWorkspaceTabsOnSignOut(mgr);
 
 // Every react-icons icon gets the class that styles/global.css aligns like antd's .anticon (see there).
 const reactIcons = { className: "react-icon" };

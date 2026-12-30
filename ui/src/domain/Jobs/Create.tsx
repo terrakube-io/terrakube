@@ -1,7 +1,7 @@
 import { DeleteOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { Alert, Button, Collapse, Form, Input, Select, Tooltip, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useTabNavigate } from "@/modules/workspaces/tabs/WorkspaceTabContext";
 import axiosInstance from "../../config/axiosConfig";
 import { Resource, Template } from "../types";
 import { buildResourceOptions } from "../Workspaces/workspaceDataUtils";
@@ -53,7 +53,7 @@ export const CreateJob = ({
   disabledReason,
   resources,
 }: Props) => {
-  const navigate = useNavigate();
+  const navigate = useTabNavigate();
   const [visible, setVisible] = useState(false);
   const [form] = Form.useForm<CreateJobForm>();
   const [defaultTemplate, setDefaultTemplate] = useState();
