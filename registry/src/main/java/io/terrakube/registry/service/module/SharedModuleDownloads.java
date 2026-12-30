@@ -9,8 +9,10 @@ import io.terrakube.registry.service.inspect.ModuleInspectorService;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import io.terrakube.registry.service.git.GitService;
+import io.terrakube.registry.service.git.ModuleCheckoutException;
 import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Address;
 import io.terrakube.registry.service.module.SharedModuleAccess.Publication;
+import io.terrakube.registry.service.module.SharedModuleAccess.Release;
 import io.terrakube.registry.service.module.SharedModuleAccess.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.Cacheable;
@@ -22,6 +24,7 @@ import java.io.InputStream;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Grant holders always use the registry proxy, even when the publisher uses direct storage. A
@@ -66,10 +69,10 @@ public class SharedModuleDownloads {
     }
 
     public void preparePublisher(Tag tag) {
-        prepare(tag);
+        prepare(tag, () -> access.currentPublication(tag.address(), tag.version()).map(Publication::tag));
         // A slow clone can finish after a tag change. It cannot overwrite another key. Do not
         // issue a new ticket or a direct storage link for the old key after this replica caught up.
-        if (!tag.equals(publication(tag.address(), tag.version()).tag())) {
+        if (!tag.sameArchive(publication(tag.address(), tag.version()).tag())) {
             throw new StorageUnavailableException("The module tag changed during preparation", null);
         }
     }
@@ -90,7 +93,7 @@ public class SharedModuleDownloads {
 
     public Optional<String> downloadPath(Authentication authentication, Address address, String version) {
         return access.resolve(authentication, address, version).map(release -> {
-            prepare(release.tag());
+            prepareShared(authentication, release);
             String ticket = tickets.generateBoundTicket("shared", address, version, release.binding());
             return String.join("/", properties.getHostname(), "terraform/modules/v1/download",
                     address.organization(), address.module(), address.provider(), version, "module.zip?ticket=" + ticket);
@@ -105,11 +108,32 @@ public class SharedModuleDownloads {
 
     public Optional<InputStream> archive(Authentication authentication, Address address, String version) {
         return access.resolve(authentication, address, version).flatMap(release -> {
-            prepare(release.tag());
+            prepareShared(authentication, release);
             // The grant or version may have changed during a slow checkout.
             return access.redeem(address, version, release.binding(), release.grantId())
                     .map(current -> read(current.tag()));
         });
+    }
+
+    private void prepareShared(Authentication authentication, Release release) {
+        Tag tag = release.tag();
+        prepare(tag, () -> access.resolve(authentication, tag.address(), tag.version())
+                .filter(current -> release.binding().equals(current.binding())).map(Release::tag));
+    }
+
+    private void prepare(Tag tag, Supplier<Optional<Tag>> refresh) {
+        try {
+            prepare(tag);
+        } catch (StorageUnavailableException failure) {
+            if (!(failure.getCause() instanceof ModuleCheckoutException)) {
+                throw failure;
+            }
+            // A tag can be renamed from v1.0.0 to 1.0.0 between lookup and checkout.
+            // Retry once, only under the new name for exactly the same published object.
+            Tag alias = refresh.get().filter(tag::sameArchive)
+                    .filter(current -> !tag.gitTag().equals(current.gitTag())).orElseThrow(() -> failure);
+            prepare(alias);
+        }
     }
 
     private void prepare(Tag release) {

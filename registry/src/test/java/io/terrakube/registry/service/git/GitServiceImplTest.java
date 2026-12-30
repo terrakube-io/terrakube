@@ -161,8 +161,9 @@ class GitServiceImplTest {
         List<File> handled = new ArrayList<>();
 
         assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
-                .isExactlyInstanceOf(RuntimeException.class)
-                .hasMessageContaining("Failed to clone");
+                .isInstanceOf(ModuleCheckoutException.class)
+                .hasMessageContaining("Failed to clone")
+                .hasMessageNotContaining(missingRepository);
         assertThat(handled).isEmpty();
         File cloneDirectory = cloneDirectory();
         assertThat(cloneDirectory.exists() ? cloneDirectory.listFiles() : new File[0]).isEmpty();

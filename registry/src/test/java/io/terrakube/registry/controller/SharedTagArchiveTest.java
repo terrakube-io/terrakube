@@ -26,6 +26,7 @@ import io.terrakube.registry.service.module.SharedModuleAccess;
 import io.terrakube.registry.service.module.SharedModuleDownloads;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.lib.RefUpdate;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,6 +84,7 @@ class SharedTagArchiveTest {
     private String home;
     private Path repo;
     private String commit;
+    private String tagName = TAG;
     private List<Grant> grants = List.of(GRANT);
 
     @BeforeEach
@@ -95,15 +97,18 @@ class SharedTagArchiveTest {
         when(elide.search(any())).thenAnswer(invocation -> {
             String filter = invocation.<Query>getArgument(0).variables().get("release");
             String value = filter.startsWith("version==") ? filter.substring(9).split(";")[0] : "1.0.0";
-            Release row = new Release(VERSION, value, "active", "net/v" + value, commit, null, null);
+            String name = "1.0.0".equals(value) ? tagName : "net/v" + value;
+            Release row = new Release(VERSION, value, "active", name, commit, null, null);
             PublishedModule module = new PublishedModule(MODULE, "network", "aws", "net/", "module",
                     new Connection<>(grants.stream().map(Edge::new).toList()), one(row));
             return new Result(new Data(one(new Publisher(OWNER, "publisher", one(module)))), List.of());
         });
-        when(modules.sharedSource(any())).thenAnswer(call ->
-                source(call.<SharedModuleAccess.Tag>getArgument(0).commit()));
+        when(modules.sharedSource(any())).thenAnswer(call -> {
+            var tag = call.<SharedModuleAccess.Tag>getArgument(0);
+            return source(tag.gitTag(), tag.commit());
+        });
         when(modules.getModuleVersionPath("publisher", "network", "aws", "1.0.0"))
-                .thenAnswer(call -> storage.searchModule("publisher", "network", "aws", source(null)));
+                .thenAnswer(call -> storage.searchModule("publisher", "network", "aws", source(tagName, null)));
     }
 
     @AfterEach
@@ -111,8 +116,8 @@ class SharedTagArchiveTest {
         System.setProperty("user.home", home);
     }
 
-    private ModuleVersionDownload source(String object) {
-        return new ModuleVersionDownload(repo.toUri().toString(), "1.0.0", TAG, "PUBLIC",
+    private ModuleVersionDownload source(String name, String object) {
+        return new ModuleVersionDownload(repo.toUri().toString(), "1.0.0", name, "PUBLIC",
                 null, null, "net/", "module", object);
     }
 
@@ -300,6 +305,77 @@ class SharedTagArchiveTest {
             }
             verifyNoInteractions(git);
             verify(storage).writeObject(startsWith("module-sharing/"), any(), eq("text/plain"));
+        }
+    }
+
+    // A refresh records the same annotated tag object under the other accepted spelling.
+    private GitService renameOnFirstClone(Runnable afterRename) {
+        return (download, handler) -> {
+            if (TAG.equals(tagName)) {
+                try (Git local = Git.open(repo.toFile())) {
+                    var repository = local.getRepository();
+                    tagName = "net/1.0.0";
+                    var alias = repository.updateRef("refs/tags/" + tagName);
+                    alias.setNewObjectId(repository.resolve("refs/tags/" + TAG));
+                    assertThat(alias.update()).isEqualTo(RefUpdate.Result.NEW);
+                    var old = repository.updateRef("refs/tags/" + TAG);
+                    old.setForceUpdate(true);
+                    assertThat(old.delete()).isEqualTo(RefUpdate.Result.FORCED);
+                    afterRename.run();
+                }
+            }
+            git.withModuleZip(download, handler);
+        };
+    }
+
+    @Test
+    void coldPublisherDownloadSurvivesAnAliasChangeBeforeThePollerCatchesUp() throws Exception {
+        try (Replica a = new Replica(renameOnFirstClone(() -> {})); Replica b = new Replica(git)) {
+            byte[] published = b.bytes(a.ticket(owner));
+            contains(published, "first");
+            assertThat(a.bytes(b.ticket(consumer))).isEqualTo(published);
+            verify(git, times(2)).withModuleZip(any(), any());
+        }
+    }
+
+    @Test
+    void coldConsumerDownloadSurvivesAnAliasChangeForTheSameGrant() throws Exception {
+        try (Replica a = new Replica(renameOnFirstClone(() -> {})); Replica b = new Replica(git)) {
+            byte[] shared = b.bytes(a.ticket(consumer));
+            contains(shared, "first");
+            assertThat(a.bytes(b.ticket(owner))).isEqualTo(shared);
+            verify(git, times(2)).withModuleZip(any(), any());
+        }
+    }
+
+    @Test
+    void storageFailureDoesNotSendConsumersBackToTheCatalogue() throws Exception {
+        doThrow(new StorageUnavailableException("Object store offline", null))
+                .when(storage).objectExists(startsWith("shared-modules/"));
+        try (Replica a = new Replica(git)) {
+            clearInvocations(elide);
+            assertThatThrownBy(() -> a.ticket(consumer)).isInstanceOf(StorageUnavailableException.class);
+            verify(elide).search(any());
+            verifyNoInteractions(git);
+        }
+    }
+
+    @Test
+    void aNewGitObjectUnderAnAliasCannotReplaceTheRequestedOne() throws Exception {
+        try (Replica a = new Replica(renameOnFirstClone(() -> commit = "a".repeat(40)))) {
+            assertThatThrownBy(() -> a.ticket(owner)).isInstanceOf(StorageUnavailableException.class);
+            verify(git).withModuleZip(any(), any());
+            verify(storage, never()).writeObject(startsWith("shared-modules/"), any(), any());
+        }
+    }
+
+    @Test
+    void changingTheGrantDuringAnAliasChangeDoesNotRetryTheClone() throws Exception {
+        try (Replica a = new Replica(renameOnFirstClone(() ->
+                grants = List.of(new Grant(UUID.randomUUID(), CONSUMER))))) {
+            assertThatThrownBy(() -> a.ticket(consumer)).isInstanceOf(StorageUnavailableException.class);
+            verify(git).withModuleZip(any(), any());
+            verify(storage, never()).writeObject(startsWith("shared-modules/"), any(), any());
         }
     }
 

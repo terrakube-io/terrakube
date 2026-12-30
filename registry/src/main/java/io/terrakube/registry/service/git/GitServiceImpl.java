@@ -120,7 +120,7 @@ public class GitServiceImpl implements GitService {
                 }
                 log.info("Clone of {} completed", repository);
             } catch (GitAPIException ex) {
-                throw new RuntimeException(String.format("Failed to clone tag %s from repository %s", correctTag, repository), ex);
+                throw new ModuleCheckoutException(ex);
             }
 
             deleteGitMetadata(gitCloneRoot);

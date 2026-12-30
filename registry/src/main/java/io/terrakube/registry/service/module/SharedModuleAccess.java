@@ -87,6 +87,11 @@ public class SharedModuleAccess {
         public String key() {
             return "shared-modules/" + binding() + "/module.zip";
         }
+
+        boolean sameArchive(Tag other) {
+            return other != null && address.equals(other.address) && version.equals(other.version)
+                    && binding().equals(other.binding());
+        }
     }
 
     public record Release(Tag tag, UUID grantId, UUID consumerId) {
@@ -117,7 +122,10 @@ public class SharedModuleAccess {
      */
     @Cacheable(keyGenerator = "moduleRegistryKeys", cacheNames = CacheConfig.MODULE_PUBLICATION_CACHE, sync = true)
     public Optional<Publication> publication(String organization, String module, String provider, String version) {
-        Address address = new Address(organization, module, provider);
+        return currentPublication(new Address(organization, module, provider), version);
+    }
+
+    Optional<Publication> currentPublication(Address address, String version) {
         if (!address.valid() || !stable(version)) {
             return Optional.empty();
         }
