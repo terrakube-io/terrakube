@@ -9,13 +9,14 @@ type Props = {
   orgid: string;
   projectId: string;
   canManage: boolean;
+  onCollectionsChanged?: () => void;
 };
 
 /**
  * Variable collections shared by every workspace in the project. A workspace's own variables and collections
  * attached to the workspace still win over these, and these win over organization wide collections.
  */
-export default function ProjectVariablesTab({ orgid, projectId, canManage }: Props) {
+export default function ProjectVariablesTab({ orgid, projectId, canManage, onCollectionsChanged }: Props) {
   const { md } = Grid.useBreakpoint();
   const [collections, setCollections] = useState<ProjectCollection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +56,7 @@ export default function ProjectVariablesTab({ orgid, projectId, canManage }: Pro
       await projectService.attachCollectionToProject(orgid, projectId, toAttach);
       message.success("Collection attached to the project");
       setToAttach(undefined);
+      onCollectionsChanged?.();
       load();
     } catch (err: any) {
       message.error(
@@ -69,6 +71,7 @@ export default function ProjectVariablesTab({ orgid, projectId, canManage }: Pro
     try {
       await projectService.detachCollectionFromProject(orgid, collection.id, collection.referenceId!);
       message.success("Collection detached");
+      onCollectionsChanged?.();
       load();
     } catch (err: any) {
       message.error(
