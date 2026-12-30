@@ -53,7 +53,7 @@ import {
   VersionInfo,
 } from "./versionInfo";
 import { buildDocsPath } from "./docs/docsNav";
-import { CustomProviderTag } from "./ProviderList";
+import { CustomProviderTag } from "./CustomProviderTag";
 import HostedVersionsTable from "./components/HostedVersionsTable";
 import ProviderActivity from "./components/ProviderActivity";
 import PublishVersionDrawer from "./components/PublishVersionDrawer";

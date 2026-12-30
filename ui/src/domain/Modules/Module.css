@@ -1,73 +1,4 @@
-/* Private registry: list (modules and providers) and the module and provider detail pages. */
-
-/* ---- List ---- */
-.ant-typography.registry-intro {
-  max-width: 720px;
-  margin: 8px 0 0;
-}
-
-/* One row of 32px controls: what to show, a search, the view toggle. No container box. */
-.registry-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 24px 0 16px;
-}
-
-.registry-search {
-  flex: 1 1 240px;
-  min-width: 0;
-}
-
-.registry-search .anticon-search {
-  color: var(--tk-text-tertiary);
-}
-
-.registry-search .ant-input::placeholder {
-  color: var(--tk-text-secondary);
-}
-
-.registry-count.ant-typography {
-  margin: 0 0 12px;
-  font-size: 20px;
-}
-
-.registry-loading {
-  display: block;
-  margin: 48px auto;
-}
-
-.registry-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.registry-card {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 20px;
-  border: 1px solid var(--tk-border-primary);
-  border-radius: 8px;
-  background: var(--tk-bg-container);
-  transition: border-color 150ms ease-out;
-}
-
-.registry-card:hover {
-  border-color: var(--tk-accent);
-}
-
-.registry-card:has(.registry-card-name:focus-visible) {
-  outline: 2px solid var(--tk-accent);
-  outline-offset: 2px;
-}
-
-.registry-card-icon,
+/* Private registry module and provider details. */
 .registry-detail-logo {
   display: grid;
   place-items: center;
@@ -80,82 +11,9 @@
   font-size: 20px;
 }
 
-.registry-card-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-a.registry-card-name,
-a.registry-card-name:hover {
-  color: var(--tk-text-primary);
-  font-size: 16px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-a.registry-card-name:focus-visible {
-  outline: none;
-}
-
-/* The name link covers the whole card; links in the meta line sit above it. */
-a.registry-card-name::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 8px;
-}
-
-.registry-card-description {
-  color: var(--tk-text-primary);
-  overflow-wrap: anywhere;
-}
-
-.registry-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  color: var(--tk-text-secondary);
-  font-size: 13px;
-}
-
-.registry-card-meta a {
-  position: relative;
-  z-index: 1;
-}
-
-.registry-pagination {
-  margin-top: 16px;
-  text-align: right;
-}
-
-.registry-table-row {
-  cursor: pointer;
-}
-
-a.registry-table-name {
-  display: block;
-  color: var(--tk-text-primary);
-  font-weight: 500;
-}
-
-.registry-table-description {
-  display: block;
-  overflow: hidden;
-  color: var(--tk-text-secondary);
-  font-size: 13px;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Machine values: provider systems, versions, addresses, HCL. */
 /* :root outweighs the global dark-theme code chip. */
 :root .registry-mono,
-:root .registry-card-meta code,
 :root .registry-rail code,
 :root .registry-detail-address code {
   padding: 0;
@@ -410,15 +268,6 @@ a.registry-table-name {
 
   .registry-detail-version {
     width: 100%;
-  }
-
-  .registry-filter {
-    flex-wrap: wrap;
-  }
-
-  .registry-search {
-    flex-basis: 100%;
-    order: -1;
   }
 
   .registry-submodule {

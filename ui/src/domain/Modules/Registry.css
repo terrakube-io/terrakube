@@ -1,0 +1,404 @@
+/* A narrow pane next to the sidebar needs the same layout as a phone. */
+.registry-catalogue {
+  container: registry / inline-size;
+  min-width: 0;
+}
+.registry-actions {
+  margin-block: 4px;
+}
+.registry-public-short {
+  display: none;
+}
+@media (max-width: 540px) {
+  .registry-actions {
+    margin-block: 12px 4px;
+  }
+  .registry-actions:has(.ant-btn-primary) .registry-public-label {
+    display: none;
+  }
+}
+@media (min-width: 380px) and (max-width: 540px) {
+  .registry-actions:has(.ant-btn-primary) .registry-public-short {
+    display: inline;
+  }
+}
+@media (pointer: coarse) {
+  .registry-search .search-shortcut {
+    display: none;
+  }
+}
+.registry-catalogue .registry-navigation > .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+.registry-loading {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 48px auto;
+  color: var(--tk-text-secondary);
+}
+.registry-controls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.registry-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.registry-search .anticon-search,
+.registry-search .ant-input::placeholder {
+  color: var(--tk-text-secondary);
+}
+.registry-source-select {
+  width: 172px;
+}
+.registry-sort {
+  width: 190px;
+}
+.registry-view {
+  margin-inline-start: auto;
+}
+.registry-filters {
+  margin: 14px 0 18px;
+}
+.registry-result-count {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.registry-pagination.ant-pagination {
+  margin: 16px 0 0;
+  align-items: center;
+  justify-content: flex-end;
+  row-gap: 8px;
+  flex-wrap: wrap;
+}
+.registry-pagination .ant-pagination-total-text {
+  margin-inline-end: auto;
+  color: var(--tk-text-secondary);
+}
+
+/* The cards and rows use the same release, address and detail link. */
+.registry-catalogue .registry-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: var(--tk-fill-primary);
+  color: var(--tk-text-secondary);
+  font-size: 18px;
+}
+.registry-identity,
+.registry-card-header,
+.registry-entry-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.registry-entry {
+  min-width: 0;
+}
+.registry-entry-title {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.registry-catalogue .registry-entry-link {
+  color: var(--tk-text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.registry-catalogue .registry-entry-link:hover {
+  color: var(--tk-accent);
+  text-decoration: underline;
+}
+.registry-description,
+.registry-date,
+.registry-no-release,
+.registry-card-source,
+.registry-card-footer {
+  color: var(--tk-text-secondary);
+  font-size: 13px;
+}
+.registry-release {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 4px 6px;
+  color: var(--tk-text-primary);
+}
+.registry-catalogue .registry-release .ant-tag {
+  margin: 0;
+}
+.registry-catalogue .registry-mono,
+.registry-catalogue .registry-repository {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.registry-repository {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+}
+.registry-repository > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.registry-repository .anticon {
+  flex: none;
+  margin-inline-start: 4px;
+  font-size: 11px;
+}
+.registry-catalogue .registry-copy {
+  flex: none;
+  position: relative;
+  color: var(--tk-text-secondary);
+}
+.registry-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 295px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.registry-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--tk-border-secondary);
+  border-radius: 8px;
+  background: var(--tk-bg-container);
+}
+.registry-card:hover {
+  border-color: var(--tk-accent);
+}
+.registry-card .registry-entry-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+.registry-catalogue
+  :is(.registry-entry-link, .registry-repository, .registry-copy, .workspace-status-pill):focus-visible,
+.registry-card:has(.registry-entry-link:focus-visible) {
+  outline: 2px solid var(--tk-link);
+  outline-offset: 2px;
+}
+.registry-card .registry-copy {
+  margin-inline-start: auto;
+}
+.registry-card .registry-repository {
+  position: relative;
+}
+.registry-card-source {
+  overflow-wrap: anywhere;
+}
+.registry-card .registry-description {
+  margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.registry-card-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  border-top: 1px solid var(--tk-border-secondary);
+  padding-top: 10px;
+  margin-top: auto;
+  font-variant-numeric: tabular-nums;
+}
+.registry-card-header > .registry-entry-title {
+  flex: 1;
+}
+
+/* Keep the name and address action reachable as space runs out. */
+.registry-index-table .ant-table {
+  border: 1px solid var(--tk-border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.registry-index-table .ant-table-thead > tr > th {
+  background: var(--tk-fill-secondary);
+  color: var(--tk-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+[data-theme="dark"] .registry-index-table .ant-table-thead > tr > th {
+  color: var(--tk-text-primary);
+}
+.registry-index-table .ant-table-row {
+  cursor: pointer;
+}
+.registry-index-table .ant-table-tbody > tr > td {
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.registry-index-table .registry-description {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+.registry-index-table .registry-inline-source {
+  display: none;
+}
+.registry-index-table .registry-source-col {
+  width: 15%;
+  overflow-wrap: anywhere;
+}
+.registry-index-table.registry-provider-table .registry-source-col {
+  width: 28%;
+}
+.registry-index-table .registry-version-col {
+  width: 18%;
+  overflow-wrap: anywhere;
+}
+.registry-index-table .registry-usage-col {
+  width: 130px;
+}
+.registry-index-table .registry-date-col {
+  width: 135px;
+  color: var(--tk-text-secondary);
+}
+.registry-index-table .registry-copy-col {
+  width: 50px;
+}
+
+@container registry (max-width: 890px) {
+  .registry-index-table .registry-date-col {
+    display: none;
+  }
+}
+@container registry (max-width: 790px) {
+  .registry-search {
+    flex-basis: 100%;
+  }
+  .registry-controls {
+    gap: 8px;
+  }
+  .registry-source-select,
+  .registry-sort {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+  .registry-index-table .registry-usage-col {
+    display: none;
+  }
+  .registry-index-table .registry-source-col {
+    width: 21%;
+  }
+  .registry-index-table .registry-version-col {
+    width: 24%;
+  }
+}
+@container registry (max-width: 650px) {
+  .registry-index-table .registry-source-col {
+    display: none;
+  }
+  .registry-index-table .registry-inline-source {
+    display: block;
+    color: var(--tk-text-secondary);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .registry-index-table .registry-version-col {
+    width: 29%;
+  }
+  .registry-index-table .registry-description {
+    display: none;
+  }
+  .registry-index-table .registry-logo {
+    display: none;
+  }
+  .registry-entry-link {
+    line-height: 1.45;
+  }
+  .registry-cards {
+    gap: 12px;
+  }
+  .registry-pagination .ant-pagination-total-text {
+    flex-basis: 100%;
+  }
+  .registry-pagination.ant-pagination {
+    justify-content: center;
+  }
+}
+@container registry (max-width: 505px) {
+  .registry-catalogue .registry-help span:first-child {
+    display: none;
+  }
+  .registry-navigation .ant-tabs-tab + .ant-tabs-tab {
+    margin-inline-start: 16px;
+  }
+  .registry-source-select,
+  .registry-sort {
+    flex: 1 1 40%;
+  }
+  .registry-view {
+    flex-basis: 100%;
+  }
+  .registry-view .ant-segmented {
+    display: flex;
+  }
+  .registry-view .ant-segmented-item {
+    flex: 1;
+  }
+  .registry-filters {
+    gap: 4px;
+  }
+  .registry-filters .workspace-status-pill {
+    padding-inline: 6px;
+  }
+  .registry-filters .workspace-status-pill .anticon {
+    color: var(--tk-text-secondary);
+  }
+  .registry-index-table .registry-version-col {
+    width: max(31%, 94px);
+  }
+  .registry-index-table .registry-release .ant-tag {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container registry (max-width: 410px) {
+  .registry-catalogue .registry-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-block: 12px;
+  }
+  .registry-filters .workspace-status-pill {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .registry-filters .workspace-status-count {
+    margin-inline-start: auto;
+  }
+  .registry-filters .ant-btn {
+    justify-self: start;
+  }
+}
+@container registry (max-width: 290px) {
+  .registry-filters .workspace-status-pill .anticon {
+    display: none;
+  }
+}

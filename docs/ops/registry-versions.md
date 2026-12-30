@@ -1,6 +1,14 @@
 # Choosing a registry version
 
-In **Registry**, open a module or provider and select a version. The usage
+Press `/` to search by name or paste a source address, including the port if
+your registry uses one. Switch between **Compact** and **Cards** as you would
+in Projects. The filters apply to each entry’s default version. To find a
+prerelease of a module that also has a stable version, open the module and
+use its version list.
+
+![Search and filter modules in the compact registry view](../images/registry/registry-modules.png)
+
+Open a module or provider and select a version. The usage
 example prefers a stable release when one is available. A later prerelease
 stays in the list so you can test it without changing the version other users
 copy by default.
