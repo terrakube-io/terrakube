@@ -19,6 +19,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -48,6 +50,17 @@ public class PolicyExemption extends GenericAuditFields {
 
     @Column(name = "rule_id", nullable = false)
     private String ruleId;
+
+    @Size(max = 512, message = "resourceAddress must not exceed {max} characters")
+    @Pattern(regexp = "[^\\p{Cc}]+", message = "resourceAddress must not be blank or contain control characters")
+    @Column(name = "resource_address", length = 512)
+    private String resourceAddress;
+
+    public void setResourceAddress(String resourceAddress) {
+        // Keep control characters visible to validation, even at the edges.
+        this.resourceAddress = resourceAddress == null || resourceAddress.chars().anyMatch(Character::isISOControl)
+                ? resourceAddress : resourceAddress.strip();
+    }
 
     @ManyToOne
     @JoinColumn(name = "workspace_id")

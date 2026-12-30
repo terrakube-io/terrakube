@@ -217,6 +217,40 @@ describe("PolicyExemptionModal", () => {
     expect(onSuccessMock).toHaveBeenCalled();
   });
 
+  it("requires confirmation to clear a saved restriction and preserves a custom justification", async () => {
+    (axiosInstance.patch as jest.Mock).mockResolvedValueOnce({ data: {} });
+    render(
+      <PolicyExemptionModal
+        visible
+        mode="edit"
+        organizationId="org-1"
+        initialData={{
+          id: "ex-1",
+          policySetId: "ps-1",
+          ruleId: "test_rule",
+          resourceAddress: "terraform_data.sample[0]",
+          ticketReference: "SEC-4252",
+          justification: "Reviewed exception",
+        }}
+        onCancel={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+    await waitForRefsLoaded();
+    fireEvent.change(screen.getByDisplayValue("terraform_data.sample[0]"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save exemption" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(axiosInstance.patch).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText("Keep editing")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Save exemption" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Waive for all resources" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes).toMatchObject({
+      resourceAddress: null,
+      justification: "Reviewed exception",
+    });
+  });
+
   it("submits create exemption payload", async () => {
     (axiosInstance.post as jest.Mock).mockResolvedValueOnce({
       data: { data: { id: "ex-new-1" } },
@@ -233,6 +267,7 @@ describe("PolicyExemptionModal", () => {
           policySetId: "ps-1",
           ruleId: "aws_s3_no_public",
           ticketReference: "SEC-100",
+          resourceAddress: 'aws_s3_bucket.assets["public"]',
           justification: "Approved exception for public assets",
         }}
         onCancel={jest.fn()}
@@ -252,6 +287,7 @@ describe("PolicyExemptionModal", () => {
             attributes: expect.objectContaining({
               ruleId: "aws_s3_no_public",
               ticketReference: "SEC-100",
+              resourceAddress: 'aws_s3_bucket.assets["public"]',
               justification: "Approved exception for public assets",
             }),
           }),

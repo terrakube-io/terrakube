@@ -389,6 +389,19 @@ describe("Module details preview integration", () => {
       })
     );
     expect(details.getByText("2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checking versions…" })).toBeDisabled();
+    mockVersion
+      .mockResolvedValueOnce({ data: { data: { attributes: { refreshRevision: revision } } } })
+      .mockResolvedValueOnce({
+        data: {
+          data: { ...publisher, attributes: { ...publisher.attributes, refreshRevision: revision } },
+          included: [stable, preview],
+        },
+      });
+    await act(async () => jest.advanceTimersByTimeAsync(4_000));
+    expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
+    expect(screen.getByText("No version changes.")).toBeInTheDocument();
+    expect(details.getByText("2")).toBeInTheDocument();
     expect(mockPost).toHaveBeenCalledTimes(2);
     await act(async () => jest.runOnlyPendingTimersAsync());
   });

@@ -1,5 +1,5 @@
 import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined, ShareAltOutlined } from "@ant-design/icons";
-import { Alert, Button, Dropdown, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
+import { Alert, Button, Dropdown, Grid, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
@@ -107,7 +107,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   const [moduleName, setModuleName] = useState("...");
   const [version, setVersion] = useState("...");
   const [allVersions, setAllVersions] = useState<ModuleVersionItem[]>([]);
-  const [versionEdits, setVersionEdits] = useState(0);
+  const versionEdits = useRef(0);
   const menuId = useId();
   const manageButton = useRef<HTMLButtonElement>(null);
   const previousAction = useRef<ModuleAction | undefined>(undefined);
@@ -120,6 +120,9 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   const [detailsState, setDetailsState] = useState<DetailsState>("loading");
   const [submodules, setSubmodules] = useState<string[]>([]);
   const [submodule, setSubmodule] = useState("");
+  const narrow = Grid.useBreakpoint().md === false;
+  // Keep the chosen path visible while checking the contents of a replacement archive.
+  const verifyingSubmodule = Boolean(submodule) && submodules.length === 0;
   const navigate = useNavigate();
   const { permissions, loading: checkingPermissions } = useOrgPermissions();
   const canManage = Boolean(!checkingPermissions && permissions.manageModule && orgid && id && module?.id === id);
@@ -168,7 +171,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       );
       // Keep tag and commit metadata from a refresh that completed during the PATCH.
       // A different row can now occupy the same version, so match only by ID.
-      setVersionEdits((count) => count + 1);
+      versionEdits.current += 1;
       setAllVersions((current) => current.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
       const current = currentSelection.current;
       if (current?.item.id !== selectedVersion.id) return;
@@ -194,7 +197,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     }
     currentSelection.current = item ? { item, path } : undefined;
     setVersion(selected);
-    setSubmodule("");
+    setSubmodule(selected && item?.status !== "removed" ? preferredSubmodule : "");
     setSubmodules([]);
     if (!selected || item?.status === "removed") {
       detailsRequest.current?.abort();
@@ -207,7 +210,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
 
   const addPreview = (preview: ModuleVersionItem) => {
     // A check that started before publication cannot replace the confirmed preview.
-    setVersionEdits((count) => count + 1);
+    versionEdits.current += 1;
     setAllVersions((current) =>
       [...current.filter((item) => item.version !== preview.version), preview].sort((a, b) =>
         compareDefaultVersions(a.version, b.version)
@@ -335,10 +338,10 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
             setSubmodules(resp.data.submodules);
             // A moved tag may have changed the archive. Restore the submodule only if it still exists.
             if (preferredSubmodule && resp.data.submodules.includes(preferredSubmodule)) {
-              setSubmodule(preferredSubmodule);
               loadModuleDetails(path, version, { submodule: preferredSubmodule });
               return;
             }
+            setSubmodule("");
           }
           setDetails(resp.data);
           setDetailsState("ready");
@@ -389,13 +392,33 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
           <Button
             type="link"
             size="small"
-            onClick={() => loadModuleDetails(attributes.registryPath, version, { submodule })}
+            onClick={() =>
+              loadModuleDetails(
+                attributes.registryPath,
+                version,
+                verifyingSubmodule ? { preferredSubmodule: submodule } : { submodule }
+              )
+            }
           >
             Retry module details
           </Button>
         )}
       </span>
     );
+
+  const submoduleSelect = submodules.length > 0 && (
+    <Select
+      aria-label="Submodule"
+      className="registry-submodule"
+      value={submodule}
+      onChange={onSelectSubmodule}
+      options={[
+        { value: "", label: "Root module" },
+        ...submodules.map((name) => ({ value: name, label: `modules/${name}` })),
+      ]}
+      showSearch
+    />
+  );
 
   const count = (label: string, items?: unknown[]) => (items?.length ? `${label} (${items.length})` : label);
 
@@ -428,6 +451,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                   size="small"
                   icon={<CopyOutlined />}
                   aria-label="Copy module address"
+                  disabled={verifyingSubmodule}
                   onClick={() => copy(address, "Module address")}
                 />
               </span>
@@ -566,10 +590,18 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                         ? ` Version ${version} is deprecated; consider version ${upgradeTo}.`
                         : ""}
                     </Typography.Paragraph>
+                    {verifyingSubmodule && (
+                      <Typography.Paragraph type="secondary">
+                        {detailsState === "failed"
+                          ? "Retry module details to confirm the submodule before copying."
+                          : "Checking the selected submodule…"}
+                      </Typography.Paragraph>
+                    )}
                     <pre className="registry-snippet">{snippet}</pre>
                     <Button
                       type="primary"
                       icon={<CopyOutlined aria-hidden="true" />}
+                      disabled={verifyingSubmodule}
                       onClick={() => copy(snippet, "Configuration")}
                     >
                       Copy configuration
@@ -587,24 +619,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
               </section>
 
               <section className="registry-section">
+                {narrow && submoduleSelect}
                 <Tabs
                   className="registry-tabs"
                   defaultActiveKey="readme"
-                  tabBarExtraContent={
-                    submodules.length > 0 && (
-                      <Select
-                        aria-label="Submodule"
-                        className="registry-submodule"
-                        value={submodule}
-                        onChange={onSelectSubmodule}
-                        options={[
-                          { value: "", label: "Root module" },
-                          ...submodules.map((name) => ({ value: name, label: `modules/${name}` })),
-                        ]}
-                        showSearch
-                      />
-                    )
-                  }
+                  tabBarExtraContent={!narrow && submoduleSelect}
                   items={[
                     {
                       key: "readme",
@@ -799,7 +818,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                   </span>
                   {canManage && (
                     <ModuleVersionCheck
-                      key={versionEdits}
+                      versionEdits={versionEdits}
                       path={modulePath}
                       selected={version}
                       lastRevision={attributes.refreshRevision}
