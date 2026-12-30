@@ -358,7 +358,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     }
 
     @Test
-    void archivesOfDeletedAndMovedTagsAreDeletedAfterTheCommit() throws Exception {
+    void cleanupKeepsRetaggedCommitsAndDeletesEveryCommitOfADeletedRow() throws Exception {
         Module module = seed(null);
         String oldCommit = "0123456789abcdef0123456789abcdef01234567";
         String newCommit = "fedcba9876543210fedcba9876543210fedcba98";
@@ -375,6 +375,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         }
         // A replica that already saw the refresh can store the new archive before the job runs.
         storeArchive(module, moved, newCommit);
+        storeArchive(module, deleted, newCommit);
         // Earlier releases stored one archive for each version.
         for (String version : List.of("1.0.0", "1.1.0", "1.1.0-beta", "1.2.0", "1.3.0", "0.9.0", "0.8.0")) {
             storeArchive(module, version);
@@ -407,8 +408,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         // Nothing could package this one again.
         assertThat(archive(module, "0.9.0")).exists();
         assertThat(rows).filteredOn(row -> Files.exists(archive(module, row, oldCommit)))
-                .containsExactlyInAnyOrder(same, beta, renamed, deprecated);
+                .containsExactlyInAnyOrder(same, moved, beta, renamed, deprecated, deprecatedMoved);
         assertThat(archive(module, moved, newCommit)).exists();
+        assertThat(archive(module, deleted, newCommit)).doesNotExist();
     }
 
     @Test

@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.storage;
 
 import io.terrakube.api.plugin.storage.model.PresignedUrl;
+import io.terrakube.common.storage.ModuleArchivePath;
 
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -114,11 +115,16 @@ public interface StorageTypeService {
     void deleteModuleStorage(String organizationName, String moduleName, String providerName);
 
     /**
-     * Deletes what the registry stored below {@code archives}, a folder of {@code ModuleArchivePath}, and the
-     * module.zip earlier releases stored for the version alone. Missing ones are a success.
+     * Deletes the version-only module.zip from earlier releases and any archives of the deleted row.
+     * Pass null for a tag move to keep the row's commit archives. Missing files are OK.
      */
     void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version,
-            String archives);
+            String deletedVersionId);
+
+    /** Only an identified, deleted row has a prefix to remove. */
+    static String deletedVersionArchives(String version, String deletedVersionId) {
+        return deletedVersionId == null ? null : ModuleArchivePath.ofVersion(version, deletedVersionId);
+    }
 
     /** Prefix of every object a hosted provider stores; see {@link #requireRegistryPrefix}. */
     String HOSTED_PROVIDER_PREFIX = "providers/";

@@ -18,7 +18,7 @@ public interface StorageService {
 
     byte[] downloadModule(String organizationName, String moduleName, String providerName, String moduleVersion);
 
-    /** Whether the module.zip is stored. The API deletes it when the version's tag moved or is gone. */
+    /** Whether module.zip is still stored at the resolved archive key. */
     boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion);
 
     /**

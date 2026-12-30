@@ -306,22 +306,39 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
-    void deleteModuleVersionStorageDeletesEveryArchiveOfTheFolderAndTheEarlierOne() {
-        String folder = "registry/org/mod/prov/1.0.0/row/commit/";
+    void aTagMoveDeletesOnlyTheLegacyZip() {
+        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", null);
+
+        verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
+                .key("registry/org/mod/prov/1.0.0/module.zip").build());
+        verifyNoMoreInteractions(s3Client);
+    }
+
+    @Test
+    void aMissingRowIdCannotExpandTheCleanupPrefix() {
+        assertThrows(IllegalArgumentException.class,
+                () -> awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", ""));
+        verifyNoInteractions(s3Client);
+    }
+
+    @Test
+    void deletingARowRemovesItsCommitArchivesAndTheLegacyZip() {
+        String row = "4d85165f-0e99-4d45-bdcc-6b6bf4577f27";
+        String folder = "registry/org/mod/prov/1.0.0/" + row + "/";
         // More than one listing returns.
         when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(
-                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "a/module.zip").build())
+                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "a/folder/module.zip").build())
                         .isTruncated(true).nextContinuationToken("next").build(),
-                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "b/module.zip").build()).build());
+                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "b/folder/module.zip").build()).build());
         when(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
 
-        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
+        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", row);
 
         verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder).build());
         verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder)
                 .continuationToken("next").build());
-        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "a/module.zip")));
-        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "b/module.zip")));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "a/folder/module.zip")));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "b/folder/module.zip")));
         verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
                 .key("registry/org/mod/prov/1.0.0/module.zip").build());
         verifyNoMoreInteractions(s3Client);

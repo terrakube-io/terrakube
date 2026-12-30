@@ -339,13 +339,14 @@ public class LocalStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version,
-            String archives) {
+            String deletedVersionId) {
+        String archives = StorageTypeService.deletedVersionArchives(version, deletedVersionId);
         String modulePath = String.format("modules/%s/%s/%s/", organizationName, moduleName, providerName);
-        Path folder = registryPath(modulePath + archives);
         Path archive = registryPath(modulePath + version + "/module.zip");
         storageRetryMetrics.withRetry("local", "delete", () -> {
-            // Does nothing when the folder is missing.
-            FileUtils.deleteDirectory(folder.toFile());
+            if (archives != null) {
+                FileUtils.deleteDirectory(registryPath(modulePath + archives).toFile());
+            }
             return Files.deleteIfExists(archive);
         });
     }

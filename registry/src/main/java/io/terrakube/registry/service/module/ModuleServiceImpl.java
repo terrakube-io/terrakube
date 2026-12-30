@@ -274,7 +274,7 @@ public class ModuleServiceImpl implements ModuleService {
             Object key = registryCacheKeys.moduleKey(organizationName, moduleName, providerName, row.status(), row.archiveKey());
             ModuleArchive cached = archives.get(key, ModuleArchive.class);
             if (cached != null) {
-                // The API deletes the archive of a version whose tag moved or is gone.
+                // A deleted version or a missing object invalidates even a cached path.
                 if (storageService.moduleExists(organizationName, moduleName, providerName, cached.key())) {
                     return cached;
                 }
@@ -295,8 +295,7 @@ public class ModuleServiceImpl implements ModuleService {
         throw new StorageUnavailableException("Version " + version + " of module " + moduleName + " keeps changing", null);
     }
 
-    // The version is read again after the archive is stored. If it changed, the refresh committed first and the new
-    // commit is served instead. If not, the API's cleanup, which starts after that commit, finds this archive.
+    // Check the version again after storing the archive. A concurrent refresh may have changed what to serve.
     private ModuleArchive packArchive(String organizationName, String moduleName, String providerName, VersionRow row) {
         requireUnchanged(organizationName, moduleName, providerName, row);
         ModuleArchive archive;
@@ -304,8 +303,8 @@ public class ModuleServiceImpl implements ModuleService {
             archive = storeArchive(organizationName, moduleName, providerName, row);
         } catch (RuntimeException e) {
             requireUnchanged(organizationName, moduleName, providerName, row);
-            // A deprecated version stays when its tag is deleted, but only an archive from before the commit was
-            // part of the path can still hold its code. It is deleted like the others when the tag moves.
+            // A deprecated version that lost its tag before upgrade may have only a version-only ZIP.
+            // A tag move invalidates that fallback because it cannot identify the commit.
             if (!"deprecated".equals(row.status())
                     || !storageService.moduleExists(organizationName, moduleName, providerName, row.version())) {
                 throw e;

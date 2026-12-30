@@ -169,6 +169,31 @@ class ModuleServiceImplMovedTagTest {
     }
 
     @Test
+    void bothReplicasReuseAReturnedCommitAfterDeprecationAndTagDeletion() throws Exception {
+        String original = commitAndTag("original");
+        refresh(original);
+        assertThat(first.download()).isEqualTo("original");
+        refresh(commitAndTag("alternate"));
+        assertThat(second.download()).isEqualTo("alternate");
+
+        try (Git git = Git.open(repository.toFile());
+                var walk = new org.eclipse.jgit.revwalk.RevWalk(git.getRepository())) {
+            git.tagDelete().setTags("v1.0.0").call();
+            var returned = walk.parseCommit(org.eclipse.jgit.lib.ObjectId.fromString(original));
+            git.tag().setName("v1.0.0").setObjectId(returned).setAnnotated(false).setSigned(false).call();
+        }
+        refresh(original);
+        status = "deprecated";
+        deleteTag();
+        first.versionCacheExpires();
+        second.versionCacheExpires();
+
+        assertThat(first.download()).isEqualTo("original");
+        assertThat(second.download()).isEqualTo("original");
+        assertThat(archives()).hasSize(2);
+    }
+
+    @Test
     void warmReplicasServeTheNewCommitAfterTheCleanup() throws Exception {
         refresh(commitAndTag("one"));
         assertThat(first.download()).isEqualTo("one");
@@ -340,7 +365,7 @@ class ModuleServiceImplMovedTagTest {
         assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");
     }
 
-    /** What the API commits after it read the tag; null when the tag is gone. The cleanup job runs later. */
+    /** Models a refresh. Tests can also force the previous archive to disappear, even for a tag move. */
     private synchronized Runnable refresh(String newCommit) {
         String outdated = newCommit == null ? ModuleArchivePath.ofVersion("1.0.0", row)
                 : ModuleArchivePath.ofCommit("1.0.0", row, commit);

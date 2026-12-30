@@ -370,11 +370,14 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version,
-            String archives) {
+            String deletedVersionId) {
+        String archives = StorageTypeService.deletedVersionArchives(version, deletedVersionId);
         String modulePath = String.format("registry/%s/%s/%s/", organizationName, moduleName, providerName);
         String key = modulePath + version + "/module.zip";
         storageRetryMetrics.withRetry("aws", "delete", () -> {
-            deleteAllUnder(modulePath + archives + "/");
+            if (archives != null) {
+                deleteAllUnder(modulePath + archives + "/");
+            }
             return s3client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build());
         });
     }
