@@ -405,16 +405,14 @@ export const PolicyChecksOutput: React.FC<Props> = ({
     });
   }, [allRules, filter, searchQuery]);
 
-  const handleDeepLinkToResource = (address: string) => {
+  const handleDeepLinkToResource = (address: string, source: HTMLElement) => {
     if (!address || address === "-") return;
     const cleanAddress = address.replace(/^`+|`+$/g, "");
-    const target =
-      document.getElementById(`resource-${cleanAddress}`) ||
-      // Compare the attribute directly: for_each keys put quotes in the address,
-      // which would break a CSS attribute selector.
-      Array.from(document.querySelectorAll<HTMLElement>("[data-resource-address]")).find(
-        (el) => el.getAttribute("data-resource-address") === cleanAddress
-      );
+    // Look only in this run: a hidden workspace tab can hold another run with the same address.
+    const planRows = source.closest(".run-detail")?.querySelectorAll<HTMLElement>("[data-resource-address]") ?? [];
+    // Compare the attribute directly: for_each keys put quotes in the address,
+    // which would break a CSS attribute selector.
+    const target = Array.from(planRows).find((el) => el.getAttribute("data-resource-address") === cleanAddress);
 
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -713,7 +711,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
                           type="link"
                           size="small"
                           icon={<EyeOutlined />}
-                          onClick={() => handleDeepLinkToResource(rule.address)}
+                          onClick={(event) => handleDeepLinkToResource(rule.address, event.currentTarget)}
                           data-testid={`deep-link-${rule.ruleId}`}
                         >
                           View in plan diff
