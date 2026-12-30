@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { PolicyChecksOutput } from "../PolicyChecksOutput";
+import { registerResourceLocator } from "../resourceNavigation";
 import { PolicyEvaluationContext } from "../../types";
 
 window._env_ = {
@@ -187,6 +188,29 @@ describe("PolicyChecksOutput", () => {
     expect(scrollMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
 
     document.body.removeChild(planRow);
+  });
+
+  it("scrolls a virtualized plan to a resource outside its window, then highlights it", async () => {
+    const address = "azurerm_network_security_rule.allow_ssh";
+    const scrollMock = jest.fn();
+    const locator = jest.fn((target: string) => {
+      // Stands in for StructuredPlanOutput: scrolling its viewport mounts the row.
+      const row = document.createElement("div");
+      row.setAttribute("data-resource-address", target);
+      row.scrollIntoView = scrollMock;
+      document.body.appendChild(row);
+      return true;
+    });
+    const unregister = registerResourceLocator(locator);
+
+    render(<PolicyChecksOutput policyEvaluation={sampleEvaluation} jobId="123" />);
+    fireEvent.click(screen.getByTestId("deep-link-no_public_ssh"));
+
+    expect(locator).toHaveBeenCalledWith(address);
+    await waitFor(() => expect(scrollMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" }));
+
+    unregister();
+    document.querySelectorAll("[data-resource-address]").forEach((el) => el.remove());
   });
 
   it("opens override drawer and submits justification", async () => {

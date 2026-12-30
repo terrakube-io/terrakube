@@ -22,6 +22,7 @@ import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
 import { PolicyEvaluationContext } from "../types";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import { PolicyExemptionModal } from "../Settings/components";
+import { navigateToResource } from "./resourceNavigation";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import "@/modules/workspaces/components/WorkspaceFilter.css";
 import "./runTokens.css";
@@ -413,21 +414,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
   const handleDeepLinkToResource = (address: string) => {
     if (!address || address === "-") return;
     const cleanAddress = address.replace(/^`+|`+$/g, "");
-    const target =
-      document.getElementById(`resource-${cleanAddress}`) ||
-      // Compare the attribute directly: for_each keys put quotes in the address,
-      // which would break a CSS attribute selector.
-      Array.from(document.querySelectorAll<HTMLElement>("[data-resource-address]")).find(
-        (el) => el.getAttribute("data-resource-address") === cleanAddress
-      );
-
-    if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      target.classList.add("highlight-resource");
-      setTimeout(() => target.classList.remove("highlight-resource"), 2000);
-    } else {
-      message.info(`Open the plan step to see ${cleanAddress} in the plan diff`);
-    }
+    void navigateToResource(cleanAddress).then((found) => {
+      if (!found) {
+        message.info(`Open the plan step to see ${cleanAddress} in the plan diff`);
+      }
+    });
   };
 
   const handleOverrideSubmit = async (values: { justification: string }) => {

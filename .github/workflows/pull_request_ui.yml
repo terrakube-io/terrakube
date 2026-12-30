@@ -68,6 +68,12 @@ jobs:
       - name: "Run unit tests"
         run: yarn test --ci
 
+      - name: "Install Playwright Chromium"
+        run: yarn playwright install --with-deps chromium
+
+      - name: "Run browser tests"
+        run: yarn test:browser
+
       - name: "Check generated API types"
         run: yarn api-types:test
 
