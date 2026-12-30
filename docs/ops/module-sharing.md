@@ -13,7 +13,9 @@ other modules, providers, repository credentials or workspaces.
 ## Upgrade and recovery
 
 Back up the database and registry storage together before enabling sharing.
-Finish the rollout on every API and registry replica before adding a grant.
+Deploy the module grant reader in #4319 on every registry replica before adding a
+grant. Until then, grants can be listed and revoked by the publisher but do not
+let the recipient install modules. Finish the rollout on every API replica too.
 Older API versions cannot enforce the source restrictions on shared modules.
 Once grants exist, keep the updated services in place and fix forward. If a
 downgrade is unavoidable, stop writes and restore the matching database and
