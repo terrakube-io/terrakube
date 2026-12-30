@@ -57,6 +57,15 @@ describe("workspaceTabsStore", () => {
     expect(restored.tabs[0].path).toBe(path);
   });
 
+  it("restores the tab that was active when several show the same page", () => {
+    const tabs = [
+      { key: "a", path: list },
+      { key: "b", path: list },
+    ];
+    store({ tabs, activeKey: "b" });
+    expect(initialWorkspaceTabs("org-1", list, () => "new")).toEqual({ tabs, activeKey: "b" });
+  });
+
   it("keeps a tab's name on the same workspace and clears it on another one", () => {
     const tabs = [{ key: "a", path: `${list}/ws-a`, title: "networking" }];
     expect(moveWorkspaceTab(tabs, "a", `${list}/ws-a/runs/9`)[0].title).toBe("networking");

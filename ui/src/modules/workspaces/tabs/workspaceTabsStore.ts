@@ -77,7 +77,8 @@ export function initialWorkspaceTabs(organizationId: string, path: string, newKe
     const key = newKey();
     return { tabs: [{ key, path }], activeKey: key };
   }
-  const open = stored.tabs.find((tab) => tab.path === path);
+  const matching = stored.tabs.filter((tab) => tab.path === path);
+  const open = matching.find((tab) => tab.key === stored.activeKey) ?? matching[0];
   if (open) return { tabs: capWorkspaceTabs(stored.tabs, open.key), activeKey: open.key };
   const activeKey = stored.tabs.some((tab) => tab.key === stored.activeKey) ? stored.activeKey : stored.tabs[0].key;
   return { tabs: capWorkspaceTabs(moveWorkspaceTab(stored.tabs, activeKey, path), activeKey), activeKey };
