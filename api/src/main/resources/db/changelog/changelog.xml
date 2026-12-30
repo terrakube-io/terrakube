@@ -181,6 +181,7 @@
     <include file="/db/changelog/local/changelog-2.35.0-drift-record-retry.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-workspace-migration-pending.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-vcs-refresh.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-github-app-cache-scope.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-mcp.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-workspace-webhook-index.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-module-normalized-source.xml"/>

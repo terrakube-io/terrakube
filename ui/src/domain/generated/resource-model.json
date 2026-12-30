@@ -713,6 +713,15 @@
           },
           "nullable": true,
           "optional": false
+        },
+        {
+          "name": "vcsId",
+          "type": {
+            "kind": "string",
+            "format": "uuid"
+          },
+          "nullable": false,
+          "optional": false
         }
       ],
       "relationships": []

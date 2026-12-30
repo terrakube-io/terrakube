@@ -21,10 +21,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import io.terrakube.api.rs.vcs.VcsConnectionType;
+import io.terrakube.api.rs.vcs.VcsType;
 
 import org.quartz.SchedulerException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -69,8 +73,8 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     // Scoped tokens are cached across API pods in encrypted Redis until 10 minutes before GitHub's expiry.
     private static final Duration SCOPED_TOKEN_EXPIRY_BUFFER = Duration.ofMinutes(10);
     private static final Duration INSTALLATION_ID_CACHE_TTL = Duration.ofMinutes(50);
-    static final String SCOPED_TOKEN_REDIS_PREFIX = "github-scoped-token:";
-    static final String INSTALLATION_ID_REDIS_PREFIX = "github-installation-id:";
+    static final String SCOPED_TOKEN_REDIS_PREFIX = "github-scoped-token:v2:";
+    static final String INSTALLATION_ID_REDIS_PREFIX = "github-installation-id:v2:";
 
     @Value("${io.terrakube.vcs.github.scope-to-single-repo:true}")
     boolean scopeToSingleRepo = true;
@@ -138,9 +142,13 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     public String refreshAccessToken(GitHubAppToken gitHubAppToken)
             throws NoSuchAlgorithmException, InvalidKeySpecException, JsonMappingException, JsonProcessingException,
             VcsTokenAcquisitionException {
-        Vcs vcs = vcsRepository.findFirstByClientId(gitHubAppToken.getAppId());
-        if (vcs == null) {
-            log.warn("No Vcs found for GitHub App id {}, removing orphaned GitHubAppToken {} for owner {}",
+        Vcs vcs = gitHubAppToken.getVcsId() == null ? null
+                : vcsRepository.findById(gitHubAppToken.getVcsId()).orElse(null);
+        if (vcs == null || vcs.getVcsType() != VcsType.GITHUB
+                || vcs.getConnectionType() != VcsConnectionType.STANDALONE
+                || vcs.getPrivateKey() == null || vcs.getPrivateKey().isBlank()
+                || vcs.getClientId() == null || !vcs.getClientId().equals(gitHubAppToken.getAppId())) {
+            log.warn("No matching VCS connection for GitHub App id {}, removing orphaned GitHubAppToken {} for owner {}",
                     gitHubAppToken.getAppId(), gitHubAppToken.getId(), gitHubAppToken.getOwner());
             try {
                 scheduleGitHubAppTokenService.deleteTask(gitHubAppToken.getId().toString());
@@ -161,56 +169,68 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     public GitHubAppToken getGitHubAppToken(Vcs vcs, String[] ownerAndRepo)
             throws JsonMappingException, JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException,
             VcsTokenAcquisitionException {
-        log.info("Getting access token for user/organization {} and vcs {}", ownerAndRepo[0], vcs.getId());
-        GitHubAppToken gitHubAppToken = gitHubAppTokenRepository.findByAppIdAndOwner(vcs.getClientId(), ownerAndRepo[0]);
+        String owner = ownerAndRepo[0].toLowerCase(Locale.ROOT);
+        log.info("Getting access token for user/organization {} and vcs {}", owner, vcs.getId());
+        GitHubAppToken gitHubAppToken = gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(
+                Objects.requireNonNull(vcs.getId(), "GitHub App tokens require a persisted VCS connection"),
+                vcs.getClientId(), owner);
         if (gitHubAppToken == null) {
             log.info("No token found in GitHubAppToken table, fetching new token");
-            gitHubAppToken = fetchGitHubAppInstallationToken(vcs, ownerAndRepo);
+            gitHubAppToken = fetchGitHubAppInstallationToken(vcs, owner, ownerAndRepo[1]);
         } else if (isExpired(gitHubAppToken.getExpiresAt())) {
             log.info("Cached GitHub App token for user/organization {} is expired or missing an expiry, refreshing",
-                    ownerAndRepo[0]);
+                    owner);
             String jws = generateJWT(vcs.getClientId(), vcs.getPrivateKey());
             GitHubAppInstallationToken installationToken = fetchGitHubAppInstallationToken(
-                    gitHubAppToken.getInstallationId(), vcs.getApiUrl(), jws, ownerAndRepo[0]);
+                    gitHubAppToken.getInstallationId(), vcs.getApiUrl(), jws, owner);
             gitHubAppToken.setToken(installationToken.token());
             gitHubAppToken.setExpiresAt(installationToken.expiresAt());
             gitHubAppToken = gitHubAppTokenRepository.save(gitHubAppToken);
         }
 
-        log.info("Token fetched for user/organization {}", ownerAndRepo[0]);
-        log.debug("Token: {}", gitHubAppToken.getToken());
+        log.info("Token fetched for user/organization {}", owner);
 
         return gitHubAppToken;
     }
 
     // Generates a new access token for a specific installation of the app that
     // hasn't been saved in the GitHubAppToken table yet
-    private GitHubAppToken fetchGitHubAppInstallationToken(Vcs vcs, String[] ownerAndRepo)
+    private GitHubAppToken fetchGitHubAppInstallationToken(Vcs vcs, String owner, String repo)
             throws JsonMappingException, JsonProcessingException, NoSuchAlgorithmException, InvalidKeySpecException,
             VcsTokenAcquisitionException {
-        GitHubAppToken gitHubAppToken = new GitHubAppToken();
-
         String jws = generateJWT(vcs.getClientId(), vcs.getPrivateKey());
-        log.info("Generated JWT token for GitHub App");
-        String url = vcs.getApiUrl() + "/repos/" + String.join("/", ownerAndRepo) + "/installation";
-        log.info("Getting access token for user/organization {} using url {}", ownerAndRepo[0], url);
-        ResponseEntity<String> tokenResponse = callGithubAPI("", url, HttpMethod.GET, jws, ownerAndRepo[0]);
-        if (tokenResponse.getStatusCode().value() == 200) {
-            log.info("Successfully fetched access token for user/organization {} and vcs {}", ownerAndRepo[0], vcs.getId());
-            JsonNode rootNode = objectMapper.readTree(tokenResponse.getBody());
-            String installationId = rootNode.path("id").asText();
-            //gitHubAppToken.setId(UUID.randomUUID());
-            gitHubAppToken.setInstallationId(installationId);
-            gitHubAppToken.setOwner(ownerAndRepo[0]);
-            gitHubAppToken.setAppId(vcs.getClientId());
-            GitHubAppInstallationToken installationToken = fetchGitHubAppInstallationToken(installationId,
-                    vcs.getApiUrl(), jws, ownerAndRepo[0]);
-            gitHubAppToken.setToken(installationToken.token());
-            gitHubAppToken.setExpiresAt(installationToken.expiresAt());
+        String url = vcs.getApiUrl() + "/repos/" + owner + "/" + repo + "/installation";
+        ResponseEntity<String> response = callGithubAPI("", url, HttpMethod.GET, jws, owner);
+        if (response.getStatusCode().value() != 200 || response.getBody() == null || response.getBody().isBlank()) {
+            throw new VcsTokenAcquisitionException("Could not resolve GitHub App installation", null, false);
+        }
+        String installationId = objectMapper.readTree(response.getBody()).path("id").asText("");
+        if (installationId.isBlank()) {
+            throw new VcsTokenAcquisitionException("GitHub App installation id is missing", null, false);
         }
 
-        gitHubAppToken = gitHubAppTokenRepository.save(gitHubAppToken);
-        log.info("Successfully saved token for user/organization {} and vcs {}", ownerAndRepo[0], vcs.getId());
+        GitHubAppInstallationToken installationToken = fetchGitHubAppInstallationToken(
+                installationId, vcs.getApiUrl(), jws, owner);
+        GitHubAppToken gitHubAppToken = new GitHubAppToken();
+        gitHubAppToken.setVcsId(vcs.getId());
+        gitHubAppToken.setInstallationId(installationId);
+        gitHubAppToken.setOwner(owner);
+        gitHubAppToken.setAppId(vcs.getClientId());
+        gitHubAppToken.setToken(installationToken.token());
+        gitHubAppToken.setExpiresAt(installationToken.expiresAt());
+        try {
+            gitHubAppToken = gitHubAppTokenRepository.insertToken(gitHubAppToken);
+        } catch (DataIntegrityViolationException conflict) {
+            GitHubAppToken winner = gitHubAppTokenRepository.findAfterConcurrentInsert(
+                    vcs.getId(), vcs.getClientId(), owner);
+            if (winner == null || winner.getToken() == null || winner.getToken().isBlank()
+                    || isExpired(winner.getExpiresAt())) {
+                throw new VcsTokenAcquisitionException("Could not store GitHub App installation token", null, true);
+            }
+            // Only the successful insert schedules a refresh.
+            return winner;
+        }
+        log.info("Successfully saved token for user/organization {} and vcs {}", owner, vcs.getId());
         // Schedule a job to refresh the token every 55 minutes
         try {
             log.info("Scheduling task to refresh GitHub App token for owner/organization {}", gitHubAppToken.getOwner());
@@ -228,17 +248,20 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
     // the app
     private GitHubAppInstallationToken fetchGitHubAppInstallationToken(String installationId, String vcsApiUrl,
             String jws, String owner) throws JsonProcessingException, VcsTokenAcquisitionException {
-        String token = null;
-        Instant expiresAt = null;
         String url = vcsApiUrl + "/app/installations/" + installationId + "/access_tokens";
         log.debug("Getting access token for installation {} on user/organization {}", installationId, owner);
         ResponseEntity<String> tokenResponse = callGithubAPI("", url, HttpMethod.POST, jws, owner);
-        if (tokenResponse.getStatusCode().value() == 201) {
-            JsonNode rootNode = objectMapper.readTree(tokenResponse.getBody());
-            token = rootNode.path("token").asText();
-            String expiresAtText = rootNode.path("expires_at").asText();
-            expiresAt = expiresAtText.isEmpty() ? null : Instant.parse(expiresAtText);
+        if (tokenResponse.getStatusCode().value() != 201 || tokenResponse.getBody() == null
+                || tokenResponse.getBody().isBlank()) {
+            throw new VcsTokenAcquisitionException("Could not acquire GitHub App installation token", null, false);
         }
+        JsonNode rootNode = objectMapper.readTree(tokenResponse.getBody());
+        String token = rootNode.path("token").asText("");
+        if (token.isBlank()) {
+            throw new VcsTokenAcquisitionException("GitHub App installation token is missing", null, false);
+        }
+        String expiresAtText = rootNode.path("expires_at").asText("");
+        Instant expiresAt = expiresAtText.isEmpty() ? null : Instant.parse(expiresAtText);
         return new GitHubAppInstallationToken(token, expiresAt);
     }
 
@@ -256,8 +279,6 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
                 .replace("-----END PRIVATE KEY-----", "")
                 .replaceAll(System.lineSeparator(), "");
 
-        log.debug("Stripped PKCS8 private key starting with {} and ending with {}", keyPem.substring(0, 10),
-                keyPem.substring(keyPem.length() - 10));
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(Base64.getDecoder().decode(keyPem));
         KeyFactory keyFactory = KeyFactory.getInstance("RSA");
         PrivateKey key = keyFactory.generatePrivate(keySpec);
@@ -323,7 +344,8 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
 
         String jws = null;
         String installationId = null;
-        GitHubAppToken existingAppToken = gitHubAppTokenRepository.findByAppIdAndOwner(vcs.getClientId(), owner);
+        GitHubAppToken existingAppToken = vcs.getId() == null ? null
+                : gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(vcs.getId(), vcs.getClientId(), ownerLower);
         if (existingAppToken != null && existingAppToken.getInstallationId() != null
                 && !existingAppToken.getInstallationId().isEmpty()) {
             installationId = existingAppToken.getInstallationId();
@@ -331,7 +353,7 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
         }
 
         String installationCacheKey = vcs.getId() != null
-                ? INSTALLATION_ID_REDIS_PREFIX + vcs.getId() + ":" + ownerLower + ":" + repoLower
+                ? INSTALLATION_ID_REDIS_PREFIX + vcs.getId() + ":" + vcs.getClientId() + ":" + ownerLower + ":" + repoLower
                 : null;
         if ((installationId == null || installationId.isEmpty()) && installationCacheKey != null && redisTemplate != null) {
             try {
@@ -369,7 +391,7 @@ public class GitHubTokenService implements GetAccessToken<GitHubToken> {
 
         String scopeSegment = scopeToSingleRepo ? repoLower : "*";
         String tokenCacheKey = vcs.getId() != null
-                ? SCOPED_TOKEN_REDIS_PREFIX + vcs.getId() + ":" + installationId + ":" + ownerLower + ":" + scopeSegment
+                ? SCOPED_TOKEN_REDIS_PREFIX + vcs.getId() + ":" + vcs.getClientId() + ":" + installationId + ":" + ownerLower + ":" + scopeSegment
                 : null;
         if (tokenCacheKey != null && redisTemplate != null && encryptionService != null) {
             try {

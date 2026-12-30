@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet id="2-35-0-github-app-cache-scope" author="terrakube">
+        <!-- App ID and owner cannot identify the connection that authenticated a legacy row. -->
+        <delete tableName="github_app_token"/>
+        <addColumn tableName="github_app_token">
+            <column name="vcs_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <addUniqueConstraint tableName="github_app_token" columnNames="vcs_id,app_id,owner"
+                             constraintName="uq_github_token_vcs_app_owner"/>
+    </changeSet>
+</databaseChangeLog>

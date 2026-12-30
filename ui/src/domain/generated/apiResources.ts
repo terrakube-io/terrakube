@@ -741,6 +741,7 @@ export const API_FIELDS = literal({
       owner: f("owner", "string"),
       updatedBy: f("updatedBy", "string", "nullable"),
       updatedDate: f("updatedDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
+      vcsId: f("vcsId", "uuid"),
     }),
     selectOnly: {
       token: ["string", "nullable", "optional"],

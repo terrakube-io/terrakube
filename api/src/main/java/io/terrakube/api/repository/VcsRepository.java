@@ -33,8 +33,6 @@ public interface VcsRepository extends JpaRepository<Vcs, UUID> {
 
     /** Callback ids are not unique; see VcsOAuthStateService.consume. */
     List<Vcs> findAllByCallback(String callback);
-    
-    Vcs findFirstByClientId(String clientId);
 
     /** Stores a new pending OAuth state, touching only these two columns. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
