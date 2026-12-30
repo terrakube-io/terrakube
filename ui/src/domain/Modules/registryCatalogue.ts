@@ -1,4 +1,4 @@
-import axiosInstance from "@/config/axiosConfig";
+import axiosInstance, { axiosAuxiliary } from "@/config/axiosConfig";
 import { ModuleModel } from "../types";
 import { ProviderModel, ProviderVersionModel } from "../Providers/types";
 import { preferProviderVersion, PublishedCandidate } from "../Providers/versionInfo";
@@ -99,7 +99,11 @@ function providers(organization: string, included: Resource[]): ProviderEntry[] 
 // The direct Elide collections silently stop at 500 and their permission checks
 // disallow paging. The organization include returns all visible relationships.
 // Read only the current tab. Platform IDs are enough to pick the same release as Details.
-export async function fetchCatalogue(orgId: string, tab: RegistryTab, signal: AbortSignal): Promise<Catalogue> {
+export async function fetchCatalogue(
+  orgId: string,
+  tab: RegistryTab,
+  { signal, hasCachedTab }: { signal: AbortSignal; hasCachedTab: boolean }
+): Promise<Catalogue> {
   const fields =
     tab === "modules"
       ? { include: "module", "fields[module]": "name,description,provider,latestVersion,downloadQuantity,updatedDate" }
@@ -108,8 +112,11 @@ export async function fetchCatalogue(orgId: string, tab: RegistryTab, signal: Ab
           "fields[provider]": "name,description,hosted,imported,registryNamespace",
           "fields[version]": "versionNumber,status,verified,provider,implementation",
         };
-  const { data } = await axiosInstance.get<OrganizationResponse>(`organization/${orgId}`, {
+  // Report an initial outage globally. Once a tab has loaded, a failed read must leave it available.
+  const client = hasCachedTab ? axiosAuxiliary : axiosInstance;
+  const { data } = await client.get<OrganizationResponse>(`organization/${orgId}`, {
     signal,
+    ...(hasCachedTab && { auxClass: "registry-catalogue" }),
     params: { "fields[organization]": "name", ...fields },
   });
   const organization = data.data.attributes.name;
