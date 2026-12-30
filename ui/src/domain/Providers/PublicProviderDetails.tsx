@@ -241,9 +241,11 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
 
           <section className="public-provider-section">
             <Typography.Title level={4}>Provider details</Typography.Title>
-            <Typography.Paragraph type="secondary">
-              Choose a version to see when it was published and copy its configuration.
-            </Typography.Paragraph>
+            {selectedVersion && (
+              <Typography.Paragraph type="secondary">
+                Choose a version to see when it was published{configuration && " and copy its configuration"}.
+              </Typography.Paragraph>
+            )}
             <label className="public-provider-label" htmlFor="public-provider-version">
               Select version
             </label>
@@ -282,33 +284,37 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
             </dl>
           </section>
 
-          {!selectedVersion ? (
-            <Alert type="info" showIcon title="No supported platform packages are available for this provider." />
-          ) : !configuration ? (
-            <Typography.Paragraph type="secondary" role="status">
-              {providerAddressHint(organizationName)}
-            </Typography.Paragraph>
-          ) : (
-            <section className="public-provider-section">
-              <Typography.Title level={4}>Usage instructions</Typography.Title>
-              <Typography.Paragraph type="secondary">
-                After you add the provider, use this snippet in your Terraform configuration and run{" "}
-                <Typography.Text code>terraform init</Typography.Text>.
+          <section className="public-provider-section" aria-labelledby="public-provider-usage">
+            <Typography.Title level={4} id="public-provider-usage">
+              Usage instructions
+            </Typography.Title>
+            {!selectedVersion ? (
+              <Alert type="info" showIcon title="No supported platform packages are available for this provider." />
+            ) : !configuration ? (
+              <Typography.Paragraph type="secondary" role="status">
+                {providerAddressHint(organizationName)}
               </Typography.Paragraph>
-              <pre className="public-provider-snippet">{configuration.snippet}</pre>
-              <Button
-                icon={<CopyOutlined aria-hidden="true" />}
-                onClick={() =>
-                  copyValue(configuration.snippet).then(
-                    () => copyNotice.success({ key: "copy", content: "Configuration copied" }),
-                    () => copyNotice.error({ key: "copy", content: "Could not copy the configuration" })
-                  )
-                }
-              >
-                Copy configuration
-              </Button>
-            </section>
-          )}
+            ) : (
+              <>
+                <Typography.Paragraph type="secondary">
+                  After you add the provider, use this snippet in your Terraform configuration and run{" "}
+                  <Typography.Text code>terraform init</Typography.Text>.
+                </Typography.Paragraph>
+                <pre className="public-provider-snippet">{configuration.snippet}</pre>
+                <Button
+                  icon={<CopyOutlined aria-hidden="true" />}
+                  onClick={() =>
+                    copyValue(configuration.snippet).then(
+                      () => copyNotice.success({ key: "copy", content: "Configuration copied" }),
+                      () => copyNotice.error({ key: "copy", content: "Could not copy the configuration" })
+                    )
+                  }
+                >
+                  Copy configuration
+                </Button>
+              </>
+            )}
+          </section>
         </div>
       )}
 

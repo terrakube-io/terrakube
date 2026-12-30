@@ -77,7 +77,9 @@ async function confirmImport() {
 it("withholds public provider installation without a configured registry address", async () => {
   window._env_.REACT_APP_REGISTRY_URI = "ftp://registry.example.test";
   openProvider();
-  expect(await screen.findByText(/configure the registry address/)).toBeVisible();
+  const usage = await screen.findByRole("region", { name: "Usage instructions" });
+  expect(within(usage).getByRole("status")).toHaveTextContent(/configure the registry address/);
+  expect(screen.queryByText(/copy its configuration/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
   expect(screen.queryByText(/registry\.example\.com/)).not.toBeInTheDocument();
 });
@@ -85,6 +87,7 @@ it("withholds public provider installation without a configured registry address
 it("withholds import and the source address until the organization name loads", async () => {
   openProvider("");
   expect(await screen.findByRole("button", { name: "Add to Terrakube" })).toBeDisabled();
+  expect(screen.queryByText(/copy its configuration/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
   expect(screen.queryByText(/8443\s*\/\//)).not.toBeInTheDocument();
 });
@@ -92,6 +95,7 @@ it("withholds import and the source address until the organization name loads", 
 it("uses a valid local name for an imported provider starting with a digit", async () => {
   openProvider("Acme", "1password");
   const snippet = await screen.findByText(/registry.example.test:8443\/acme\/1password/);
+  expect(screen.getByText(/copy its configuration/)).toBeVisible();
   expect(snippet).toHaveTextContent("provider-1password = {");
   expect(snippet).toHaveTextContent('version = "2.0.0"');
 });
@@ -169,5 +173,6 @@ it("disables import and hides the snippet if no platform is supported", async ()
     await screen.findByText("No supported platform packages are available for this provider.")
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Add to Terrakube" })).toBeDisabled();
+  expect(screen.queryByText(/Choose a version to see/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
 });
