@@ -5,7 +5,9 @@ export const MAX_VIEW_NAME = 40;
 
 const KEYS = ["q", "chip", "sort"];
 
-const storageKey = (orgid: string) => `terrakube-saved-views:projects:${orgid}`;
+export type ViewScope = { account: string; orgid: string };
+export const viewStorageKey = ({ account, orgid }: ViewScope) =>
+  `terrakube-saved-views:projects:v2:${account}:${orgid}`;
 
 /** Only the parts that describe what is listed, never the page, the page size or cards versus table. */
 export function viewQuery(params: URLSearchParams): string {
@@ -17,9 +19,9 @@ export function viewQuery(params: URLSearchParams): string {
   return out.toString();
 }
 
-export function loadViews(orgid: string): SavedView[] {
+export function loadViews(scope: ViewScope): SavedView[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(storageKey(orgid)) ?? "[]");
+    const parsed = JSON.parse(localStorage.getItem(viewStorageKey(scope)) ?? "[]");
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((item) => item && typeof item.name === "string" && typeof item.query === "string")
@@ -30,9 +32,9 @@ export function loadViews(orgid: string): SavedView[] {
   }
 }
 
-function persist(orgid: string, views: SavedView[]) {
+function persist(scope: ViewScope, views: SavedView[]) {
   try {
-    localStorage.setItem(storageKey(orgid), JSON.stringify(views));
+    localStorage.setItem(viewStorageKey(scope), JSON.stringify(views));
   } catch {
     // Private mode or a full quota: the view simply is not kept.
   }
@@ -48,16 +50,16 @@ export function validateViewName(name: string, views: SavedView[]): string | nul
   return null;
 }
 
-export function addView(orgid: string, name: string, query: string): SavedView[] {
-  const views = loadViews(orgid);
+export function addView(scope: ViewScope, name: string, query: string): SavedView[] {
+  const views = loadViews(scope);
   if (validateViewName(name, views)) return views;
   const next = [...views, { name: name.trim(), query }];
-  persist(orgid, next);
+  persist(scope, next);
   return next;
 }
 
-export function removeView(orgid: string, name: string): SavedView[] {
-  const next = loadViews(orgid).filter((view) => view.name !== name);
-  persist(orgid, next);
+export function removeView(scope: ViewScope, name: string): SavedView[] {
+  const next = loadViews(scope).filter((view) => view.name !== name);
+  persist(scope, next);
   return next;
 }

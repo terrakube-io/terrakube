@@ -20,6 +20,11 @@
   cursor: pointer;
 }
 
+.command-palette-item > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .command-palette-item-active {
   background: var(--ant-color-primary-bg, #f0f0ff);
 }
@@ -30,6 +35,7 @@
 }
 
 .command-palette-status {
+  overflow-wrap: anywhere;
   min-height: 22px;
   padding: 4px 12px 0;
   font-size: 12px;

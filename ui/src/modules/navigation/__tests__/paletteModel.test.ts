@@ -1,4 +1,12 @@
-import { PaletteItem, loadRecents, matchesQuery, pageItems, rank, rememberRecent } from "../paletteModel";
+import {
+  PaletteItem,
+  loadRecents,
+  matchesQuery,
+  pageItems,
+  rank,
+  recentStorageKey,
+  rememberRecent,
+} from "../paletteModel";
 
 const item = (title: string, subtitle?: string, key = title): PaletteItem => ({
   key,
@@ -70,7 +78,7 @@ describe("recents", () => {
   it("drops stored entries that are not an address inside the app", () => {
     const good = { key: "a", kind: "workspace", title: "a", to: "/organizations/o/workspaces/a" };
     localStorage.setItem(
-      "terrakube-palette-recent",
+      recentStorageKey("alice"),
       JSON.stringify([
         good,
         { ...good, key: "protocol-relative", to: "//evil.example/x" },
@@ -81,33 +89,41 @@ describe("recents", () => {
       ])
     );
 
-    expect(loadRecents().map((entry) => entry.key)).toEqual(["a"]);
+    expect(loadRecents("alice").map((entry) => entry.key)).toEqual(["a"]);
   });
 
   it("remembers what was opened, newest first, once each", () => {
-    rememberRecent(item("a"));
-    rememberRecent(item("b"));
-    rememberRecent(item("a"));
+    rememberRecent("alice", item("a"));
+    rememberRecent("alice", item("b"));
+    rememberRecent("alice", item("a"));
 
-    expect(loadRecents().map((entry) => entry.title)).toEqual(["a", "b"]);
+    expect(loadRecents("alice").map((entry) => entry.title)).toEqual(["a", "b"]);
+  });
+
+  it("does not read or save recents before the account is known", () => {
+    rememberRecent(undefined, item("workspace"));
+    expect(localStorage.length).toBe(0);
+    rememberRecent("alice", item("workspace"));
+    expect(loadRecents(undefined)).toEqual([]);
+    expect(loadRecents("bob")).toEqual([]);
   });
 
   it("keeps only the last few", () => {
-    for (let index = 0; index < 10; index++) rememberRecent(item(`w${index}`));
+    for (let index = 0; index < 10; index++) rememberRecent("alice", item(`w${index}`));
 
-    expect(loadRecents()).toHaveLength(6);
-    expect(loadRecents()[0].title).toBe("w9");
+    expect(loadRecents("alice")).toHaveLength(6);
+    expect(loadRecents("alice")[0].title).toBe("w9");
   });
 
   it("survives damaged storage", () => {
-    localStorage.setItem("terrakube-palette-recent", "{not json");
-    expect(loadRecents()).toEqual([]);
+    localStorage.setItem(recentStorageKey("alice"), "{not json");
+    expect(loadRecents("alice")).toEqual([]);
 
     localStorage.setItem(
-      "terrakube-palette-recent",
+      recentStorageKey("alice"),
       JSON.stringify([{ nope: true }, { key: "k", to: "/x", title: "ok", kind: "page" }])
     );
-    expect(loadRecents().map((entry) => entry.title)).toEqual(["ok"]);
+    expect(loadRecents("alice").map((entry) => entry.title)).toEqual(["ok"]);
   });
 });
 
@@ -116,7 +132,7 @@ describe("rememberRecent when storage refuses", () => {
     const spy = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("QuotaExceededError");
     });
-    expect(() => rememberRecent(item("a"))).not.toThrow();
+    expect(() => rememberRecent("alice", item("a"))).not.toThrow();
     spy.mockRestore();
   });
 });

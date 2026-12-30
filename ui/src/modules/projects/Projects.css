@@ -220,9 +220,39 @@
   margin-bottom: 0;
 }
 
+.projects-toolbar .projects-saved-view-trigger {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.projects-saved-view-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The default selection and blue hover colours are too faint for text on these surfaces. */
+.ant-dropdown-menu-item-selected .projects-saved-view-name,
+[data-theme="light"][data-color-scheme="blue"] .projects-saved-view-trigger:hover .projects-saved-view-label {
+  color: var(--tk-link);
+}
+
+.projects-saved-view-action {
+  flex-shrink: 0;
+}
+
+.projects-saved-view-name {
+  display: inline-block;
+  min-width: 0;
+  max-width: min(24rem, calc(100vw - 80px));
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .projects-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }

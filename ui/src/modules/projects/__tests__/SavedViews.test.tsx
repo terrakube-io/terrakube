@@ -1,8 +1,18 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import SavedViews from "../SavedViews";
+import { addView, loadViews, removeView } from "../viewStore";
+
+const mockProfile = { iss: "https://id.example.test", sub: "alice" };
+jest.mock("@/config/authConfig", () => ({
+  useAuth: () => ({ isAuthenticated: true, user: { profile: mockProfile } }),
+}));
 
 describe("SavedViews", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    mockProfile.iss = "https://id.example.test";
+    mockProfile.sub = "alice";
+    localStorage.clear();
+  });
 
   const openMenu = () => fireEvent.click(screen.getByRole("button", { name: /View/ }));
 
@@ -69,6 +79,45 @@ describe("SavedViews", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /View/ })).toHaveTextContent("View: Failing"));
   });
 
+  it("keeps focus on Undo inside the dialog and offers it until the dialog closes", async () => {
+    render(<SavedViews orgid="org" currentQuery="q=orders" onApply={jest.fn()} />);
+    await saveAs("Orders");
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete a view/ }));
+    const remove = await screen.findByRole("button", { name: "Delete view Orders" });
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("Delete a saved view")).toBeInTheDocument();
+    remove.focus();
+    fireEvent.click(remove);
+    const undo = dialog.getByRole("button", { name: "Undo" });
+    expect(undo).toHaveFocus();
+    fireEvent.click(undo);
+    expect(dialog.getByRole("button", { name: "Delete view Orders" })).toHaveFocus();
+    fireEvent.click(remove);
+    fireEvent.click(dialog.getByText("Close"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument());
+  });
+
+  it("does not overwrite a filter saved with the same name in another tab", async () => {
+    const scope = { orgid: "org", account: JSON.stringify([mockProfile.iss, mockProfile.sub]) };
+    render(<SavedViews orgid={scope.orgid} currentQuery="q=orders" onApply={jest.fn()} />);
+    await saveAs("Orders");
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete a view/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete view Orders" }));
+
+    addView(scope, "orders", "q=ledger");
+    const undo = screen.getByRole("button", { name: "Undo" });
+    fireEvent.click(undo);
+    expect(await screen.findByText(/Could not restore Orders/)).toBeInTheDocument();
+    expect(loadViews(scope)).toEqual([{ name: "orders", query: "q=ledger" }]);
+
+    removeView(scope, "orders");
+    fireEvent.click(undo);
+    expect(loadViews(scope)).toEqual([{ name: "Orders", query: "q=orders" }]);
+    expect(screen.queryByText(/Could not restore Orders/)).not.toBeInTheDocument();
+  });
+
   it("names the applied view on the button, and goes back to the count once the list differs from it", async () => {
     const { rerender } = render(<SavedViews orgid="org" currentQuery="chip=attention" onApply={jest.fn()} />);
     await saveAs("Failing");
@@ -93,7 +142,7 @@ describe("SavedViews", () => {
     expect(await screen.findByText("Failing")).toBeInTheDocument();
   });
 
-  it("removes every Undo toast when the organization changes, so none can write into the new one", async () => {
+  it("removes every Undo action when the organization changes, so none can write into the new one", async () => {
     const { rerender } = render(<SavedViews orgid="a" currentQuery="chip=attention" onApply={jest.fn()} />);
     await saveAs("First");
     await saveAs("Second");
@@ -109,6 +158,52 @@ describe("SavedViews", () => {
     await waitFor(() => expect(screen.queryAllByRole("button", { name: "Undo" })).toHaveLength(0));
     openMenu();
     expect(await screen.findByText("No saved views yet")).toBeInTheDocument();
+  });
+
+  it("keeps filters separate on account and issuer changes in the same organization", async () => {
+    const props = { orgid: "org", currentQuery: "q=orders", onApply: jest.fn() };
+    const { rerender } = render(<SavedViews {...props} />);
+    await saveAs("Alice's orders");
+
+    mockProfile.sub = "bob";
+    rerender(<SavedViews {...props} />);
+    openMenu();
+    expect(await screen.findByText("No saved views yet")).toBeInTheDocument();
+    expect(screen.queryByText("Alice's orders")).not.toBeInTheDocument();
+    mockProfile.sub = "alice";
+    mockProfile.iss = "https://elsewhere.example.test";
+    rerender(<SavedViews {...props} />);
+    openMenu();
+    expect(await screen.findByText("No saved views yet")).toBeInTheDocument();
+
+    mockProfile.iss = "https://id.example.test";
+    rerender(<SavedViews {...props} />);
+    openMenu();
+    fireEvent.click(await screen.findByText("Alice's orders"));
+    expect(props.onApply).toHaveBeenCalledWith("q=orders");
+  });
+
+  it("leaves browser-wide views unassigned and starts with an empty menu", async () => {
+    const oldKey = "terrakube-saved-views:projects:org";
+    const previous = JSON.stringify([{ name: "Unassigned filter", query: "q=orders" }]);
+    localStorage.setItem(oldKey, previous);
+    render(<SavedViews orgid="org" currentQuery="q=ledger" onApply={jest.fn()} />);
+    openMenu();
+    expect(await screen.findByText("No saved views yet")).toBeInTheDocument();
+    expect(localStorage.getItem(oldKey)).toBe(previous);
+  });
+
+  it("closes an unfinished view when the account changes and waits for an identity", async () => {
+    const props = { orgid: "org", currentQuery: "q=orders", onApply: jest.fn() };
+    const { rerender } = render(<SavedViews {...props} />);
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Save current view…" }));
+    fireEvent.change(await screen.findByLabelText("View name"), { target: { value: "Draft" } });
+    mockProfile.sub = "";
+    rerender(<SavedViews {...props} />);
+    expect(screen.queryByDisplayValue("Draft")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Views/ })).not.toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
   });
 
   it("limits the name field to the length the store accepts", async () => {

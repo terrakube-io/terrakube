@@ -3,6 +3,7 @@ import { defaultKeybindingsHandlerIgnore, tinykeys } from "tinykeys";
 import type { InputRef } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useBrowserAccount } from "@/hooks/useBrowserAccount";
 import { getOrgIdFromPathname } from "@/config/orgId";
 import { confirmApprove } from "@/modules/inbox/confirmApprove";
 import { findWaitingRuns } from "@/modules/projects/bulkWorkspaceActions";
@@ -30,7 +31,13 @@ const KIND_LABEL: Record<PaletteItem["kind"], string> = {
 };
 
 /** Cmd+K or Ctrl+K: jump to a page, organization, project or workspace by typing part of its name. */
-export default function CommandPalette({ organizations }: Props) {
+export default function CommandPalette(props: Props) {
+  const account = useBrowserAccount();
+  // Dispose of search results, pending actions and recent items together when the account changes.
+  return <Palette key={account} {...props} account={account} />;
+}
+
+function Palette({ organizations, account }: Props & { account?: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const currentOrgId = getOrgIdFromPathname(location.pathname) ?? null;
@@ -162,8 +169,13 @@ export default function CommandPalette({ organizations }: Props) {
         to: `/organizations/${org.id}/projects`,
       })),
     ];
-    if (!query.trim())
-      return [...loadRecents(), ...local.filter((item) => item.kind === "page" || item.kind === "organization")];
+    if (!query.trim()) {
+      const recent = loadRecents(account).filter((item) => {
+        const orgId = getOrgIdFromPathname(item.to);
+        return organizations.some((org) => org.id === orgId);
+      });
+      return [...recent, ...local];
+    }
     // A result can arrive twice (a project listed under two searches), but one row per thing is enough.
     const seen = new Set<string>();
     const unique = [...local.filter((item) => matchesQuery(item, query)), ...remote].filter((item) => {
@@ -173,7 +185,7 @@ export default function CommandPalette({ organizations }: Props) {
     });
     return rank(unique, query);
     // loadRecents reads storage, so it is re-read each time the palette opens.
-  }, [query, remote, organizations, currentOrgId, currentOrg, open]);
+  }, [query, remote, organizations, currentOrgId, currentOrg, open, account]);
 
   // The run waiting for approval on the workspace the selection is on, offered as an action under the results. The
   // lookup is per workspace and remembered, so moving along a list does not ask again for one already seen.
@@ -260,7 +272,7 @@ export default function CommandPalette({ organizations }: Props) {
   }, [active, shown]);
 
   const choose = (item: PaletteItem) => {
-    if (item.kind === "project" || item.kind === "workspace") rememberRecent(item);
+    if (item.kind === "project" || item.kind === "workspace") rememberRecent(account, item);
     close();
     if (item.run) {
       item.run();
