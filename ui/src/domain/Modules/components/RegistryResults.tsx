@@ -1,5 +1,5 @@
 import { CloudServerOutlined, CopyOutlined, DownloadOutlined, ExportOutlined } from "@ant-design/icons";
-import { Button, message, Table, Tag, Tooltip, type TableColumnsType } from "antd";
+import { App, Button, Table, Tag, Tooltip, type TableColumnsType } from "antd";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { copyValue } from "@/modules/utils/clipboard";
 import { relativeTime } from "@/modules/utils/dates";
@@ -89,6 +89,7 @@ function Usage({ item }: { item: RegistryEntry }) {
 }
 
 function CopySource({ item }: { item: RegistryEntry }) {
+  const { message } = App.useApp();
   const host = registryHostname("");
   if (!host || !item.source) return null;
   const address = `${host}/${item.source}`;
@@ -101,8 +102,8 @@ function CopySource({ item }: { item: RegistryEntry }) {
         icon={<CopyOutlined />}
         onClick={() =>
           copyValue(address).then(
-            () => message.success("Source address copied"),
-            () => message.error("Could not copy the source address")
+            () => message.success({ key: "registry-source", content: "Source address copied" }),
+            () => message.error({ key: "registry-source", content: "Could not copy the source address" })
           )
         }
       />

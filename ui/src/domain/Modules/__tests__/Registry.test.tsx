@@ -177,6 +177,21 @@ describe("Registry", () => {
     }
   });
 
+  it("keeps one copy notice across entries and replaces it when copying fails", async () => {
+    window._env_ = { ...previousEnv, REACT_APP_REGISTRY_URI: "https://registry.example.test" };
+    renderRegistry([moduleItem("m1", "network"), moduleItem("m2", "storage")]);
+    const network = await screen.findByRole("button", { name: "Copy source address for network/aws" });
+    const storage = screen.getByRole("button", { name: "Copy source address for storage/aws" });
+    await userEvent.click(network);
+    expect(await screen.findByText("Source address copied")).toBeVisible();
+    await userEvent.click(storage);
+    expect(screen.getAllByText("Source address copied")).toHaveLength(1);
+    jest.mocked(copyValue).mockRejectedValueOnce(new Error("Clipboard unavailable"));
+    await userEvent.click(network);
+    expect(await screen.findByText("Could not copy the source address")).toBeVisible();
+    expect(screen.queryByText("Source address copied")).not.toBeInTheDocument();
+  });
+
   it("starts at the requested page and size, then resets paging for a keyboard search", async () => {
     renderRegistry(
       Array.from({ length: 49 }, (_, i) => moduleItem("m-" + i, "network-" + (i + 1))),

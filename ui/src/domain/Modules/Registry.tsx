@@ -1,4 +1,4 @@
-import { Alert, Button, Flex, Spin, Tabs, Typography } from "antd";
+import { Alert, App, Button, Flex, Spin, Tabs, Typography } from "antd";
 import { ApiOutlined, AppstoreOutlined, CloudUploadOutlined, ExportOutlined, SearchOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
@@ -21,7 +21,11 @@ type Props = {
 export const Registry = (props: Props) => {
   const { orgid } = useParams<{ orgid: string }>();
   // Never carry a cached catalogue, an open publish dialog or pending reads across organizations.
-  return orgid ? <RegistryPage key={orgid} orgid={orgid} {...props} /> : null;
+  return orgid ? (
+    <App key={orgid} component={false}>
+      <RegistryPage orgid={orgid} {...props} />
+    </App>
+  ) : null;
 };
 
 function RegistryPage({ orgid, organizationName, setOrganizationName }: Props & { orgid: string }) {
