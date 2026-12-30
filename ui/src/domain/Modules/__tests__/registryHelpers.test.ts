@@ -37,6 +37,30 @@ describe("registryHostname", () => {
 });
 
 describe("parseProviderDescription", () => {
+  it("keeps words containing source and only removes the label next to a link", () => {
+    expect(
+      parseProviderDescription("Azure subscriptions and resource groups. Source: https://github.com/acme/x").text
+    ).toBe("Azure subscriptions and resource groups.");
+    expect(parseProviderDescription("Open source https://github.com/acme/x").text).toBe("Open source");
+    expect(parseProviderDescription("Source HTTPS://github.com/acme/x").source?.label).toBe("acme/x");
+    expect(parseProviderDescription("Source control for resources").text).toBe("Source control for resources");
+  });
+  it("uses the labelled repository even when the documentation link comes first", () => {
+    expect(
+      parseProviderDescription("Docs at https://docs.example.com/x. Source: https://github.com/org/repo.git")
+    ).toEqual({
+      text: "Docs at https://docs.example.com/x.",
+      source: { url: "https://github.com/org/repo", label: "org/repo" },
+    });
+  });
+
+  it("keeps a description with an unlabelled repository link readable", () => {
+    expect(parseProviderDescription("Storage resources. https://git.example.org/cloud/storage")).toEqual({
+      text: "Storage resources.",
+      source: { url: "https://git.example.org/cloud/storage", label: "cloud/storage" },
+    });
+  });
+
   it("drops a .git suffix so links built on the URL resolve", () => {
     expect(parseProviderDescription("Source: https://github.com/acme/terraform-provider-x.git").source).toEqual({
       url: "https://github.com/acme/terraform-provider-x",
