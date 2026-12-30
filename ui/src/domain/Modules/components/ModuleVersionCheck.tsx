@@ -85,9 +85,14 @@ export default function ModuleVersionCheck({ path, selected, lastRevision, versi
         // A status save can make this snapshot stale. Read it again on the next poll
         // without interrupting the running check or sending another sync request.
         const edits = versionEdits.current;
-        const { data } = await readModuleDocument(axiosAuxiliary, path, config, "refresh");
+        const data = await readModuleDocument(axiosAuxiliary, path, config, "refresh");
         if (signal.aborted) return;
         if (edits !== versionEdits.current) continue;
+        // A replica may reject preview fields before reporting that it has no revision.
+        if (data.features.sync !== "revision") {
+          finish({ message: QUEUED });
+          return;
+        }
         if (revision(data.data.attributes.refreshRevision) < completed) throw new Error("Version data is out of date.");
         finish(applyRefresh(data));
         return;

@@ -128,6 +128,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   const currentSelection = useRef<{ item: ModuleVersionItem; path: string } | undefined>(undefined);
   const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [module, setModule] = useState<ModuleModel>();
+  const [features, setFeatures] = useState<ModuleDocument["features"]>();
   const [moduleName, setModuleName] = useState("...");
   const [version, setVersion] = useState("...");
   const [allVersions, setAllVersions] = useState<ModuleVersionItem[]>([]);
@@ -150,10 +151,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   const navigate = useNavigate();
   const { permissions, loading: checkingPermissions } = useOrgPermissions();
   const canManage = Boolean(!checkingPermissions && permissions.manageModule && orgid && id && module?.id === id);
-  const action = canManage ? requestedAction : undefined;
+  const supported = requestedAction === "share" || requestedAction === "preview" ? features?.[requestedAction] : true;
+  const action = canManage && supported ? requestedAction : undefined;
   useEffect(() => {
-    if (!canManage) setAction(undefined);
-  }, [canManage]);
+    if (requestedAction && !action) setAction(undefined);
+  }, [requestedAction, action]);
 
   // Ant renders the menu in a portal. Keep focus on the trigger when its dialog or menu closes.
   useEffect(() => {
@@ -262,7 +264,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     loadModuleDetails(module!.attributes.registryPath, version, { submodule: name });
   };
 
-  const applySnapshot = ({ data, included }: ModuleDocument) => {
+  const applySnapshot = ({ data, included, features }: ModuleDocument) => {
     if (data.id !== id) throw new Error("The module response does not match this page.");
     const resources = included ?? [];
     const versions = resources
@@ -271,6 +273,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
       .map((item) => ({ id: item.id, ...item.attributes }))
       .sort((a, b) => compareDefaultVersions(a.version, b.version));
     setModule(data);
+    setFeatures(features);
     setModuleName(data.attributes.name);
     setVCSProvider(resources.find((item) => item.type === "vcs")?.attributes.vcsType);
     setAllVersions(versions);
@@ -328,7 +331,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     setError(null);
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
     readModuleDocument(axiosInstance, modulePath, { signal }, "load")
-      .then(({ data }) => {
+      .then((data) => {
         if (signal.aborted) return;
         const versions = applySnapshot(data);
         showVersion(data.data.attributes.registryPath, defaultVersion(versions), versions);
@@ -455,6 +458,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
 
   const count = (label: string, items?: unknown[]) => (items?.length ? `${label} (${items.length})` : label);
 
+  const unavailable = [];
+  if (!features?.sync) unavailable.push("version checks");
+  if (!features?.preview) unavailable.push("preview publishing");
+  if (!features?.share) unavailable.push("sharing");
+
   return (
     <PageWrapper
       title={moduleName}
@@ -512,30 +520,32 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                     if (domEvent.type === "keydown") domEvent.preventDefault();
                   },
                   items: [
-                    ...(canManage
+                    ...(canManage && features?.preview
+                      ? [{ key: "preview", label: "Publish preview…", onClick: () => setAction("preview") }]
+                      : []),
+                    ...(canManage && selectedVersion
                       ? [
-                          { key: "preview", label: "Publish preview…", onClick: () => setAction("preview") },
-                          ...(selectedVersion
-                            ? [
-                                {
-                                  key: "status",
-                                  label: (
-                                    <span className="registry-module-status-label">
-                                      Change status of version {version}…
-                                    </span>
-                                  ),
-                                  onClick: () => setAction("status"),
-                                },
-                              ]
-                            : []),
+                          {
+                            key: "status",
+                            label: (
+                              <span className="registry-module-status-label">Change status of version {version}…</span>
+                            ),
+                            onClick: () => setAction("status"),
+                          },
+                        ]
+                      : []),
+                    ...(canManage && features?.share
+                      ? [
                           {
                             key: "share",
                             label: "Share module…",
                             icon: <ShareAltOutlined aria-hidden="true" />,
                             onClick: () => setAction("share"),
                           },
-                          { type: "divider" as const },
                         ]
+                      : []),
+                    ...(canManage && (features?.preview || selectedVersion || features?.share)
+                      ? [{ type: "divider" as const }]
                       : []),
                     {
                       key: "delete",
@@ -575,6 +585,12 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
             </div>
           </header>
 
+          {canManage && unavailable.length > 0 && (
+            <Typography.Paragraph className="registry-detail-description" role="note">
+              Reload this page after the API upgrade to use {new Intl.ListFormat("en").format(unavailable)}.
+            </Typography.Paragraph>
+          )}
+
           {attributes.description && (
             <Typography.Paragraph type="secondary" className="registry-detail-description">
               {attributes.description}
@@ -606,7 +622,8 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                 </Typography.Title>
                 {!selectedVersion ? (
                   <Typography.Paragraph type="secondary">
-                    No versions published. Push a matching version tag and check for new versions.
+                    No versions published. Push a matching version tag and{" "}
+                    {features?.sync ? "check for new versions." : "reload once the version is indexed."}
                   </Typography.Paragraph>
                 ) : selectedVersion.status === "removed" ? (
                   <Typography.Paragraph type="secondary">
@@ -848,22 +865,24 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                   <span className="registry-rail-label">Versions</span>
                   <span>{allVersions.length}</span>
                 </li>
-                <li>
-                  <span className="registry-rail-label">Last checked</span>
-                  <span title={attributes.lastRefresh ?? undefined}>
-                    {attributes.lastRefresh ? relativeTime(attributes.lastRefresh) : "Not yet"}
-                  </span>
-                  {canManage && (
-                    <ModuleVersionCheck
-                      versionEdits={versionEdits}
-                      path={modulePath}
-                      selected={version}
-                      lastRevision={attributes.refreshRevision}
-                      onView={(v) => showVersion(attributes.registryPath, v, allVersions)}
-                      onRefresh={refreshVersions}
-                    />
-                  )}
-                </li>
+                {features?.sync && (
+                  <li>
+                    <span className="registry-rail-label">Last checked</span>
+                    <span title={attributes.lastRefresh ?? undefined}>
+                      {attributes.lastRefresh ? relativeTime(attributes.lastRefresh) : "Not yet"}
+                    </span>
+                    {canManage && (
+                      <ModuleVersionCheck
+                        versionEdits={versionEdits}
+                        path={modulePath}
+                        selected={version}
+                        lastRevision={attributes.refreshRevision}
+                        onView={(v) => showVersion(attributes.registryPath, v, allVersions)}
+                        onRefresh={refreshVersions}
+                      />
+                    )}
+                  </li>
+                )}
                 {(attributes.updatedDate || attributes.createdDate) && (
                   <li>
                     <span className="registry-rail-label">{attributes.updatedDate ? "Updated" : "Published"}</span>
