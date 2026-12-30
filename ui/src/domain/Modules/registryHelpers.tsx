@@ -2,6 +2,8 @@ import { CloudOutlined } from "@ant-design/icons";
 import { FaAws, FaGoogle } from "@/config/iconList";
 import { VscAzure } from "react-icons/vsc";
 
+export const REGISTRY_ADDRESS_MISSING = "Ask your administrator to configure the registry address.";
+
 // Logos take the text color of their tile so they stay visible in both themes.
 export function providerIcon(provider?: string) {
   switch (provider?.toLowerCase()) {
@@ -26,11 +28,12 @@ export function moduleBlockLabel(name: string): string {
   return /^[A-Za-z_]/.test(label) ? label : `module_${label}`;
 }
 
-export function registryHostname(): string {
+export function registryHostname(fallback = "registry.example.com"): string {
   try {
-    return new URL(window._env_.REACT_APP_REGISTRY_URI).host;
+    const uri = new URL(window._env_.REACT_APP_REGISTRY_URI);
+    return uri.protocol === "https:" || uri.protocol === "http:" ? uri.host : fallback;
   } catch {
-    return "registry.example.com";
+    return fallback;
   }
 }
 

@@ -74,6 +74,14 @@ async function confirmImport() {
   });
 }
 
+it("withholds public provider installation without a configured registry address", async () => {
+  window._env_.REACT_APP_REGISTRY_URI = "ftp://registry.example.test";
+  openProvider();
+  expect(await screen.findByText(/configure the registry address/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/registry\.example\.com/)).not.toBeInTheDocument();
+});
+
 it("withholds import and the source address until the organization name loads", async () => {
   openProvider("");
   expect(await screen.findByRole("button", { name: "Add to Terrakube" })).toBeDisabled();

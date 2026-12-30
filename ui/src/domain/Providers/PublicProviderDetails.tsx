@@ -9,7 +9,7 @@ import { relativeTime } from "@/modules/utils/dates";
 import { formatCount } from "@/modules/utils/formatCount";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
 import { compareDefaultVersions, isPrerelease, versionLabel, versionSelectProps } from "../Modules/registryHelpers";
-import { providerConfiguration } from "./providerConfiguration";
+import { providerAddressHint, providerConfiguration } from "./providerConfiguration";
 import {
   getProviderVersions,
   getPublicProvider,
@@ -286,7 +286,7 @@ export const PublicProviderDetails = ({ organizationName }: Props) => {
             <Alert type="info" showIcon title="No supported platform packages are available for this provider." />
           ) : !configuration ? (
             <Typography.Paragraph type="secondary" role="status">
-              The provider address will appear once the organization name loads.
+              {providerAddressHint(organizationName)}
             </Typography.Paragraph>
           ) : (
             <section className="public-provider-section">

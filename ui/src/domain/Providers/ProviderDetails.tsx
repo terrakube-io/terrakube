@@ -41,7 +41,7 @@ import {
   updateVersionProtocols,
   updateVersionStatus,
 } from "./providerService";
-import { providerConfiguration } from "./providerConfiguration";
+import { providerAddressHint, providerConfiguration } from "./providerConfiguration";
 import { ProviderModel } from "./types";
 import {
   isInstallableVersion,
@@ -378,7 +378,7 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
                 </Typography.Title>
                 {!configuration ? (
                   <Typography.Paragraph type="secondary" role="status">
-                    The provider address will appear once the organization name loads.
+                    {providerAddressHint(organizationName)}
                   </Typography.Paragraph>
                 ) : selected?.status === "removed" ? (
                   <Typography.Paragraph type="secondary">

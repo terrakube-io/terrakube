@@ -153,6 +153,7 @@ describe("ProviderDocs", () => {
       await screen.findByText("2.0.0-rc.2 (prerelease)", { selector: ".ant-select-item-option-content" })
     );
     expect(screen.getByTestId("location")).toHaveTextContent(`${base}/2.0.0-rc.2`);
+    expect(await screen.findByText("Version 2.0.0-rc.2 has no documentation.")).toBeVisible();
   });
 
   it("switches version: the address, the navigation, and the page change", async () => {
