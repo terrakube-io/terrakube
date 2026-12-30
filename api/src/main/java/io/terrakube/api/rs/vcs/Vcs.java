@@ -8,6 +8,7 @@ import java.util.UUID;
 import com.yahoo.elide.annotation.*;
 import io.terrakube.api.rs.hooks.vcs.VcsCallbackHook;
 import io.terrakube.api.rs.hooks.vcs.VcsOAuthSettingsHook;
+import io.terrakube.api.rs.hooks.vcs.VcsUrlValidationHook;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
@@ -34,6 +35,8 @@ import io.terrakube.api.rs.workspace.Workspace;
 @UpdatePermission(expression = "team manage vcs")
 @DeletePermission(expression = "team manage vcs")
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsCallbackHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsUrlValidationHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsUrlValidationHook.class)
 @Include(rootLevel = false)
 @Getter
 @Setter
@@ -122,6 +125,7 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "refresh_failures")
     private Integer refreshFailures;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "redirect_url")
     private String redirectUrl;
 

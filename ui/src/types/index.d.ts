@@ -7,6 +7,7 @@ declare global {
       REACT_APP_BASE_PATH?: string;
       REACT_APP_SCOPE: string;
       REACT_APP_TERRAKUBE_API_URL: string;
+      REACT_APP_VCS_ALLOW_HTTP_LOOPBACK?: string;
       REACT_APP_TERRAKUBE_SEND_COOKIES?: string;
       REACT_APP_ENABLE_GRAVATAR?: string;
       REACT_APP_TERRAKUBE_VERSION: string;

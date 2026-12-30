@@ -265,6 +265,43 @@ describe("VCS providers", () => {
     expect(attrs).not.toHaveProperty("connectionType");
   });
 
+  it("lets a manager repair a hidden legacy API URL without changing the provider default", async () => {
+    get.mockResolvedValueOnce({ data: { data: provider({ endpoint: null, apiUrl: "/relative" }) } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    const api = await screen.findByDisplayValue("/relative");
+    expect(api).toBeVisible();
+    expect(screen.getByLabelText("HTTPS URL")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    expect(await screen.findByText(/Use an HTTPS VCS base URL/)).toBeVisible();
+    expect(axiosInstance.patch).not.toHaveBeenCalled();
+    fireEvent.change(api, { target: { value: "https://api.github.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes).toMatchObject({
+      endpoint: null,
+      apiUrl: "https://api.github.com",
+    });
+  });
+
+  it("warns before replacing a legacy return URL outside the UI origin", async () => {
+    get.mockResolvedValueOnce({ data: { data: provider({ redirectUrl: "https://other.example.org/return" }) } });
+    renderAt(
+      "/organizations/org-1/settings/vcs/v1",
+      "/organizations/:orgid/settings/vcs/:vcsid",
+      <VCSSettings vcsMode="edit" vcsId="v1" />
+    );
+    expect(await screen.findByText(/reset the invalid return URL/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Update VCS provider" }));
+    await waitFor(() => expect(axiosInstance.patch).toHaveBeenCalledTimes(1));
+    expect((axiosInstance.patch as jest.Mock).mock.calls[0][1].data.attributes.redirectUrl).toBe(
+      "https://terrakube.test/organizations/org-1/settings/vcs"
+    );
+  });
+
   it("keeps the saved OAuth secret when renaming a legacy provider", async () => {
     get.mockResolvedValueOnce({
       data: { data: provider({ vcsType: "BITBUCKET", connectionType: null, status: "COMPLETED" }) },
@@ -360,6 +397,17 @@ describe("VCS providers", () => {
         expect.anything()
       )
     );
+  });
+
+  it.each(["PENDING", "COMPLETED"])("blocks unsafe legacy %s connections before requesting state", async (status) => {
+    get.mockResolvedValueOnce({ data: { data: [provider({ status, endpoint: "javascript:void(0)" })] } });
+    const errorSpy = jest.spyOn(message, "error");
+    renderList();
+    const button = await screen.findByRole("button", { name: /connect to/i });
+    fireEvent.click(button);
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("HTTPS VCS base URL")));
+    expect(axiosInstance.post).not.toHaveBeenCalled();
+    expect(button).toBeEnabled();
   });
 
   it("asks the API for a one-time OAuth state when Connect is clicked", async () => {
@@ -703,6 +751,80 @@ describe("Add VCS provider", () => {
     expect(getConnectUrl(VcsType.GITLAB, "id", "cb", "https://git.example.com")).toMatch(
       /^https:\/\/git\.example\.com\/oauth\/authorize\?client_id=id/
     );
+  });
+
+  it("uses the provider default when no endpoint is configured", () => {
+    expect(getConnectUrl(VcsType.GITHUB, "id", "cb", "   ")).toMatch(
+      /^https:\/\/github\.com\/login\/oauth\/authorize\?client_id=id/
+    );
+  });
+
+  it.each([
+    "javascript:void(0)",
+    "data:text/plain,test",
+    "file:///tmp/provider",
+    "/relative/provider",
+    "https://user:pass@git.example.com",
+    "https://@git.example.com",
+    "https://:@git.example.com",
+    "http://git.example.com",
+    "http://localhost:8080",
+    "http://127.0.0.1",
+    "http://[::1]:8080",
+    "https://git.example.com?x=1",
+    "https://git.example.com#fragment",
+    "https:provider",
+    "//git.example.com",
+  ])("refuses an invalid stored endpoint before requesting OAuth state: %s", async (endpoint) => {
+    const calls = (axiosInstance.post as jest.Mock).mock.calls.length;
+    expect(() => getConnectUrl(VcsType.GITHUB, "id", "cb", endpoint)).toThrow("HTTPS VCS base URL");
+    await expect(startVcsConnect("v1", VcsType.GITHUB, "id", "cb", endpoint)).rejects.toThrow("HTTPS VCS base URL");
+    expect((axiosInstance.post as jest.Mock).mock.calls).toHaveLength(calls);
+  });
+
+  it.each([
+    [VcsType.GITHUB, "/login/oauth/authorize"],
+    [VcsType.GITLAB, "/oauth/authorize"],
+    [VcsType.BITBUCKET, "/site/oauth2/authorize"],
+    [VcsType.AZURE_DEVOPS, "/oauth2/authorize"],
+  ] as const)("preserves self-hosted %s base paths and encoded parameters", (type, path) => {
+    const url = new URL(
+      getConnectUrl(type, "id&key", "https://app.example.com/cb", "https://git.example.com:8443/org/", "state&value")
+    );
+    expect(url.origin).toBe("https://git.example.com:8443");
+    expect(url.pathname).toBe("/org" + path);
+    expect(url.searchParams.get("client_id")).toBe("id&key");
+    expect(url.searchParams.get("state")).toBe("state&value");
+    expect(url.search).not.toContain("&&");
+    if (type === VcsType.BITBUCKET) expect(url.searchParams.getAll("response_type")).toEqual(["code"]);
+  });
+
+  it("permits only explicit loopback addresses in development when enabled", () => {
+    const original = window._env_;
+    window._env_ = { ...original, REACT_APP_VCS_ALLOW_HTTP_LOOPBACK: "true" };
+    try {
+      for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+        const origin = `http://${host}:8080`;
+        expect(new URL(getConnectUrl(VcsType.GITLAB, "id", "cb", origin)).origin).toBe(origin);
+      }
+      for (const host of ["git.example.com", "127.1", "localhost.example.com", "localhost@localhost"]) {
+        expect(() => getConnectUrl(VcsType.GITLAB, "id", "cb", `http://${host}`)).toThrow("HTTPS VCS base URL");
+      }
+    } finally {
+      window._env_ = original;
+    }
+  });
+
+  it("ignores the loopback development setting in a production build", () => {
+    const original = window._env_;
+    const environment = jest.replaceProperty(process, "env", { ...process.env, NODE_ENV: "production" });
+    window._env_ = { ...original, REACT_APP_VCS_ALLOW_HTTP_LOOPBACK: "true" };
+    try {
+      expect(() => getConnectUrl(VcsType.GITHUB, "id", "cb", "http://localhost:8080")).toThrow("HTTPS VCS base URL");
+    } finally {
+      environment.restore();
+      window._env_ = original;
+    }
   });
 
   it("starts every OAuth connection with a one-time state from the API", async () => {
