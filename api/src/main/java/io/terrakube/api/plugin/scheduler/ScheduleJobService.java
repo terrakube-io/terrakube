@@ -165,6 +165,10 @@ public class ScheduleJobService {
      * last dispatch (see {@link QueueWakeSignals}). A head whose executor is still busy just fails
      * its dispatch and keeps waiting.
      */
+    public void wakeAgent(String agentId) {
+        wakeQueueHeads("agent:" + agentId);
+    }
+
     public void wakeQueueHead() {
         wakeQueueHeads(null);
     }

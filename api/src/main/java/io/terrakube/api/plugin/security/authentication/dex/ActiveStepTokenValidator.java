@@ -27,6 +27,10 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
 
     @Override
     public OAuth2TokenValidatorResult validate(Jwt token) {
+        if (token.hasClaim("pullAttempt") && stepRepository.countActivePullAttempt(token.getClaimAsString("pullAttempt"),
+                token.getClaimAsString("stepId"), System.currentTimeMillis()) != 1) {
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Inactive pull assignment", null));
+        }
         InternalTokenType tokenType = InternalTokenClassifier.classify(token.getClaims());
         if (tokenType != InternalTokenType.WORKSPACE_EXECUTOR) {
             return OAuth2TokenValidatorResult.success();

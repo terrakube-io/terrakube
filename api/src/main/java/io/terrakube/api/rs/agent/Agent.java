@@ -17,6 +17,8 @@ import java.util.UUID;
 @UpdatePermission(expression = "user is a superuser")
 @DeletePermission(expression = "user is a superuser")
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.DELETE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = AgentReferenceHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = AgentModeHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = AgentModeHook.class)
 @Include(rootLevel = false)
 @Getter
 @Setter
@@ -30,6 +32,16 @@ public class Agent {
 
     @Column(name = "name")
     private String name;
+
+    public enum DispatchMode { PUSH, PULL }
+
+    @UpdatePermission(expression = "NONE")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "dispatch_mode", nullable = false)
+    private DispatchMode dispatchMode = DispatchMode.PUSH;
+
+    @Column(name = "max_concurrency", nullable = false)
+    private int maxConcurrency = 1;
 
     @Column(name = "url")
     private String url;

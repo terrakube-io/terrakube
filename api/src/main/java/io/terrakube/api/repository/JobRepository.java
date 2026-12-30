@@ -601,6 +601,9 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
             PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + ") AS q GROUP BY q.target")
     List<Object[]> findQueueHeadRowsPerTargetExecutable();
 
+    @Query("SELECT COUNT(j.id)" + PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + " AND " + JOB_TARGET + " = :target")
+    long pullDemand(@Param("target") String target);
+
     /** {@link #findQueueHeadRowsPerTargetExecutable()} without the jobs in dispatch-retry backoff. */
     @Query("SELECT q.target, MIN(q.id) FROM (SELECT j.id AS id, " + JOB_TARGET + " AS target" +
             PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + " AND " + JOB_NOT_DEFERRED + ") AS q GROUP BY q.target")

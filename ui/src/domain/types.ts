@@ -757,7 +757,9 @@ export type Agent = {
 export type AgentAttributes = {
   name: string;
   description: string;
-  url: string;
+  url?: string | null;
+  dispatchMode?: "PUSH" | "PULL";
+  maxConcurrency?: number;
 };
 
 // States

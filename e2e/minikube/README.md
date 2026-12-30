@@ -42,3 +42,35 @@ Copy the printed evidence directory outside Git before cleanup. Compare medians 
 loads over 2 seconds, interactions over 1 second and slowdowns over both 20% and 200 ms. Repeat flagged cases.
 Keep only sanitized screenshots and aggregate results for the PR. Use the helper's cleanup command with
 `TK_PROFILE=tk-4041` and the matching profile argument.
+
+## Outbound pull executor
+
+Use a disposable, Calico-enabled `tk-pull-3526` lab with the branch builds and its
+private kubeconfig. Deploy the central chart with two API replicas, one push
+executor, zero-secret execution and `api.pullEnabled=true`. Use the seeded simple
+organization and the local administrator. Install the chart's pull-executor example
+as release `remote` in a fresh `terrakube-pull` namespace with three replicas,
+the branch executor image, lab HTTPS API and registry domains, lab CA, and
+registration Secret named `enrollment`. The test creates that Secret. The remote
+release can be installed without waiting until the Secret exists.
+
+Run only against a dedicated lab. The test replaces the enrollment Secret, sets
+namespace network policy, restarts the Deployment and replaces one idle Pod.
+Record the UID when creating the empty namespace. Never adopt an existing namespace.
+
+```sh
+state="$HOME/.local/state/terrakube-minikube/tk-pull-3526"
+export KUBECONFIG="$state/kubeconfig"
+test "$(kubectl config current-context)" = tk-pull-3526
+kubectl create namespace terrakube-pull -o jsonpath='{.metadata.uid}' > "$state/pull-uid"
+# Install the remote release with lab-specific values here.
+cd e2e
+npx playwright test -c minikube/playwright-3526.config.ts
+```
+
+The test requires Chrome, kubectl and Terraform 1.16.1. It creates a new Agent
+through the UI and workspaces through the API. Terraform uses a built-in resource
+and a bounded sleep on three test workspaces to make concurrent execution
+observable. The lab directory contains credentials. Publish only inspected
+screenshots. Revoke enrollment and metrics credentials and use the lab cleanup
+command after collecting evidence.

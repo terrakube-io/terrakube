@@ -253,6 +253,10 @@ public class ScheduleJob implements org.quartz.Job {
         return doRunExecution(job, true);
     }
 
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+
     private boolean doRunExecution(Job job, boolean refreshWorkspace) {
         int jobId = job.getId();
         Optional<InactiveJobsProperties.Expiry> expired = inactiveJobsProperties.expiryOf(job, new Date(System.currentTimeMillis()), jobRepository);
@@ -286,6 +290,8 @@ public class ScheduleJob implements org.quartz.Job {
             }
             return true;
         }
+
+        if (pull != null && pull.holds(job.getWorkspace().getId().toString())) return false;
 
         // The apply job created for a "terrakube apply" PR comment locks the workspace itself
         // (see WebhookService.handlePrCommentCommand) to keep other jobs out while it runs. Without

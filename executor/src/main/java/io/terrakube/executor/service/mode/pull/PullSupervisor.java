@@ -1,0 +1,158 @@
+package io.terrakube.executor.service.mode.pull;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Date;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+/** Runs separately from the Spring worker. Only the enrollment init container sees the enrollment Secret. */
+public final class PullSupervisor {
+    static final Path BUS = Path.of("/run/terrakube-work");
+    private static final Path IDENTITY = Path.of("/run/terrakube-id");
+    private final ObjectMapper json = new ObjectMapper();
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final URI endpoint;
+    private PrivateKey key;
+    private String runner;
+
+    public PullSupervisor(String api) {
+        endpoint = URI.create(api + "/executor/v1/");
+        if (!"https".equals(endpoint.getScheme()) || endpoint.getHost() == null || endpoint.getUserInfo() != null
+                || endpoint.getQuery() != null || endpoint.getFragment() != null) throw new IllegalArgumentException("HTTPS required");
+    }
+
+    static KeyPair generate() throws Exception {
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        return generator.generateKeyPair();
+    }
+
+    static void publish(Path file, String content) throws Exception {
+        Path temp = Files.createTempFile(file.getParent(), "pending", ".tmp");
+        Files.writeString(temp, content);
+        Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    static String proof(PrivateKey key, String subject, String action, String argument) throws Exception {
+        long now = System.currentTimeMillis();
+        var token = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), new JWTClaimsSet.Builder()
+                .subject(subject).audience("terrakube-pull-v1").jwtID(UUID.randomUUID().toString())
+                .issueTime(new Date(now)).expirationTime(new Date(now + 60000))
+                .claim("action", action).claim("argument", argument).build());
+        token.sign(new RSASSASigner(key));
+        return token.serialize();
+    }
+
+    public void enroll() throws Exception {
+        Path pair = IDENTITY.resolve("key");
+        if (!Files.exists(pair)) {
+            var keys = generate();
+            publish(pair, Base64.getEncoder().encodeToString(keys.getPrivate().getEncoded()) + "\n"
+                    + Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()));
+        }
+        loadKey();
+        String pub = Files.readAllLines(pair).get(1);
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(
+                pub.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String request = json.writeValueAsString(Map.of("publicKey",pub,"proof",proof(key,hash,"register","")));
+        var response = client.send(HttpRequest.newBuilder(endpoint.resolve("register")).timeout(Duration.ofSeconds(15))
+                .header("Content-Type","application/json").header("X-Enrollment", Files.readString(
+                        Path.of("/run/terrakube-enroll/token")).strip()).POST(HttpRequest.BodyPublishers.ofString(request)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) throw new IllegalStateException("Registration failed: " + response.statusCode());
+        publish(IDENTITY.resolve("id"), UUID.fromString(json.readTree(response.body()).path("id").asText()).toString());
+    }
+
+    private void loadKey() throws Exception {
+        byte[] pkcs8 = Base64.getDecoder().decode(Files.readAllLines(IDENTITY.resolve("key")).getFirst());
+        key = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
+    }
+
+    private HttpResponse<String> post(String action, String argument) throws Exception {
+        return client.send(HttpRequest.newBuilder(endpoint.resolve("work/" + action)).timeout(Duration.ofSeconds(40))
+                .header("X-Runner", runner).header("X-Proof", proof(key, runner, action, argument))
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    public void supervise() throws Exception {
+        loadKey();
+        runner = Files.readString(IDENTITY.resolve("id"));
+        System.out.println("Pull runner " + runner + " ready");
+        while (!Thread.currentThread().isInterrupted()) {
+            try {
+                cycle();
+            } catch (java.io.IOException failure) {
+                System.err.println("Pull transport unavailable, retrying");
+                Thread.sleep(ThreadLocalRandom.current().nextLong(2000, 6000));
+            }
+        }
+    }
+
+    private void cycle() throws Exception {
+        Path active = IDENTITY.resolve("active");
+        if (Files.exists(active)) {
+            String offer = Files.readString(active);
+            Path done = BUS.resolve("done-" + offer);
+            boolean finished = Files.exists(done);
+            Path pulse = BUS.resolve("live-" + offer);
+            Path activity = Files.exists(pulse) ? pulse : active;
+            if (!finished && System.currentTimeMillis() - Files.getLastModifiedTime(activity).toMillis() > 30000) {
+                throw new IllegalStateException("Worker lost, leaving assignment for reconciliation");
+            }
+            if (post(finished ? "complete" : "heartbeat", offer).statusCode() != 200) {
+                throw new IllegalStateException("Lost assignment ownership");
+            }
+            if (finished) {
+                Files.delete(active);
+                Files.deleteIfExists(pulse);
+                Files.delete(done);
+            } else Thread.sleep(10000);
+            return;
+        }
+        Path ready = BUS.resolve("ready");
+        if (!Files.exists(ready)) {
+            Thread.sleep(500);
+            return;
+        }
+        if (!Files.isRegularFile(ready, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.size(ready) > 1024) {
+            throw new IllegalStateException("Invalid worker response key");
+        }
+        String worker = Files.readString(ready);
+        var response = post("request", worker);
+        if (response.statusCode() == 204) return;
+        if (response.statusCode() != 200) {
+            Thread.sleep(5000);
+            return;
+        }
+        String offer = UUID.fromString(json.readTree(response.body()).path("assignmentId").asText()).toString();
+        if (!worker.equals(Files.readString(ready))) return;
+        var claim = post("claim", offer);
+        if (claim.statusCode() != 200) return;
+        publish(active, offer);
+        publish(BUS.resolve("context"), claim.body());
+        publish(BUS.resolve("start"), offer);
+    }
+}

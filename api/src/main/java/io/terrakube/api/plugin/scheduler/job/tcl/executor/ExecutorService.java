@@ -70,6 +70,9 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class ExecutorService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+
 
     private static final String EPHEMERAL_EXECUTOR_FLAG = "TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR";
     static final String PLAN_ARTIFACTS_VARIABLE = "TERRAKUBE_PLAN_ARTIFACTS";
@@ -160,6 +163,12 @@ public class ExecutorService {
      */
     public void execute(Job job, String stepId, Flow flow, BooleanSupplier persistentPoolAdmission)
             throws ExecutionException {
+        var destination = ExecutionSettings.agent(job.getWorkspace());
+        if (destination != null && destination.getDispatchMode() == io.terrakube.api.rs.agent.Agent.DispatchMode.PULL
+                && (!destination.getOrganization().getId().equals(job.getOrganization().getId())
+                    || !pull.available(destination, stepId))) {
+            throw new DispatchNotClaimedException("Waiting for a pull runner");
+        }
         log.info("Pending Job: {} WorkspaceId: {}", job.getId(), job.getWorkspace().getId());
 
         ExecutorContext executorContext = ExecutorContext.builder().build();
@@ -373,6 +382,12 @@ public class ExecutorService {
                     job.getId(), stepId));
         }
         try {
+            var agent = ExecutionSettings.agent(job.getWorkspace());
+            if (agent != null && agent.getDispatchMode() == io.terrakube.api.rs.agent.Agent.DispatchMode.PULL) {
+                pull.send(agent, executorContext);
+                // The durable offer protects this step. Only its authenticated redemption advances the job.
+                throw new DispatchNotClaimedException("Waiting for pull acceptance");
+            }
             if (ephemeral) {
                 ephemeralExecutorService.send(job, executorContext);
             } else {

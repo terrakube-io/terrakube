@@ -22,12 +22,23 @@ public class AgentReferenceHook implements LifeCycleHook<Agent> {
     private final ProjectRepository projects;
     private final WorkspaceRepository workspaces;
     private final ExecutionModeGuard guard;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
     @Override
     public void execute(Operation operation, TransactionPhase phase, Agent agent, RequestScope scope,
             Optional<ChangeSpec> changes) {
         if (agent.getOrganization() != null) {
             guard.lockOrganization(agent.getOrganization());
+        }
+        if (agent.getDispatchMode() == Agent.DispatchMode.PULL) {
+            String id = agent.getId().toString();
+            db.update("update pull_authority set enrollment=null where agent_id=?", id);
+            db.update("update pull_runner set runner_state='REVOKED',poll_until=0 where agent_id=?", id);
+            if (db.queryForObject("select count(*) from pull_assignment where agent_id=? and phase in ('OFFERED','ACCEPTED','ORPHANED')",
+                    Integer.class, id) != 0) {
+                throw new AgentReferenceException("Reconcile outstanding assignments before removing this agent");
+            }
+            db.update("delete from pull_authority where agent_id=?", id);
         }
         if (organizations.existsByDefaultAgent(agent) || projects.existsByDefaultAgent(agent)
                 || workspaces.countAllByAgentId(agent.getId().toString()) > 0) {

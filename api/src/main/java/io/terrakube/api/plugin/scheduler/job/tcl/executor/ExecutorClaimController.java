@@ -80,14 +80,18 @@ public class ExecutorClaimController {
             return unauthorizedNoStore();
         }
 
+        return hydrate(context, publicKey, null);
+    }
+
+    public ResponseEntity<EnvelopeCrypto.EncryptedEnvelope> hydrate(ExecutorContext context, RSAPublicKey publicKey, String attempt) {
         Job active = activeExecutionClaim(context);
         if (active == null) return unauthorizedNoStore();
         boolean rejected = active.getStatus() == JobStatus.rejected;
         long deadline = tokenMintingService.deadline(rejected);
         var workspaceToken = tokenMintingService.scoped("state", context.getOrganizationId(),
-                context.getWorkspaceId(), context.getJobId(), context.getStepId(), deadline);
+                context.getWorkspaceId(), context.getJobId(), context.getStepId(), deadline, attempt);
         var serviceToken = tokenMintingService.scoped(rejected ? "reject" : "service", context.getOrganizationId(),
-                null, context.getJobId(), context.getStepId(), deadline);
+                null, context.getJobId(), context.getStepId(), deadline, attempt);
         context.setWorkspaceToken(workspaceToken.token());
         context.setExecutorServiceToken(serviceToken.token());
         context.setExecutorServiceTokenExpiresAtEpochSeconds(serviceToken.expiresAtEpochSeconds());
@@ -153,7 +157,7 @@ public class ExecutorClaimController {
             workspace = job.getWorkspace().getId().toString();
         }
         var refreshed = tokenMintingService.scoped(purpose, job.getOrganization().getId().toString(),
-                workspace, String.valueOf(job.getId()), stepId, deadline.longValue());
+                workspace, String.valueOf(job.getId()), stepId, deadline.longValue(), (String) claims.get("pullAttempt"));
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())

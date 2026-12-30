@@ -291,6 +291,27 @@
           "optional": false
         },
         {
+          "name": "dispatchMode",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "PUSH",
+              "PULL"
+            ]
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "maxConcurrency",
+          "type": {
+            "kind": "number",
+            "format": "int32"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "name",
           "type": {
             "kind": "string"

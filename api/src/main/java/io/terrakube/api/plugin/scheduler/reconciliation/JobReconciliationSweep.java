@@ -304,7 +304,12 @@ public class JobReconciliationSweep implements org.quartz.Job {
     // heartbeatGracePeriod so a freshly-dispatched job gets a full refresh cycle first. Unlike
     // most Redis errors elsewhere in this codebase, an unreachable Redis here does nothing rather
     // than assuming the job is dead - presuming a live job dead risks failing it mid-apply.
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+
     private void failIfExecutorHeartbeatExpired(Job job, boolean redisRecentlyRestarted) {
+        if (pull != null && pull.owns(job.getId())) return;
         if (job.getUpdatedDate() == null) {
             return;
         }

@@ -82,6 +82,10 @@ public class InternalTokenMintingService {
     private int registryMinutes = 15;
 
     public MintedToken scoped(String purpose, String org, String workspace, String job, String step, long deadline) {
+        return scoped(purpose, org, workspace, job, step, deadline, null);
+    }
+
+    public MintedToken scoped(String purpose, String org, String workspace, String job, String step, long deadline, String attempt) {
         int minutes = switch (purpose) {
             case "registry" -> registryMinutes;
             case "state", "remote-state-read" -> workspaceTokenTtlMinutes;
@@ -90,15 +94,15 @@ public class InternalTokenMintingService {
             case "service", "reject" -> executorServiceTokenTtlMinutes;
             default -> throw new IllegalArgumentException("Unknown token purpose");
         };
-        return sign(minutes, org, workspace, job, step, purpose, deadline);
+        return sign(minutes, org, workspace, job, step, purpose, deadline, attempt);
     }
 
     private MintedToken sign(int ttlMinutes, String organizationId, String workspaceId, String jobId, String stepId) {
-        return sign(ttlMinutes, organizationId, workspaceId, jobId, stepId, null, Long.MAX_VALUE);
+        return sign(ttlMinutes, organizationId, workspaceId, jobId, stepId, null, Long.MAX_VALUE, null);
     }
 
     private MintedToken sign(int ttlMinutes, String organizationId, String workspaceId, String jobId,
-                             String stepId, String purpose, long deadline) {
+                             String stepId, String purpose, long deadline, String attempt) {
         Instant now = Instant.now();
         Instant expiresAt = Instant.ofEpochSecond(Math.min(deadline, now.plus(ttlMinutes, ChronoUnit.MINUTES).getEpochSecond()));
         if (!expiresAt.isAfter(now)) throw new IllegalArgumentException("Execution expired");
@@ -128,6 +132,7 @@ public class InternalTokenMintingService {
         }
         if (stepId != null && !stepId.isBlank()) {
             builder.claim("stepId", stepId);
+            if (attempt != null) builder.claim("pullAttempt", attempt);
         }
 
         return new MintedToken(builder.signWith(signingKey).compact(), expiresAt.getEpochSecond());
