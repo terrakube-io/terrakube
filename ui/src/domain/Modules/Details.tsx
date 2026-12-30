@@ -348,10 +348,8 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   };
 
   const attributes = module?.attributes;
-  const address =
-    attributes && registryHost
-      ? `${registryHost}/${attributes.registryPath}${submodule ? `//modules/${submodule}` : ""}`
-      : "";
+  const rootAddress = attributes && registryHost ? `${registryHost}/${attributes.registryPath}` : "";
+  const address = rootAddress && submodule ? `${rootAddress}//modules/${submodule}` : rootAddress;
   const snippet = `module "${moduleBlockLabel(submodule || moduleName)}" {
   source  = "${address}"
   version = "${version}"
@@ -841,9 +839,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
         confirmValue={moduleName}
         message={
           <>
-            This permanently deletes the <strong>{moduleName}</strong> module and all {allVersions.length} of its
-            versions from the {organizationName} registry. Configurations that use <code>{address}</code> fail on their
-            next init. This cannot be undone.
+            This permanently deletes the <strong>{moduleName}</strong> module
+            {allVersions.length === 1 && " and its only version"}
+            {allVersions.length > 1 && ` and all ${allVersions.length} versions`} from the {organizationName} registry.
+            Configurations that use {rootAddress ? <code>{rootAddress}</code> : "this module"} will fail when they next
+            download it. This cannot be undone.
           </>
         }
         onConfirm={onDelete}

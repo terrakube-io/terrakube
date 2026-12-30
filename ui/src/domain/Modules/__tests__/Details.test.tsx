@@ -137,6 +137,35 @@ describe("ModuleDetails version refresh", () => {
     }
   );
 
+  it("warns about the whole module when deleting from a submodule", async () => {
+    window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "https://registry.example.test:8443" };
+    mockDetails.mockResolvedValue({ data: { ...emptyDetails, submodules: ["private"] } });
+    renderPage();
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Submodule" }));
+    fireEvent.click(await screen.findByText("modules/private"));
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent("acme/network/aws//modules/private");
+    fireEvent.click(screen.getByRole("button", { name: /Manage module/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete module/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("network module and its only version");
+    expect(dialog).toHaveTextContent("registry.example.test:8443/acme/network/aws");
+    expect(dialog).not.toHaveTextContent("//modules/private");
+  });
+
+  it.each([
+    { rows: [], scope: "network module from the acme registry" },
+    { rows: [stable, preview], scope: "network module and all 2 versions from the acme registry" },
+  ])("describes the deletion of the $scope without a registry address", async ({ rows, scope }) => {
+    window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "" };
+    mockIncluded = rows;
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Manage module/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete module/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(scope);
+    expect(dialog).toHaveTextContent("Configurations that use this module");
+  });
+
   it("uses a stable version even when an earlier API selected the preview", async () => {
     mockModuleAttributes.latestVersion = preview.attributes.version;
     mockIncluded = [preview, stable];
