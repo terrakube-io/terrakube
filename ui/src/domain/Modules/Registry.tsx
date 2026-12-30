@@ -34,6 +34,7 @@ function RegistryPage({ orgid, organizationName, setOrganizationName }: Props & 
   const isModules = active === "modules";
   const [catalogues, setCatalogues] = useState<Partial<Record<RegistryTab, Catalogue>>>({});
   const current = catalogues[active];
+  const hasCachedTab = Boolean(catalogues.modules || catalogues.providers);
   const [failed, setFailed] = useState<RegistryTab>();
   const [retry, setRetry] = useState(0);
   const [publishing, setPublishing] = useState(false);
@@ -44,7 +45,7 @@ function RegistryPage({ orgid, organizationName, setOrganizationName }: Props & 
     const request = new AbortController();
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
     setFailed(undefined);
-    fetchCatalogue(orgid, active, request.signal)
+    fetchCatalogue(orgid, active, { signal: request.signal, hasCachedTab })
       .then((result) => {
         if (request.signal.aborted) return;
         sessionStorage.setItem(ORGANIZATION_NAME, result.organization);
@@ -55,7 +56,7 @@ function RegistryPage({ orgid, organizationName, setOrganizationName }: Props & 
         if (!request.signal.aborted) setFailed(active);
       });
     return () => request.abort();
-  }, [active, orgid, current, setOrganizationName, retry]);
+  }, [active, orgid, current, hasCachedTab, setOrganizationName, retry]);
 
   const organization = current?.organization ?? organizationName;
   const publish = isModules

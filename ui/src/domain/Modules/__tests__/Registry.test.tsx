@@ -2,12 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { copyValue } from "@/modules/utils/clipboard";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import axiosInstance from "../../../config/axiosConfig";
+import axiosInstance, { axiosAuxiliary } from "../../../config/axiosConfig";
 import { Registry } from "../Registry";
 
 jest.mock("../../../config/axiosConfig", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn() },
+  axiosAuxiliary: { get: jest.fn() },
   getErrorMessage: (err: any) => err?.message || "Error",
 }));
 
@@ -42,14 +43,15 @@ const renderRegistry = (
     included: [] as unknown[],
   }
 ) => {
-  (axiosInstance.get as jest.Mock).mockImplementation((_url: string, { params }: { params: { include: string } }) =>
+  const read = (_url: string, { params }: { params: { include: string } }) =>
     Promise.resolve({
       data: {
         data: { attributes: { name: "acme" } },
         included: params.include === "module" ? modules : [...providers.data, ...providers.included],
       },
-    })
-  );
+    });
+  (axiosInstance.get as jest.Mock).mockImplementation(read);
+  (axiosAuxiliary.get as jest.Mock).mockImplementation(read);
   return render(
     <MemoryRouter initialEntries={initialEntries} initialIndex={initialEntries.length - 1}>
       <BackButton />
@@ -107,7 +109,8 @@ describe("Registry", () => {
       "href",
       "/organizations/org-1/registry/providers/p-504"
     );
-    expect(axiosInstance.get).toHaveBeenLastCalledWith("organization/org-1", {
+    expect(axiosAuxiliary.get).toHaveBeenCalledWith("organization/org-1", {
+      auxClass: "registry-catalogue",
       signal: expect.any(AbortSignal),
       params: {
         include: "provider.version",
@@ -118,7 +121,8 @@ describe("Registry", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "back" }));
     expect(await screen.findByLabelText("Search modules")).toHaveValue("NETWORK-505");
-    expect(axiosInstance.get).toHaveBeenCalledTimes(2);
+    expect(axiosInstance.get).toHaveBeenCalledTimes(1);
+    expect(axiosAuxiliary.get).toHaveBeenCalledTimes(1);
   });
 
   it("changes the default release filter in the URL and clears it without losing focus", async () => {
@@ -172,7 +176,7 @@ describe("Registry", () => {
         "href",
         "/organizations/org-1/registry/" + id
       );
-      fireEvent.click(screen.getByRole("button", { name: "Copy source address for " + label }));
+      await userEvent.click(screen.getByRole("button", { name: "Copy source address for " + label }));
       expect(copyValue).toHaveBeenLastCalledWith("registry.example.test/acme/" + label);
     }
   });
@@ -218,7 +222,7 @@ describe("Registry", () => {
     window._env_ = { ...previousEnv, REACT_APP_REGISTRY_URI: "https://registry.example.test:8443/discovery" };
     renderRegistry([moduleItem("m1", "network")], ["/organizations/org-1/registry?tab=" + tab + "&view=" + view]);
     const address = "registry.example.test:8443/" + path;
-    fireEvent.click(await screen.findByRole("button", { name: "Copy source address for " + name }));
+    await userEvent.click(await screen.findByRole("button", { name: "Copy source address for " + name }));
     expect(copyValue).toHaveBeenCalledWith(address);
     const input = screen.getByLabelText("Search " + tab);
     fireEvent.change(input, { target: { value: address } });
@@ -240,6 +244,20 @@ describe("Registry", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("link", { name: "network/aws" })).toBeVisible();
     expect(axiosInstance.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a working tab available when loading the other catalogue fails", async () => {
+    renderRegistry([moduleItem("m1", "network")], ["/organizations/org-1/registry?tab=providers"]);
+    expect(await screen.findByRole("link", { name: "random" })).toBeVisible();
+    jest.mocked(axiosAuxiliary.get).mockRejectedValueOnce({ response: { status: 503 } });
+    fireEvent.click(screen.getByRole("tab", { name: "Modules" }));
+    expect(await screen.findByText("Could not load modules")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Providers" }));
+    expect(await screen.findByRole("link", { name: "random" })).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Modules" }));
+    expect(await screen.findByRole("link", { name: "network/aws" })).toBeVisible();
+    expect(axiosInstance.get).toHaveBeenCalledTimes(1);
+    expect(axiosAuxiliary.get).toHaveBeenCalledTimes(2);
   });
 
   it("discards an outstanding request after switching organisations", async () => {
