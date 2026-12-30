@@ -1,15 +1,22 @@
 package io.terrakube.executor.service.scripts.bash;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.terrakube.executor.service.mode.TerraformJob;
 import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -110,6 +117,34 @@ class BashEngineSecurityTest {
         assertTrue(result, "Bash script must not see TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN");
         assertNotNull(outputRef.get());
         assertTrue(outputRef.get().contains("EXT_TOKEN_STRIPPED"));
+    }
+
+    // The script can use the token, but neither the step output nor the executor's own log shows it.
+    @Test
+    void workloadIdentityTokenReachesTheScriptButNoLog() throws Exception {
+        String token = "header.payload.workload-identity-signature";
+        TerraformJob job = createTestJob();
+        job.getEnvironmentVariables().put("TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE", token);
+        java.util.List<String> output = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Logger logger = (Logger) LoggerFactory.getLogger("io.terrakube");
+        Level level = logger.getLevel();
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.setLevel(Level.DEBUG);
+        logger.addAppender(logs);
+        try {
+            assertTrue(bashEngine.execute(job,
+                    "printf %s \"$TERRAKUBE_WORKLOAD_IDENTITY_TOKEN_EXAMPLE\" > received\necho done\n", tempDir, output::add));
+        } finally {
+            logger.detachAppender(logs);
+            logger.setLevel(level);
+        }
+
+        assertEquals(token, java.nio.file.Files.readString(tempDir.toPath().resolve("received")));
+        assertTrue(output.contains("done"), output.toString());
+        assertFalse(output.toString().contains(token));
+        assertFalse(logs.list.isEmpty());
+        assertTrue(logs.list.stream().noneMatch(event -> event.getFormattedMessage().contains(token)));
     }
 
     @Test

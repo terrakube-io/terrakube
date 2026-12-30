@@ -27,19 +27,19 @@
 		<jgit.version>8.0.0.202612020050-r</jgit.version>
 		<bouncy.castle>1.87</bouncy.castle>
 		<lombok.version>1.18.48</lombok.version>
-		<groovy.version>6.0.1</groovy.version>
+		<groovy.version>6.0.2</groovy.version>
 		<ivy.version>2.6.0</ivy.version>
 		<jcolor.version>6.0.2</jcolor.version>
-		<aws-sdk.version>2.61.0</aws-sdk.version>
+		<aws-sdk.version>2.61.5</aws-sdk.version>
 		<google-storage.version>1.17.0</google-storage.version>
 		<slf4j.version>2.0.20</slf4j.version>
-		<gcp-libraries-bom.version>26.96.0</gcp-libraries-bom.version>
+		<gcp-libraries-bom.version>26.97.0</gcp-libraries-bom.version>
 		<commons-compress.version>1.28.0</commons-compress.version>
 		<sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}
 		</sonar.coverage.jacoco.xmlReportPaths>
 		<!--BUILDPACK DATA-->
-		<buildpack.builder>paketobuildpacks/ubuntu-noble-builder:0.0.245</buildpack.builder>
-		<buildpack.java>paketobuildpacks/java:23.0.0</buildpack.java>
+		<buildpack.builder>paketobuildpacks/ubuntu-noble-builder:0.0.255</buildpack.builder>
+		<buildpack.java>paketobuildpacks/java:25.1.0</buildpack.java>
 		<buildpack.telemetry>paketobuildpacks/opentelemetry:2.32.5</buildpack.telemetry>
 	</properties>
 	<dependencies>

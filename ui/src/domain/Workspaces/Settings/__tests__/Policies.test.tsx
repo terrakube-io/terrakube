@@ -37,6 +37,23 @@ describe("WorkspacePolicies", () => {
     },
   } as any;
 
+  it("keeps the resource address when opening a workspace exemption for editing", async () => {
+    (axiosInstance.get as jest.Mock).mockImplementation((url: string) => {
+      if (url.includes("/teams/permissions/organization/")) return Promise.resolve({ data: { managePolicies: true } });
+      const exemption = {
+        id: "ex-1",
+        attributes: { ruleId: "sample_rule", resourceAddress: "terraform_data.sample[0]" },
+        relationships: { workspace: { data: { id: "ws-123" } }, policySet: { data: { id: "ps-1" } } },
+      };
+      return Promise.resolve({ data: { data: url.includes("/policyExemption") ? [exemption] : [] } });
+    });
+    render(<WorkspacePolicies workspace={baseWorkspace} manageWorkspace={true} />);
+    expect(await screen.findByText("terraform_data.sample[0]")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("edit-exemption-ex-1"));
+    expect(await screen.findByLabelText("Resource address")).toHaveValue("terraform_data.sample[0]");
+    (axiosInstance.get as jest.Mock).mockResolvedValue({ data: { data: [] } });
+  });
+
   it("renders COMPLIANT status badge and allows triggering evaluation", async () => {
     (axiosInstance.post as jest.Mock).mockResolvedValueOnce({
       data: { jobId: "999", status: "pending" },

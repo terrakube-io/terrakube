@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -38,7 +40,12 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
 // The registry asks the API for every provider version with its platforms, and for every module version, on each
@@ -56,6 +63,8 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
     private PublicAnnouncementCacheService publicAnnouncementCacheService;
     @MockitoBean
     private ModuleRefreshPoller moduleRefreshPoller;
+    @MockitoBean
+    private StringRedisTemplate changeRedis;
     @MockitoBean
     private CliAuthSessionCleanupTask cliAuthSessionCleanupTask;
     @MockitoBean
@@ -188,6 +197,28 @@ class RegistryLookupQueryCountTests extends ServerApplicationTests {
                     .body(versionsPath, hasSize(versions));
             return new Counts(statistics.getPrepareStatementCount(), statistics
                     .getCollectionStatistics(Version.class.getName() + ".implementation").getFetchCount());
+        } finally {
+            statistics.setStatisticsEnabled(false);
+        }
+    }
+
+    @Test
+    void registryChangePollingAddsNoSqlBeyondAuthentication() {
+        doReturn(List.of()).when(changeRedis).execute(any(RedisScript.class), anyList(), anyString(), anyString());
+        String bearer = "Bearer " + generateRegistryToken();
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        try {
+            // The existing JWT resolver checks federation before selecting the internal decoder.
+            // An invalid cursor exercises that same path without reaching the feed.
+            given().header("Authorization", bearer).queryParam("after", "invalid")
+                    .get("/internal/v1/registry-changes").then().statusCode(400);
+            long authentication = statistics.getPrepareStatementCount();
+            statistics.clear();
+            given().header("Authorization", bearer)
+                    .get("/internal/v1/registry-changes").then().statusCode(200);
+            assertEquals(authentication, statistics.getPrepareStatementCount());
         } finally {
             statistics.setStatisticsEnabled(false);
         }

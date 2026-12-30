@@ -12,5 +12,6 @@ import io.terrakube.api.plugin.state.model.generic.Resource;
 @Setter
 @ToString
 public class StateModel  extends Resource {
+    @ToString.Exclude
     Map<String, Object> attributes;
 }

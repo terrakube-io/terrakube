@@ -18,6 +18,7 @@ import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.service.git.ModuleVersionDownload;
+import io.terrakube.registry.service.cache.RegistryCacheKeys;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,7 +64,7 @@ class ModuleServiceImplQueryTest {
         registryModuleClient = mock(RegistryModuleClient.class);
         registryVcsClient = mock(RegistryVcsClient.class);
         moduleService = new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient,
-                registryModuleClient, new CacheConfig().cacheManager(new OpenRegistryProperties()));
+                registryModuleClient, new CacheConfig().cacheManager(new OpenRegistryProperties()), new RegistryCacheKeys());
         when(registryModuleClient.search(any())).thenReturn(response("my-org", "vpc", null, version(ROW, COMMIT, "active")));
     }
 

@@ -36,6 +36,7 @@ export type ProviderVersionModel = {
     verified?: boolean;
   } & AuditFieldBase;
   relationships?: {
+    provider?: { data: ResourceIdentifier | null };
     implementation?: { data: ResourceIdentifier[] };
     signingKey?: { data: ResourceIdentifier | null };
     documentation?: { data: ResourceIdentifier | null };

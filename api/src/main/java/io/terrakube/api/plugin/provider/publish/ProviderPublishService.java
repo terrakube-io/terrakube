@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.provider.publish;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.state.SizeLimitedInputStream;
 import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.repository.ProviderImplementationRepository;
@@ -78,6 +79,10 @@ public class ProviderPublishService {
         draft, verified, published
     }
 
+    private enum PlatformWrite {
+        UNCHANGED, FIRST, ADDITIONAL
+    }
+
     /** What the publish response reports (docs/ops/registry-provider-publishing.md). */
     public record Outcome(HttpStatus status, Result result, ReleaseFileName file, Long sizeBytes,
                           VersionState versionState, List<String> warnings) {
@@ -90,6 +95,7 @@ public class ProviderPublishService {
     private final SignatureVerifier signatureVerifier;
     private final PackageInspector packageInspector;
     private final ProviderPublishEventRecorder eventRecorder;
+    private final RegistryChangeFeed registryChanges;
     private final ProviderPublishProperties properties;
     private final TransactionTemplate transaction;
     private final Semaphore packageUploads;
@@ -102,6 +108,7 @@ public class ProviderPublishService {
                                   SignatureVerifier signatureVerifier,
                                   PackageInspector packageInspector,
                                   ProviderPublishEventRecorder eventRecorder,
+                                  RegistryChangeFeed registryChanges,
                                   ProviderPublishProperties properties,
                                   PlatformTransactionManager transactionManager,
                                   ObjectMapper objectMapper) {
@@ -112,6 +119,7 @@ public class ProviderPublishService {
         this.signatureVerifier = signatureVerifier;
         this.packageInspector = packageInspector;
         this.eventRecorder = eventRecorder;
+        this.registryChanges = registryChanges;
         this.properties = properties;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -130,12 +138,19 @@ public class ProviderPublishService {
     }
 
     public Outcome publish(Provider provider, String versionNumber, ReleaseFileName file, InputStream body) {
-        return switch (file.role()) {
+        Outcome outcome = switch (file.role()) {
             case CHECKSUMS -> publishChecksums(provider, versionNumber, file, body);
             case SIGNATURE -> publishSignature(provider, versionNumber, file, body);
             case MANIFEST -> publishManifest(provider, versionNumber, file, body);
             case PACKAGE -> publishPackage(provider, versionNumber, file, body);
         };
+        // Storage and the release transaction have both succeeded. A draft or an identical retry
+        // changes nothing in the CLI's version list.
+        if (outcome.result() == Result.published && outcome.versionState() == VersionState.published
+                && provider.getOrganization() != null) {
+            registryChanges.provider(provider.getOrganization().getName(), provider.getName());
+        }
+        return outcome;
     }
 
     // --- checksums file -------------------------------------------------------------------------------------------
@@ -296,19 +311,14 @@ public class ProviderPublishService {
         Version version = verifiedVersion(provider, versionNumber, file);
         String expected = signedChecksum(version, file);
         acquireUploadSlot(file);
-        Path spooled;
+        Path spooled = null;
         try {
-            spooled = spool(body, limitFor(file.role()), file.fileName());
-        } catch (RuntimeException e) {
-            packageUploads.release();
-            throw e;
-        }
-        try {
-            long size = Files.size(spooled);
-            String actual = sha256Hex(spooled);
+            spooled = PrivateTempFiles.create("provider-package", ".zip");
+            String actual = spool(body, limitFor(file.role()), file.fileName(), spooled);
             if (!actual.equals(expected)) {
                 throw checksumMismatch(file, actual, expected);
             }
+            long size = Files.size(spooled);
             String key = objectKey(provider, version, file.fileName());
             Optional<Implementation> existing =
                     implementationRepository.findByVersionIdAndOsAndArch(version.getId(), file.os(), file.arch());
@@ -319,16 +329,16 @@ public class ProviderPublishService {
             ensureReleaseMetadataStored(provider, version, file);
             writeObject(key, spooled, "application/zip", file);
 
-            long platformsBefore = implementationRepository.countByVersionId(version.getId());
             UUID repaired = existing.filter(row -> expected.equalsIgnoreCase(row.getShasum()))
                     .map(Implementation::getId).orElse(null);
-            if (!recordPlatform(provider, version, file, expected, size, repaired)) {
+            PlatformWrite write = recordPlatform(provider, version, file, expected, size, repaired);
+            if (write == PlatformWrite.UNCHANGED) {
                 return new Outcome(HttpStatus.OK, Result.unchanged, file, size, state(version), List.of());
             }
             eventRecorder.recordEvent(provider.getOrganization(), ProviderPublishAction.platform_published, provider.getName(),
                     versionNumber, file.os() + "_" + file.arch());
-            List<String> warnings = platformsBefore == 0
-                    ? List.of("Consumers see the new version within 60 seconds (the registry caches version lists).")
+            List<String> warnings = write == PlatformWrite.FIRST
+                    ? List.of("The new version appears when the registry refreshes its version list (60 seconds by default).")
                     : List.of();
             Version current = reload(version, file, verifiedHint(provider, versionNumber));
             return new Outcome(HttpStatus.CREATED, Result.published, file, size, state(current), warnings);
@@ -341,23 +351,25 @@ public class ProviderPublishService {
     }
 
     /**
-     * Writes the platform row under the version lock. False when a concurrent upload of the same package recorded it
+     * Writes the platform row under the version lock. Unchanged when a concurrent upload of the same package recorded it
      * first ({@code repaired} is the row this upload saw before writing the file, so re-writing a missing file still
      * counts as publishing). When the version was deleted meanwhile, its stored files are deleted once more: the
      * cleanup of the delete may have run before this package was written.
      */
-    private boolean recordPlatform(Provider provider, Version version, ReleaseFileName file, String shasum, long size,
-                                   UUID repaired) {
+    private PlatformWrite recordPlatform(Provider provider, Version version, ReleaseFileName file, String shasum,
+                                         long size, UUID repaired) {
         String hint = verifiedHint(provider, version.getVersionNumber());
         try {
-            return Boolean.TRUE.equals(transaction.execute(status -> {
+            return transaction.execute(status -> {
                 Version locked = lockForPublish(version, file, hint);
                 Optional<Implementation> current =
                         implementationRepository.findByVersionIdAndOsAndArch(locked.getId(), file.os(), file.arch());
                 if (current.isPresent() && shasum.equalsIgnoreCase(current.get().getShasum())
                         && !current.get().getId().equals(repaired)) {
-                    return false;
+                    return PlatformWrite.UNCHANGED;
                 }
+                // Decide under the lock so parallel uploads of different platforms issue just one cache warning.
+                boolean first = current.isEmpty() && implementationRepository.countByVersionId(locked.getId()) == 0;
                 Implementation platform = current.orElseGet(Implementation::new);
                 platform.setVersion(locked);
                 platform.setOs(file.os());
@@ -366,8 +378,8 @@ public class ProviderPublishService {
                 platform.setShasum(shasum);
                 platform.setSizeBytes(size);
                 implementationRepository.save(platform);
-                return true;
-            }));
+                return first ? PlatformWrite.FIRST : PlatformWrite.ADDITIONAL;
+            });
         } catch (ProviderPublishException e) {
             if (!versionRepository.existsById(version.getId())) {
                 deleteStoredFiles(provider, version);
@@ -527,18 +539,14 @@ public class ProviderPublishService {
         }
     }
 
-    private static Path spool(InputStream body, long limit, String fileName) {
-        Path spooled;
-        try {
-            spooled = PrivateTempFiles.create("provider-package", ".zip");
-        } catch (IOException e) {
-            throw storageUnavailable(e, fileName);
-        }
-        try (InputStream in = limited(body, limit, fileName); OutputStream out = Files.newOutputStream(spooled)) {
+    /** Hash the bounded stream as it is spooled so that even a retry needs no second read of the package. */
+    private static String spool(InputStream body, long limit, String fileName, Path spooled) {
+        MessageDigest digest = sha256();
+        try (InputStream in = new DigestInputStream(limited(body, limit, fileName), digest);
+             OutputStream out = Files.newOutputStream(spooled)) {
             in.transferTo(out);
-            return spooled;
+            return HexFormat.of().formatHex(digest.digest());
         } catch (IOException | RuntimeException e) {
-            deleteQuietly(spooled);
             if (e instanceof ProviderPublishException publishException) {
                 throw publishException;
             }
@@ -549,14 +557,6 @@ public class ProviderPublishService {
     private static InputStream limited(InputStream body, long limit, String fileName) {
         return new SizeLimitedInputStream(body, limit,
                 () -> ProviderPublishException.tooLarge("file_too_large", limit, fileName, fileName));
-    }
-
-    private static String sha256Hex(Path file) throws IOException {
-        MessageDigest digest = sha256();
-        try (InputStream in = new DigestInputStream(Files.newInputStream(file), digest)) {
-            in.transferTo(OutputStream.nullOutputStream());
-        }
-        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static MessageDigest sha256() {

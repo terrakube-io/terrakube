@@ -15,6 +15,7 @@ import io.terrakube.common.vcs.VcsGitSourceValidator;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
+import io.terrakube.registry.service.cache.RegistryCacheKeys;
 import io.terrakube.registry.service.git.InvalidModuleSourceException;
 import io.terrakube.registry.service.git.ModuleVersionDownload;
 import io.terrakube.registry.service.search.CommonSearchService;
@@ -26,7 +27,6 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.cache.interceptor.SimpleKey;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -46,6 +46,7 @@ import java.util.regex.Pattern;
 
 @Slf4j
 @Service
+@org.springframework.cache.annotation.CacheConfig(keyGenerator = "moduleRegistryKeys")
 public class ModuleServiceImpl implements ModuleService {
 
     private static final Pattern GITHUB_OWNER_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,100}$");
@@ -57,17 +58,20 @@ public class ModuleServiceImpl implements ModuleService {
     RegistryVcsClient registryVcsClient;
     RegistryModuleClient registryModuleClient;
     CacheManager cacheManager;
+    RegistryCacheKeys registryCacheKeys;
 
     @Autowired
     public ModuleServiceImpl(TerrakubeClient terrakubeClient, StorageService storageService,
             CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
-            RegistryModuleClient registryModuleClient, CacheManager cacheManager) {
+            RegistryModuleClient registryModuleClient, CacheManager cacheManager,
+            RegistryCacheKeys registryCacheKeys) {
         this.terrakubeClient = terrakubeClient;
         this.storageService = storageService;
         this.commonSearchService = commonSearchService;
         this.registryVcsClient = registryVcsClient;
         this.registryModuleClient = registryModuleClient;
         this.cacheManager = cacheManager;
+        this.registryCacheKeys = registryCacheKeys;
     }
 
     // Path values travel as GraphQL variables so they can never change the query itself.
@@ -165,11 +169,15 @@ public class ModuleServiceImpl implements ModuleService {
     // and org "a" module "b-c".
     private VersionRow cachedVersion(String organizationName, String moduleName, String providerName, String version) {
         VersionRow row = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE)
-                .get(new SimpleKey(organizationName, moduleName, providerName, version), VersionRow.class);
+                .get(registryCacheKeys.moduleKey(organizationName, moduleName, providerName, version), VersionRow.class);
         return row != null ? row : loadVersion(organizationName, moduleName, providerName, version);
     }
 
     private VersionRow loadVersion(String organizationName, String moduleName, String providerName, String version) {
+        Cache versions = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE);
+        // Captured before the lookup: a change hint that lands while it runs bumps the module's generation, so this
+        // write goes to a key no later read builds, and the next read resolves afresh instead of seeing a stale row.
+        Object key = registryCacheKeys.moduleKey(organizationName, moduleName, providerName, version);
         VersionRow row = registryModuleClient.search(new RegistryModuleClient.Query(SEARCH_MODULE_VERSION, Map.of(
                         "organizationFilter", "name==" + organizationName,
                         "moduleFilter", "name==" + moduleName + ";provider==" + providerName,
@@ -187,8 +195,6 @@ public class ModuleServiceImpl implements ModuleService {
                                 node.status())))
                 .min(Comparator.comparing((VersionRow found) -> !found.removed()).thenComparing(VersionRow::id))
                 .orElse(null);
-        Cache versions = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE);
-        SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, version);
         if (row == null) {
             versions.evict(key);
         } else {
@@ -264,7 +270,8 @@ public class ModuleServiceImpl implements ModuleService {
             }
             // The status is part of the key: a deprecated version that lost its tag is served an earlier archive,
             // so the same path must not be reused once the version is active again (its tag must resolve or fail).
-            SimpleKey key = new SimpleKey(organizationName, moduleName, providerName, row.status(), row.archiveKey());
+            // The generation is part of it too: a change hint for this module invalidates the archive like the row.
+            Object key = registryCacheKeys.moduleKey(organizationName, moduleName, providerName, row.status(), row.archiveKey());
             ModuleArchive cached = archives.get(key, ModuleArchive.class);
             if (cached != null) {
                 // The API deletes the archive of a version whose tag moved or is gone.
@@ -439,11 +446,15 @@ public class ModuleServiceImpl implements ModuleService {
             return;
         }
         Module module = modules.get(0);
-        ModuleRequest moduleRequest = new ModuleRequest();
+        // The GET includes protected relationships. A counter flush must never write them back.
         ModuleAttributes moduleAttributes = new ModuleAttributes();
         moduleAttributes.setDownloadQuantity(module.getAttributes().getDownloadQuantity() + (int) delta);
-        module.setAttributes(moduleAttributes);
-        moduleRequest.setData(module);
+        Module patch = new Module();
+        patch.setType(module.getType());
+        patch.setId(module.getId());
+        patch.setAttributes(moduleAttributes);
+        ModuleRequest moduleRequest = new ModuleRequest();
+        moduleRequest.setData(patch);
 
         terrakubeClient.updateModule(moduleRequest, organizationId, module.getId());
     }

@@ -1,5 +1,7 @@
 package io.terrakube.registry.service.module;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.graphql.GraphQLResponse;
 import io.terrakube.client.model.graphql.queries.search.module.OrganizationConnection;
@@ -16,6 +18,9 @@ import io.terrakube.common.storage.ModuleArchivePath;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.service.cache.RegistryCacheKeys;
+import io.terrakube.registry.service.cache.RegistryChangeClient;
+import io.terrakube.registry.service.cache.RegistryChangePoller;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -23,8 +28,10 @@ import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -65,6 +72,7 @@ class ModuleServiceImplCacheTest {
 
     @Configuration
     @EnableCaching
+    @Import(RegistryCacheKeys.class)
     static class TestConfig {
         @Bean
         CacheConfig cacheConfig() {
@@ -127,9 +135,10 @@ class ModuleServiceImplCacheTest {
         @Bean
         ModuleServiceImpl moduleService(TerrakubeClient terrakubeClient, StorageService storageService,
                 CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
-                RegistryModuleClient registryModuleClient, org.springframework.cache.CacheManager cacheManager) {
+                RegistryModuleClient registryModuleClient, org.springframework.cache.CacheManager cacheManager,
+                RegistryCacheKeys registryCacheKeys) {
             return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient,
-                    registryModuleClient, cacheManager);
+                    registryModuleClient, cacheManager, registryCacheKeys);
         }
     }
 
@@ -382,6 +391,54 @@ class ModuleServiceImplCacheTest {
     }
 
     @Test
+    void aLateResponseCannotRefillTheCacheAfterPublication() throws Exception {
+        context = new AnnotationConfigApplicationContext(TestConfig.class);
+        TerrakubeClient api = context.getBean(TerrakubeClient.class);
+        ModuleService modules = context.getBean(ModuleService.class);
+        RegistryCacheKeys keys = context.getBean(RegistryCacheKeys.class);
+        RegistryChangeClient changes = mock(RegistryChangeClient.class);
+        RegistryChangePoller poller = new RegistryChangePoller(changes, keys);
+
+        // A different address activates the feed and must keep its warm entry.
+        UUID cursor = UUID.randomUUID();
+        when(changes.changes(null)).thenReturn(new RegistryChangeClient.Page(cursor, true, List.of()));
+        when(changes.changes(cursor)).thenReturn(new RegistryChangeClient.Page(UUID.randomUUID(), false,
+                List.of(new RegistryChangeClient.Change("module", "org", "module", "aws"))));
+        when(api.searchOrganizationModules(any())).thenReturn(noVersions());
+        modules.getAvailableVersions("org", "other", "aws");
+        poller.poll();
+        modules.getAvailableVersions("org", "other", "aws");
+
+        GraphQLResponse<SearchOrganizationModuleResponse> published = new ObjectMapper().readValue("""
+                {"data":{"organization":{"edges":[{"node":{"name":"org","module":{"edges":[{"node":{
+                    "name":"module","provider":"aws","version":{"edges":[{"node":{"version":"1.0.0"}}]}
+                }}]}}}]}}}
+                """, new TypeReference<>() {});
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        when(api.searchOrganizationModules(any())).thenAnswer(invocation -> {
+            started.countDown();
+            assertTrue(finish.await(10, TimeUnit.SECONDS));
+            return noVersions();
+        }).thenReturn(published);
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            var old = executor.submit(() -> modules.getAvailableVersions("org", "module", "aws"));
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS));
+                poller.poll();
+            } finally {
+                finish.countDown();
+            }
+            assertEquals(List.of(), old.get(10, TimeUnit.SECONDS));
+        }
+        assertEquals(List.of("1.0.0"), modules.getAvailableVersions("org", "module", "aws"));
+        assertEquals(List.of("1.0.0"), modules.getAvailableVersions("org", "module", "aws"));
+        assertEquals(List.of(), modules.getAvailableVersions("org", "other", "aws"));
+        verify(api, times(4)).searchOrganizationModules(any());
+    }
+
+    @Test
     void concurrentVersionListMissesQueryTheApiOnce() throws Exception {
         context = new AnnotationConfigApplicationContext(TestConfig.class);
         TerrakubeClient terrakubeClient = context.getBean(TerrakubeClient.class);
@@ -409,5 +466,56 @@ class ModuleServiceImplCacheTest {
 
         verify(terrakubeClient, times(1)).searchOrganizationModules(any());
         verify(commonSearchService, never()).getOrganizationId(anyString());
+    }
+
+    // The single-version lookup behind isVersionRemoved and getModuleArchive is filled by hand, so it must carry the
+    // same per-module generation the annotated caches use. A lookup that began before a removal, and so still sees the
+    // version active, must not leave that stale row where the next lookup reads it.
+    @Test
+    void aLateVersionLookupCannotReportARemovedVersionAsAvailable() throws Exception {
+        context = new AnnotationConfigApplicationContext(TestConfig.class);
+        TerrakubeClient api = context.getBean(TerrakubeClient.class);
+        ModuleService modules = context.getBean(ModuleService.class);
+        RegistryModuleClient registry = context.getBean(RegistryModuleClient.class);
+        RegistryCacheKeys keys = context.getBean(RegistryCacheKeys.class);
+        RegistryChangeClient changes = mock(RegistryChangeClient.class);
+        RegistryChangePoller poller = new RegistryChangePoller(changes, keys);
+
+        UUID cursor = UUID.randomUUID();
+        when(changes.changes(null)).thenReturn(new RegistryChangeClient.Page(cursor, true, List.of()));
+        when(changes.changes(cursor)).thenReturn(new RegistryChangeClient.Page(UUID.randomUUID(), false,
+                List.of(new RegistryChangeClient.Change("module", "org", "module", "aws"))));
+
+        // A different module activates the change feed before the race.
+        when(api.searchOrganizationModules(any())).thenReturn(noVersions());
+        modules.getAvailableVersions("org", "other", "aws");
+        poller.poll();
+
+        // The first lookup returns the version active, but only after the removal hint has arrived. The second finds it
+        // removed.
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        when(registry.search(any())).thenAnswer(invocation -> {
+            started.countDown();
+            assertTrue(finish.await(10, TimeUnit.SECONDS));
+            return response("org", "module", null, version(ROW, COMMIT, "active"));
+        }).thenReturn(response("org", "module", null, version(ROW, COMMIT, "removed")));
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            var stale = executor.submit(() -> modules.isVersionRemoved("org", "module", "aws", "1.0.0"));
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS));
+                poller.poll();
+            } finally {
+                finish.countDown();
+            }
+            // The in-flight lookup still saw the version active.
+            assertEquals(false, stale.get(10, TimeUnit.SECONDS));
+        }
+
+        // The next lookup must not read the active row the late lookup cached: the generation moved, so it resolves
+        // afresh and reports the removal.
+        assertEquals(true, modules.isVersionRemoved("org", "module", "aws", "1.0.0"));
+        verify(registry, times(2)).search(any());
     }
 }

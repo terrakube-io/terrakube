@@ -1,6 +1,16 @@
-import type { VersionStatus } from "@/components/modals/VersionStatusModal";
-import { compareVersionsDesc } from "../Modules/registryHelpers";
-import { ProviderImplementationModel, ProviderSigningKeyModel, ProviderVersionModel } from "./types";
+import type { VersionStatus, VersionStatusValue } from "@/components/modals/VersionStatusModal";
+import {
+  compareDefaultVersions,
+  compareVersionsDesc,
+  isPrerelease,
+  isRegistryVersion,
+} from "../Modules/registryHelpers";
+import {
+  ProviderAttributes,
+  ProviderImplementationModel,
+  ProviderSigningKeyModel,
+  ProviderVersionModel,
+} from "./types";
 
 export type PlatformInfo = {
   id: string;
@@ -45,4 +55,61 @@ export function readVersions(included: Included[] = []): VersionInfo[] {
       };
     })
     .sort((a, b) => compareVersionsDesc(a.versionNumber, b.versionNumber));
+}
+
+export type PublishedCandidate = {
+  versionNumber: string;
+  verified?: boolean;
+  status?: VersionStatusValue;
+  platforms: unknown[];
+};
+
+/** Hosted versions are installable only after signature verification and the first platform. */
+export function isPublishedVersion(v: PublishedCandidate): boolean {
+  return !!v.verified && v.platforms.length > 0 && v.status !== "removed";
+}
+
+export function isProviderVersion(version: unknown): version is string {
+  return isRegistryVersion(version) && version.length <= 64;
+}
+
+type ProviderKind = Pick<ProviderAttributes, "hosted" | "imported">;
+
+export function isInstallableVersion(provider: ProviderKind, version: PublishedCandidate): boolean {
+  if (!isProviderVersion(version.versionNumber)) return false;
+  if (provider.hosted) return isPublishedVersion(version);
+  return version.status !== "removed" && (!provider.imported || version.platforms.length > 0);
+}
+
+// Hosted documentation and release pages show the newest published stable, even if deprecated.
+function releaseOrder(provider: ProviderKind, candidate: PublishedCandidate, current: PublishedCandidate) {
+  if (provider.hosted) return compareDefaultVersions(candidate.versionNumber, current.versionNumber);
+  return (
+    Number(isPrerelease(candidate.versionNumber)) - Number(isPrerelease(current.versionNumber)) ||
+    Number(candidate.status === "deprecated") - Number(current.status === "deprecated") ||
+    compareDefaultVersions(candidate.versionNumber, current.versionNumber)
+  );
+}
+
+export function preferProviderVersion(
+  provider: ProviderKind,
+  candidate: PublishedCandidate,
+  current?: PublishedCandidate
+) {
+  return isInstallableVersion(provider, candidate) && (!current || releaseOrder(provider, candidate, current) < 0);
+}
+
+export function preferredProviderVersion<T extends PublishedCandidate>(
+  provider: ProviderKind,
+  versions: T[]
+): T | undefined {
+  let latest: T | undefined;
+  for (const version of versions) {
+    if (preferProviderVersion(provider, version, latest)) latest = version;
+  }
+  return latest;
+}
+
+export function latestPublishedVersion<T extends PublishedCandidate>(versions: T[]): T | undefined {
+  return preferredProviderVersion({ hosted: true }, versions);
 }

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <!-- module_version.version has always held up to 256 characters. Keep the existing
+         nullability and any wider or unbounded destination. Commit the DDL before scanning. -->
+    <changeSet id="2-35-0-module-latest-width" author="terrakube" dbms="postgresql,h2">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="1">
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE LOWER(TABLE_SCHEMA) = LOWER('${database.defaultSchemaName}')
+                  AND LOWER(TABLE_NAME) = 'module' AND LOWER(COLUMN_NAME) = 'latest_version'
+                  AND CHARACTER_MAXIMUM_LENGTH BETWEEN 1 AND 255
+            </sqlCheck>
+        </preConditions>
+        <modifyDataType tableName="module" columnName="latest_version" newDataType="varchar(256)"/>
+    </changeSet>
+
+    <!-- SQL Server needs explicit nullability. COL_LENGTH returns -1 for varchar(max). -->
+    <changeSet id="2-35-0-module-latest-width-mssql" author="terrakube" dbms="mssql">
+        <sql splitStatements="false">
+            IF COL_LENGTH(N'[${database.defaultSchemaName}].[module]', 'latest_version') BETWEEN 1 AND 255
+            BEGIN
+                IF COLUMNPROPERTY(OBJECT_ID(N'[${database.defaultSchemaName}].[module]'), 'latest_version', 'AllowsNull') = 1
+                    ALTER TABLE [${database.defaultSchemaName}].[module] ALTER COLUMN latest_version varchar(256) NULL
+                ELSE
+                    ALTER TABLE [${database.defaultSchemaName}].[module] ALTER COLUMN latest_version varchar(256) NOT NULL
+            END
+        </sql>
+    </changeSet>
+
+    <changeSet id="2-35-0-module-latest-stable" author="terrakube">
+        <customChange class="io.terrakube.api.plugin.scheduler.module.StableModuleLatestMigration"/>
+    </changeSet>
+</databaseChangeLog>

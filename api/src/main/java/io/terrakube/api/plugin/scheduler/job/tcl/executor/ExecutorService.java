@@ -345,7 +345,7 @@ public class ExecutorService {
                 && TclService.isDriftCheckFlow(job.getTcl());
         if (policyResolutionService != null && !observation) {
             executorContext.setPolicyList(policyResolutionService.resolvePoliciesForJob(job));
-            executorContext.setPolicyExemptionList(policyResolutionService.resolveExemptionsForJob(job));
+            executorContext.assignPolicyExemptions(policyResolutionService.resolveExemptionsForJob(job));
         }
         executorContext = validateJobAddress(executorContext, job);
         executorContext.setUseApiStorageStreaming(
@@ -692,7 +692,9 @@ public class ExecutorService {
             throw new ExecutionException(e.getMessage(), e);
         }
         var credentialEnvironment = workspaceEnvVariables;
-        boolean dynamicCredentials = !awsTags.isEmpty() || DYNAMIC_CREDENTIALS_FLAGS.stream()
+        boolean workloadIdentity = credentialEnvironment.entrySet().stream()
+                .anyMatch(DynamicCredentialsService::isWorkloadIdentityAudience);
+        boolean dynamicCredentials = workloadIdentity || !awsTags.isEmpty() || DYNAMIC_CREDENTIALS_FLAGS.stream()
                 .anyMatch(flag -> DynamicCredentialFlags.isEnabled(credentialEnvironment, flag))
                 || DynamicCredentialsService.isVaultEnabled(credentialEnvironment);
         // Null when run-phase credentials are disabled globally or no dynamic credential provider is enabled.
@@ -707,6 +709,10 @@ public class ExecutorService {
         // only fails later with an unrelated error, and a workspace whose name would make the token subject
         // ambiguous must get no token at all (GHSA-46v9-49r4-cgrj).
         try {
+            if (workloadIdentity) {
+                workspaceEnvVariables.putAll(dynamicCredentialsService.generateWorkloadIdentityTokens(
+                        job, workspaceEnvVariables, runPhase));
+            }
             if (DynamicCredentialFlags.isEnabled(workspaceEnvVariables, "ENABLE_DYNAMIC_CREDENTIALS_AZURE")) {
                 workspaceEnvVariables = dynamicCredentialsService.generateDynamicCredentialsAzure(job,
                         workspaceEnvVariables, runPhase);

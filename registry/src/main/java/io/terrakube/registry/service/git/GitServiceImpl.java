@@ -24,6 +24,8 @@ import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
 import io.terrakube.common.ssh.JGitSshDefaults;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.zeroturnaround.zip.ZipUtil;
 
@@ -46,11 +48,22 @@ public class GitServiceImpl implements GitService {
     private static final String SSH_REGISTRY_FOLDER = "%s/.terraform-spring-boot/ssh/registry/%s";
     private static final String SSH_REGISTRY_DIRECTORY = SSH_REGISTRY_FOLDER + "/id_%s";
 
+    static final int DEFAULT_GIT_TIMEOUT_SECONDS = 120;
+
     // Verifies the git server's host key on SSH clones (GHSA-rm8m-crfj-q73q).
     private final ServerKeyDatabase serverKeyDatabase;
+    // JGit waits forever on a silent connection by default.
+    private final int gitTimeoutSeconds;
 
     public GitServiceImpl(ServerKeyDatabase serverKeyDatabase) {
+        this(serverKeyDatabase, DEFAULT_GIT_TIMEOUT_SECONDS);
+    }
+
+    @Autowired
+    public GitServiceImpl(ServerKeyDatabase serverKeyDatabase,
+            @Value("${io.terrakube.registry.git.timeoutSeconds:" + DEFAULT_GIT_TIMEOUT_SECONDS + "}") int gitTimeoutSeconds) {
         this.serverKeyDatabase = Objects.requireNonNull(serverKeyDatabase, "serverKeyDatabase");
+        this.gitTimeoutSeconds = gitTimeoutSeconds;
     }
 
     @Override
@@ -87,7 +100,8 @@ public class GitServiceImpl implements GitService {
                     .setBranch("refs/tags/" + correctTag)
                     .setBranchesToClone(List.of("refs/tags/" + correctTag))
                     .setNoTags()
-                    .setDepth(1);
+                    .setDepth(1)
+                    .setTimeout(gitTimeoutSeconds);
 
             if (credentialsProvider != null) {
                 cloneCommand.setCredentialsProvider(credentialsProvider);
@@ -249,7 +263,6 @@ public class GitServiceImpl implements GitService {
             if (accessToken == null || accessToken.getToken() == null) {
                 throw new Exception("Failed to acquire Azure Managed Identity token. Check your environment configuration.");
             }
-            log.debug("Azure Default Token: {}", accessToken.getToken());
             return accessToken.getToken();
         } catch (Exception ex) {
             log.error("Error getting Azure Default Token: {}", ex.getMessage());
@@ -269,6 +282,7 @@ public class GitServiceImpl implements GitService {
                     .setRemote(repository)
                     .setCredentialsProvider(setupCredentials(vcsType, vcsConnectionType, accessToken))
                     .setTransportConfigCallback(setupTransportConfigCallback(vcsType, accessToken, folderName))
+                    .setTimeout(gitTimeoutSeconds)
                     .callAsMap();
         } catch (GitAPIException e) {
             throw new RuntimeException(e);

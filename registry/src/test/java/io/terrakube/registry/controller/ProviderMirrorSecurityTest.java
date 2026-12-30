@@ -108,6 +108,21 @@ class ProviderMirrorSecurityTest {
     }
 
     @Test
+    void missingVersionHasNoPlatformsButUpstreamFailureStillFails() throws Exception {
+        Authentication auth = jwt("my-org-team");
+        when(moduleAuthorizationService.isAuthorized(auth, "my-org")).thenReturn(true);
+        when(mirrorService.version("my-org", "registry.terraform.io", "hashicorp", "random", "3.6.0"))
+                .thenReturn(Optional.empty())
+                .thenThrow(new MirrorUpstreamException("Unavailable"));
+
+        mockMvc.perform(get(BASE + "/3.6.0.json").principal(auth))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string("{\"archives\":{}}"));
+        mockMvc.perform(get(BASE + "/3.6.0.json").principal(auth)).andExpect(status().isBadGateway());
+    }
+
+    @Test
     void invalidPathPartsAre400() throws Exception {
         mockMvc.perform(get("/terraform/providers/mirror/v1/my-org/Bad_Host/hashicorp/random/index.json"))
                 .andExpect(status().isBadRequest());

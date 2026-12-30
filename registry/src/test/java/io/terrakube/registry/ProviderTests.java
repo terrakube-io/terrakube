@@ -275,7 +275,9 @@ public class ProviderTests extends OpenRegistryApplicationTests{
         when().get("/terraform/providers/v1/simple/random/versions").then().statusCode(HttpStatus.SC_OK);
         when().get("/terraform/providers/v1/simple/random/versions").then().statusCode(HttpStatus.SC_OK);
 
-        wireMockServer.verify(1, postRequestedFor(urlPathEqualTo(GRAPHQL_ENDPOINT)).withRequestBody(containing("status!=removed")).withRequestBody(notMatching("(?s).*implementation\\(filter.*")));
+        wireMockServer.verify(1, postRequestedFor(urlPathEqualTo(GRAPHQL_ENDPOINT))
+                .withRequestBody(containing("status!=removed"))
+                .withRequestBody(notContaining("$implementationFilter")));
     }
 
     @Test

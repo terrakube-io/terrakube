@@ -23,4 +23,8 @@
     <include file="/db/changelog/demo-data/run-trigger-scenarios.xml" />
     <include file="/db/changelog/demo-data/demo-update-github-org.xml" />
     <include file="/db/changelog/demo-data/simple-announcements.xml" />
+    <!-- Demo modules are seeded by SQL after the production backfill has run. -->
+    <changeSet id="demo-module-normalized-source" author="terrakube">
+        <customChange class="io.terrakube.api.plugin.scheduler.module.ModuleSourceMigration"/>
+    </changeSet>
 </databaseChangeLog>

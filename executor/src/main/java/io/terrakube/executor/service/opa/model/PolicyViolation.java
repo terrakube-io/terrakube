@@ -18,6 +18,8 @@ import java.util.Date;
 public class PolicyViolation {
     private String ruleId;
     private String address;
+    // Restriction on the matched exemption. The observed address stays in address.
+    private String resourceAddress;
     private String message;
     private ViolationStatus status;
     private String ticketReference;

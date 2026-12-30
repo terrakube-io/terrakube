@@ -128,6 +128,66 @@ class OpaExecutorServiceTest {
     }
 
     @Test
+    void exactAddressExemptsOnlyOneInstanceAndKeepsTheRunBlocked() {
+        PolicyContext policy = PolicyContext.builder().policyId("pol-1").build();
+        String address = "module.db.aws_instance.web[\"east\"]";
+        String json = """
+                {"result":{"deny":[
+                  {"rule_id":"tag","resource":"  module.db.aws_instance.web[\\\"east\\\"]  "},
+                  {"rule_id":"tag","address":"module.db.aws_instance.web[\\\"west\\\"]"},
+                  {"rule_id":"tag","resource":null},
+                  {"rule_id":"tag"}
+                ]}}
+                """;
+        List<String> logs = new ArrayList<>();
+        OpaEvaluationResult result = opaExecutorService.parseOpaJsonOutput(policy, json, 0, logs::add);
+        PolicyExemptionContext exemption = PolicyExemptionContext.builder()
+                .policySetId("pol-1").ruleId("tag").resourceAddress(address).ticketReference("SEC-1").build();
+
+        opaExecutorService.applyExemptions(result, "pol-1", List.of(exemption), logs::add);
+        opaExecutorService.finalizeResultStatus(result, "HARD_MANDATORY", null, logs::add);
+
+        assertEquals(3, result.getHardMandatoryViolations());
+        assertEquals(1, result.getExitCode());
+        assertEquals("module.db.aws_instance.web[\"west\"]", result.getViolations().getFirst().getAddress());
+        assertNull(result.getViolations().getLast().getAddress());
+        assertEquals(1, result.getExemptedViolations().size());
+        PolicyViolation match = result.getExemptedViolations().getFirst();
+        assertEquals(address, match.getAddress());
+        assertEquals(address, objectMapper.valueToTree(match).path("resourceAddress").asText());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("[EXEMPTED]") && line.contains("Scope: " + address)));
+
+        exemption.setResourceAddress("   ");
+        opaExecutorService.applyExemptions(result, "pol-1", List.of(exemption), logs::add);
+        assertTrue(result.getViolations().isEmpty());
+        assertEquals(4, result.getExemptedViolations().size());
+    }
+
+    @Test
+    void ignoresMalformedScopedEntriesAndPrefersSpecificTicket() {
+        TerraformJob job = new TerraformJob();
+        assertTrue(OpaExecutorServiceImpl.collectExemptions(job).isEmpty());
+        PolicyExemptionContext broad = PolicyExemptionContext.builder()
+                .policySetId("set").ruleId("tag").ticketReference("BROAD").build();
+        PolicyExemptionContext blank = PolicyExemptionContext.builder()
+                .policySetId("set").ruleId("tag").resourceAddress("   ").build();
+        PolicyExemptionContext exact = PolicyExemptionContext.builder()
+                .policySetId("set").ruleId("tag").resourceAddress("web.a").ticketReference("EXACT").build();
+        job.setResourcePolicyExemptionList(java.util.Arrays.asList(null, broad, blank, exact));
+        assertEquals(List.of(exact), OpaExecutorServiceImpl.collectExemptions(job));
+        job.setPolicyExemptionList(java.util.Arrays.asList(null, broad));
+        List<PolicyExemptionContext> exemptions = OpaExecutorServiceImpl.collectExemptions(job);
+        assertEquals(List.of(exact, broad), exemptions);
+
+        OpaEvaluationResult result = OpaEvaluationResult.builder().build();
+        result.getViolations().add(PolicyViolation.builder().ruleId("tag").address("web.a").build());
+        result.getViolations().add(PolicyViolation.builder().ruleId("tag").address("web.b").build());
+        opaExecutorService.applyExemptions(result, "set", exemptions, line -> {});
+        assertEquals(List.of("EXACT", "BROAD"), result.getExemptedViolations().stream()
+                .map(PolicyViolation::getTicketReference).toList());
+    }
+
+    @Test
     void testApplyExemptions_ActiveExemptionBypassesViolation() {
         PolicyContext policyContext = PolicyContext.builder()
                 .policyId("pol-azure-networking")

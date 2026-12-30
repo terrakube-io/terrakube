@@ -16,6 +16,7 @@ import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.local.LocalStorageServiceImpl;
 import io.terrakube.registry.service.git.GitServiceImpl;
 import io.terrakube.registry.service.inspect.ModuleInspectorService;
+import io.terrakube.registry.service.cache.RegistryCacheKeys;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.Git;
@@ -106,7 +107,7 @@ class ModuleServiceImplMovedTagTest {
             ModuleAuthorizationService authorization = mock(ModuleAuthorizationService.class);
             when(authorization.isAuthorized(any(), any())).thenReturn(true);
             ModuleService modules = new ModuleServiceImpl(terrakubeClient, storage, search, mock(RegistryVcsClient.class),
-                    api, caches);
+                    api, caches, new RegistryCacheKeys());
             mockMvc = MockMvcBuilders.standaloneSetup(new ModuleWebServiceImpl(modules, storage, null, authorization,
                     new ModuleInspectorService(storage))).setControllerAdvice(new StorageExceptionHandler()).build();
         }

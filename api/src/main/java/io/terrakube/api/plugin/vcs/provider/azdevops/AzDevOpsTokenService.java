@@ -102,7 +102,6 @@ public class AzDevOpsTokenService {
                             proxyPass
                     );
                 }
-                log.debug("Using proxy credentials: {}:{}", proxyUsername, proxyPass);
                 credBuilder.httpClient(
                         new NettyAsyncHttpClientBuilder().proxy(proxyOptions).build()
                 );
@@ -116,7 +115,6 @@ public class AzDevOpsTokenService {
             if (accessToken == null || accessToken.getToken() == null) {
                 throw new Exception("Failed to acquire Managed Identity token. Check your environment configuration in Azure.");
             }
-            log.debug("Azure Default Token: {}", accessToken.getToken());
             return accessToken.getToken();
         } catch (Exception ex) {
             log.error("Error getting Azure Default Managed Identity Token: {}", ex.getMessage());
