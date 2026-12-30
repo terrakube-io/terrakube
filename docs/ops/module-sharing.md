@@ -24,7 +24,9 @@ marker. A missing object should return 404. Without `s3:ListBucket` it can
 return 403, which stops the install. Check bucket and prefix permissions
 before rollout. Keep the bucket private.
 
-Finish the rollout on every API and registry replica before adding a grant.
+Deploy the module grant reader in #4319 on every registry replica before adding a
+grant. Until then, grants can be listed and revoked by the publisher but do not
+let the recipient install modules. Finish the rollout on every API replica too.
 Older API versions cannot enforce the source restrictions on shared modules.
 Once grants exist, keep the updated services in place and fix forward. If a
 downgrade is unavoidable, stop writes and restore the matching database and
