@@ -215,6 +215,7 @@ public class PolicyResolutionService {
                     .exemptionId(pe.getId().toString())
                     .policySetId(pe.getPolicySet().getId().toString())
                     .ruleId(pe.getRuleId())
+                    .resourceAddress(pe.getResourceAddress())
                     .ticketReference(pe.getTicketReference())
                     .justification(pe.getJustification())
                     .expiresAt(pe.getExpiresAt())

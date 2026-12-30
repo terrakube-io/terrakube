@@ -15,6 +15,7 @@ export type ExemptionScopeType = "ORGANIZATION" | "PROJECT" | "WORKSPACE";
 export type ExemptionFormData = {
   policySetId: string;
   ruleId: string;
+  resourceAddress?: string;
   scopeType: ExemptionScopeType;
   workspaceId?: string;
   projectId?: string;
@@ -31,9 +32,10 @@ export type PolicyExemptionModalProps = {
     id?: string;
     policySetId?: string;
     ruleId?: string;
+    resourceAddress?: string | null;
     ticketReference?: string;
     justification?: string;
-    expiresAt?: string | null;
+    expiresAt?: string | number | null;
     scopeType?: ExemptionScopeType;
     workspaceId?: string;
     projectId?: string;
@@ -135,6 +137,7 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
       form.setFieldsValue({
         policySetId: initialData.policySetId,
         ruleId: initialData.ruleId,
+        resourceAddress: initialData.resourceAddress ?? "",
         scopeType: initialData.scopeType || "ORGANIZATION",
         workspaceId: initialData.workspaceId,
         projectId: initialData.projectId,
@@ -148,6 +151,7 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
       form.setFieldsValue({
         policySetId: initialData?.policySetId,
         ruleId: initialData?.ruleId || "",
+        resourceAddress: initialData?.resourceAddress ?? "",
         scopeType: lockedScope ? "WORKSPACE" : initialData?.scopeType || "ORGANIZATION",
         workspaceId: lockedScope?.workspaceId || initialData?.workspaceId,
         projectId: initialData?.projectId,
@@ -177,7 +181,28 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
     });
   };
 
-  const onFinish = async (values: ExemptionFormData) => {
+  const onFinish = (values: ExemptionFormData) => {
+    if (mode === "edit" && initialData?.resourceAddress && !values.resourceAddress?.trim()) {
+      Modal.confirm({
+        title: "Waive this rule for all resources?",
+        content: (
+          <>
+            Removing <Text code>{initialData.resourceAddress}</Text> will waive <Text code>{values.ruleId}</Text> for
+            every current and future resource in this scope. Check that the justification covers this change.
+          </>
+        ),
+        okText: "Waive for all resources",
+        okButtonProps: { danger: true },
+        cancelText: "Keep editing",
+        autoFocusButton: "cancel",
+        onOk: () => saveExemption(values),
+      });
+      return;
+    }
+    return saveExemption(values);
+  };
+
+  const saveExemption = async (values: ExemptionFormData) => {
     setSubmitting(true);
     try {
       const formattedExpiresAt = values.isIndefinite || !values.expiresAt ? null : values.expiresAt.toISOString();
@@ -188,6 +213,7 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
           ...(mode === "edit" && initialData?.id ? { id: initialData.id } : {}),
           attributes: {
             ruleId: values.ruleId.trim(),
+            resourceAddress: values.resourceAddress?.trim() || null,
             ticketReference: values.ticketReference.trim(),
             justification: values.justification.trim(),
             expiresAt: formattedExpiresAt,
@@ -290,6 +316,30 @@ export const PolicyExemptionModal: React.FC<PolicyExemptionModalProps> = ({
           extra="The rule name as OPA reports it in policy check results."
         >
           <Input className="policy-mono" placeholder="aws_s3_bucket_no_public_access" disabled={mode === "edit"} />
+        </Form.Item>
+
+        <Form.Item
+          name="resourceAddress"
+          label="Resource address"
+          rules={[
+            { max: 512, message: "The resource address cannot exceed 512 characters" },
+            { pattern: /\S/, message: "Enter an address or clear the field completely" },
+          ]}
+          extra="Enter the exact Terraform address. Leave blank to waive this rule for all resources in the selected scope."
+        >
+          <Input
+            allowClear
+            className="policy-mono"
+            placeholder="All resources"
+            onChange={() => {
+              if (
+                initialData?.resourceAddress &&
+                form.getFieldValue("justification") === `Exemption approved for resource ${initialData.resourceAddress}`
+              ) {
+                form.setFieldValue("justification", "");
+              }
+            }}
+          />
         </Form.Item>
 
         <Form.Item name="scopeType" label="Scope" rules={[{ required: true, message: "Choose a scope" }]}>

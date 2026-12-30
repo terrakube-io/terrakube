@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -120,10 +121,7 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
 
         log.info("Evaluating {} policy set(s) for job {}", job.getPolicyList().size(), job.getJobId());
 
-        List<PolicyExemptionContext> exemptions = job.getPolicyExemptionList() != null
-                ? job.getPolicyExemptionList()
-                : Collections.emptyList();
-
+        List<PolicyExemptionContext> exemptions = collectExemptions(job);
         List<CompletableFuture<OpaEvaluationResult>> futures = new ArrayList<>();
 
         for (PolicyContext policyContext : job.getPolicyList()) {
@@ -728,21 +726,21 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
             for (PolicyViolation v : denyList) {
                 logConsumer.accept(String.format(
                         "  \u001B[31m[DENY]\u001B[0m Rule '%s' failed on '%s': %s",
-                        v.getRuleId(), v.getAddress(), v.getMessage()
+                        v.getRuleId(), logAddress(v.getAddress()), v.getMessage()
                 ));
             }
 
             for (PolicyViolation v : softList) {
                 logConsumer.accept(String.format(
                         "  \u001B[33m[SOFT_MANDATORY]\u001B[0m Rule '%s' flagged on '%s': %s",
-                        v.getRuleId(), v.getAddress(), v.getMessage()
+                        v.getRuleId(), logAddress(v.getAddress()), v.getMessage()
                 ));
             }
 
             for (PolicyViolation v : warnList) {
                 logConsumer.accept(String.format(
                         "  \u001B[36m[WARN]\u001B[0m Rule '%s' on '%s': %s",
-                        v.getRuleId(), v.getAddress(), v.getMessage()
+                        v.getRuleId(), logAddress(v.getAddress()), v.getMessage()
                 ));
             }
 
@@ -789,7 +787,6 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
         if (item.isTextual()) {
             return PolicyViolation.builder()
                     .ruleId("policy_rule")
-                    .address("global")
                     .message(item.asText())
                     .status(ViolationStatus.FAILED)
                     .build();
@@ -797,7 +794,9 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
 
         String msg = item.has("msg") ? item.path("msg").asText() : (item.has("message") ? item.path("message").asText() : item.toString());
         String ruleId = item.has("rule_id") ? item.path("rule_id").asText() : (item.has("ruleId") ? item.path("ruleId").asText() : "policy_rule");
-        String address = item.has("resource") ? item.path("resource").asText() : (item.has("address") ? item.path("address").asText() : "resource");
+        JsonNode resource = item.path("resource");
+        JsonNode addressNode = resource.isTextual() && !resource.asText().isBlank() ? resource : item.path("address");
+        String address = addressNode.isTextual() && !addressNode.asText().isBlank() ? addressNode.asText().strip() : null;
 
         return PolicyViolation.builder()
                 .ruleId(ruleId)
@@ -805,6 +804,26 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
                 .message(msg)
                 .status(ViolationStatus.FAILED)
                 .build();
+    }
+
+    // Prefer the specific ticket for audit when a broader waiver also applies.
+    static List<PolicyExemptionContext> collectExemptions(TerraformJob job) {
+        List<PolicyExemptionContext> exemptions = new ArrayList<>();
+        if (job.getResourcePolicyExemptionList() != null) {
+            // Never widen a malformed resource-specific waiver to cover the whole rule.
+            job.getResourcePolicyExemptionList().stream()
+                    .filter(Objects::nonNull)
+                    .filter(e -> e.getResourceAddress() != null && !e.getResourceAddress().isBlank())
+                    .forEach(exemptions::add);
+        }
+        if (job.getPolicyExemptionList() != null) {
+            job.getPolicyExemptionList().stream().filter(Objects::nonNull).forEach(exemptions::add);
+        }
+        return exemptions;
+    }
+
+    private static String logAddress(String address) {
+        return address == null ? "-" : address.replaceAll("\\p{Cc}", "?");
     }
 
     void applyExemptions(
@@ -822,6 +841,8 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
                     .filter(e -> e.getPolicySetId() != null && e.getPolicySetId().equals(policySetId))
                     .filter(e -> e.getRuleId() != null && e.getRuleId().equals(violation.getRuleId()))
                     .filter(e -> e.getExpiresAt() == null || e.getExpiresAt().after(now))
+                    .filter(e -> e.getResourceAddress() == null || e.getResourceAddress().isBlank()
+                            || e.getResourceAddress().equals(violation.getAddress()))
                     .findFirst();
 
             if (matchingExemption.isPresent()) {
@@ -829,14 +850,17 @@ public class OpaExecutorServiceImpl implements OpaExecutorService {
                 iterator.remove(); // Remove from blocking violations
 
                 violation.setStatus(ViolationStatus.EXEMPTED);
+                violation.setResourceAddress(ex.getResourceAddress());
                 violation.setTicketReference(ex.getTicketReference());
                 violation.setJustification(ex.getJustification());
                 violation.setExpiresAt(ex.getExpiresAt());
                 result.getExemptedViolations().add(violation);
 
                 logConsumer.accept(String.format(
-                        "  \u001B[35m[EXEMPTED]\u001B[0m Rule '%s' bypassed on '%s' (Ticket: %s, Expires: %s)",
-                        violation.getRuleId(), violation.getAddress(), ex.getTicketReference(),
+                        "  \u001B[35m[EXEMPTED]\u001B[0m Rule '%s' bypassed on '%s' (Scope: %s, Ticket: %s, Expires: %s)",
+                        violation.getRuleId(), logAddress(violation.getAddress()),
+                        ex.getResourceAddress() == null || ex.getResourceAddress().isBlank()
+                                ? "All resources" : logAddress(ex.getResourceAddress()), ex.getTicketReference(),
                         ex.getExpiresAt() != null ? ex.getExpiresAt() : "Indefinite"
                 ));
             }

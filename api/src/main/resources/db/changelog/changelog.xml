@@ -184,4 +184,5 @@
     <include file="/db/changelog/local/changelog-2.35.0-mcp.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-workspace-webhook-index.xml"/>
     <include file="/db/changelog/local/changelog-2.35.0-module-normalized-source.xml"/>
+    <include file="/db/changelog/local/changelog-2.35.0-exemption-resource.xml"/>
 </databaseChangeLog>
