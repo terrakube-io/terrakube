@@ -34,6 +34,10 @@ public class PullWorker {
         Thread.ofPlatform().name("pull-worker").start(() -> {
             try {
                 while (!Thread.currentThread().isInterrupted()) work();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                log.info("Pull worker interrupted");
+                System.exit(1);
             } catch (Exception e) {
                 log.error("Pull worker stopped: {}", e.getClass().getSimpleName());
                 System.exit(1);
