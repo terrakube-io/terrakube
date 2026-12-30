@@ -2,6 +2,8 @@ import { CloudOutlined } from "@ant-design/icons";
 import { FaAws, FaGoogle } from "@/config/iconList";
 import { VscAzure } from "react-icons/vsc";
 
+export const REGISTRY_ADDRESS_MISSING = "Ask your administrator to configure the registry address.";
+
 // Logos take the text color of their tile so they stay visible in both themes.
 export function providerIcon(provider?: string) {
   switch (provider?.toLowerCase()) {

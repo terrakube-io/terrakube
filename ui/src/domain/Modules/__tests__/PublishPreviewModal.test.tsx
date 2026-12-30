@@ -174,15 +174,26 @@ describe("Publish preview", () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
+  it("shows the pinned receipt without a configured registry address but offers no install example", async () => {
+    window._env_.REACT_APP_REGISTRY_URI = "";
+    renderModal();
+    await submit();
+    const result = screen.getByRole("dialog", { name: "Preview published" });
+    expect(result).toHaveTextContent(/configure the registry address/);
+    expect(result).toHaveTextContent(receipt.version);
+    expect(result).toHaveTextContent(receipt.commit);
+    expect(within(result).queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+  });
+
   it.each([200, 201])(
     "accepts HTTP %i, verifies the returned version and copies the exact root pin with the configured port",
     async (code) => {
       mockPost.mockResolvedValueOnce({ status: code, data: receipt });
       renderModal();
       await submit();
-      const result = screen.getByRole("dialog", {
-        name: code === 201 ? "Preview published" : "Preview already published",
-      });
+      const title = code === 201 ? "Preview published" : "Preview already published";
+      const result = screen.getByRole("dialog", { name: title });
+      expect(within(result).getByText(title)).toHaveFocus();
       expect(mockPost).toHaveBeenCalledTimes(1);
       expect(mockPost).toHaveBeenCalledWith(
         "https://terrakube-api.test/module/v1/organization/org-1/module/m1/preview",
@@ -222,7 +233,7 @@ describe("Publish preview", () => {
     renderModal();
     mockPost.mockRejectedValueOnce({ response: { status: code, data: "sensitive diagnostic" } });
     await submit();
-    expect(screen.getByRole("alert")).toHaveTextContent(String(guidance));
+    expect(within(screen.getByRole("alert")).getByText(String(guidance), { exact: false })).toHaveFocus();
     expect(screen.queryByText("sensitive diagnostic")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Branch")).toHaveValue(input.branch);
     expect(confirmReview()).not.toBeChecked();

@@ -8,7 +8,7 @@ import { isOrgId } from "@/config/orgId";
 import type { ModuleModel, ModuleVersionAttributes } from "../../types";
 import { isPreviewBaseVersion, isPreviewCommit, isPreviewLabel, previewVersion } from "@/modules/utils/previewVersion";
 import { isPreviewBranch } from "../previewBranch";
-import { moduleBlockLabel, registryHostname } from "../registryHelpers";
+import { moduleBlockLabel, REGISTRY_ADDRESS_MISSING, registryHostname } from "../registryHelpers";
 import "./PublishPreviewModal.css";
 
 type PreviewInput = { branch: string; commit: string; baseVersion: string; label: string };
@@ -24,6 +24,11 @@ type Props = {
   onCopy: (text: string) => void;
   onClose: () => void;
 };
+
+// Publishing disables the focused submit button, so move focus to the result when it mounts.
+function focusResult(label: HTMLSpanElement | null) {
+  label?.focus();
+}
 
 function validation(check: (value: string) => boolean, message: string) {
   return {
@@ -151,15 +156,21 @@ export default function PublishPreviewModal({
   };
 
   if (published) {
+    const host = registryHostname("");
+    const warning = published.warning ?? (!host ? REGISTRY_ADDRESS_MISSING : undefined);
     const snippet = `module "${moduleBlockLabel(module.attributes.name)}" {
-  source  = "${registryHostname()}/${module.attributes.registryPath}"
+  source  = "${host}/${module.attributes.registryPath}"
   version = "${published.version}"
 }`;
     return (
       <Modal
         open
         width={640}
-        title={published.created ? "Preview published" : "Preview already published"}
+        title={
+          <span ref={focusResult} tabIndex={-1}>
+            {published.created ? "Preview published" : "Preview already published"}
+          </span>
+        }
         onCancel={onClose}
         footer={
           <Button type="primary" onClick={onClose}>
@@ -167,8 +178,8 @@ export default function PublishPreviewModal({
           </Button>
         }
       >
-        {published.warning ? (
-          <Alert type="warning" showIcon title={published.warning} />
+        {warning ? (
+          <Alert type="warning" showIcon title={warning} />
         ) : (
           <>
             <Typography.Paragraph>
@@ -181,7 +192,7 @@ export default function PublishPreviewModal({
           </>
         )}
         <dl className="registry-preview-provenance">
-          {published.warning && (
+          {warning && (
             <>
               <dt>Version</dt>
               <dd>
@@ -308,7 +319,18 @@ export default function PublishPreviewModal({
         >
           I reviewed this commit. The preview stays pinned even if the branch changes.
         </Checkbox>
-        {error && <Alert className="registry-preview-error" type="error" showIcon title={error} />}
+        {error && (
+          <Alert
+            className="registry-preview-error"
+            type="error"
+            showIcon
+            title={
+              <span ref={focusResult} tabIndex={-1}>
+                {error}
+              </span>
+            }
+          />
+        )}
       </Form>
     </Modal>
   );
