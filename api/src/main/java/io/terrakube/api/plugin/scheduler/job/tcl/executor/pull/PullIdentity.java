@@ -61,6 +61,8 @@ public class PullIdentity {
             String argument = claims.getStringClaim("argument");
             if (argument == null || argument.length() > 1024) throw denied();
             return argument;
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Replay protection unavailable", unavailable);
         } catch (Exception _) {
             throw denied();
         }

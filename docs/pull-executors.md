@@ -79,6 +79,21 @@ in the Pod volume and can cause a restart loop. Never approve a replacement appl
 timeout alone. Drain workers and reconcile all holds before changing the Agent,
 disabling pull or rolling back any API replica. Leave additive database changes in place.
 
+If the claim response was lost and the run still shows `queue`, the run page
+does not offer cancellation. After confirming the old worker has stopped, an
+operator with approve permission can send an authenticated
+`PATCH /api/v1/organization/{organizationId}/job/{jobId}` with content type
+`application/vnd.api+json`. Replace `{jobId}` in both the URL and body.
+
+```json
+{"data":{"type":"job","id":"{jobId}","attributes":{"status":"cancelled"}}}
+```
+
+Verify the terminal status before releasing the hold. If Redis is unavailable,
+proof verification fails closed with HTTP 503. Supervisors retry reports with
+fresh proofs. A prolonged outage can still trigger lease expiry and require
+the recovery steps above.
+
 ## Minikube verification
 
 The [repeatable test](../e2e/minikube/pull-agent-cross-namespace.spec.ts) used

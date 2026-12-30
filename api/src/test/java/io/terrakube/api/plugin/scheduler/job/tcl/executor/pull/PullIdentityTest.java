@@ -51,7 +51,9 @@ class PullIdentityTest {
         String key = Base64.getEncoder().encodeToString(keys.getPublic().getEncoded());
         String id = UUID.randomUUID().toString();
         String nonce = UUID.randomUUID().toString();
-        when(values.setIfAbsent("pull-proof:" + nonce, "1", Duration.ofMinutes(2))).thenReturn(true, false);
+        when(values.setIfAbsent("pull-proof:" + nonce, "1", Duration.ofMinutes(2)))
+                .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("offline"))
+                .thenReturn(true, false);
         var token = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), new JWTClaimsSet.Builder()
                 .subject(id).audience("terrakube-pull-v1").jwtID(nonce).issueTime(new Date())
                 .expirationTime(new Date(System.currentTimeMillis() + 60000))
@@ -62,6 +64,8 @@ class PullIdentityTest {
         assertThrows(ResponseStatusException.class, () -> identity.verify(proof, key, "other", "claim"));
         assertThrows(ResponseStatusException.class, () -> identity.verify("invalid", key, id, "claim"));
         verifyNoInteractions(values);
+        var unavailable = assertThrows(ResponseStatusException.class, () -> identity.verify(proof, key, id, "claim"));
+        assertEquals(503, unavailable.getStatusCode().value());
         assertEquals("offer", identity.verify(proof, key, id, "claim"));
         assertThrows(ResponseStatusException.class, () -> identity.verify(proof, key, id, "claim"));
     }
