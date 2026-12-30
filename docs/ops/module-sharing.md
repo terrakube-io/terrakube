@@ -13,6 +13,17 @@ other modules, providers, repository credentials or workspaces.
 ## Upgrade and recovery
 
 Back up the database and registry storage together before enabling sharing.
+Before upgrading the registry, check its access to `module-sharing/` and
+`shared-modules/`. A cold lookup can check for a marker even on a private
+module with no grants. Confirm the registry can distinguish a missing marker
+from an access error, then try a private install on a cold replica.
+
+On [Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html),
+check `HeadObject` with the registry role. It needs `s3:GetObject` for the
+marker. A missing object should return 404. Without `s3:ListBucket` it can
+return 403, which stops the install. Check bucket and prefix permissions
+before rollout. Keep the bucket private.
+
 Finish the rollout on every API and registry replica before adding a grant.
 Older API versions cannot enforce the source restrictions on shared modules.
 Once grants exist, keep the updated services in place and fix forward. If a
@@ -25,8 +36,16 @@ before resuming writes.
 Ask the consumer for its organisation ID and confirm it with the intended recipient.
 Use the UUID, even when both teams recognise the organisation by name.
 
-Sign in as a user with permission to manage modules in the publishing
-organisation. Use the following JSON:API collection to list or create grants.
+Refresh the module first. Check that the registry can still fetch each
+stable tag in use, including deprecated pins. The recorded tag must match
+the current prefix and version, with or without a leading `v` on the version.
+Check the full 40-character commit ID. Once shared, the publisher also needs
+the verified archive. An old ZIP stored by name alone is no fallback, even
+after revocation if the format marker remains.
+
+Use an interactive sign-in with permission to manage the publishing
+organisation's modules. A personal or service token cannot grant or revoke
+access. List or create grants through this JSON:API collection.
 
 ```text
 /api/v1/organization/{publisherId}/module/{moduleId}/share
@@ -75,8 +94,9 @@ module stays private. Sharing does not add a copy to the recipient's catalogue.
 ## Troubleshoot a denied install
 
 Check the grant, the receiving organisation's status and the caller's current
-team or workspace access. The registry checks membership again for each request.
-A team outside the first 500 results is looked up by ID in its own organisation.
+team or workspace access. The registry checks consumer membership when
+listing shared releases and issuing a download ticket. For this check it
+looks up a team outside the first 500 results by ID in its own organisation.
 A group name alone cannot grant access.
 
 If the directory changed during a check, retry once it has settled. The registry
@@ -90,8 +110,11 @@ Send a `DELETE` to the collection path followed by `/{grantId}` and check for
 `204 No Content`. A new grant has its own identity. Removing a grant cannot
 recall source files that were already downloaded. If a user has access through
 another organisation or is a member of the publisher, that access still applies.
-Each download ticket is tied to the grant that issued it. Revoking and then
-recreating a grant does not reactivate tickets from the old grant.
+Treat the download URL as a credential. A shared ticket expires within
+60 seconds. Downloading the ZIP checks the grant and release again. Removing
+one user from a team can leave their issued ticket usable until it expires.
+Revoke the grant to stop new redemptions for the whole organisation. Adding
+the grant back does not reactivate tickets from the old grant.
 
 ## Storage
 
