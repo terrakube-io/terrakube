@@ -336,7 +336,7 @@ public class AzureStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public void deleteModuleStorage(String organizationName, String moduleName, String providerName) {
-        String moduleFolderPath = String.format("%s/%s/%s", organizationName, moduleName, providerName);
+        String moduleFolderPath = String.format("%s/%s/%s/", organizationName, moduleName, providerName);
         deleteFolderFromContainer(CONTAINER_NAME_REGISTRY, moduleFolderPath);
     }
 
