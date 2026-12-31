@@ -262,10 +262,12 @@ class RegistryChangeApiTest extends ProviderPublishTestBase {
     }
 
     private Date lease() {
+        // Advance to the next poll without forcing a manual sync.
+        Date due = modules.findById(module.getId()).orElseThrow().getNextRefresh();
         Date now = ModuleRefreshTransactions.toSeconds(System.currentTimeMillis());
-        Date lease = new Date(now.getTime() + 120_000);
-        refresh.markDue(module.getId());
-        assertThat(refresh.claim(module.getId(), lease, now)).isTrue();
+        Date poll = due != null && due.after(now) ? due : now;
+        Date lease = new Date(poll.getTime() + 120_000);
+        assertThat(refresh.claim(module.getId(), lease, poll)).isTrue();
         return lease;
     }
 

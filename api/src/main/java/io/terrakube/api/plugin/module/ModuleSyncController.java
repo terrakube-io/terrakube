@@ -2,6 +2,7 @@ package io.terrakube.api.plugin.module;
 
 import java.util.UUID;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,21 +34,29 @@ public class ModuleSyncController {
         this.repoWebhookSyncScheduler = repoWebhookSyncScheduler;
     }
 
+    public record RefreshQueued(long refreshRevision) {}
+
     // Marks the module due: the poller reads its tags on its next tick (within a minute). Accepted whether
     // or not a refresh is already running; a running one then writes nothing and is redone. With module
     // webhooks enabled it also schedules a sync of the repository webhook.
     @PostMapping("/organization/{orgId}/module/{moduleId}/sync")
     @PreAuthorize("@moduleAccessService.hasManagePermission(authentication, #orgId, #moduleId)")
-    public ResponseEntity<Void> sync(@PathVariable String orgId, @PathVariable String moduleId) {
+    public ResponseEntity<RefreshQueued> sync(@PathVariable String orgId, @PathVariable String moduleId) {
         UUID id = UUID.fromString(moduleId);
-        moduleRefreshTransactions.markDue(id);
+        UUID organizationId = UUID.fromString(orgId);
+        var baseline = moduleRefreshTransactions.markDue(id, organizationId);
+        if (baseline.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
         // With module webhooks enabled, this also registers the repository webhook of a module created before.
         if (moduleRefreshProperties.getWebhook().isEnabled()) {
             moduleRepository.findById(id)
                     .filter(ModuleRefreshTransactions::canRegisterWebhook)
+                    .filter(module -> organizationId.equals(module.getOrganization().getId()))
                     .map(module -> RepoUrlNormalizer.normalize(module.getSource()))
                     .ifPresent(url -> repoWebhookSyncScheduler.scheduleSync(url, null));
         }
-        return ResponseEntity.accepted().build();
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                .body(new RefreshQueued(baseline.getAsLong()));
     }
 }

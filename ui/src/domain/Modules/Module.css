@@ -213,6 +213,13 @@ a.registry-table-name {
   gap: 8px;
 }
 
+.registry-module-status-label {
+  display: block;
+  max-width: min(28rem, calc(100vw - 80px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .registry-detail-version {
   width: 180px;
 }
@@ -349,8 +356,20 @@ a.registry-table-name {
 
 .registry-rail-action.ant-btn {
   align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
   height: auto;
   padding: 0;
+}
+
+.registry-checking-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .registry-rail-source {
@@ -402,8 +421,9 @@ a.registry-table-name {
     order: -1;
   }
 
-  .registry-tabs .ant-tabs-extra-content {
-    display: none;
+  .registry-submodule {
+    width: 100%;
+    margin-bottom: 8px;
   }
 }
 

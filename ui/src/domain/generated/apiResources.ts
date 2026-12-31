@@ -877,6 +877,7 @@ export const API_FIELDS = literal({
       name: f("name", "string"),
       nextRefresh: f("nextRefresh", { datetime: "rfc3339-seconds-utc" }, "nullable"),
       provider: f("provider", "string"),
+      refreshRevision: f("refreshRevision", "int64"),
       source: f("source", "string"),
       tagPrefix: f("tagPrefix", "string", "nullable"),
       updatedBy: f("updatedBy", "string", "nullable"),

@@ -5,6 +5,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -79,8 +80,13 @@ public class ModuleRefreshTransactions {
     }
 
     @Transactional
-    public void markDue(UUID id) {
-        moduleRepository.markDue(id);
+    public OptionalLong markDue(UUID id, UUID organizationId) {
+        // The update takes the module row lock and invalidates any old lease. A scheduled
+        // refresh either finished before this write or can no longer publish its result.
+        if (moduleRepository.markDue(id, organizationId) != 1) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(moduleRepository.refreshRevisionAtSync(id));
     }
 
     /** Makes the modules of a repository due after a webhook reported a new tag. */
