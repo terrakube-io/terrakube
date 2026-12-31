@@ -13,7 +13,8 @@ import "./PublishPreviewModal.css";
 
 type PreviewInput = { branch: string; commit: string; baseVersion: string; label: string };
 type Receipt = { version: string; branch: string; commit: string; sha256: string };
-type Published = Receipt & { created: boolean; rowId?: string; warning?: string };
+type PublicationWarning = { title?: string; message: string };
+type Published = Receipt & { created: boolean; rowId?: string; warning?: PublicationWarning };
 type Version = ModuleVersionAttributes & { id: string };
 type VersionRow = { id: string; type: string; attributes: ModuleVersionAttributes };
 
@@ -91,11 +92,15 @@ function matchesReceipt(row: ModuleVersionAttributes, receipt: Receipt) {
   );
 }
 
-function publicationWarning(row: ModuleVersionAttributes | null | undefined) {
-  if (row === null) return "Reload the module to verify the saved version before using this preview.";
-  if (!row) return "The saved version did not match this preview. Reload the module before using it.";
-  if (row.status === "removed") return "This preview was removed and is no longer available.";
-  if (row.status === "deprecated") return "This preview is deprecated. Check the module for a replacement.";
+function publicationWarning(row: ModuleVersionAttributes | null | undefined): PublicationWarning | undefined {
+  if (row === null) return { message: "Reload the module to verify the saved version before using this preview." };
+  if (!row) return { message: "The saved version did not match this preview. Reload the module before using it." };
+  if (row.status === "removed") {
+    return { title: "Preview removed", message: "This preview was removed and is no longer available." };
+  }
+  if (row.status === "deprecated") {
+    return { title: "Preview deprecated", message: "This preview is deprecated. Check the module for a replacement." };
+  }
 }
 
 export default function PublishPreviewModal({
@@ -168,10 +173,10 @@ export default function PublishPreviewModal({
     const host = registryHostname("");
     // A version check can complete while this receipt stays open.
     const current = versions.find((item) => item.id === published.rowId);
-    const warning =
+    const warning: PublicationWarning | undefined =
       published.warning ??
       publicationWarning(current && matchesReceipt(current, published) ? current : undefined) ??
-      (!host ? REGISTRY_ADDRESS_MISSING : undefined);
+      (!host ? { message: REGISTRY_ADDRESS_MISSING } : undefined);
     const snippet = `module "${moduleBlockLabel(module.attributes.name)}" {
   source  = "${host}/${module.attributes.registryPath}"
   version = "${published.version}"
@@ -182,7 +187,7 @@ export default function PublishPreviewModal({
         width={640}
         title={
           <span ref={focusResult} tabIndex={-1}>
-            {published.created ? "Preview published" : "Preview already published"}
+            {warning?.title ?? (published.created ? "Preview published" : "Preview already published")}
           </span>
         }
         onCancel={onClose}
@@ -198,7 +203,7 @@ export default function PublishPreviewModal({
             showIcon
             title={
               <span ref={focusWarning} tabIndex={-1}>
-                {warning}
+                {warning.message}
               </span>
             }
           />

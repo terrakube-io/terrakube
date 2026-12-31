@@ -316,6 +316,7 @@ describe("Publish preview", () => {
       data: { data: [{ ...preview, attributes: { ...preview.attributes, status } }] },
     });
     await submit();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(`Preview ${status}`);
     expect(screen.getByRole("alert")).toHaveTextContent(status);
     expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
   });
@@ -460,6 +461,7 @@ describe("Module details preview integration", () => {
     if (order === "after") await act(async () => refresh(removed));
 
     const result = within(screen.getByRole("dialog"));
+    expect(result.getByText("Preview removed")).toBeInTheDocument();
     expect(result.getByRole("alert")).toHaveTextContent("removed");
     expect(result.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
     expect(mockPost).toHaveBeenCalledTimes(2);
