@@ -23,6 +23,43 @@ class LocalStorageServiceImplTest {
     Path tempDir;
 
     @Test
+    void failsBeforeCloningWhenTheCacheDirectoryCannotBeCreated() throws IOException {
+        GitService git = mock(GitService.class);
+        var storage = LocalStorageServiceImpl.builder().gitService(git).registryHostname("host").build();
+        var download = new ModuleVersionDownload("source", "1.0.0", "v1.0.0", null, null, null, null, null);
+
+        try (var files = Mockito.mockStatic(FileUtils.class, CALLS_REAL_METHODS)) {
+            files.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());
+            // A regular file blocks the parent directory regardless of the test user's permissions.
+            java.nio.file.Files.createFile(tempDir.resolve(".terraform-spring-boot"));
+
+            var failure = assertThrows(StorageUnavailableException.class,
+                    () -> storage.searchModule("org", "module", "aws", download));
+
+            assertInstanceOf(IOException.class, failure.getCause());
+            verifyNoInteractions(git);
+        }
+    }
+
+    @Test
+    void propagatesAnArchiveWriteFailureInsteadOfReturningADownloadUrl() throws IOException {
+        GitService git = mock(GitService.class);
+        var storage = LocalStorageServiceImpl.builder().gitService(git).registryHostname("host").build();
+        var download = new ModuleVersionDownload("source", "1.0.0", "v1.0.0", null, null, null, null, null);
+        var cause = new IOException("No space left");
+        doThrow(cause).when(git).withModuleZip(eq(download), any());
+
+        try (var files = Mockito.mockStatic(FileUtils.class, CALLS_REAL_METHODS)) {
+            files.when(FileUtils::getUserDirectoryPath).thenReturn(tempDir.toString());
+
+            var failure = assertThrows(StorageUnavailableException.class,
+                    () -> storage.searchModule("org", "module", "aws", download));
+
+            assertSame(cause, failure.getCause());
+        }
+    }
+
+    @Test
     void shouldSearchModuleAndZipIfNotExist() throws IOException {
         GitService gitService = mock(GitService.class);
         String registryHostname = "https://registry.terrakube.io";

@@ -35,7 +35,7 @@ export const PolicyExemptionsSettings: React.FC<Props> = ({ managePermission = t
   // Modal states
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
-  const [editingExemption, setEditingExemption] = useState<any | null>(null);
+  const [editingExemption, setEditingExemption] = useState<ExemptionRecord | null>(null);
 
   const loadExemptions = async () => {
     if (!orgid) return;
@@ -112,6 +112,7 @@ export const PolicyExemptionsSettings: React.FC<Props> = ({ managePermission = t
       return {
         id: item.id,
         ruleId: attrs.ruleId || "",
+        resourceAddress: attrs.resourceAddress,
         policySetId: psId,
         policySetName: psName,
         ticketReference: attrs.ticketReference || "",
@@ -196,7 +197,7 @@ export const PolicyExemptionsSettings: React.FC<Props> = ({ managePermission = t
       // 4. Text search
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchesRule = rec.ruleId.toLowerCase().includes(q);
+        const matchesRule = rec.ruleId.toLowerCase().includes(q) || rec.resourceAddress?.toLowerCase().includes(q);
         const matchesTicket = rec.ticketReference.toLowerCase().includes(q);
         const matchesJustification = rec.justification.toLowerCase().includes(q);
         const matchesSetName = rec.policySetName.toLowerCase().includes(q);
@@ -291,21 +292,7 @@ export const PolicyExemptionsSettings: React.FC<Props> = ({ managePermission = t
         <PolicyExemptionModal
           visible={modalVisible}
           mode={modalMode}
-          initialData={
-            editingExemption
-              ? {
-                  id: editingExemption.id,
-                  policySetId: editingExemption.policySetId,
-                  ruleId: editingExemption.ruleId,
-                  scopeType: editingExemption.scopeType,
-                  workspaceId: editingExemption.workspaceId,
-                  projectId: editingExemption.projectId,
-                  ticketReference: editingExemption.ticketReference,
-                  justification: editingExemption.justification,
-                  expiresAt: editingExemption.expiresAt,
-                }
-              : undefined
-          }
+          initialData={editingExemption ?? undefined}
           organizationId={orgid}
           onCancel={() => setModalVisible(false)}
           onSuccess={() => {

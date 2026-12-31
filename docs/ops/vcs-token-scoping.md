@@ -49,17 +49,25 @@ This setting is ignored unless all of the following hold:
 
 Workspace-level environment variables cannot enable this behaviour.
 
+### Upgrading credentialed checkouts
+
+Before enabling job dispatch, upgrade both the API and all persistent and ephemeral executors. Review workspace sources, Terraform Cloud imports and template `importCommands.repository` values that use a VCS ID. They must match a Git origin allowed by the connection, including scheme and effective port. Configure self-hosted connections with their actual clone endpoint, or use a separate connection for another service. Existing invalid sources must be corrected before retrying. Public clones without a VCS ID and CLI configuration uploads do not need a Git token.
+
+SSH submodules using the workspace key must use the same SSH host and port as the root. Use the registry for dependencies hosted separately. A module key is for Terraform initialization and does not grant JGit access to a different submodule host. Keep the executor temporary directory outside the checkout and restrict access to the executor account. Replace scripts that expect to find keys in `.ssh` or `.sshModule` with independently authorized credentials. Revoke or rotate credentials that may already have been exposed.
+
 ### `VcsGithubScopeToSingleRepo` and private Git submodules
 
-Workspace repository clones run with submodule cloning enabled (`setCloneSubmodules(true)`), and JGit reuses the workspace credentials for submodules. Because GitHub App job tokens are scoped to the workspace repository by default, cloning private Git submodules hosted in **other** repositories of the same installation fails.
+Workspace repository clones keep submodule cloning enabled (`setCloneSubmodules(true)`), but the executor now releases HTTP credentials only to the configured workspace repository's scheme, host, and port. A contributor-controlled cross-origin `.gitmodules` URL can still clone a public repository, but an authentication challenge from that origin never receives the workspace token. Same-origin private submodules continue to use the workspace credential when its provider scope permits that repository.
 
 To handle private submodules in other repositories, choose one of:
 
-1. **Recommended:** Use an SSH deploy/module key on the workspace, or publish shared modules through the Terrakube Private Registry (`terrakube-registry` is unaffected by single-repo job scoping).
+1. **Recommended:** Use an SSH workspace deploy key with access to the same-host repositories, or publish shared modules through the Terrakube Private Registry (`terrakube-registry` is unaffected by single-repo job scoping).
 2. **Compatibility escape hatch:** Set `io.terrakube.vcs.github.scope-to-single-repo=false` (`VcsGithubScopeToSingleRepo=false`) on the API service. This omits `"repositories"` from the GitHub App token request while keeping `permissions: {"contents": "read"}` only (no write, webhook, PR, or status permissions).
 
 > [!WARNING]
-> Setting `io.terrakube.vcs.github.scope-to-single-repo=false` allows a workspace with a `.gitmodules` file to clone any other repository in the same GitHub App installation during `git clone`. When `scope-to-single-repo=false`, `ExecutorExposeVcsTokenToScripts` is also disabled automatically so scripts never receive an installation-wide token.
+> Setting `io.terrakube.vcs.github.scope-to-single-repo=false` allows a workspace with a `.gitmodules` file to clone other repositories on the same GitHub origin during `git clone`. Cross-origin submodules never receive that token. When `scope-to-single-repo=false`, `ExecutorExposeVcsTokenToScripts` is also disabled automatically so scripts never receive an installation-wide token.
+
+SSH workspace and module keys are created outside the workspace only for a trusted clone or `terraform init`, then deleted before plan, apply, destroy, or template scripts run. Private module downloads remain supported during init without leaving reusable key files for repository-controlled code.
 
 ## Non-GitHub-App VCS connections
 

@@ -559,6 +559,10 @@ public class TclServiceTest {
         doReturn(List.of(pending)).when(stepRepository).findByJobId(90);
         var service = new TclService(v -> { throw new OAuthUnavailableException(true); },
                 jobRepository, mock(JobOutcomeMetrics.class), stepRepository, templateRepository, vcsRepository);
+        vcs.setEndpoint("https://another.example.org");
+        var rejected = Assertions.assertThrows(IllegalStateException.class, () -> service.getNextFlow(job));
+        Assertions.assertTrue(rejected.getMessage().contains("VCS connection origin"));
+        vcs.setEndpoint("https://gitlab.example.org");
         var error = Assertions.assertThrows(TclService.ImportTokenException.class, () -> service.getNextFlow(job));
         Assertions.assertEquals(pending.getId().toString(), error.stepId);
         Assertions.assertTrue(error.getCause().requiresReconnect());

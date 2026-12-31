@@ -142,6 +142,12 @@ public class Module extends GenericAuditFields {
     @Temporal(TemporalType.TIMESTAMP)
     private Date lastRefresh;
 
+    // Only a committed result advances the revision. Refresh timestamps can repeat or move backwards.
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Column(name = "refresh_revision", insertable = false, updatable = false, nullable = false)
+    private long refreshRevision;
+
     @CreatePermission(expression = "NONE")
     @UpdatePermission(expression = "NONE")
     @Column(name = "last_tag_detected_at")

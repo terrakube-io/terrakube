@@ -1,5 +1,6 @@
 package io.terrakube.executor.service.workspace;
 
+import io.terrakube.common.vcs.OriginScopedCredentialsProvider;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
@@ -27,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
 import java.util.Date;
 import java.util.HashMap;
@@ -75,7 +77,9 @@ import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.junit.ssh.SshTestGitServer;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.transport.CredentialsProvider;
+import org.eclipse.jgit.transport.CredentialItem;
 import org.eclipse.jgit.transport.SshTransport;
+import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory;
@@ -679,7 +683,7 @@ public class SetupWorkspaceTest {
     }
 
     @Test
-    public void clonesOverSshAndLeavesTheKeyInTheWorkspace() throws Exception {
+    public void clonesOverSshWithoutLeavingTheKeyInTheWorkspace() throws Exception {
         File sourceRepository = Files.createTempDirectory("terrakube-source").toFile();
         KeyPair clientKey = generateRsaKeyPair();
         try (Git sourceGit = Git.init().setDirectory(sourceRepository).call()) {
@@ -698,9 +702,11 @@ public class SetupWorkspaceTest {
 
                 File workspaceDir = standardSetupWorkspaceImpl(job).prepareWorkspace(job);
 
-                // TerraformExecutorServiceImpl.getSshFile reads the key back out of the
-                // workspace, so the clone has to be what puts it there.
-                Assertions.assertTrue(FileUtils.getFile(workspaceDir, ".ssh", "id_rsa").exists());
+                Assertions.assertFalse(FileUtils.getFile(workspaceDir, ".ssh").exists());
+                Assertions.assertNull(job.getAccessToken());
+                char[] stagedKey = job.takeInitSshPrivateKey();
+                Assertions.assertEquals(privateKeyPem(clientKey), new String(stagedKey));
+                java.util.Arrays.fill(stagedKey, '\0');
                 Assertions.assertTrue(FileUtils.getFile(workspaceDir, ".git", "shallow").exists());
                 try (Git workspaceGit = Git.open(workspaceDir)) {
                     Assertions.assertEquals(List.of(Constants.R_REMOTES + "origin/" + requestedBranch),
@@ -862,6 +868,127 @@ public class SetupWorkspaceTest {
         Assertions.assertFalse(SetupWorkspaceImpl.isNetworkFailure(new TransportException("clone failed",
                 new IOException("Server key did not validate"))));
         Assertions.assertFalse(SetupWorkspaceImpl.isNetworkFailure(new TransportException("not authorized")));
+    }
+
+    @Test
+    public void sshSubmodulesMustMatchTheRootHostAndPort() throws Exception {
+        URIish root = new URIish("git@git.example.org:team/root.git");
+        Assertions.assertTrue(SetupWorkspaceImpl.sameSshOrigin(root, new URIish("ssh://git@GIT.example.org:22/team/lib.git")));
+        Assertions.assertFalse(SetupWorkspaceImpl.sameSshOrigin(root, new URIish("git@other.example.org:team/lib.git")));
+        Assertions.assertFalse(SetupWorkspaceImpl.sameSshOrigin(root, new URIish("ssh://git@git.example.org:2222/team/lib.git")));
+        Assertions.assertFalse(SetupWorkspaceImpl.sameSshOrigin(root, new URIish("https://git.example.org/team/lib.git")));
+    }
+
+    @Test
+    public void sshSubmodulesCompareNormalizedHostsAndRejectInvalidNames() throws Exception {
+        URIish root = new URIish("git@git.example.org:team/root.git");
+        URIish idn = root.setHost("bücher.example.org");
+        Assertions.assertTrue(SetupWorkspaceImpl.sameSshOrigin(root, root.setHost("GIT.EXAMPLE.ORG.")));
+        Assertions.assertTrue(SetupWorkspaceImpl.sameSshOrigin(idn, root.setHost("xn--bcher-kva.example.org.")));
+        Assertions.assertFalse(SetupWorkspaceImpl.sameSshOrigin(idn, root.setHost("other.example.org.")));
+        Assertions.assertFalse(SetupWorkspaceImpl.sameSshOrigin(root.setHost("."), root.setHost(".")));
+        Assertions.assertFalse(SetupWorkspaceImpl.sameSshOrigin(root.setHost("bad host"), root.setHost("bad host")));
+    }
+
+    @Test
+    public void temporaryKeyIsOwnerOnlyAndOverwrittenBeforeUnlink() throws Exception {
+        String material = "test-key".repeat(1500);
+        try (TemporarySshKey key = TemporarySshKey.create(material)) {
+            Path directory = key.directory().toPath();
+            Path file = key.file().toPath();
+            Assertions.assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(directory));
+            Assertions.assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file));
+            Assertions.assertEquals(material + "\n", Files.readString(file));
+            // An already-open descriptor can observe the contents even after the file is unlinked.
+            try (var reader = Files.newInputStream(file)) {
+                key.close();
+                Assertions.assertFalse(Files.exists(directory));
+                Assertions.assertArrayEquals(new byte[material.length() + 1], reader.readAllBytes());
+            }
+        }
+    }
+
+    @Test
+    public void temporaryKeyCleanupDoesNotFollowSymlinks() throws Exception {
+        Path outside = Files.writeString(testHome.resolve("untouched"), "outside");
+        Path directory;
+        try (TemporarySshKey key = TemporarySshKey.create("test-key")) {
+            directory = key.directory().toPath();
+            Files.createSymbolicLink(directory.resolve("link"), outside);
+        }
+        Assertions.assertFalse(Files.exists(directory));
+        Assertions.assertEquals("outside", Files.readString(outside));
+    }
+
+    @Test
+    public void failedKeyUseRemovesTemporaryFiles() {
+        var path = new java.util.concurrent.atomic.AtomicReference<Path>();
+        Assertions.assertThrows(IOException.class, () -> {
+            try (TemporarySshKey key = TemporarySshKey.create("test-key")) {
+                path.set(key.file().toPath());
+                Assertions.assertTrue(Files.isRegularFile(path.get()));
+                throw new IOException("simulated init failure");
+            }
+        });
+        Assertions.assertNotNull(path.get());
+        Assertions.assertFalse(Files.exists(path.get().getParent()));
+    }
+
+    @Test
+    public void scopesHttpCredentialsToTheConfiguredRepositoryOrigin() throws Exception {
+        AtomicInteger credentialRequests = new AtomicInteger();
+        CredentialsProvider delegate = new CredentialsProvider() {
+            @Override
+            public boolean isInteractive() {
+                return false;
+            }
+
+            @Override
+            public boolean supports(CredentialItem... items) {
+                return true;
+            }
+
+            @Override
+            public boolean get(URIish uri, CredentialItem... items) {
+                credentialRequests.incrementAndGet();
+                return true;
+            }
+        };
+        CredentialsProvider scoped = new OriginScopedCredentialsProvider(
+                delegate, new URIish("https://Git.Example.com/org/workspace.git"));
+        CredentialItem.Username username = new CredentialItem.Username();
+
+        for (String allowed : List.of(
+                "https://git.example.com/org/workspace.git",
+                "https://git.example.com:443/org/private-submodule.git",
+                "https://git.example.com./another/repository.git")) {
+            Assertions.assertTrue(scoped.get(new URIish(allowed), username), allowed);
+        }
+        int allowedRequests = credentialRequests.get();
+
+        for (String rejected : List.of(
+                "http://git.example.com/org/workspace.git",
+                "https://git.example.com:8443/org/workspace.git",
+                "https://git.example.com.attacker.test/capture.git",
+                "https://git.example.com@attacker.test/capture.git")) {
+            Assertions.assertFalse(scoped.get(new URIish(rejected), username), rejected);
+        }
+        Assertions.assertEquals(3, allowedRequests);
+        Assertions.assertEquals(allowedRequests, credentialRequests.get());
+    }
+
+    @Test
+    public void stagesModuleSshKeyWithoutWritingItIntoWorkspace() throws Exception {
+        TerraformJob job = successfulGitJob();
+        job.setModuleSshKey("module-private-key");
+
+        File workspaceDir = standardSetupWorkspaceImpl(job).prepareWorkspace(job);
+
+        Assertions.assertFalse(FileUtils.getFile(workspaceDir, ".sshModule").exists());
+        Assertions.assertNull(job.getModuleSshKey());
+        char[] stagedKey = job.takeInitSshPrivateKey();
+        Assertions.assertEquals("module-private-key", new String(stagedKey));
+        java.util.Arrays.fill(stagedKey, '\0');
     }
 
     private static VerifyingServerKeyDatabase pinOnFirstUse() {

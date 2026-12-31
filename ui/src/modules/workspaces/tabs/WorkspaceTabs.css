@@ -1,0 +1,8 @@
+.workspace-tabs-crumbs {
+  padding: 0 clamp(16px, 4vw, 50px);
+}
+
+.workspace-tabs-bar > .ant-tabs-nav {
+  margin: 0;
+  padding: 0 clamp(16px, 4vw, 50px);
+}

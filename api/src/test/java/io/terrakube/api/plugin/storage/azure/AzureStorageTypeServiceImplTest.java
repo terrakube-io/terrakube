@@ -224,19 +224,23 @@ class AzureStorageTypeServiceImplTest {
     }
 
     @Test
-    void testDeleteModuleStorage() {
+    void deletingAModuleKeepsTheProviderWithALongerName() {
+        String archive = "org/mod/aws/1.0.0/module.zip";
+        String sibling = "org/mod/awscc/1.0.0/module.zip";
         when(blobServiceClient.getBlobContainerClient("registry")).thenReturn(containerClient);
-        BlobItem blobItem = mock(BlobItem.class);
-        when(blobItem.getName()).thenReturn("file1");
-        
-        com.azure.core.http.rest.PagedIterable<BlobItem> pagedIterable = mock(com.azure.core.http.rest.PagedIterable.class);
-        when(pagedIterable.iterator()).thenReturn(Collections.singletonList(blobItem).iterator());
-        when(containerClient.listBlobs(any(ListBlobsOptions.class), any())).thenReturn(pagedIterable);
-        
-        when(containerClient.getBlobClient("file1")).thenReturn(blobClient);
+        when(containerClient.listBlobs(any(ListBlobsOptions.class), isNull())).thenAnswer(call -> {
+            String prefix = call.<ListBlobsOptions>getArgument(0).getPrefix();
+            com.azure.core.http.rest.PagedIterable<BlobItem> blobs = mock(com.azure.core.http.rest.PagedIterable.class);
+            when(blobs.iterator()).thenReturn(Stream.of(archive, sibling).filter(key -> key.startsWith(prefix))
+                    .map(key -> new BlobItem().setName(key)).iterator());
+            return blobs;
+        });
+        when(containerClient.getBlobClient(anyString())).thenReturn(blobClient);
 
-        azureStorageTypeService.deleteModuleStorage("org", "mod", "prov");
+        azureStorageTypeService.deleteModuleStorage("org", "mod", "aws");
 
+        verify(containerClient).getBlobClient(archive);
+        verify(containerClient, never()).getBlobClient(sibling);
         verify(blobClient).delete();
     }
 

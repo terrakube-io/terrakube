@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.terrakube.api.plugin.vcs.VcsOAuthStateService;
+import io.terrakube.api.plugin.vcs.VcsUrlPolicy;
 import io.terrakube.api.plugin.vcs.discovery.VcsGroupSummary;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryDiscoveryFacade;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryPage;
@@ -31,12 +32,14 @@ public class VcsRepositoryController {
     private final VcsRepositoryDiscoveryFacade discoveryFacade;
     private final VcsRepository vcsRepository;
     private final VcsOAuthStateService vcsOAuthStateService;
+    private final VcsUrlPolicy urlPolicy;
 
     public VcsRepositoryController(VcsRepositoryDiscoveryFacade discoveryFacade, VcsRepository vcsRepository,
-            VcsOAuthStateService vcsOAuthStateService) {
+            VcsOAuthStateService vcsOAuthStateService, VcsUrlPolicy urlPolicy) {
         this.discoveryFacade = discoveryFacade;
         this.vcsRepository = vcsRepository;
         this.vcsOAuthStateService = vcsOAuthStateService;
+        this.urlPolicy = urlPolicy;
     }
 
     /** A one-time OAuth state to send to the VCS provider when connecting this VCS; see VcsOAuthStateService. */
@@ -50,6 +53,10 @@ public class VcsRepositoryController {
         if (!VcsOAuthStateService.usesOAuth(vcs)) {
             return ResponseEntity.badRequest()
                     .body(Map.of("error", "This VCS connection does not use OAuth, so it cannot be connected this way."));
+        }
+        var error = urlPolicy.validationError(vcs);
+        if (error.isPresent()) {
+            return ResponseEntity.badRequest().body(Map.of("error", error.get()));
         }
         String state = vcsOAuthStateService.issue(vcs.getId());
         if (state == null) {

@@ -359,6 +359,7 @@ export type ModuleAttributes = {
   tagPrefix?: string;
   updatedDate?: string;
   lastRefresh?: string | null;
+  refreshRevision?: number;
   nextRefresh?: string | null;
   lastRefreshError?: string | null;
 } & AuditFieldBase;
@@ -850,13 +851,14 @@ export type PolicyExemption = AttributeWrapped<PolicyExemptionAttributes>;
 
 export type PolicyExemptionAttributes = {
   ruleId: string;
-  resourceAddress: string;
+  resourceAddress?: string | null;
   ticketReference: string;
   justification: string;
   expiresAt: string;
 } & AuditFieldBase;
 
 export type PolicyViolationItem = {
+  resourceAddress?: string | null;
   ruleId: string;
   address?: string;
   message?: string;

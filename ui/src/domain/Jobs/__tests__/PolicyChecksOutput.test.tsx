@@ -143,20 +143,48 @@ describe("PolicyChecksOutput", () => {
   });
 
   it("supports deep-link to resource in plan diff", () => {
+    render(
+      <div className="run-detail">
+        <PolicyChecksOutput policyEvaluation={sampleEvaluation} jobId="123" />
+        <div data-testid="plan-row" data-resource-address="azurerm_network_security_rule.allow_ssh" />
+      </div>
+    );
     const scrollMock = jest.fn();
-    const dummyElement = document.createElement("div");
-    dummyElement.id = "resource-azurerm_network_security_rule.allow_ssh";
-    dummyElement.scrollIntoView = scrollMock;
-    document.body.appendChild(dummyElement);
+    screen.getByTestId("plan-row").scrollIntoView = scrollMock;
 
-    render(<PolicyChecksOutput policyEvaluation={sampleEvaluation} jobId="123" />);
-
-    const deepLinkBtn = screen.getByTestId("deep-link-no_public_ssh");
-    fireEvent.click(deepLinkBtn);
+    fireEvent.click(screen.getByTestId("deep-link-no_public_ssh"));
 
     expect(scrollMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
+  });
 
-    document.body.removeChild(dummyElement);
+  it("deep-links to the row of its own run when another workspace tab has the same address", () => {
+    const run = (name: string) => (
+      <div className="run-detail" data-testid={name}>
+        <PolicyChecksOutput policyEvaluation={sampleEvaluation} jobId={name} />
+        <div
+          id="resource-azurerm_network_security_rule.allow_ssh"
+          data-testid={`${name}-row`}
+          data-resource-address="azurerm_network_security_rule.allow_ssh"
+        />
+      </div>
+    );
+    render(
+      <>
+        <div hidden>{run("first")}</div>
+        {run("second")}
+      </>
+    );
+    const firstScroll = jest.fn();
+    const secondScroll = jest.fn();
+    screen.getByTestId("first-row").scrollIntoView = firstScroll;
+    screen.getByTestId("second-row").scrollIntoView = secondScroll;
+
+    fireEvent.click(within(screen.getByTestId("second")).getByTestId("deep-link-no_public_ssh"));
+
+    expect(secondScroll).toHaveBeenCalledTimes(1);
+    expect(firstScroll).not.toHaveBeenCalled();
+    expect(screen.getByTestId("second-row")).toHaveClass("highlight-resource");
+    expect(screen.getByTestId("first-row")).not.toHaveClass("highlight-resource");
   });
 
   it("deep-links to a for_each resource whose address contains quotes", () => {
@@ -175,18 +203,17 @@ describe("PolicyChecksOutput", () => {
         },
       ],
     };
+    render(
+      <div className="run-detail">
+        <PolicyChecksOutput policyEvaluation={evaluation} jobId="123" />
+        <div data-testid="plan-row" data-resource-address={address} />
+      </div>
+    );
     const scrollMock = jest.fn();
-    const planRow = document.createElement("div");
-    planRow.setAttribute("data-resource-address", address);
-    planRow.scrollIntoView = scrollMock;
-    document.body.appendChild(planRow);
-
-    render(<PolicyChecksOutput policyEvaluation={evaluation} jobId="123" />);
+    screen.getByTestId("plan-row").scrollIntoView = scrollMock;
 
     expect(() => fireEvent.click(screen.getByTestId("deep-link-no_secret_accessor"))).not.toThrow();
     expect(scrollMock).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
-
-    document.body.removeChild(planRow);
   });
 
   it("opens override drawer and submits justification", async () => {
@@ -657,6 +684,10 @@ describe("PolicyChecksOutput", () => {
       expect(document.querySelector(".ant-select-loading")).not.toBeInTheDocument();
     });
 
+    const addressInput = screen.getByLabelText("Resource address");
+    expect(addressInput).toHaveValue("azurerm_network_security_rule.allow_ssh");
+    fireEvent.change(addressInput, { target: { value: "" } });
+    expect(screen.getByPlaceholderText("Why this rule does not apply here")).toHaveValue("");
     const ticketInput = screen.getByPlaceholderText("SEC-8842");
     const neverExpiresSwitch = screen.getByRole("switch", { name: "Never expires" });
 

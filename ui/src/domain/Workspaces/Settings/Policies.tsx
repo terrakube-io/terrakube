@@ -2,7 +2,7 @@ import { apiUrl } from "@/config/apiUrls";
 import { PlayCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Tooltip, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useTabNavigate } from "@/modules/workspaces/tabs/WorkspaceTabContext";
 import axiosInstance, { getErrorMessage } from "../../../config/axiosConfig";
 import { ORGANIZATION_ARCHIVE } from "../../../config/actionTypes";
 import { Workspace } from "../../types";
@@ -21,7 +21,7 @@ type Props = {
 };
 
 export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false, onWorkspaceUpdate }: Props) => {
-  const navigate = useNavigate();
+  const navigate = useTabNavigate();
   const organizationId =
     workspace?.relationships?.organization?.data?.id || sessionStorage.getItem(ORGANIZATION_ARCHIVE);
   const workspaceId = workspace?.id;
@@ -39,7 +39,7 @@ export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false,
   const [exemptionsLoading, setExemptionsLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
-  const [editingExemption, setEditingExemption] = useState<any | null>(null);
+  const [editingExemption, setEditingExemption] = useState<ExemptionRecord | null>(null);
 
   const loadExemptions = () => {
     if (!organizationId) return;
@@ -94,6 +94,7 @@ export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false,
         return {
           id: item.id,
           ruleId: attrs.ruleId || "",
+          resourceAddress: attrs.resourceAddress,
           policySetId: psId,
           policySetName: includedMap["policy_set"]?.[psId]?.name || psId || "Policy Set",
           ticketReference: attrs.ticketReference || "",
@@ -262,21 +263,7 @@ export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false,
             workspaceId: workspaceId,
             workspaceName: workspace?.attributes?.name,
           }}
-          initialData={
-            editingExemption
-              ? {
-                  id: editingExemption.id,
-                  policySetId: editingExemption.policySetId,
-                  ruleId: editingExemption.ruleId,
-                  scopeType: editingExemption.scopeType,
-                  workspaceId: editingExemption.workspaceId,
-                  projectId: editingExemption.projectId,
-                  ticketReference: editingExemption.ticketReference,
-                  justification: editingExemption.justification,
-                  expiresAt: editingExemption.expiresAt,
-                }
-              : undefined
-          }
+          initialData={editingExemption ?? undefined}
           organizationId={organizationId}
           onCancel={() => setModalVisible(false)}
           onSuccess={() => {

@@ -748,6 +748,7 @@ export const API_FIELDS = literal({
       owner: f("owner", "string"),
       updatedBy: f("updatedBy", "string", "nullable"),
       updatedDate: f("updatedDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
+      vcsId: f("vcsId", "uuid"),
     }),
     selectOnly: {
       token: ["string", "nullable", "optional"],
@@ -883,6 +884,7 @@ export const API_FIELDS = literal({
       name: f("name", "string"),
       nextRefresh: f("nextRefresh", { datetime: "rfc3339-seconds-utc" }, "nullable"),
       provider: f("provider", "string"),
+      refreshRevision: f("refreshRevision", "int64"),
       source: f("source", "string"),
       tagPrefix: f("tagPrefix", "string", "nullable"),
       updatedBy: f("updatedBy", "string", "nullable"),
@@ -997,6 +999,7 @@ export const API_FIELDS = literal({
       createdDate: f("createdDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
       expiresAt: f("expiresAt", { datetime: "rfc3339-seconds-utc" }, "nullable"),
       justification: f("justification", "string"),
+      resourceAddress: f("resourceAddress", "string", "nullable"),
       ruleId: f("ruleId", "string"),
       ticketReference: f("ticketReference", "string"),
       updatedBy: f("updatedBy", "string", "nullable"),

@@ -51,6 +51,11 @@ public class RepoWebhookDelivery extends GenericAuditFields {
 
     private String headers;
 
+    // SHA-256 of the canonical authenticated JSON payload. This remains after payload/header
+    // retention cleanup so an accepted provider delivery cannot create another durable row later.
+    @Column(name = "delivery_key", length = 64, nullable = false)
+    private String deliveryKey;
+
     @Enumerated(EnumType.STRING)
     private RepoWebhookDeliveryStatus status = RepoWebhookDeliveryStatus.PENDING;
 

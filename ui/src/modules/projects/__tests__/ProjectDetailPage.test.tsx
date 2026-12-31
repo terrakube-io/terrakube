@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate, useLocation } from "react-router-dom";
 import projectService from "../projectService";
+import workspaceService from "@/modules/workspaces/workspaceService";
+import { message } from "antd";
 import { useManagedInCode } from "@/modules/organizations/managedInCode";
 import axiosInstance from "@/config/axiosConfig";
 import ProjectDetailPage from "../ProjectDetailPage";
@@ -11,6 +13,10 @@ jest.mock("../projectService", () => ({
   __esModule: true,
   default: {
     getProject: jest.fn(),
+    listCollectionsForProject: jest.fn(),
+    attachCollectionToProject: jest.fn(),
+    detachCollectionFromProject: jest.fn(),
+    getWorkspaceVariableData: jest.fn(),
     getProjectSummary: jest.fn(),
     updateProject: jest.fn(),
     listOrganizationTemplates: jest.fn(),
@@ -38,8 +44,10 @@ jest.mock("@/components/layout/PageWrapper/PageWrapper", () => ({
 jest.mock("../ProjectWorkspaces", () => ({ __esModule: true, default: () => <div>workspaces tab</div> }));
 jest.mock("../ProjectPoliciesTab", () => ({ __esModule: true, default: () => <div>policies tab</div> }));
 jest.mock("../ProjectAccessTab", () => ({ __esModule: true, default: () => <div>team access tab</div> }));
-jest.mock("../ProjectVariablesTab", () => ({ __esModule: true, default: () => <div>variables section</div> }));
-jest.mock("../ProjectEffectiveVariables", () => ({ __esModule: true, default: () => <div>effective variables</div> }));
+jest.mock("@/modules/workspaces/workspaceService", () => ({
+  __esModule: true,
+  default: { listWorkspacePage: jest.fn() },
+}));
 jest.mock("../ProjectDefaultTags", () => ({ __esModule: true, default: () => <div>default tags</div> }));
 jest.mock("../ProjectDeleteDialog", () => ({
   __esModule: true,
@@ -115,6 +123,126 @@ describe("ProjectDetailPage", () => {
     jest.restoreAllMocks();
   });
 
+  describe("collection changes", () => {
+    const list = workspaceService.listWorkspacePage as jest.Mock;
+    const read = service.getWorkspaceVariableData as jest.Mock;
+    const collection = { id: "c1", name: "Payments", priority: 10, variableCount: 1 };
+    const defaults = (attached: boolean) => {
+      const item = { id: "i1", key: "region", category: "TERRAFORM", sensitive: false, hcl: false };
+      return {
+        isError: false,
+        data: {
+          variables: [],
+          globals: [],
+          collections: [
+            {
+              id: "c2",
+              name: "Shared",
+              priority: 100,
+              scope: "ORGANIZATION",
+              items: [{ ...item, value: "us-east-1" }],
+            },
+            ...(attached ? [{ ...collection, scope: "PROJECT", items: [{ ...item, value: "eu-west-1" }] }] : []),
+          ],
+        },
+      };
+    };
+
+    beforeEach(() => {
+      jest.spyOn(message, "success").mockImplementation(jest.fn());
+      jest.spyOn(message, "error").mockImplementation(jest.fn());
+      list.mockResolvedValue({
+        isError: false,
+        data: {
+          workspaces: [
+            { id: "w1", name: "first" },
+            { id: "w2", name: "ledger" },
+          ],
+        },
+      });
+      service.listCollectionsForProject.mockResolvedValue({ isError: false, responseCode: 200, data: [collection] });
+      read.mockReset().mockResolvedValue(defaults(false));
+    });
+
+    const attach = async () => {
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Collection to attach" }));
+      fireEvent.click(await screen.findByText("Payments"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+      });
+    };
+
+    it.each(["attach", "detach"])("refreshes the selected workspace after %s", async (action) => {
+      const attaching = action === "attach";
+      const before = attaching ? "us-east-1" : "eu-west-1";
+      const after = attaching ? "eu-west-1" : "us-east-1";
+      if (!attaching) {
+        service.listCollectionsForProject.mockResolvedValueOnce({
+          isError: false,
+          responseCode: 200,
+          data: [{ ...collection, referenceId: "r1" }],
+        });
+      }
+      read.mockResolvedValue(defaults(!attaching));
+      renderAt("/organizations/org/projects/p1/variables");
+      await screen.findByText(before);
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Workspace" }));
+      fireEvent.click(await screen.findByTitle("ledger"));
+      await screen.findByText("Effective variables for workspace ledger");
+      await screen.findByText(before);
+
+      read.mockResolvedValue(defaults(attaching));
+      if (attaching) {
+        await attach();
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "Detach Payments" }));
+        const confirm = await screen.findByRole("button", { name: "Detach" });
+        await act(async () => {
+          fireEvent.click(confirm);
+        });
+      }
+      expect(await screen.findByText(after)).toBeInTheDocument();
+      expect(screen.queryByText(before)).not.toBeInTheDocument();
+      const source = attaching ? 'collection "Payments" (project)' : 'collection "Shared" (organization)';
+      expect(screen.getByRole("link", { name: source })).toBeInTheDocument();
+      expect(screen.getByText("Effective variables for workspace ledger")).toBeInTheDocument();
+      expect(read.mock.calls).toEqual([
+        ["org", "w1"],
+        ["org", "w2"],
+        ["org", "w2"],
+      ]);
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores a response started before the collection change", async () => {
+      let finish!: (data: unknown) => void;
+      read
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+        )
+        .mockResolvedValueOnce(defaults(true));
+      renderAt("/organizations/org/projects/p1/variables");
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      await attach();
+      await screen.findByText("eu-west-1");
+      await act(async () => finish(defaults(false)));
+      expect(screen.getByText("eu-west-1")).toBeInTheDocument();
+      expect(screen.queryByText("us-east-1")).not.toBeInTheDocument();
+    });
+
+    it("keeps the existing values when attaching fails", async () => {
+      service.attachCollectionToProject.mockRejectedValueOnce(new Error("Attach failed"));
+      renderAt("/organizations/org/projects/p1/variables");
+      await screen.findByText("us-east-1");
+      await attach();
+      await waitFor(() => expect(message.error).toHaveBeenCalledWith("Attach failed"));
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("us-east-1")).toBeInTheDocument();
+    });
+  });
+
   it("opens the overview with the header actions and says how the caller has access", async () => {
     renderAt("/organizations/org/projects/p1");
 
@@ -125,7 +253,7 @@ describe("ProjectDetailPage", () => {
     // The role is a chip in the header. A banner is only for someone who cannot change the project.
     expect(screen.getByRole("button", { name: "Your access in this project" })).toHaveTextContent("Write");
     expect(screen.getByRole("button", { name: "Your access in this project" })).toHaveTextContent("via payments-devs");
-    expect(screen.queryByText(/Editing the project, managing its access and deleting it need/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/To edit this project or manage team access/)).not.toBeInTheDocument();
   });
 
   it("lists what the role allows when the chip is opened", async () => {
@@ -144,9 +272,9 @@ describe("ProjectDetailPage", () => {
 
     renderAt("/organizations/org/projects/p1/teams");
 
-    expect(
-      await screen.findByText(/Editing the project, managing its access and deleting it need the Admin role/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/To edit this project or manage team access/)).toHaveTextContent(
+      /Deleting a project requires Manage Workspaces in the organization/
+    );
     expect(screen.queryByText(/You can see this project but not change it/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New workspace" })).toBeDisabled();
     expect(screen.getByLabelText(/Creating a workspace here needs write access/)).toBeInTheDocument();
@@ -613,6 +741,19 @@ describe("ProjectDetailPage", () => {
         "p1",
         expect.objectContaining({ defaultExecutionMode: "remote", inheritAgent: true, defaultAgentId: null })
       );
+    });
+
+    it("lets a project admin save settings without granting permission to delete the project", async () => {
+      mockOrgPermissions = { manageWorkspace: false, manageCollection: false };
+      mockProjectPermissions = { ...mockProjectPermissions, manageProject: true, accessLevel: "admin" };
+
+      renderAt("/organizations/org/projects/p1/settings");
+
+      expect(await screen.findByRole("button", { name: "Save settings" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /Delete project/ })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Your access in this project" }));
+      expect(await screen.findByLabelText("Can: Edit the project and manage team access")).toBeInTheDocument();
+      expect(screen.getByLabelText("Cannot: Delete the project")).toBeInTheDocument();
     });
 
     it("opens the delete dialog instead of deleting straight away", async () => {

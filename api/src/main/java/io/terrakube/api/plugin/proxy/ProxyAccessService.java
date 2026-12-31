@@ -41,6 +41,21 @@ public class ProxyAccessService {
         this.instanceOwner = instanceOwner;
     }
 
+    // A grant on a project or workspace does not confer TeamViewGlobalvar.
+    boolean canReadGlobalVariables(Authentication authentication, Organization organization) {
+        if (!(authentication instanceof JwtAuthenticationToken jwt) || !jwt.isAuthenticated()
+                || organization == null || organization.getId() == null) {
+            return false;
+        }
+        List<String> groups = List.copyOf(groupService.getEffectiveGroups(new User(jwt)));
+        return isInstanceOwner(groups) || (!groups.isEmpty()
+                && !teamRepository.findAllByOrganizationIdAndNameIn(organization.getId(), groups).isEmpty());
+    }
+
+    private boolean isInstanceOwner(List<String> groups) {
+        return instanceOwner != null && !instanceOwner.isBlank() && groups.contains(instanceOwner);
+    }
+
     @Transactional(readOnly = true)
     public boolean hasProxyPermission(Authentication authentication, UUID workspaceId) {
         if (authentication == null || !(authentication instanceof JwtAuthenticationToken jwt)) {
@@ -51,7 +66,7 @@ public class ProxyAccessService {
         List<String> groups = List.copyOf(groupService.getEffectiveGroups(new User(jwt)));
 
         // Instance superuser has access across all workspaces
-        if (instanceOwner != null && !instanceOwner.isBlank() && groups.contains(instanceOwner)) {
+        if (isInstanceOwner(groups)) {
             return true;
         }
 

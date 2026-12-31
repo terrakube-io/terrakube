@@ -1,11 +1,13 @@
 package io.terrakube.executor.service.mode;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 
 import io.terrakube.common.credentials.AwsWebIdentity;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +52,13 @@ public class TerraformJob {
     private boolean requireSavedPlan;
     @ToString.Exclude
     private String moduleSshKey;
+    // Executor-only handoff between trusted workspace cloning and Terraform init. Repository code
+    // receives neither this value nor an accessor that can observe it without consuming it.
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @ToString.Exclude
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private char[] initSshPrivateKey;
     private String commitId;
     // The branch the checked-out commit must be on before an apply or destroy step runs. Null when the workspace
     // does not restrict apply to its branch, and from an API that does not send it.
@@ -72,6 +81,7 @@ public class TerraformJob {
     private List<Map<String, Object>> jobDiagnostics;
     private List<PolicyContext> policyList;
     private List<PolicyExemptionContext> policyExemptionList;
+    private List<PolicyExemptionContext> resourcePolicyExemptionList;
     private Long deliveryRevision;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Long executionDurationMs;
@@ -98,6 +108,24 @@ public class TerraformJob {
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isSsh() {
         return vcsType != null && vcsType.startsWith("SSH");
+    }
+
+    public void stageInitSshPrivateKey(String privateKey) {
+        clearInitSshPrivateKey();
+        initSshPrivateKey = privateKey.toCharArray();
+    }
+
+    public char[] takeInitSshPrivateKey() {
+        char[] privateKey = initSshPrivateKey;
+        initSshPrivateKey = null;
+        return privateKey;
+    }
+
+    public void clearInitSshPrivateKey() {
+        if (initSshPrivateKey != null) {
+            Arrays.fill(initSshPrivateKey, '\0');
+            initSshPrivateKey = null;
+        }
     }
 
 }

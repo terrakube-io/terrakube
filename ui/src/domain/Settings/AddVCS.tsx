@@ -7,7 +7,6 @@ import { VscAzureDevops } from "react-icons/vsc";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
 import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
-import { getUiRedirectUri } from "../../config/basePath";
 import { VcsConnectionType, VcsType, VcsTypeExtended } from "../types";
 import SettingsSection from "@/components/settings/SettingsSection/SettingsSection";
 import type { VcsCallbackUrl } from "./useVcsCallbackUrl";
@@ -30,8 +29,9 @@ import {
   usesFixedUrls,
   usesOAuthFlow,
   validatePrivateKeyFormat,
-  validateUrlFormat,
+  validateVcsBaseUrl,
   vcsLabel,
+  vcsReturnUrl,
 } from "./vcsProviders";
 
 const validateMessages = {
@@ -421,7 +421,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
   };
 
   const onFinish = (values: CreateVcsForm) => {
-    if (usesOAuth && callbackLoading) return;
+    if (!orgid || (usesOAuth && callbackLoading)) return;
     const body = {
       data: {
         type: "vcs",
@@ -437,7 +437,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
           callback: uuid,
           endpoint: values.endpoint,
           apiUrl: values.apiUrl,
-          redirectUrl: `${getUiRedirectUri()}/organizations/${orgid}/settings/vcs`,
+          redirectUrl: vcsReturnUrl(orgid),
           status: connectionType === "OAUTH" || getVcsType(vcsType) != "AZURE_SP_MI" ? "PENDING" : "COMPLETED",
         },
       },
@@ -570,7 +570,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
               name="endpoint"
               label="HTTPS URL"
               extra="The address of your instance, as users open it in a browser."
-              rules={[{ required: !usesFixedUrls(vcsType) }, { validator: validateUrlFormat }]}
+              rules={[{ required: !usesFixedUrls(vcsType), whitespace: true }, { validator: validateVcsBaseUrl }]}
               hidden={usesFixedUrls(vcsType)}
             >
               <Input className="resource-mono" placeholder={getHttpsPlaceholder(vcsType)} />
@@ -579,7 +579,7 @@ export const AddVCS = ({ setMode, loadVCS, callbackUrl: callbackUrlState }: Prop
               name="apiUrl"
               label="API URL"
               extra="Terrakube calls this address to read repositories and register webhooks."
-              rules={[{ required: !usesFixedUrls(vcsType) }, { validator: validateUrlFormat }]}
+              rules={[{ required: !usesFixedUrls(vcsType), whitespace: true }, { validator: validateVcsBaseUrl }]}
               hidden={usesFixedUrls(vcsType)}
             >
               <Input className="resource-mono" placeholder={getAPIUrlPlaceholder(vcsType)} />

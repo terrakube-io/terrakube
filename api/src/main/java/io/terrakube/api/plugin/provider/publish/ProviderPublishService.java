@@ -525,7 +525,8 @@ public class ProviderPublishService {
     private static void refuseRemoved(Version version, ReleaseFileName file) {
         if (version.getStatus() == VersionStatus.removed) {
             throw ProviderPublishException.conflict("version_removed", "Version " + version.getVersionNumber()
-                    + " is removed. Delete it to publish this version number again.", file.fileName());
+                    + " is removed. Restore it to retry the original files. Publish changes under a new version.",
+                    file.fileName());
         }
     }
 
@@ -591,7 +592,7 @@ public class ProviderPublishService {
 
     private static ProviderPublishException versionExists(String versionNumber, ReleaseFileName file, String what) {
         return ProviderPublishException.conflict("version_exists", "Version " + versionNumber + " already exists with a "
-                + "different " + what + ". Published files cannot be replaced; delete the version to publish it again.",
+                + "different " + what + ". Retry with the original file or publish changes under a new version.",
                 file.fileName());
     }
 

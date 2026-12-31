@@ -46,6 +46,7 @@ type FlattenedRule = {
   enforcementLevel: string;
   ruleId: string;
   address: string;
+  resourceAddress?: string | null;
   severityType: "hard" | "soft" | "exempted" | "warning" | "passed";
   message?: string;
   ticketReference?: string;
@@ -116,6 +117,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
     [workspaceId, workspaceName]
   );
 
+  const selectedAddress = selectedExemptionRule?.address.trim();
+  const resourceAddress =
+    selectedAddress && !["-", "global", "resource", "null"].includes(selectedAddress.toLowerCase())
+      ? selectedAddress
+      : undefined;
   const exemptionInitialData = useMemo(
     () =>
       selectedExemptionRule
@@ -124,13 +130,11 @@ export const PolicyChecksOutput: React.FC<Props> = ({
             ruleId: selectedExemptionRule.ruleId,
             scopeType: (workspaceId ? "WORKSPACE" : "ORGANIZATION") as "WORKSPACE" | "ORGANIZATION",
             workspaceId,
-            justification:
-              selectedExemptionRule.address && selectedExemptionRule.address !== "-"
-                ? `Exemption approved for resource ${selectedExemptionRule.address}`
-                : "",
+            resourceAddress,
+            justification: resourceAddress ? `Exemption approved for resource ${resourceAddress}` : "",
           }
         : undefined,
-    [selectedExemptionRule, workspaceId]
+    [selectedExemptionRule, workspaceId, resourceAddress]
   );
 
   const handleOpenExemptionModal = (rule: FlattenedRule) => {
@@ -232,6 +236,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
               enforcementLevel: enf,
               ruleId: ev.ruleId,
               address: ev.address || "-",
+              resourceAddress: ev.resourceAddress,
               severityType: "exempted",
               message: ev.message,
               ticketReference: ev.ticketReference,
@@ -405,16 +410,14 @@ export const PolicyChecksOutput: React.FC<Props> = ({
     });
   }, [allRules, filter, searchQuery]);
 
-  const handleDeepLinkToResource = (address: string) => {
+  const handleDeepLinkToResource = (address: string, source: HTMLElement) => {
     if (!address || address === "-") return;
     const cleanAddress = address.replace(/^`+|`+$/g, "");
-    const target =
-      document.getElementById(`resource-${cleanAddress}`) ||
-      // Compare the attribute directly: for_each keys put quotes in the address,
-      // which would break a CSS attribute selector.
-      Array.from(document.querySelectorAll<HTMLElement>("[data-resource-address]")).find(
-        (el) => el.getAttribute("data-resource-address") === cleanAddress
-      );
+    // Look only in this run: a hidden workspace tab can hold another run with the same address.
+    const planRows = source.closest(".run-detail")?.querySelectorAll<HTMLElement>("[data-resource-address]") ?? [];
+    // Compare the attribute directly: for_each keys put quotes in the address,
+    // which would break a CSS attribute selector.
+    const target = Array.from(planRows).find((el) => el.getAttribute("data-resource-address") === cleanAddress);
 
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -713,7 +716,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
                           type="link"
                           size="small"
                           icon={<EyeOutlined />}
-                          onClick={() => handleDeepLinkToResource(rule.address)}
+                          onClick={(event) => handleDeepLinkToResource(rule.address, event.currentTarget)}
                           data-testid={`deep-link-${rule.ruleId}`}
                         >
                           View in plan diff
@@ -751,6 +754,7 @@ export const PolicyChecksOutput: React.FC<Props> = ({
                       {rule.ticketReference && <Tag icon={<LinkOutlined />}>Ticket: {rule.ticketReference}</Tag>}
                       {renderExpirationBadge(rule.expiresAt)}
                     </div>
+                    <p className="policy-exemption-details">{rule.resourceAddress || "All resources"}</p>
                     {rule.justification && (
                       <p className="policy-exemption-details">&ldquo;{rule.justification}&rdquo;</p>
                     )}

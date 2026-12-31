@@ -713,6 +713,15 @@
           },
           "nullable": true,
           "optional": false
+        },
+        {
+          "name": "vcsId",
+          "type": {
+            "kind": "string",
+            "format": "uuid"
+          },
+          "nullable": false,
+          "optional": false
         }
       ],
       "relationships": []
@@ -1661,6 +1670,15 @@
           "optional": false
         },
         {
+          "name": "refreshRevision",
+          "type": {
+            "kind": "number",
+            "format": "int64"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "registryPath",
           "type": {
             "kind": "string"
@@ -2589,6 +2607,14 @@
             "kind": "string"
           },
           "nullable": false,
+          "optional": false
+        },
+        {
+          "name": "resourceAddress",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
           "optional": false
         },
         {

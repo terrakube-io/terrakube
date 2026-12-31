@@ -12,6 +12,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
@@ -374,13 +377,20 @@ public class GitLabWebhookServiceTest {
         }
 
         @Test
-        void updatesTheStoredHookAndKeepsItsId() {
+        @ExtendWith(OutputCaptureExtension.class)
+        void updatesTheStoredHookAndKeepsItsId(CapturedOutput output) throws Exception {
+            repoWebhook.setWebhookSecret("test-only-repo-hook-token");
             repoWebhook.setRemoteHookId("111");
             wireMockServer.stubFor(put(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(200)));
 
             assertEquals("111", sync());
 
             wireMockServer.verify(0, postRequestedFor(urlEqualTo(HOOKS)));
+            var body = new ObjectMapper().readTree(
+                    wireMockServer.findAll(putRequestedFor(urlEqualTo(HOOKS + "/111"))).getFirst().getBodyAsString());
+            assertTrue(body.path("enable_ssl_verification").booleanValue());
+            assertEquals(repoWebhook.getWebhookSecret(), body.path("token").asText());
+            assertFalse(output.getAll().contains(repoWebhook.getWebhookSecret()));
         }
 
         @Test
@@ -427,6 +437,7 @@ public class GitLabWebhookServiceTest {
                     wireMockServer.findAll(postRequestedFor(urlEqualTo(HOOKS))).getFirst().getBodyAsString());
             assertTrue(body.path("tag_push_events").asBoolean());
             assertFalse(body.path("push_events").asBoolean());
+            assertTrue(body.path("enable_ssl_verification").booleanValue());
         }
 
         @Test
@@ -812,7 +823,8 @@ public class GitLabWebhookServiceTest {
         }
 
         @Test
-        void createsTheHookWithTheSameRequestAndReturnsItsId() {
+        @ExtendWith(OutputCaptureExtension.class)
+        void createsTheHookWithTlsVerificationAndDoesNotLogItsToken(CapturedOutput output) {
             wireMockServer.stubFor(post(urlEqualTo(HOOKS)).willReturn(aResponse().withStatus(201)
                     .withHeader("Content-Type", "application/json").withBody("{\"id\":777}")));
 
@@ -820,9 +832,10 @@ public class GitLabWebhookServiceTest {
 
             String secret = Base64.getEncoder()
                     .encodeToString(workspace.getId().toString().getBytes(StandardCharsets.UTF_8));
+            assertFalse(output.getAll().contains(secret));
             String expectedBody = "{\"url\":\"https://localhost/webhook/v1/" + webhook.getId()
                     + "\",\"push_events\":\"true\", \"merge_requests_events\": \"true\", \"releases_events\": true"
-                    + ", \"enable_ssl_verification\":\"false\",\"token\":\"" + secret + "\"}";
+                    + ", \"enable_ssl_verification\":true,\"token\":\"" + secret + "\"}";
             wireMockServer.verify(postRequestedFor(urlEqualTo(HOOKS))
                     .withHeader("Authorization", equalTo("Bearer token"))
                     .withHeader("Accept", equalTo("application/json"))
@@ -831,7 +844,7 @@ public class GitLabWebhookServiceTest {
         }
 
         @Test
-        void updatesAnExistingHookWithPut() {
+        void updatesAnExistingHookWithPut() throws Exception {
             webhook.setRemoteHookId("111");
             wireMockServer.stubFor(put(urlEqualTo(HOOKS + "/111")).willReturn(aResponse().withStatus(200)));
 
@@ -839,6 +852,9 @@ public class GitLabWebhookServiceTest {
 
             wireMockServer.verify(putRequestedFor(urlEqualTo(HOOKS + "/111"))
                     .withHeader("Authorization", equalTo("Bearer token")));
+            var body = new ObjectMapper().readTree(
+                    wireMockServer.findAll(putRequestedFor(urlEqualTo(HOOKS + "/111"))).getFirst().getBodyAsString());
+            assertTrue(body.path("enable_ssl_verification").booleanValue());
         }
 
         @Test

@@ -28,9 +28,10 @@ export function projectCapabilities(
     { label: "Manage state", allowed: permissions.manageState },
     { label: "Manage policies", allowed: permissions.managePolicies },
     {
-      label: "Edit the project, manage its access and delete it",
+      label: "Edit the project and manage team access",
       allowed: permissions.manageProject || organizationManageWorkspace,
     },
+    { label: "Delete the project", allowed: organizationManageWorkspace },
   ];
 }
 

@@ -73,14 +73,7 @@ public class PolicyResolutionService {
 
         // 2. Project-scoped attachments
         if (job.getWorkspace().getProject() != null) {
-            List<PolicyAttachment> projectAttachments = policyAttachmentRepository.findByProject(job.getWorkspace().getProject());
-            if (projectAttachments != null) {
-                for (PolicyAttachment pa : projectAttachments) {
-                    if (pa.getPolicySet() != null) {
-                        cumulativePolicyMap.putIfAbsent(pa.getPolicySet().getId(), pa.getPolicySet());
-                    }
-                }
-            }
+            addAttachments(job, cumulativePolicyMap, policyAttachmentRepository.findByProject(job.getWorkspace().getProject()));
         }
 
         // 3. Tag-scoped attachments
@@ -102,27 +95,13 @@ public class PolicyResolutionService {
             if (!tagUuids.isEmpty()) {
                 List<Tag> matchingTags = tagRepository.findAllById(tagUuids);
                 if (!matchingTags.isEmpty()) {
-                    List<PolicyAttachment> tagAttachments = policyAttachmentRepository.findByTagIn(matchingTags);
-                    if (tagAttachments != null) {
-                        for (PolicyAttachment pa : tagAttachments) {
-                            if (pa.getPolicySet() != null) {
-                                cumulativePolicyMap.putIfAbsent(pa.getPolicySet().getId(), pa.getPolicySet());
-                            }
-                        }
-                    }
+                    addAttachments(job, cumulativePolicyMap, policyAttachmentRepository.findByTagIn(matchingTags));
                 }
             }
         }
 
         // 4. Workspace-scoped attachments
-        List<PolicyAttachment> workspaceAttachments = policyAttachmentRepository.findByWorkspace(job.getWorkspace());
-        if (workspaceAttachments != null) {
-            for (PolicyAttachment pa : workspaceAttachments) {
-                if (pa.getPolicySet() != null) {
-                    cumulativePolicyMap.putIfAbsent(pa.getPolicySet().getId(), pa.getPolicySet());
-                }
-            }
-        }
+        addAttachments(job, cumulativePolicyMap, policyAttachmentRepository.findByWorkspace(job.getWorkspace()));
 
         if (cumulativePolicyMap.isEmpty()) {
             return new ArrayList<>();
@@ -189,6 +168,21 @@ public class PolicyResolutionService {
         return policyContextList;
     }
 
+    private void addAttachments(Job job, Map<UUID, PolicySet> policies, List<PolicyAttachment> attachments) {
+        if (attachments == null) {
+            return;
+        }
+        for (PolicyAttachment attachment : attachments) {
+            if (!attachment.belongsTo(job.getOrganization())) {
+                log.warn("Ignoring invalid policy attachment {} for job {} in organization {}",
+                        attachment.getId(), job.getId(), job.getOrganization().getId());
+                continue;
+            }
+            PolicySet policy = attachment.getPolicySet();
+            policies.putIfAbsent(policy.getId(), policy);
+        }
+    }
+
     /**
      * Resolves active exemptions for this workspace and project.
      */
@@ -215,6 +209,7 @@ public class PolicyResolutionService {
                     .exemptionId(pe.getId().toString())
                     .policySetId(pe.getPolicySet().getId().toString())
                     .ruleId(pe.getRuleId())
+                    .resourceAddress(pe.getResourceAddress())
                     .ticketReference(pe.getTicketReference())
                     .justification(pe.getJustification())
                     .expiresAt(pe.getExpiresAt())
