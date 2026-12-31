@@ -82,6 +82,71 @@
   width: 180px;
 }
 
+.registry-module-controls {
+  :is(button, .ant-input):focus-visible,
+  &.ant-dropdown .ant-dropdown-menu [role="menuitem"]:focus-visible,
+  :is(.ant-select, .ant-checkbox, .ant-radio):has(input:enabled:focus-visible) {
+    outline: 2px solid var(--tk-link);
+    outline-offset: 1px;
+    scroll-margin-block: 6px;
+  }
+
+  :is(.ant-checkbox-wrapper, .ant-radio-wrapper) {
+    --registry-choice: var(--tk-link);
+
+    &:hover {
+      --registry-choice: color-mix(in srgb, var(--tk-link) 84%, var(--tk-text-primary));
+    }
+
+    :is(.ant-checkbox, .ant-radio):has(input:enabled) {
+      border-color: var(--registry-choice);
+
+      &:has(:checked) {
+        background: var(--registry-choice);
+      }
+
+      &.ant-checkbox::after {
+        border-color: var(--tk-bg-base);
+      }
+
+      &.ant-radio::after {
+        background: var(--tk-bg-base);
+      }
+    }
+  }
+
+  .ant-btn-dangerous.ant-btn-default:not(:disabled) {
+    color: var(--tk-status-error);
+    border-color: currentColor;
+
+    &:hover {
+      background: color-mix(in srgb, var(--tk-status-error) 8%, var(--tk-bg-elevated));
+    }
+  }
+}
+
+.registry-module-controls .ant-btn-primary.ant-btn-dangerous:not(:disabled),
+[data-color-scheme="blue"] .registry-module-controls .ant-btn-primary:not(:disabled) {
+  --registry-action: var(--tk-link);
+  background: var(--registry-action);
+  color: var(--tk-bg-base);
+
+  &.ant-btn-dangerous {
+    --registry-action: var(--tk-status-error);
+  }
+
+  &:is(:hover, :active) {
+    background: color-mix(in srgb, var(--registry-action) 84%, var(--tk-text-primary));
+  }
+}
+
+[data-color-scheme="blue"]
+  .registry-module-controls
+  .ant-btn-default:not(:disabled, .ant-btn-dangerous):is(:hover, :active) {
+  color: var(--tk-link);
+  border-color: currentColor;
+}
+
 .registry-version-options.ant-select-dropdown {
   max-width: calc(100vw - 64px);
 }

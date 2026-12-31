@@ -1,5 +1,18 @@
-import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined } from "@ant-design/icons";
-import { Alert, Button, Dropdown, Grid, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
+import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined, ShareAltOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  ConfigProvider,
+  Dropdown,
+  Grid,
+  message,
+  Select,
+  Spin,
+  Table,
+  Tabs,
+  Tooltip,
+  Typography,
+} from "antd";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
@@ -34,6 +47,7 @@ import VersionStatusModal, {
   versionStatusSuffix,
 } from "@/components/modals/VersionStatusModal";
 import { useOrgPermissions } from "@/modules/permissions/useOrgPermissions";
+import ShareModuleDrawer from "./components/ShareModuleDrawer";
 
 type ModuleDetails = {
   submodules: string[];
@@ -75,7 +89,7 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type ModuleAction = "status" | "delete";
+type ModuleAction = "share" | "status" | "delete";
 
 type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending" | "unconfigured";
 
@@ -94,9 +108,16 @@ const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
 const machineValue = (value: string | null) =>
   value ? <code className="registry-mono registry-pre">{value}</code> : <span aria-label="none">—</span>;
 
+// The menu, drawer and dialogs render outside the module page.
+const moduleOverlay = { className: "registry-module-controls" };
+
 export const ModuleDetails = ({ organizationName }: Props) => {
   const { orgid, id } = useParams<Params>();
-  return <ModuleView key={`${orgid}/${id}`} organizationName={organizationName} orgid={orgid!} id={id!} />;
+  return (
+    <ConfigProvider drawer={moduleOverlay} dropdown={moduleOverlay} modal={moduleOverlay}>
+      <ModuleView key={`${orgid}/${id}`} organizationName={organizationName} orgid={orgid!} id={id!} />
+    </ConfigProvider>
+  );
 };
 
 const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
@@ -443,7 +464,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                 </span>
               )}
             </div>
-            <div className="registry-detail-actions">
+            <div className="registry-detail-actions registry-module-controls">
               <Select
                 {...versionSelectProps}
                 className="registry-detail-version"
@@ -479,6 +500,12 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                                 },
                               ]
                             : []),
+                          {
+                            key: "share",
+                            label: "Share module…",
+                            icon: <ShareAltOutlined aria-hidden="true" />,
+                            onClick: () => setAction("share"),
+                          },
                           { type: "divider" as const },
                         ]
                       : []),
@@ -814,6 +841,15 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
           status={selectedVersion}
           onCancel={() => setAction(undefined)}
           onSave={saveVersionStatus}
+        />
+      )}
+      {action === "share" && module && (
+        <ShareModuleDrawer
+          organizationId={orgid}
+          module={module}
+          versions={allVersions}
+          onCopy={(text) => copy(text, "Configuration")}
+          onClose={() => setAction(undefined)}
         />
       )}
       <DeleteConfirmationModal
