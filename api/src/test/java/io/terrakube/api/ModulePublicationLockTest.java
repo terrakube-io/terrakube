@@ -1,5 +1,6 @@
 package io.terrakube.api;
 
+import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.repository.ModuleShareRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +21,12 @@ class ModulePublicationLockTest extends PostgresServerApplicationTests {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager manager;
     @Autowired ModuleShareRepository shares;
+    @Autowired ModuleRepository modules;
+
+    @Test
+    void publishingLocksTheModuleButNotTheOrganization() {
+        checkLock(id -> assertThat(modules.lockPreviewOwner(id)).isPresent());
+    }
 
     @Test
     void sharingLocksTheModuleButNotTheOrganization() {
