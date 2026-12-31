@@ -13,7 +13,14 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 public class ExecutorApplication {
 
-	public static void main(String[] args) {
+	public static void main(String[] args) throws Exception {
+        String role = System.getenv("ExecutorPullRole");
+        if ("register".equals(role) || "supervisor".equals(role)) {
+            var pull = new io.terrakube.executor.service.mode.pull.PullSupervisor(System.getenv("AzBuilderApiUrl"));
+            if ("register".equals(role)) pull.enroll();
+            else pull.supervise();
+            return;
+        }
 		SpringApplication.run(ExecutorApplication.class, args);
 	}
 

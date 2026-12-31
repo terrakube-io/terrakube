@@ -87,7 +87,11 @@ public class InactiveJobs implements org.quartz.Job {
         }
     }
 
+
+    private final io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+
     private void closeExpiredJob(Job job, InactiveJobsProperties.Expiry expiry, JobExecutionContext jobExecutionContext) throws Exception {
+        if (pull != null && pull.owns(job.getId())) return;
         JobStatus before = job.getStatus();
         expiry.applyTo(job);
         jobRepository.save(job);

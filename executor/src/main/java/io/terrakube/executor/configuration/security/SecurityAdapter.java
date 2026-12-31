@@ -36,7 +36,7 @@ public class SecurityAdapter {
         if (bootstrapAuthEnabled) {
             http.cors(Customizer.withDefaults())
                     .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/terraform-rs/**"));
-            if (ephemeral) {
+            if (ephemeral || "worker".equals(System.getenv("ExecutorPullRole"))) {
                 http.authorizeHttpRequests(authz -> authz
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/**").permitAll()

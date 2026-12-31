@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -2031,5 +2032,24 @@ class ExecutorServiceTest {
                 .isInstanceOf(ExecutionException.class)
                 .hasMessageContaining("SSH does not belong to the workspace organization");
         verify(persistentExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void pullOfferLeavesNoRedisDispatchClaimEvenWhenLastSlotWasTaken() {
+        dispatchableJob();
+        Agent agent = new Agent();
+        agent.setDispatchMode(Agent.DispatchMode.PULL);
+        agent.setOrganization(job.getOrganization());
+        workspace.setInheritAgent(false);
+        workspace.setAgent(agent);
+        var pull = mock(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.class);
+        executorService.setPullExecutorService(pull);
+        when(pull.available(agent, "plan-step")).thenReturn(true);
+        io.terrakube.api.plugin.scheduler.ExecutionLeaseContext.bind(lease);
+        when(lease.claimDispatch("plan-step")).thenReturn(true);
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow(FlowType.terraformPlan)))
+                .isInstanceOf(DispatchNotClaimedException.class);
+        verify(pull).send(eq(agent), any());
+        verify(lease).releaseDispatchClaim("plan-step");
     }
 }

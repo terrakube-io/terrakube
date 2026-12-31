@@ -83,9 +83,54 @@ class RemoteStateScopeTest {
                     "/remote/tfe/v2/organizations/org/workspaces", "/api/v1/organization")) {
                 assertEquals(403, status(filters, token, "GET", path), path);
             }
+            verifyRejectionArchive(filters, steps, job, step, properties);
             step.setStatus(JobStatus.completed);
             assertEquals(401, status(filters, token, "GET", download));
         }
+    }
+
+    private void verifyRejectionArchive(Filter filters, StepRepository steps, Job job, Step step,
+                                        TokenProperties properties) throws Exception {
+        String version = UUID.randomUUID().toString();
+        String path = "/remote/tfe/v2/configuration-versions/" + version + "/terraformContent.tar.gz";
+        String attempt = UUID.randomUUID().toString();
+        var minting = new InternalTokenMintingService(properties.getInternal(), 5, 360);
+        String token = minting.rejectionArchive(job, step.getId().toString(),
+                Instant.now().plusSeconds(300).getEpochSecond(), attempt, version).token();
+        when(steps.countActivePullAttempt(org.mockito.ArgumentMatchers.eq(attempt),
+                org.mockito.ArgumentMatchers.eq(step.getId().toString()), org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(1L);
+        assertEquals(401, status(filters, token, "GET", path));
+        job.setStatus(JobStatus.rejected);
+        assertEquals(204, status(filters, token, "GET", path));
+        assertEquals(403, status(filters, token, "POST", path));
+        assertEquals(403, status(filters, token, "GET", path.replace(version, UUID.randomUUID().toString())));
+        assertEquals(403, status(filters, token, "GET", "/api/v1/organization"));
+        assertEquals(403, status(filters, token, "GET", "/remote/tfe/v2/workspaces/ws-1/current-state-version"));
+        step.setStatus(JobStatus.completed);
+        assertEquals(401, status(filters, token, "GET", path));
+        step.setStatus(JobStatus.running);
+        when(steps.countActivePullAttempt(org.mockito.ArgumentMatchers.eq(attempt),
+                org.mockito.ArgumentMatchers.eq(step.getId().toString()), org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(0L);
+        assertEquals(401, status(filters, token, "GET", path));
+        verifyPushRejectionArchive(filters, job, step, minting, version, path);
+    }
+
+    private void verifyPushRejectionArchive(Filter filters, Job job, Step step, InternalTokenMintingService minting,
+                                           String version, String path) throws Exception {
+        String token = minting.rejectionArchive(job, step.getId().toString(),
+                Instant.now().plusSeconds(300).getEpochSecond(), null, version).token();
+        step.setStatus(JobStatus.rejected);
+        assertEquals(204, status(filters, token, "GET", path));
+        assertEquals(403, status(filters, token, "POST", path));
+        assertEquals(403, status(filters, token, "GET", path.replace(version, UUID.randomUUID().toString())));
+        assertEquals(403, status(filters, token, "GET", "/api/v1/organization"));
+        step.setStatus(JobStatus.completed);
+        assertEquals(401, status(filters, token, "GET", path));
+        step.setStatus(JobStatus.rejected);
+        job.setStatus(JobStatus.running);
+        assertEquals(401, status(filters, token, "GET", path));
     }
 
     private int status(Filter filters, String token, String method, String path) throws Exception {

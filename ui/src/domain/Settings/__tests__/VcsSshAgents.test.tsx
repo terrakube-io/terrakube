@@ -909,3 +909,55 @@ describe("Federated credentials", () => {
     ]);
   });
 });
+
+describe("Pull agent settings", () => {
+  it("sends capacity without a push URL when pull is available", async () => {
+    mockResourceGet.mockImplementation(async (url: string) =>
+      url.endsWith("/agents/v1/capabilities") ? { data: { pull: true } } : { data: { data: [] } }
+    );
+    renderAt("/organizations/org-1/settings/agents", "/organizations/:orgid/settings/agents", <AgentSettings />);
+    fireEvent.click((await screen.findAllByRole("button", { name: /Add an agent pool/ }))[0]);
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Outbound" } });
+    fireEvent.change(dialog.getByLabelText("Description"), { target: { value: "Private network" } });
+    fireEvent.click(await dialog.findByText("Pull"));
+    fireEvent.change(await dialog.findByRole("spinbutton"), { target: { value: "3" } });
+    expect(dialog.queryByLabelText("URL")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Add agent pool" }));
+    await waitFor(() =>
+      expect(axiosInstance.post).toHaveBeenCalledWith(
+        "organization/org-1/agent",
+        {
+          data: {
+            type: "agent",
+            attributes: { name: "Outbound", description: "Private network", dispatchMode: "PULL", maxConcurrency: 3 },
+          },
+        },
+        expect.anything()
+      )
+    );
+  });
+});
+
+it("keeps the one-time enrollment response when a runner drains during rotation", async () => {
+  mockResourceGet.mockImplementation(async (url: string) => {
+    if (url.endsWith("/runners")) return { data: [{ id: "runner", state: "ACTIVE", lastSeen: Date.now() }] };
+    if (url.endsWith("/capabilities")) return { data: { pull: true } };
+    return { data: { data: [{ id: "agent", attributes: { name: "pool", dispatchMode: "PULL", maxConcurrency: 1 } }] } };
+  });
+  let finish!: () => void;
+  const rotation = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  jest.mocked(axiosInstance.post).mockImplementationOnce(async () => {
+    await rotation;
+    return { data: { token: "one-time-example" } };
+  });
+  renderAt("/organizations/org-1/settings/agents", "/organizations/:orgid/settings/agents", <AgentSettings />);
+  fireEvent.click(await screen.findByRole("button", { name: "Manage runners" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Generate enrollment token" }));
+  fireEvent.click(await screen.findByRole("button", { name: "OK" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Drain" }));
+  await act(async () => finish());
+  expect(await screen.findByText("one-time-example")).toBeInTheDocument();
+});

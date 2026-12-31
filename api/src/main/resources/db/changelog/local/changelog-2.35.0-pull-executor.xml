@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext"
+        xmlns:pro="http://www.liquibase.org/xml/ns/pro"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd
+        http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd
+        http://www.liquibase.org/xml/ns/pro http://www.liquibase.org/xml/ns/pro/liquibase-pro-4.3.xsd ">
+    <changeSet id="3526-agent-dispatch" author="terrakube">
+        <addColumn tableName="agent">
+            <column name="dispatch_mode" type="varchar(8)" defaultValue="PUSH"/>
+            <column name="max_concurrency" type="int" defaultValueNumeric="1"/>
+        </addColumn>
+        <update tableName="agent"><column name="dispatch_mode" value="PUSH"/><where>dispatch_mode IS NULL</where></update>
+        <update tableName="agent"><column name="max_concurrency" valueNumeric="1"/><where>max_concurrency IS NULL</where></update>
+        <addNotNullConstraint tableName="agent" columnName="dispatch_mode" columnDataType="varchar(8)"/>
+        <addNotNullConstraint tableName="agent" columnName="max_concurrency" columnDataType="int"/>
+    </changeSet>
+    <changeSet id="3526-pull_authority" author="terrakube">
+        <createTable tableName="pull_authority">
+            <column name="agent_id" type="varchar(36)"><constraints primaryKey="true"/></column>
+            <column name="enrollment" type="varchar(64)"/>
+            <column name="metrics" type="varchar(64)"/>
+        </createTable>
+        <createIndex tableName="pull_authority" indexName="ix_authority_enrollment">
+            <column name="enrollment"/>
+        </createIndex>
+        <createIndex tableName="pull_authority" indexName="ix_authority_metrics">
+            <column name="metrics"/>
+        </createIndex>
+    </changeSet>
+    <changeSet id="3526-pull_runner" author="terrakube">
+        <createTable tableName="pull_runner">
+            <column name="runner_id" type="varchar(36)"><constraints primaryKey="true"/></column>
+            <column name="agent_id" type="varchar(36)"><constraints nullable="false"/></column>
+            <column name="key_hash" type="varchar(64)"><constraints nullable="false"/></column>
+            <column name="verify_key" type="varchar(1024)"><constraints nullable="false"/></column>
+            <column name="runner_state" type="varchar(16)"><constraints nullable="false"/></column>
+            <column name="last_seen" type="bigint"><constraints nullable="false"/></column>
+            <column name="poll_until" type="bigint"><constraints nullable="false"/></column>
+            <column name="response_key" type="varchar(1024)"/>
+            <column name="poll_id" type="varchar(36)"/>
+        </createTable>
+        <createIndex tableName="pull_runner" indexName="ix_runner_key_hash" unique="true">
+            <column name="agent_id"/>
+            <column name="key_hash"/>
+        </createIndex>
+        <createIndex tableName="pull_runner" indexName="ix_runner_poll_until">
+            <column name="agent_id"/>
+            <column name="runner_state"/>
+            <column name="poll_until"/>
+        </createIndex>
+    </changeSet>
+    <changeSet id="3526-pull_assignment" author="terrakube">
+        <createTable tableName="pull_assignment">
+            <column name="offer_id" type="varchar(36)"><constraints primaryKey="true"/></column>
+            <column name="agent_id" type="varchar(36)"><constraints nullable="false"/></column>
+            <column name="runner_id" type="varchar(36)"><constraints nullable="false"/></column>
+            <column name="job_id" type="int"><constraints nullable="false"/></column>
+            <column name="step_id" type="varchar(36)"><constraints nullable="false"/></column>
+            <column name="workspace_id" type="varchar(36)"><constraints nullable="false"/></column>
+            <column name="phase" type="varchar(20)"><constraints nullable="false"/></column>
+            <column name="deadline_ms" type="bigint"><constraints nullable="false"/></column>
+            <column name="payload" type="clob"/>
+            <column name="response_key" type="varchar(1024)"><constraints nullable="false"/></column>
+            <column name="poll_id" type="varchar(36)"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex tableName="pull_assignment" indexName="ix_assignment_agent_id">
+            <column name="agent_id"/>
+            <column name="phase"/>
+        </createIndex>
+        <createIndex tableName="pull_assignment" indexName="ix_assignment_runner_id">
+            <column name="runner_id"/>
+            <column name="phase"/>
+        </createIndex>
+        <createIndex tableName="pull_assignment" indexName="ix_assignment_step_id">
+            <column name="step_id"/>
+            <column name="phase"/>
+        </createIndex>
+        <createIndex tableName="pull_assignment" indexName="ix_assignment_workspace_id">
+            <column name="workspace_id"/>
+            <column name="phase"/>
+        </createIndex>
+        <createIndex tableName="pull_assignment" indexName="ix_assignment_job_id">
+            <column name="job_id"/>
+            <column name="phase"/>
+        </createIndex>
+    </changeSet>
+    <changeSet id="pull-offer-delivery-index" author="terrakube">
+        <createIndex tableName="pull_assignment" indexName="ix_pull_phase_deadline">
+            <column name="phase"/>
+            <column name="deadline_ms"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

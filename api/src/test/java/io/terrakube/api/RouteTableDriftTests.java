@@ -24,6 +24,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  */
 @TestPropertySource(properties = {
     "io.terrakube.mcp.enabled=true",
+    "io.terrakube.executor.pull.enabled=true",
     "io.terrakube.mcp.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
 class RouteTableDriftTests extends ServerApplicationTests {

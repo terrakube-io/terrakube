@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.security.token;
 
 import io.jsonwebtoken.Jwts;
+import io.terrakube.api.rs.job.Job;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +19,8 @@ import java.util.Date;
 @Service
 public class InternalTokenMintingService {
 
+    public static final String PUSH_ARCHIVE = "pushRejectionArchive";
+    public static final String REJECTION_ARCHIVE = "reject-content";
     private static final String ISSUER = InternalTokenClassifier.INTERNAL_ISSUER;
     private static final String SUBJECT = InternalTokenClassifier.SUBJECT_EXECUTOR;
     private static final String EMAIL = "no-reply@terrakube.io";
@@ -82,6 +85,10 @@ public class InternalTokenMintingService {
     private int registryMinutes = 15;
 
     public MintedToken scoped(String purpose, String org, String workspace, String job, String step, long deadline) {
+        return scoped(purpose, org, workspace, job, step, deadline, null);
+    }
+
+    public MintedToken scoped(String purpose, String org, String workspace, String job, String step, long deadline, String attempt) {
         int minutes = switch (purpose) {
             case "registry" -> registryMinutes;
             case "state", "remote-state-read" -> workspaceTokenTtlMinutes;
@@ -90,15 +97,25 @@ public class InternalTokenMintingService {
             case "service", "reject" -> executorServiceTokenTtlMinutes;
             default -> throw new IllegalArgumentException("Unknown token purpose");
         };
-        return sign(minutes, org, workspace, job, step, purpose, deadline);
+        return sign(minutes, org, workspace, job, step, new Scope(purpose, deadline, attempt, null));
     }
 
     private MintedToken sign(int ttlMinutes, String organizationId, String workspaceId, String jobId, String stepId) {
-        return sign(ttlMinutes, organizationId, workspaceId, jobId, stepId, null, Long.MAX_VALUE);
+        return sign(ttlMinutes, organizationId, workspaceId, jobId, stepId, new Scope(null, Long.MAX_VALUE, null, null));
+    }
+
+    private record Scope(String purpose, long deadline, String attempt, String archive) {}
+
+    public MintedToken rejectionArchive(Job job, String step, long deadline, String attempt, String archive) {
+        return sign(1, job.getOrganization().getId().toString(), job.getWorkspace().getId().toString(),
+                String.valueOf(job.getId()), step, new Scope(REJECTION_ARCHIVE, deadline, attempt, archive));
     }
 
     private MintedToken sign(int ttlMinutes, String organizationId, String workspaceId, String jobId,
-                             String stepId, String purpose, long deadline) {
+                             String stepId, Scope scope) {
+        String purpose = scope.purpose();
+        long deadline = scope.deadline();
+        String attempt = scope.attempt();
         Instant now = Instant.now();
         Instant expiresAt = Instant.ofEpochSecond(Math.min(deadline, now.plus(ttlMinutes, ChronoUnit.MINUTES).getEpochSecond()));
         if (!expiresAt.isAfter(now)) throw new IllegalArgumentException("Execution expired");
@@ -117,6 +134,10 @@ public class InternalTokenMintingService {
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiresAt));
 
+        if (scope.archive() != null) {
+            builder.claim("configurationVersion", scope.archive());
+            if (attempt == null) builder.claim(PUSH_ARCHIVE, true);
+        }
         if (purpose != null) {
             builder.claim("executionDeadline", deadline).claim("executorPurpose", purpose);
         }
@@ -128,6 +149,7 @@ public class InternalTokenMintingService {
         }
         if (stepId != null && !stepId.isBlank()) {
             builder.claim("stepId", stepId);
+            if (attempt != null) builder.claim("pullAttempt", attempt);
         }
 
         return new MintedToken(builder.signWith(signingKey).compact(), expiresAt.getEpochSecond());

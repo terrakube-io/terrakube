@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -338,5 +339,15 @@ class ActiveStepTokenValidatorTest {
         assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.failed)).isFalse();
         assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.cancelled)).isFalse();
         assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.noChanges)).isFalse();
+    }
+
+    @Test
+    void pullAttemptDatabaseFailureFailsClosed() {
+        Jwt jwt = Jwt.withTokenValue("test").header("alg", "RS256")
+                .claim("pullAttempt", "offer").claim("stepId", "step").build();
+        when(stepRepository.countActivePullAttempt(org.mockito.ArgumentMatchers.eq("offer"),
+                org.mockito.ArgumentMatchers.eq("step"), org.mockito.ArgumentMatchers.anyLong()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("offline"));
+        assertThat(validator.validate(jwt).getErrors()).extracting(OAuth2Error::getErrorCode).containsExactly("server_error");
     }
 }

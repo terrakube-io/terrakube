@@ -682,6 +682,8 @@ export const API_FIELDS = literal({
     bind: <T>(f: FieldBuilder<T>) => ({
       id: f("id", "uuid"),
       description: f("description", "string", "nullable"),
+      dispatchMode: f("dispatchMode", { enum: ["PUSH", "PULL"] }),
+      maxConcurrency: f("maxConcurrency", "int32"),
       name: f("name", "string", "nullable"),
       url: f("url", "string", "nullable"),
     }),

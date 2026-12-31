@@ -104,12 +104,14 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     // in every other workspace until someone unlocks it. The one exception mirrors
     // ScheduleJob.isOwnPrApplyLock: an auto-apply job whose workspace was locked by its own PR
     // "apply" comment (WebhookService.buildPrApplyLockDescription) is still allowed to run.
-    String EARLIER_NOT_LOCKED_OUT = "( earlier.workspace.locked = false" +
+    String EARLIER_NOT_LOCKED_OUT =  "( NOT EXISTS (SELECT 1 FROM PullAssignment hold WHERE hold.workspaceId = CAST(earlier.workspace.id AS string)" +
+            " AND hold.phase IN ('ACCEPTED','ORPHANED')) AND ( earlier.workspace.locked = false" +
             " OR ( earlier.autoApply = true AND earlier.prNumber IS NOT NULL" +
-            "      AND earlier.workspace.lockDescription = CONCAT('Locked by PR #', CAST(earlier.prNumber AS string), ' apply') ) )";
-    String JOB_NOT_LOCKED_OUT = "( j.workspace.locked = false" +
+            "      AND earlier.workspace.lockDescription = CONCAT('Locked by PR #', CAST(earlier.prNumber AS string), ' apply') ) ) )";
+    String JOB_NOT_LOCKED_OUT =  "( NOT EXISTS (SELECT 1 FROM PullAssignment hold WHERE hold.workspaceId = CAST(j.workspace.id AS string)" +
+            " AND hold.phase IN ('ACCEPTED','ORPHANED')) AND ( j.workspace.locked = false" +
             " OR ( j.autoApply = true AND j.prNumber IS NOT NULL" +
-            "      AND j.workspace.lockDescription = CONCAT('Locked by PR #', CAST(j.prNumber AS string), ' apply') ) )";
+            "      AND j.workspace.lockDescription = CONCAT('Locked by PR #', CAST(j.prNumber AS string), ' apply') ) ) )";
 
     // The executor a job is sent to, as a string key, for the per-target FIFO admission below
     // (TK-49). It mirrors PersistentExecutorService.getExecutorUrl: the workspace's effective agent
@@ -600,6 +602,9 @@ public interface JobRepository extends JpaRepository<Job, Integer> {
     @Query("SELECT q.target, MIN(q.id) FROM (SELECT j.id AS id, " + JOB_TARGET + " AS target" +
             PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + ") AS q GROUP BY q.target")
     List<Object[]> findQueueHeadRowsPerTargetExecutable();
+
+    @Query("SELECT COUNT(j.id)" + PLACE_HOLDER_FROM + " AND " + JOB_EXECUTABLE + " AND " + JOB_TARGET + " = :target")
+    long pullDemand(@Param("target") String target);
 
     /** {@link #findQueueHeadRowsPerTargetExecutable()} without the jobs in dispatch-retry backoff. */
     @Query("SELECT q.target, MIN(q.id) FROM (SELECT j.id AS id, " + JOB_TARGET + " AS target" +

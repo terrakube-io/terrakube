@@ -2724,7 +2724,10 @@ public class RemoteTfeService {
     }
 
     private boolean hasOutstandingCliApproval(Job job) {
-        return job.isPlanChanges() && job.getStep().stream().anyMatch(step -> step.getStepNumber() == CLI_APPROVAL_STEP
+        // The worker saves step completion before the job result. During that gap the
+        // running job's planChanges flag is provisional, especially with older executors.
+        return (job.isPlanChanges() || job.getStatus() == JobStatus.running)
+                && job.getStep().stream().anyMatch(step -> step.getStepNumber() == CLI_APPROVAL_STEP
                 && step.getStatus() != JobStatus.completed);
     }
 

@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.init;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.security.audit.dex.DexAuditorAwareImpl;
 import io.terrakube.api.plugin.workspace.WorkspaceJobStatusService;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullAssignment;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -46,7 +47,7 @@ class WorkspaceStatusStartupTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     @ImportAutoConfiguration({HibernateJpaAutoConfiguration.class, LiquibaseAutoConfiguration.class})
-    @EntityScan(basePackageClasses = Organization.class)
+    @EntityScan(basePackageClasses = {Organization.class, PullAssignment.class})
     @EnableTransactionManagement
     @EnableJpaAuditing(auditorAwareRef = "auditorProvider")
     @EnableJpaRepositories(basePackageClasses = WorkspaceRepository.class,

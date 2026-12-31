@@ -16,6 +16,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface StepRepository extends JpaRepository<Step, UUID> {
+    @Query(value = "select count(*) from pull_assignment where offer_id=:offer and step_id=:step and phase='ACCEPTED' and deadline_ms>:now", nativeQuery = true)
+    long countActivePullAttempt(@Param("offer") String offer, @Param("step") String step, @Param("now") long now);
 
     List<Step> findByJobId(int jobId);
 

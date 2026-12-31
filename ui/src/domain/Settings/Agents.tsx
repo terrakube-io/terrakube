@@ -1,3 +1,5 @@
+import { PullRunners } from "./components/PullRunners";
+import { apiUrl } from "@/config/apiUrls";
 import { CloudServerOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { Button, Form, Tooltip, Typography, message } from "antd";
 import { useEffect, useState } from "react";
@@ -23,6 +25,14 @@ type Props = {
 
 export const AgentSettings = ({ managePermission = true }: Props) => {
   const { orgid } = useParams<Params>();
+  const [pullEnabled, setPullEnabled] = useState(false);
+  useEffect(() => {
+    if (managePermission)
+      axiosInstance
+        .get(apiUrl("/agents/v1/capabilities"))
+        .then(({ data }) => setPullEnabled(data?.pull === true))
+        .catch(() => setPullEnabled(false));
+  }, [managePermission]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -64,7 +74,9 @@ export const AgentSettings = ({ managePermission = true }: Props) => {
         attributes: {
           name: values.name,
           description: values.description,
-          url: values.url,
+          ...(pullEnabled && values.dispatchMode === "PULL"
+            ? { dispatchMode: "PULL", maxConcurrency: values.maxConcurrency }
+            : { url: values.url }),
         },
       },
     };
@@ -147,6 +159,12 @@ export const AgentSettings = ({ managePermission = true }: Props) => {
               {item.attributes.description && (
                 <Typography.Text className="resource-card-meta">{item.attributes.description}</Typography.Text>
               )}
+              {item.attributes.dispatchMode === "PULL" && (
+                <>
+                  <Typography.Text>Pull · {item.attributes.maxConcurrency} concurrent</Typography.Text>
+                  {managePermission && <PullRunners id={item.id} />}
+                </>
+              )}
               {item.attributes.url && (
                 <Typography.Text className="resource-mono resource-card-meta" copyable>
                   {item.attributes.url}
@@ -179,6 +197,7 @@ export const AgentSettings = ({ managePermission = true }: Props) => {
           {renderList()}
 
           <AgentFormModal
+            pullEnabled={pullEnabled}
             open={visible}
             form={form}
             saving={saving}

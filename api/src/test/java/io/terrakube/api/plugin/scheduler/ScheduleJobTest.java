@@ -24,6 +24,10 @@ import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
 import java.util.Collections;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.HookState;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.DispatchNotClaimedException;
+import io.terrakube.api.rs.agent.Agent;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -236,7 +240,7 @@ public class ScheduleJobTest {
                 dispatchRetryMetrics,
                 inactiveJobsProperties,
                 jobStatusChangeService,
-                new org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler());
+                new org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler(), null);
     }
 
     private Job job(JobStatus status) {
@@ -2294,6 +2298,105 @@ public class ScheduleJobTest {
         return flow;
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = JobStatus.class, names = {"completed", "failed"})
+    void terminalPullJobRetriesAfterWorkspaceHold(JobStatus status) {
+        Job job = job(status);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = terminalPullScheduler(job, pull);
+        doReturn(true).when(pull).holds(any());
+        doNothing().when(scheduleJobService).ensureTerminalRetry(job);
+        Assertions.assertFalse(scheduler.runExecution(job));
+        verify(scheduleJobService).ensureTerminalRetry(job);
+    }
+
+    @Test
+    void failedRejectionRestoresRetryAndPreservesOriginalDatabaseFailure() {
+        Job job = job(JobStatus.rejected);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = terminalPullScheduler(job, pull);
+        var database = new org.springframework.dao.DataAccessResourceFailureException("lease lookup failed");
+        var quartz = new IllegalStateException("retry unavailable");
+        doThrow(database).when(pull).holds(any());
+        doThrow(quartz).when(scheduleJobService).ensureTerminalRetry(job);
+        var thrown = Assertions.assertThrows(org.springframework.dao.DataAccessException.class,
+                () -> scheduler.runExecution(job));
+        Assertions.assertSame(database, thrown);
+        Assertions.assertArrayEquals(new Throwable[] {quartz}, thrown.getSuppressed());
+        verify(scheduleJobService).ensureTerminalRetry(job);
+    }
+
+    private ScheduleJob rejectedPullScheduler(Job job, PullExecutorService pull) {
+        stubRejectedTeardown(job);
+        doReturn(approvalFlowWithOnReject()).when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
+        return terminalPullScheduler(job, pull);
+    }
+
+    private ScheduleJob terminalPullScheduler(Job job, PullExecutorService pull) {
+        Agent agent = new Agent();
+        agent.setDispatchMode(Agent.DispatchMode.PULL);
+        job.getWorkspace().setId(UUID.randomUUID());
+        job.getWorkspace().setInheritAgent(false);
+        job.getWorkspace().setAgent(agent);
+        var scheduler = subject();
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "pull", pull);
+        return scheduler;
+    }
+
+    @Test
+    void pullRejectionWaitsForCapacityAndNeverRepeatsAnAcceptedHook() throws Exception {
+        Job job = job(JobStatus.rejected);
+        doNothing().when(scheduleJobService).ensureTerminalRetry(job);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = rejectedPullScheduler(job, pull);
+        doReturn(HookState.UNCLAIMED, HookState.UNCLAIMED, HookState.WAITING, HookState.DONE)
+                .when(pull).rejectionHook(stepId.toString());
+        doThrow(new DispatchNotClaimedException("busy"), new DispatchNotClaimedException("offered"))
+                .when(executorService).execute(any(), any(), any());
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertEquals(JobStatus.pending, job.getStep().getFirst().getStatus());
+        Assertions.assertTrue(scheduler.runExecution(job));
+        verify(executorService, times(2)).execute(any(), any(), any());
+        verify(scheduleJobService, times(3)).ensureTerminalRetry(job);
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().getFirst().getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStatus());
+    }
+
+    @Test
+    void laterApprovalsCannotRunTheirHooksAfterTheFirstWorkerReportsRejection() throws Exception {
+        Job job = job(JobStatus.rejected);
+        doNothing().when(scheduleJobService).ensureTerminalRetry(job);
+        Step first = job.getStep().getFirst();
+        first.setStepNumber(150);
+        Step second = addApplyStep(job);
+        second.setStepNumber(250);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = rejectedPullScheduler(job, pull);
+        doReturn(HookState.UNCLAIMED).when(pull).rejectionHook(stepId.toString());
+        doThrow(new DispatchNotClaimedException("offered")).when(executorService).execute(any(), any(), any());
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertEquals(JobStatus.notExecuted, second.getStatus());
+        first.setStatus(JobStatus.rejected);
+        doReturn(null).when(tclService).getNextFlow(job);
+        Assertions.assertTrue(scheduler.runExecution(job));
+        verify(executorService).execute(any(), any(), any());
+    }
+
+    @Test
+    void pullRejectionStopsWaitingWhenNoRunnerArrives() throws Exception {
+        Job job = job(JobStatus.rejected);
+        job.setUpdatedDate(DateUtils.addMinutes(new Date(), -6));
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = rejectedPullScheduler(job, pull);
+        doReturn(HookState.UNCLAIMED).when(pull).rejectionHook(stepId.toString());
+        Assertions.assertTrue(scheduler.runExecution(job));
+        verify(executorService, never()).execute(any(), any(), any());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().getFirst().getStatus());
+    }
+
     @Test
     public void rejectedJobExecutesOnRejectCommands() throws Exception {
         Job job = job(JobStatus.rejected);
@@ -2346,6 +2449,26 @@ public class ScheduleJobTest {
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
         Assertions.assertEquals(JobStatus.rejected, job.getStep().get(0).getStatus());
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.failed, null);
+    }
+
+    @Test
+    void rejectedPushJobClosesStepsAndReportsStatusWhenFlowLookupFails() throws Exception {
+        Job job = job(JobStatus.rejected);
+        Agent agent = new Agent();
+        agent.setDispatchMode(Agent.DispatchMode.PUSH);
+        job.getWorkspace().setInheritAgent(false);
+        job.getWorkspace().setAgent(agent);
+        Step apply = addApplyStep(job);
+        stubRejectedTeardown(job);
+        doThrow(new org.springframework.dao.DataAccessResourceFailureException("flow lookup failed"))
+                .when(tclService).getNextFlow(job);
+
+        Assertions.assertTrue(subject().runExecution(job));
+
+        Assertions.assertEquals(JobStatus.notExecuted, job.getStep().getFirst().getStatus());
+        Assertions.assertEquals(JobStatus.notExecuted, apply.getStatus());
+        verify(executorService, never()).execute(any(), any(), any());
+        verify(gitLabWebhookService).sendCommitStatus(job, JobStatus.failed, null);
     }
 
     private Step addApplyStep(Job job) {
@@ -2579,5 +2702,18 @@ public class ScheduleJobTest {
 
         // Must execute once and bail out without recursing into executorService.execute a second time.
         verify(executorService, times(1)).execute(any(), eq(stepId.toString()), any());
+    }
+
+    @Test
+    void expiredPullOwnerRemainsUnderRunnerOrOperatorControl() {
+        Job job = job(JobStatus.running);
+        job.setCreatedDate(DateUtils.addDays(new Date(), -1));
+        var scheduler = subject();
+        var pull = mock(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "pull", pull);
+        doReturn(true).when(pull).owns(job.getId());
+        Assertions.assertFalse(scheduler.runExecution(job));
+        verify(pull).owns(job.getId());
+        Assertions.assertEquals(JobStatus.running, job.getStatus());
     }
 }

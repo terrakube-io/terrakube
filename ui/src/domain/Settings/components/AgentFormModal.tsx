@@ -1,5 +1,5 @@
 import type { FormInstance } from "antd";
-import { Form, Input } from "antd";
+import { Form, Input, Radio, InputNumber } from "antd";
 import { CrudFormModal } from "@/components/modals/CrudFormModal";
 import { validateUrlFormat } from "../vcsProviders";
 import "./ResourceCard.css";
@@ -7,10 +7,13 @@ import "./ResourceCard.css";
 export type AddAgentFormValues = {
   name: string;
   description: string;
-  url: string;
+  url?: string;
+  dispatchMode?: "PUSH" | "PULL";
+  maxConcurrency?: number;
 };
 
 type Props = {
+  pullEnabled?: boolean;
   open: boolean;
   form: FormInstance<AddAgentFormValues>;
   saving?: boolean;
@@ -18,7 +21,8 @@ type Props = {
   onSubmit: (values: AddAgentFormValues) => void;
 };
 
-export default function AgentFormModal({ open, form, saving, onCancel, onSubmit }: Props) {
+export default function AgentFormModal({ pullEnabled, open, form, saving, onCancel, onSubmit }: Props) {
+  const mode = Form.useWatch("dispatchMode", form);
   return (
     <CrudFormModal<AddAgentFormValues>
       open={open}
@@ -40,18 +44,39 @@ export default function AgentFormModal({ open, form, saving, onCancel, onSubmit 
       >
         <Input />
       </Form.Item>
-      <Form.Item
-        name="url"
-        label="URL"
-        extra="Jobs for workspaces in this pool are sent to this address."
-        rules={[
-          { required: true, message: "URL is required" },
-          // Not antd's url type: it rejects host names without a dot, like terrakube-executor.
-          { validator: validateUrlFormat },
-        ]}
-      >
-        <Input className="resource-mono" placeholder="http://terrakube-executor:8090" />
-      </Form.Item>
+      {pullEnabled && (
+        <Form.Item label="Dispatch mode" name="dispatchMode" initialValue="PUSH">
+          <Radio.Group
+            options={[
+              { label: "Push", value: "PUSH" },
+              { label: "Pull", value: "PULL" },
+            ]}
+          />
+        </Form.Item>
+      )}
+      {pullEnabled && mode === "PULL" ? (
+        <Form.Item
+          name="maxConcurrency"
+          label="Maximum concurrent executions"
+          initialValue={1}
+          rules={[{ required: true }]}
+        >
+          <InputNumber min={1} precision={0} />
+        </Form.Item>
+      ) : (
+        <Form.Item
+          name="url"
+          label="URL"
+          extra="Jobs for workspaces in this pool are sent to this address."
+          rules={[
+            { required: true, message: "URL is required" },
+            // Not antd's url type: it rejects host names without a dot, like terrakube-executor.
+            { validator: validateUrlFormat },
+          ]}
+        >
+          <Input className="resource-mono" placeholder="http://terrakube-executor:8090" />
+        </Form.Item>
+      )}
     </CrudFormModal>
   );
 }

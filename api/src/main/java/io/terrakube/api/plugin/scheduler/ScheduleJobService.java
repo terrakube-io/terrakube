@@ -97,7 +97,26 @@ public class ScheduleJobService {
         scheduler.scheduleJob(jobDetail, trigger);
     }
 
-    public void createJobContext(Job job) throws ParseException, SchedulerException {
+    public void createJobContext(Job job) throws SchedulerException {
+        scheduleRecurring(job);
+        scheduler.triggerJob(new JobKey(PREFIX_JOB_CONTEXT + job.getId()));
+    }
+
+    // A status-change wake is one-shot and reconciliation excludes terminal jobs.
+    // Restore only the periodic trigger, without immediately firing a second wake.
+    public void ensureTerminalRetry(Job job) {
+        try {
+            if (!scheduler.checkExists(new JobKey(PREFIX_JOB_CONTEXT + job.getId()))) {
+                scheduleRecurring(job);
+            }
+        } catch (org.quartz.ObjectAlreadyExistsException concurrent) {
+            log.debug("Recurring context for terminal job {} already restored", job.getId(), concurrent);
+        } catch (SchedulerException failure) {
+            throw new IllegalStateException("Could not schedule terminal retry for job " + job.getId(), failure);
+        }
+    }
+
+    private void scheduleRecurring(Job job) throws SchedulerException {
 
         JobDataMap jobDataMap = new JobDataMap();
         jobDataMap.put(ScheduleJob.JOB_ID, job.getId());
@@ -120,10 +139,9 @@ public class ScheduleJobService {
         log.info("Create Job Context {}", jobDetail.getKey());
 
         scheduler.scheduleJob(jobDetail, trigger);
-        scheduler.triggerJob(jobDetail.getKey());
     }
 
-    public void createJobContextAfterCommit(Job job) throws ParseException, SchedulerException {
+    public void createJobContextAfterCommit(Job job) throws SchedulerException {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             createJobContext(job);
             return;
@@ -140,7 +158,7 @@ public class ScheduleJobService {
                     transaction.executeWithoutResult(status -> {
                         try {
                             createJobContext(job);
-                        } catch (ParseException | SchedulerException exception) {
+                        } catch (SchedulerException exception) {
                             throw new IllegalStateException("Could not schedule job " + job.getId(), exception);
                         }
                     });
@@ -165,6 +183,10 @@ public class ScheduleJobService {
      * last dispatch (see {@link QueueWakeSignals}). A head whose executor is still busy just fails
      * its dispatch and keeps waiting.
      */
+    public void wakeAgent(String agentId) {
+        wakeQueueHeads("agent:" + agentId);
+    }
+
     public void wakeQueueHead() {
         wakeQueueHeads(null);
     }

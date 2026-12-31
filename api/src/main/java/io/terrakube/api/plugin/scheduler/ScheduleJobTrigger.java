@@ -19,7 +19,6 @@ import org.quartz.SchedulerException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.text.ParseException;
 import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
@@ -87,8 +86,6 @@ public class ScheduleJobTrigger implements org.quartz.Job {
             try {
                 log.info("Creating Job Context: {}", job.getId());
                 scheduleJobService.createJobContext(job);
-            } catch (ParseException e) {
-                log.error(e.getMessage());
             } catch (SchedulerException e) {
                 log.error(e.getMessage());
             }

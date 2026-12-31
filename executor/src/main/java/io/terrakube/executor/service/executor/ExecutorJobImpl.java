@@ -161,6 +161,10 @@ public class ExecutorJobImpl implements ExecutorJob {
     @Override
 
     public void createJob(TerraformJob terraformJob) {
+        runAccepted(terraformJob);
+    }
+
+    public void runAccepted(TerraformJob terraformJob) {
         log.info("Create Job for Organization {} Workspace {} ", terraformJob.getOrganizationId(), terraformJob.getWorkspaceId());
         jobExecutionWatchdog.markBusy(terraformJob);
         File terraformWorkingDir = null;

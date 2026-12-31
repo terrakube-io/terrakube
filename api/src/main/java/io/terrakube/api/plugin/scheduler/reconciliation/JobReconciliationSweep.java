@@ -31,7 +31,6 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
@@ -295,7 +294,7 @@ public class JobReconciliationSweep implements org.quartz.Job {
         } catch (ObjectAlreadyExistsException e) {
             metrics.quartzTriggerRace();
             log.info("Job {}'s trigger was recreated by another cluster member first, ignoring", job.getId());
-        } catch (ParseException | SchedulerException e) {
+        } catch (SchedulerException e) {
             log.warn("Could not reconcile trigger for Job {}, will retry next sweep: {}", job.getId(), e.getMessage());
         }
     }
@@ -304,7 +303,16 @@ public class JobReconciliationSweep implements org.quartz.Job {
     // heartbeatGracePeriod so a freshly-dispatched job gets a full refresh cycle first. Unlike
     // most Redis errors elsewhere in this codebase, an unreachable Redis here does nothing rather
     // than assuming the job is dead - presuming a live job dead risks failing it mid-apply.
+
+    private io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull;
+
+    @Autowired
+    void setPullExecutorService(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService pull) {
+        this.pull = pull;
+    }
+
     private void failIfExecutorHeartbeatExpired(Job job, boolean redisRecentlyRestarted) {
+        if (pull != null && pull.owns(job.getId())) return;
         if (job.getUpdatedDate() == null) {
             return;
         }

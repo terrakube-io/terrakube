@@ -59,7 +59,7 @@ class InactiveJobsTest {
     private InactiveJobs subject() {
         return new InactiveJobs(mock(GitLabWebhookService.class), jobRepository, mock(JobOutcomeMetrics.class), redisTemplate,
                 gitHubWebhookService, mock(AzDevOpsWebhookService.class), stepRepository, properties,
-                jobStatusChangeService);
+                jobStatusChangeService, null);
     }
 
     @BeforeEach

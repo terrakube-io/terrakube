@@ -179,6 +179,23 @@ class RemoteTfeServiceTest {
         assertEquals("finished", service.getPlan(9841, user).getData().getAttributes().get("status"));
     }
 
+    @Test
+    void cliWaitsForTheJobResultEvenIfAnOlderRunnerClearedPlanChanges() {
+        RemoteTfeService service = remoteTfeService();
+        Job job = jobWaitingAtTheApprovalStep(JobStatus.running);
+        job.setPlanChanges(false);
+        Step plan = new Step();
+        plan.setStepNumber(100);
+        plan.setStatus(JobStatus.completed);
+        job.setStep(List.of(plan, job.getStep().getFirst()));
+        JwtAuthenticationToken user = approverOf(job);
+
+        assertEquals("running", service.getPlan(job.getId(), user).getData().getAttributes().get("status"));
+        job.setStatus(JobStatus.waitingApproval);
+        job.setPlanChanges(true);
+        assertEquals("finished", service.getPlan(job.getId(), user).getData().getAttributes().get("status"));
+    }
+
     @ParameterizedTest
     @CsvSource({"completed", "pending"})
     void unchangedCliPlansFinishWithoutWaitingForApproval(JobStatus status) {
