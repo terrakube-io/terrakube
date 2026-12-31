@@ -220,9 +220,62 @@
   margin-bottom: 0;
 }
 
+.projects-toolbar .projects-saved-view-trigger {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.projects-saved-view-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The default focus border blends into the menu and dialog surfaces in both themes. */
+.projects-toolbar .projects-saved-view-trigger:focus-visible,
+.ant-dropdown .projects-saved-view-menu .ant-dropdown-menu-item:focus-visible,
+.ant-modal.projects-saved-view-dialog :is(.ant-btn, .ant-modal-close, .ant-input):focus-visible {
+  outline: 2px solid var(--tk-link);
+  outline-offset: 2px;
+}
+
+[data-theme="light"] .projects-saved-view-action:hover .anticon-delete {
+  color: var(--tk-status-error);
+}
+
+/* Use the link and surface pair for the blue Save button and its label. */
+[data-color-scheme="blue"] .projects-saved-view-dialog .ant-btn-primary:not(:disabled, .ant-btn-disabled) {
+  --ant-color-primary: var(--tk-link);
+  --ant-color-primary-hover: color-mix(in srgb, var(--tk-link) 85%, var(--tk-text-primary));
+  --ant-color-primary-active: var(--tk-link);
+}
+
+[data-color-scheme="blue"] .projects-saved-view-dialog .ant-btn-primary:not(:disabled, .ant-btn-disabled) > span {
+  color: var(--tk-bg-elevated);
+}
+
+.ant-dropdown-menu-item-selected .projects-saved-view-name,
+[data-theme="light"][data-color-scheme="blue"] .projects-saved-view-trigger:hover > span,
+[data-theme="light"][data-color-scheme="blue"] .projects-saved-view-dialog .ant-btn-default:enabled:hover > span {
+  color: var(--tk-link);
+}
+
+.projects-saved-view-action {
+  flex-shrink: 0;
+}
+
+.projects-saved-view-name {
+  display: inline-block;
+  min-width: 0;
+  max-width: min(24rem, calc(100vw - 80px));
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .projects-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }

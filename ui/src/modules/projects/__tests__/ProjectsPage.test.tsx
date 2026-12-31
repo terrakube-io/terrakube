@@ -3,6 +3,12 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import projectService, { buildProjectSummaryFilter, withNeverRunLast } from "../projectService";
 import ProjectsPage from "../ProjectsPage";
+import { viewStorageKey } from "../viewStore";
+
+const mockProfile = { iss: "https://id.example.test", sub: "alice" };
+jest.mock("@/config/authConfig", () => ({
+  useAuth: () => ({ isAuthenticated: true, user: { profile: mockProfile } }),
+}));
 
 jest.mock("@/modules/api/apiWrapper", () => ({ apiPost: jest.fn() }));
 
@@ -380,7 +386,7 @@ describe("ProjectsPage", () => {
 
   it("applies a saved view: its search, chip and sort, back on page 1, with the address following", async () => {
     localStorage.setItem(
-      "terrakube-saved-views:projects:org-1",
+      viewStorageKey({ account: JSON.stringify([mockProfile.iss, mockProfile.sub]), orgid: "org-1" }),
       JSON.stringify([{ name: "Ledger problems", query: "q=ledger&chip=attention&sort=-workspaceCount%2C%2Bname" }])
     );
     renderProjectsPage("/organizations/org-1/projects?page=3&size=24");
@@ -399,7 +405,7 @@ describe("ProjectsPage", () => {
 
   it("falls back to the defaults for what a saved view does not say", async () => {
     localStorage.setItem(
-      "terrakube-saved-views:projects:org-1",
+      viewStorageKey({ account: JSON.stringify([mockProfile.iss, mockProfile.sub]), orgid: "org-1" }),
       JSON.stringify([{ name: "Only a search", query: "q=ledger" }])
     );
     renderProjectsPage("/organizations/org-1/projects?chip=attention&sort=%2Bname");
