@@ -20,7 +20,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.Map;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
@@ -45,6 +47,8 @@ class RegistryVersionPermissionTests extends ServerApplicationTests {
     ModuleRepository moduleRepository;
     @Autowired
     ModuleVersionRepository moduleVersionRepository;
+    @Autowired
+    JdbcTemplate jdbc;
     @Autowired
     ProviderRepository providerRepository;
     @Autowired
@@ -81,6 +85,19 @@ class RegistryVersionPermissionTests extends ServerApplicationTests {
         viewOnlyTeam = new Team();
         viewOnlyTeam.setName(VIEW_ONLY_TEAM);
         viewOnlyTeam.setOrganization(provider.getOrganization());
+        viewOnlyTeam.setRole("read");
+        viewOnlyTeam.setManageState(false);
+        viewOnlyTeam.setManageCollection(false);
+        viewOnlyTeam.setManageJob(false);
+        viewOnlyTeam.setManageWorkspace(false);
+        viewOnlyTeam.setManageModule(false);
+        viewOnlyTeam.setManageProvider(false);
+        viewOnlyTeam.setManageVcs(false);
+        viewOnlyTeam.setManageTemplate(false);
+        viewOnlyTeam.setManagePolicies(false);
+        viewOnlyTeam.setPlanJob(false);
+        viewOnlyTeam.setApproveJob(false);
+        viewOnlyTeam.setDestroyJob(false);
         viewOnlyTeam = teamRepository.save(viewOnlyTeam);
     }
 
@@ -115,6 +132,39 @@ class RegistryVersionPermissionTests extends ServerApplicationTests {
                 .patch(moduleVersionsUrl() + "/" + moduleVersion.getId())
                 .then()
                 .extract().statusCode();
+    }
+
+    @Test
+    void onlyTheRegistryCanReadTheMigrationKeyAndManagersCannotReplaceIt() {
+        assertNull(moduleVersion.getLegacyArchiveKey());
+        String key = "d".repeat(64);
+        assertEquals(1, jdbc.update("UPDATE module_version SET legacy_archive_key = ? WHERE id = ?",
+                key, moduleVersion.getId().toString()));
+        String query = """
+                { organization(ids: ["%s"]) { edges { node {
+                  module(ids: ["%s"]) { edges { node {
+                    version(ids: ["%s"]) { edges { node { id legacyArchiveKey } } }
+                  } } }
+                } } } }
+                """.formatted(ORGANIZATION_ID, MODULE_ID, moduleVersion.getId());
+        given().auth().oauth2(generateRegistryToken()).contentType("application/json")
+                .body(Map.of("query", query))
+                .post("/graphql/api/v1")
+                .then().statusCode(200).body("errors", nullValue())
+                .body("data.organization.edges[0].node.module.edges[0].node.version.edges[0].node.legacyArchiveKey",
+                        equalTo(key));
+
+        String url = moduleVersionsUrl() + "/" + moduleVersion.getId();
+        given().auth().oauth2(generatePAT(MANAGER_TEAM)).accept("application/vnd.api+json")
+                .get(url)
+                .then().statusCode(200).body("data.attributes.legacyArchiveKey", nullValue());
+        given().auth().oauth2(generatePAT(MANAGER_TEAM)).contentType("application/vnd.api+json")
+                .body("""
+                        {"data":{"type":"module_version","id":"%s","attributes":{"legacyArchiveKey":"%s"}}}
+                        """.formatted(moduleVersion.getId(), "e".repeat(64)))
+                .patch(url)
+                .then().statusCode(403);
+        assertEquals(key, moduleVersionRepository.findById(moduleVersion.getId()).orElseThrow().getLegacyArchiveKey());
     }
 
     @Test

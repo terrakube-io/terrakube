@@ -26,6 +26,7 @@ import jakarta.validation.constraints.Size;
 import io.terrakube.api.rs.DeprecationMessageConverter;
 import io.terrakube.api.rs.VersionStatus;
 import io.terrakube.api.rs.hooks.module.ModuleVersionManageHook;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -54,6 +55,14 @@ public class ModuleVersion {
     
     @Column(name = "commit_info")
     private String commit;
+
+    // Only the upgrade migration can bind an existing version to a version-only ZIP.
+    @ReadPermission(expression = "user is a registry service")
+    @CreatePermission(expression = "NONE")
+    @UpdatePermission(expression = "NONE")
+    @Setter(AccessLevel.NONE)
+    @Column(name = "legacy_archive_key", length = 64, insertable = false, updatable = false)
+    private String legacyArchiveKey;
 
     @Column(name = "git_tag")
     private String gitTag;

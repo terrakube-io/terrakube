@@ -111,9 +111,11 @@ The cache lifetimes must be at least 1. Lower values make new versions show up s
 
 ## Upgrade notes
 
-No required action.
+Upgrade the API before the registry. The migration records each existing module version’s location, row ID, commit and folder in `module_version.legacy_archive_key`. New rows have no key. The migration reads metadata only, so it cannot verify the contents of a ZIP that was already stale before the upgrade.
 
-* The first download after upgrade repacks each version because older ZIPs do not identify a commit. A deprecated version can still use its old ZIP if repacking fails. Cleanup removes these version-only ZIPs when a tag moves to another commit or a refresh deletes the row.
+The first download repacks the version if its new archive is missing. If repacking fails for a deprecated version, the registry can use the old ZIP only when the recorded key still matches. A moved tag, changed folder, replacement row or missing key prevents fallback even while cleanup is pending. If you rely on a deprecated version whose tag is gone, check its archive before upgrading and test a clean install afterwards. Restore the original tag at its recorded commit if repacking is required.
+
+### Other changes
 * Responses carry the new headers and provider lookups are cached for 60 s.
 * Download counts are written every 30 s instead of on each download. `DownloadCountExecutorCorePoolSize`, `DownloadCountExecutorMaxPoolSize` and `DownloadCountExecutorQueueCapacity` are no longer read and can be removed.
 * On startup the API adds two indexes: `idx_team_organization_id` on `team(organization_id)`, used by permission checks, and `idx_federated_issuer_url` on `federated(issuer_url)`, used to look up federated credentials on each request. Both tables are small, so the migration is quick. An index of the same name that was added by hand is kept.

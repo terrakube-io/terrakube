@@ -303,7 +303,7 @@ class ModuleServiceImplCacheTest {
     void aVersionWithoutGitTagOrCommitIsPackedWithoutACheck() {
         context = new AnnotationConfigApplicationContext(TestConfig.class);
         when(context.getBean(RegistryModuleClient.class).search(any())).thenReturn(response("org", "module", "modules/vpc",
-                new RegistryModuleClient.Version(ROW, "1.0.0", "0000000", null, "active")));
+                new RegistryModuleClient.Version(ROW, "1.0.0", "0000000", null, "active", null)));
         TerrakubeClient terrakubeClient = context.getBean(TerrakubeClient.class);
         CommonSearchService commonSearchService = context.getBean(CommonSearchService.class);
         StorageService storageService = context.getBean(StorageService.class);

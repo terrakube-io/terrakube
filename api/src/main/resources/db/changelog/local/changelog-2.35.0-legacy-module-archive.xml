@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+
+    <changeSet id="2-35-0-legacy-module-archive" author="terrakube">
+        <preConditions onFail="MARK_RAN" onError="HALT">
+            <not><columnExists tableName="module_version" columnName="legacy_archive_key"/></not>
+        </preConditions>
+        <addColumn tableName="module_version">
+            <column name="legacy_archive_key" type="varchar(64)"/>
+        </addColumn>
+    </changeSet>
+
+    <!-- Snapshot once. Versions created after this migration have no version-only archive. -->
+    <changeSet id="2-35-0-legacy-module-archive-backfill" author="terrakube">
+        <customChange class="io.terrakube.api.plugin.scheduler.module.LegacyModuleArchiveMigration"/>
+    </changeSet>
+</databaseChangeLog>

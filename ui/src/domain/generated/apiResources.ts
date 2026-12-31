@@ -894,7 +894,9 @@ export const API_FIELDS = literal({
       status: f("status", { enum: VersionStatus }),
       version: f("version", "string"),
     }),
-    selectOnly: {},
+    selectOnly: {
+      legacyArchiveKey: ["string", "nullable", "optional"],
+    },
   },
   notification_configuration: {
     bind: <T>(f: FieldBuilder<T>) => ({
