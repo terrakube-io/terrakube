@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.scheduler;
 
+import io.terrakube.api.plugin.execution.ExecutionSettings;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.HookState;
+import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
 import io.terrakube.api.plugin.policy.PolicyApprovalGuard;
 import io.terrakube.api.plugin.scheduler.dispatchretry.DispatchRetryCalculator;
@@ -104,6 +107,7 @@ public class ScheduleJob implements org.quartz.Job {
     // (e.g. a pod crash mid-run) still self-heals well before the next 30s retry needs it.
     private static final Duration EXECUTION_LOCK_TTL = Duration.ofSeconds(90);
     private static final Duration EXECUTION_LOCK_RENEW_INTERVAL = Duration.ofSeconds(30);
+    private static final Duration REJECTION_HOOK_WAIT = Duration.ofMinutes(5);
     // How long a step stays claimed after it was handed to an executor. Longer than the lock on
     // purpose: it is what stops a second worker submitting the same step once the lock is gone.
     private static final Duration DISPATCH_CLAIM_TTL = Duration.ofMinutes(5);
@@ -359,10 +363,8 @@ public class ScheduleJob implements org.quartz.Job {
                 case cancelled:
                 case failed:
                 case rejected:
-                    log.info("Deleting Failed/Cancelled/Rejected Job Context {} from Quartz", PREFIX_JOB_CONTEXT + job.getId());
                     if (job.getStatus().equals(JobStatus.rejected)) {
-                        String approvalStepId = executeOnRejectCommands(job);
-                        closeStepsOfRejectedJob(job.getId(), approvalStepId);
+                        if (!finishRejection(job)) return false;
                     } else {
                         updateJobStepsWithStatus(job.getId(), JobStatus.failed);
                     }
@@ -907,29 +909,47 @@ public class ScheduleJob implements org.quartz.Job {
         return reconcileOutOfSteps(job);
     }
 
-    // Fire-and-forget: the job must stay rejected, so unlike the pending/approved paths the
-    // job is never moved to queue and dispatch errors only get logged. The executor skips its
-    // job status callbacks for rejected jobs so this run cannot resurrect the flow.
-    private String executeOnRejectCommands(Job job) {
+    // Keep the job terminal while the approval hook waits for pull capacity. Only the
+    // scheduler trigger and pending approval step survive a deferred submission.
+    private boolean finishRejection(Job job) {
         String approvalStepId = null;
         try {
             Flow flow = tclService.getNextFlow(job);
             if (flow != null && FlowType.approval.name().equals(flow.getType())) {
                 approvalStepId = tclService.getCurrentStepId(job);
-                if (flow.getOnReject() != null && !flow.getOnReject().isEmpty()) {
-                    // Re-fire safety: concurrent firings are serialized by the execution lock in
-                    // runExecution, and this dispatch happens before the teardown closes the approval
-                    // step in the same run - so a later firing finds no pending step,
-                    // getNextFlow returns null, and the hook cannot be dispatched twice.
-                    flow.setCommands(flow.getOnReject());
-                    log.info("Executing onReject commands for job {} step {}", job.getId(), approvalStepId);
-                    executorService.execute(job, approvalStepId, flow);
-                }
+                if (flow.getOnReject() != null && !flow.getOnReject().isEmpty()
+                        && !dispatchRejection(job, approvalStepId, flow)) return false;
             }
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            // A failed assignment lookup is not proof that a hook was never dispatched.
+            throw unavailable;
         } catch (Exception e) {
             log.error("Failed to execute onReject commands for job {}: {}", job.getId(), e.getMessage());
         }
-        return approvalStepId;
+        closeStepsOfRejectedJob(job.getId(), approvalStepId);
+        return true;
+    }
+
+    private boolean dispatchRejection(Job job, String step, Flow flow) throws ExecutionException {
+        Agent agent = ExecutionSettings.agent(job.getWorkspace());
+        boolean polling = agent != null && agent.getDispatchMode() == Agent.DispatchMode.PULL;
+        if (polling) {
+            HookState state = pull.rejectionHook(step);
+            if (state != HookState.UNCLAIMED) return state == HookState.DONE;
+            var rejectedAt = job.getUpdatedDate() != null ? job.getUpdatedDate() : job.getCreatedDate();
+            if (rejectedAt == null || rejectedAt.toInstant().plus(REJECTION_HOOK_WAIT).isBefore(Instant.now())) {
+                log.warn("No pull runner accepted onReject for job {} step {} before timeout", job.getId(), step);
+                return true;
+            }
+        }
+        flow.setCommands(flow.getOnReject());
+        try {
+            executorService.execute(job, step, flow);
+            return true;
+        } catch (DispatchNotClaimedException deferred) {
+            if (polling) return false;
+            throw deferred;
+        }
     }
 
     private void closeStepsOfRejectedJob(int jobId, String approvalStepId) {

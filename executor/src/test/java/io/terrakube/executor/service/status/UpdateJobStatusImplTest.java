@@ -281,15 +281,18 @@ public class UpdateJobStatusImplTest {
         verify(terrakubeClient, never()).updateJob(any(JobRequest.class), anyString(), anyString());
     }
 
-    @Test
-    public void setRunningStatusOnActiveJobUpdatesJob() {
-        stubJobWithStatus("pending");
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void setRunningStatusPreservesPlanChanges(boolean changes) {
+        stubJobWithStatus("pending").getAttributes().setPlanChanges(changes);
         doReturn("output-path").when(terraformOutputPathService).getOutputPath(anyString(), anyString(), anyString());
 
         subject().setRunningStatus(terraformJob(), "0000000");
 
         verify(terrakubeClient, times(1)).updateStep(any(), anyString(), anyString(), anyString());
-        verify(terrakubeClient, times(1)).updateJob(any(JobRequest.class), anyString(), anyString());
+        ArgumentCaptor<JobRequest> acknowledgement = ArgumentCaptor.forClass(JobRequest.class);
+        verify(terrakubeClient).updateJob(acknowledgement.capture(), anyString(), anyString());
+        Assertions.assertEquals(changes, acknowledgement.getValue().getData().getAttributes().isPlanChanges());
     }
 
     @Test

@@ -52,6 +52,17 @@ public class DexWebSecurityAdapter {
                 PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/remote/tfe/v2/workspaces/*/current-state-version"),
                 PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/tfstate/v1/organization/*/workspace/*/state/terraform.tfstate"));
 
+        private static final RequestMatcher REJECTION_DOWNLOAD = PathPatternRequestMatcher.pathPattern(
+                HttpMethod.GET, "/remote/tfe/v2/configuration-versions/{id}/terraformContent.tar.gz");
+
+        private static boolean outsideArchiveScope(HttpServletRequest request) {
+                if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt)
+                        || !io.terrakube.api.plugin.security.token.InternalTokenMintingService.REJECTION_ARCHIVE
+                                .equals(jwt.getTokenAttributes().get("executorPurpose"))) return false;
+                var match = REJECTION_DOWNLOAD.matcher(request);
+                return !match.isMatch() || !match.getVariables().get("id").equals(jwt.getTokenAttributes().get("configurationVersion"));
+        }
+
         private static boolean outsideRemoteStateScope(HttpServletRequest request) {
                 return SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt
                         && "remote-state-read".equals(jwt.getTokenAttributes().get("executorPurpose"))
@@ -112,6 +123,7 @@ public class DexWebSecurityAdapter {
                                                 "/webhook/v1/**", "/webhook/v2/**"))
                                 .authorizeHttpRequests(authz -> {
                                         authz
+                                                        .requestMatchers(DexWebSecurityAdapter::outsideArchiveScope).denyAll()
                                                         .requestMatchers(DexWebSecurityAdapter::outsideRemoteStateScope).denyAll()
                                                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                                                         .requestMatchers("/actuator/**").permitAll()

@@ -124,6 +124,20 @@ public class ExecutorClaimController {
         return issue(authentication, purpose);
     }
 
+    private ResponseEntity<TokenRefreshResponse> rejectionArchive(Job job, Step step, long deadline, String attempt) {
+        if (job.getOverrideSource() == null || ActiveStepTokenValidator.isTerminalStatus(step.getStatus())) {
+            return unauthorizedNoStore();
+        }
+        var match = ARCHIVE.matcher(job.getOverrideSource());
+        if (!match.find()) return unauthorizedNoStore();
+        var token = tokenMintingService.rejectionArchive(job, step.getId().toString(), deadline, attempt, match.group(1));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new TokenRefreshResponse(token.token(), token.expiresAtEpochSeconds()));
+    }
+
+    private static final java.util.regex.Pattern ARCHIVE = java.util.regex.Pattern.compile(
+            "/remote/tfe/v2/configuration-versions/([a-fA-F0-9-]{36})/terraformContent[.]tar[.]gz$");
+
     private ResponseEntity<TokenRefreshResponse> issue(Authentication authentication, String purpose) {
         if (!(authentication instanceof JwtAuthenticationToken jwt)
                 || !ExecutorServiceScope.isExecutorService(jwt.getTokenAttributes())) {
@@ -136,19 +150,15 @@ public class ExecutorClaimController {
                 || deadline.longValue() <= java.time.Instant.now().getEpochSecond()
                 || !(claims.get("stepId") instanceof String stepId)) return unauthorizedNoStore();
 
-        // A rejection hook can request a short script credential, never another service lease.
-        boolean hook = "reject".equals(claims.get("executorPurpose"))
-                && job.getStatus() == JobStatus.rejected && "script".equals(purpose);
+        // A rejected pull attempt can fetch only the immutable configuration it was assigned.
+        boolean rejected = "reject".equals(claims.get("executorPurpose")) && job.getStatus() == JobStatus.rejected;
+        boolean archive = rejected && "remote".equals(purpose) && claims.get("pullAttempt") instanceof String;
+        boolean hook = rejected && ("script".equals(purpose) || archive);
         if (!hook && (!"service".equals(claims.get("executorPurpose"))
                 || !ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus()))) {
             return unauthorizedNoStore();
         }
-        Step step;
-        try {
-            step = stepRepository.findById(UUID.fromString(stepId)).orElse(null);
-        } catch (IllegalArgumentException invalid) {
-            return unauthorizedNoStore();
-        }
+        Step step = tokenStep(stepId);
         if (step == null || step.getJob() == null || step.getJob().getId() != job.getId()
                 || (!hook && ActiveStepTokenValidator.isTerminalStatus(step.getStatus()))) return unauthorizedNoStore();
         String workspace = null;
@@ -156,12 +166,21 @@ public class ExecutorClaimController {
             if (job.getWorkspace() == null) return unauthorizedNoStore();
             workspace = job.getWorkspace().getId().toString();
         }
+        if (archive) return rejectionArchive(job, step, deadline.longValue(), (String) claims.get("pullAttempt"));
         var refreshed = tokenMintingService.scoped(purpose, job.getOrganization().getId().toString(),
                 workspace, String.valueOf(job.getId()), stepId, deadline.longValue(), (String) claims.get("pullAttempt"));
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(new TokenRefreshResponse(refreshed.token(), refreshed.expiresAtEpochSeconds()));
+    }
+
+    private Step tokenStep(String stepId) {
+        try {
+            return stepRepository.findById(UUID.fromString(stepId)).orElse(null);
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
     }
 
     private Job activeExecutionClaim(ExecutorContext context) {

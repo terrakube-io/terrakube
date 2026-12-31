@@ -24,6 +24,10 @@ import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
 import java.util.Collections;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.HookState;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.DispatchNotClaimedException;
+import io.terrakube.api.rs.agent.Agent;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -2292,6 +2296,51 @@ public class ScheduleJobTest {
         flow.setTeam("TERRAKUBE_ADMIN");
         flow.setOnReject(List.of(onRejectCommand));
         return flow;
+    }
+
+    private ScheduleJob rejectedPullScheduler(Job job, PullExecutorService pull) throws Exception {
+        stubRejectedTeardown(job);
+        Agent agent = new Agent();
+        agent.setDispatchMode(Agent.DispatchMode.PULL);
+        job.getWorkspace().setId(UUID.randomUUID());
+        job.getWorkspace().setInheritAgent(false);
+        job.getWorkspace().setAgent(agent);
+        doReturn(approvalFlowWithOnReject()).when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
+        var scheduler = subject();
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "pull", pull);
+        return scheduler;
+    }
+
+    @Test
+    void pullRejectionWaitsForCapacityAndNeverRepeatsAnAcceptedHook() throws Exception {
+        Job job = job(JobStatus.rejected);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = rejectedPullScheduler(job, pull);
+        doReturn(HookState.UNCLAIMED, HookState.UNCLAIMED, HookState.WAITING, HookState.DONE)
+                .when(pull).rejectionHook(stepId.toString());
+        doThrow(new DispatchNotClaimedException("busy"), new DispatchNotClaimedException("offered"))
+                .when(executorService).execute(any(), any(), any());
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertEquals(JobStatus.pending, job.getStep().getFirst().getStatus());
+        Assertions.assertTrue(scheduler.runExecution(job));
+        verify(executorService, times(2)).execute(any(), any(), any());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().getFirst().getStatus());
+        Assertions.assertEquals(JobStatus.rejected, job.getStatus());
+    }
+
+    @Test
+    void pullRejectionStopsWaitingWhenNoRunnerArrives() throws Exception {
+        Job job = job(JobStatus.rejected);
+        job.setUpdatedDate(DateUtils.addMinutes(new Date(), -6));
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = rejectedPullScheduler(job, pull);
+        doReturn(HookState.UNCLAIMED).when(pull).rejectionHook(stepId.toString());
+        Assertions.assertTrue(scheduler.runExecution(job));
+        verify(executorService, never()).execute(any(), any(), any());
+        Assertions.assertEquals(JobStatus.rejected, job.getStep().getFirst().getStatus());
     }
 
     @Test

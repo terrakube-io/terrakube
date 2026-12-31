@@ -85,6 +85,17 @@ public class PullExecutorService {
         return count("select count(*) from pull_assignment where job_id=? and phase in ('ACCEPTED','ORPHANED')", job) > 0;
     }
 
+    public enum HookState { UNCLAIMED, WAITING, DONE }
+
+    public HookState rejectionHook(String step) {
+        return db.query("""
+                select phase from pull_assignment where step_id=? and phase<>'EXPIRED'
+                """, (rs, row) -> switch (rs.getString(1)) {
+                    case "FINISHED", "RESOLVED" -> HookState.DONE;
+                    default -> HookState.WAITING;
+                }, step).stream().findFirst().orElse(HookState.UNCLAIMED);
+    }
+
     record Slot(String runner, String poll, String publicKey) {}
     record Offer(String assignmentId, long expiresAt) {}
 

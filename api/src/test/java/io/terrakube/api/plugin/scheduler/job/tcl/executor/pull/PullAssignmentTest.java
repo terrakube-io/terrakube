@@ -43,10 +43,12 @@ class PullAssignmentTest {
         var other = new PullIdentity.Runner("other", "agent");
         assertThrows(ResponseStatusException.class, () -> service.report(other, "offer", true));
         assertTrue(service.owns(1));
+        assertEquals(PullExecutorService.HookState.WAITING, service.rejectionHook("step"));
         service.report(runner, "offer", false);
         assertTrue(service.holds("workspace"));
         service.report(runner, "offer", true);
         service.report(runner, "offer", true);
+        assertEquals(PullExecutorService.HookState.DONE, service.rejectionHook("step"));
         assertFalse(service.holds("workspace"));
     }
 
@@ -71,6 +73,7 @@ class PullAssignmentTest {
         db.update("update pull_assignment set phase='OFFERED',payload='sealed',deadline_ms=0");
         service.expire();
         assertFalse(service.owns(1));
+        assertEquals(PullExecutorService.HookState.UNCLAIMED, service.rejectionHook("step"));
         assertEquals("EXPIRED", db.queryForObject("select phase from pull_assignment", String.class));
         assertNull(db.queryForObject("select payload from pull_assignment", String.class));
     }

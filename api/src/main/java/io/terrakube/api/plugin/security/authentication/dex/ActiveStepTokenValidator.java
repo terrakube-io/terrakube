@@ -1,6 +1,8 @@
 package io.terrakube.api.plugin.security.authentication.dex;
 
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
+import io.terrakube.api.plugin.security.token.InternalTokenMintingService;
+import io.terrakube.api.plugin.security.token.ExecutorServiceScope;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 
 import io.terrakube.api.repository.StepRepository;
@@ -72,7 +74,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
                     || !job.getWorkspace().getId().toString().equals(token.getClaimAsString("workspaceId"))
                     || !job.getOrganization().getId().toString().equals(token.getClaimAsString("organizationId"))
                     || job.getStatus() == null
-                    || !io.terrakube.api.plugin.security.token.ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus())
+                    || !validPurposeStatus(token, job.getStatus())
                     || !String.valueOf(job.getId()).equals(token.getClaimAsString("jobId"))) {
                 return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN));
             }
@@ -85,6 +87,13 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
 
         log.debug("WORKSPACE_EXECUTOR token validated successfully: step {} is in active status {}", stepUuid, status);
         return OAuth2TokenValidatorResult.success();
+    }
+
+    private static boolean validPurposeStatus(Jwt token, JobStatus status) {
+        if (InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString("executorPurpose"))) {
+            return status == JobStatus.rejected && token.hasClaim("pullAttempt") && token.hasClaim("configurationVersion");
+        }
+        return ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(status);
     }
 
     public static boolean isAllowedExecutorServiceJobStatus(JobStatus status) {

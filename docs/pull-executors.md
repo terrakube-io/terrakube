@@ -52,6 +52,14 @@ Pod so its init container can enroll a new key. Restarting only the supervisor
 reuses the stale identity. Drained and revoked keys stay blocked until Agent deletion.
 Deletion requires removing references and reconciling outstanding assignments.
 
+A rejected run stays rejected while Quartz retries its approval step’s `onReject`
+commands for up to five minutes from the job update. An outstanding offer can
+finish its 30-second lease. Once accepted, normal lease and operator hold rules
+apply. A finished or manually resolved attempt is never reissued.
+For a remote-content hook the worker can request a one-minute download token
+for the specific configuration version on the rejected job. It requires a live
+pull lease and nonterminal step and cannot read state or renew a service lease.
+
 ## Trust boundaries
 
 The init container and supervisor each call `GET /executor/v1/csrf` over HTTPS.

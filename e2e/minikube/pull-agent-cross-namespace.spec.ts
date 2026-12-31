@@ -269,7 +269,11 @@ output "label" { value = terraform_data.example.output }
     expect((await runs()).some((r) => log.includes(r.id))).toBeTruthy();
   }
   await page.reload();
-  await page.getByRole("button", { name: "Manage runners" }).last().click();
+  const manageRunners = page
+    .locator(".resource-card")
+    .filter({ has: page.getByText("Outbound " + id, { exact: true }) })
+    .getByRole("button", { name: "Manage runners" });
+  await manageRunners.click();
   await expect(modal.getByRole("row")).toHaveCount(4);
   await modal.screenshot({ animations: "disabled", path: join(dir, "runners.png") });
   await modal.getByRole("button", { name: "Close" }).click();
@@ -285,7 +289,7 @@ output "label" { value = terraform_data.example.output }
         intervals: [500],
       })
       .toBe(3);
-    await page.getByRole("button", { name: "Manage runners" }).last().click();
+    await manageRunners.click();
     await expect(modal.getByText("ACCEPTED", { exact: true })).toHaveCount(3);
     await modal.screenshot({
       animations: "disabled",

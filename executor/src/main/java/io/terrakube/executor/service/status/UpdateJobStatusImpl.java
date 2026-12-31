@@ -64,6 +64,8 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
 
                 JobAttributes updateAttributes = new JobAttributes();
                 updateAttributes.setStatus("running");
+                // The client serializes primitive booleans. Acknowledging a step must not signal an empty plan.
+                updateAttributes.setPlanChanges(job.getAttributes().isPlanChanges());
                 updateAttributes.setCommitId(commitId);
                 updateJob.setAttributes(updateAttributes);
 
