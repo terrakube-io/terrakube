@@ -254,7 +254,16 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
     private boolean doRunExecution(Job job) {
-        return doRunExecution(job, true);
+        boolean complete = doRunExecution(job, true);
+        if (!complete && job.getStatus() == JobStatus.rejected && usesPullAgent(job)) {
+            scheduleJobService.ensureRejectionRetry(job);
+        }
+        return complete;
+    }
+
+    private boolean usesPullAgent(Job job) {
+        Agent agent = ExecutionSettings.agent(job.getWorkspace());
+        return agent != null && agent.getDispatchMode() == Agent.DispatchMode.PULL;
     }
 
 
@@ -926,14 +935,16 @@ public class ScheduleJob implements org.quartz.Job {
         } catch (Exception e) {
             log.error("Failed to execute onReject commands for job {}: {}", job.getId(), e.getMessage());
         }
-        closeStepsOfRejectedJob(job.getId(), approvalStepId);
+        closeStepsOfRejectedJob(job.getId(), approvalStepId, false);
         return true;
     }
 
     private boolean dispatchRejection(Job job, String step, Flow flow) throws ExecutionException {
-        Agent agent = ExecutionSettings.agent(job.getWorkspace());
-        boolean polling = agent != null && agent.getDispatchMode() == Agent.DispatchMode.PULL;
+        boolean polling = usesPullAgent(job);
         if (polling) {
+            // The executor can mark this approval rejected before Quartz wakes again.
+            // Do not let the next pending approval become a second rejection hook.
+            closeStepsOfRejectedJob(job.getId(), step, true);
             HookState state = pull.rejectionHook(step);
             if (state != HookState.UNCLAIMED) return state == HookState.DONE;
             var rejectedAt = job.getUpdatedDate() != null ? job.getUpdatedDate() : job.getCreatedDate();
@@ -952,10 +963,11 @@ public class ScheduleJob implements org.quartz.Job {
         }
     }
 
-    private void closeStepsOfRejectedJob(int jobId, String approvalStepId) {
+    private void closeStepsOfRejectedJob(int jobId, String approvalStepId, boolean keepApproval) {
         for (Step step : stepRepository.findByJobId(jobId)) {
             if (step.getStatus().equals(JobStatus.pending) || step.getStatus().equals(JobStatus.running)) {
                 boolean discarded = step.getId().toString().equals(approvalStepId);
+                if (discarded && keepApproval) continue;
                 step.setStatus(discarded ? JobStatus.rejected : JobStatus.notExecuted);
                 stepRepository.save(step);
             }

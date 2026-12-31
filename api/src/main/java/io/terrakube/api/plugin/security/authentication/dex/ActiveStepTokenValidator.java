@@ -19,6 +19,7 @@ import java.util.UUID;
 
 @Slf4j
 public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
+    private static final String PULL_ATTEMPT = "pullAttempt";
     private static final String INVALID_TOKEN = "invalid_token";
 
     private final StepRepository stepRepository;
@@ -39,7 +40,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
     }
 
     private OAuth2TokenValidatorResult validateClaims(Jwt token) {
-        if (token.hasClaim("pullAttempt") && stepRepository.countActivePullAttempt(token.getClaimAsString("pullAttempt"),
+        if (token.hasClaim(PULL_ATTEMPT) && stepRepository.countActivePullAttempt(token.getClaimAsString(PULL_ATTEMPT),
                 token.getClaimAsString("stepId"), System.currentTimeMillis()) != 1) {
             return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Inactive pull assignment", null));
         }
@@ -91,7 +92,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
 
     private static boolean validPurposeStatus(Jwt token, JobStatus status) {
         if (InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString("executorPurpose"))) {
-            return status == JobStatus.rejected && token.hasClaim("pullAttempt") && token.hasClaim("configurationVersion");
+            return status == JobStatus.rejected && token.hasClaim(PULL_ATTEMPT) && token.hasClaim("configurationVersion");
         }
         return ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(status);
     }

@@ -2298,7 +2298,7 @@ public class ScheduleJobTest {
         return flow;
     }
 
-    private ScheduleJob rejectedPullScheduler(Job job, PullExecutorService pull) throws Exception {
+    private ScheduleJob rejectedPullScheduler(Job job, PullExecutorService pull) {
         stubRejectedTeardown(job);
         Agent agent = new Agent();
         agent.setDispatchMode(Agent.DispatchMode.PULL);
@@ -2315,6 +2315,7 @@ public class ScheduleJobTest {
     @Test
     void pullRejectionWaitsForCapacityAndNeverRepeatsAnAcceptedHook() throws Exception {
         Job job = job(JobStatus.rejected);
+        doNothing().when(scheduleJobService).ensureRejectionRetry(job);
         PullExecutorService pull = mock(PullExecutorService.class);
         var scheduler = rejectedPullScheduler(job, pull);
         doReturn(HookState.UNCLAIMED, HookState.UNCLAIMED, HookState.WAITING, HookState.DONE)
@@ -2327,8 +2328,29 @@ public class ScheduleJobTest {
         Assertions.assertEquals(JobStatus.pending, job.getStep().getFirst().getStatus());
         Assertions.assertTrue(scheduler.runExecution(job));
         verify(executorService, times(2)).execute(any(), any(), any());
+        verify(scheduleJobService, times(3)).ensureRejectionRetry(job);
         Assertions.assertEquals(JobStatus.rejected, job.getStep().getFirst().getStatus());
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
+    }
+
+    @Test
+    void laterApprovalsCannotRunTheirHooksAfterTheFirstWorkerReportsRejection() throws Exception {
+        Job job = job(JobStatus.rejected);
+        doNothing().when(scheduleJobService).ensureRejectionRetry(job);
+        Step first = job.getStep().getFirst();
+        first.setStepNumber(150);
+        Step second = addApplyStep(job);
+        second.setStepNumber(250);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = rejectedPullScheduler(job, pull);
+        doReturn(HookState.UNCLAIMED).when(pull).rejectionHook(stepId.toString());
+        doThrow(new DispatchNotClaimedException("offered")).when(executorService).execute(any(), any(), any());
+        Assertions.assertFalse(scheduler.runExecution(job));
+        Assertions.assertEquals(JobStatus.notExecuted, second.getStatus());
+        first.setStatus(JobStatus.rejected);
+        doReturn(null).when(tclService).getNextFlow(job);
+        Assertions.assertTrue(scheduler.runExecution(job));
+        verify(executorService).execute(any(), any(), any());
     }
 
     @Test

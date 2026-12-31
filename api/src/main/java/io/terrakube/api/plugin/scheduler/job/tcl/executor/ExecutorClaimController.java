@@ -150,11 +150,17 @@ public class ExecutorClaimController {
                 || deadline.longValue() <= java.time.Instant.now().getEpochSecond()
                 || !(claims.get("stepId") instanceof String stepId)) return unauthorizedNoStore();
 
+        String attempt = jwt.getToken().getClaimAsString("pullAttempt");
+        return issueForStep(job, stepId, deadline.longValue(), purpose, claims.get("executorPurpose"), attempt);
+    }
+
+    private ResponseEntity<TokenRefreshResponse> issueForStep(Job job, String stepId, long deadline, String purpose,
+                                                               Object issuerPurpose, String attempt) {
         // A rejected pull attempt can fetch only the immutable configuration it was assigned.
-        boolean rejected = "reject".equals(claims.get("executorPurpose")) && job.getStatus() == JobStatus.rejected;
-        boolean archive = rejected && "remote".equals(purpose) && claims.get("pullAttempt") instanceof String;
+        boolean rejected = "reject".equals(issuerPurpose) && job.getStatus() == JobStatus.rejected;
+        boolean archive = rejected && "remote".equals(purpose) && attempt != null;
         boolean hook = rejected && ("script".equals(purpose) || archive);
-        if (!hook && (!"service".equals(claims.get("executorPurpose"))
+        if (!hook && (!"service".equals(issuerPurpose)
                 || !ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus()))) {
             return unauthorizedNoStore();
         }
@@ -166,9 +172,9 @@ public class ExecutorClaimController {
             if (job.getWorkspace() == null) return unauthorizedNoStore();
             workspace = job.getWorkspace().getId().toString();
         }
-        if (archive) return rejectionArchive(job, step, deadline.longValue(), (String) claims.get("pullAttempt"));
+        if (archive) return rejectionArchive(job, step, deadline, attempt);
         var refreshed = tokenMintingService.scoped(purpose, job.getOrganization().getId().toString(),
-                workspace, String.valueOf(job.getId()), stepId, deadline.longValue(), (String) claims.get("pullAttempt"));
+                workspace, String.valueOf(job.getId()), stepId, deadline, attempt);
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())

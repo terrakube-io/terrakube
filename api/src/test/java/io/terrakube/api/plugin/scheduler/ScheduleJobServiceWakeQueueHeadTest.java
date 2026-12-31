@@ -81,6 +81,21 @@ class ScheduleJobServiceWakeQueueHeadTest {
     }
 
     @Test
+    void rejectedHookGetsOneRecurringRetryWithoutAnotherImmediateWake() throws SchedulerException {
+        var service = subject();
+        var rejected = job(77);
+        var key = new org.quartz.JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + rejected.getId());
+        when(scheduler.checkExists(key)).thenReturn(false, true);
+        service.ensureRejectionRetry(rejected);
+        service.ensureRejectionRetry(rejected);
+        var trigger = ArgumentCaptor.forClass(org.quartz.Trigger.class);
+        verify(scheduler).scheduleJob(any(org.quartz.JobDetail.class), trigger.capture());
+        assertThat(trigger.getValue().getJobKey()).isEqualTo(key);
+        assertThat(((org.quartz.SimpleTrigger) trigger.getValue()).getRepeatCount()).isEqualTo(-1);
+        verify(scheduler, never()).triggerJob(key);
+    }
+
+    @Test
     void schedulesImmediatelyWhenThereIsNoTransaction() throws Exception {
         subject().createJobContextAfterCommit(job(42));
 
