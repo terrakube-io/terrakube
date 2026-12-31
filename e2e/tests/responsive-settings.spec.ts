@@ -106,6 +106,43 @@ test("settings stay usable at phone width with the navigation in a drawer", asyn
   await expect(toggle).toBeFocused();
 });
 
+test("a long module breadcrumb wraps inside the phone viewport", async ({
+  page,
+}) => {
+  const org = "70000000-0000-0000-0000-000000000001";
+  const id = "f775cb73-dc91-4c38-b530-22589d735dfd";
+  const name = "network".repeat(9);
+  // An empty module needs no registry downloads.
+  await page.route(`**/organization/${org}/module/${id}**`, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          id,
+          type: "module",
+          attributes: {
+            name,
+            provider: "aws",
+            registryPath: `simple-governance/${name}/aws`,
+          },
+        },
+      },
+    }),
+  );
+  await page.goto(`/organizations/${org}/registry/${id}`);
+  const crumb = page.getByRole("link", { name, exact: true });
+  await expect(crumb).toBeVisible();
+  await crumb.focus();
+  await expect(crumb).toBeFocused();
+  expect(
+    await crumb.evaluate((el) => el.scrollHeight <= el.clientHeight),
+  ).toBe(true);
+  expect(
+    await page
+      .locator(".app-content-scroll")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+});
+
 test("the workspaces list fits a phone: actions wrap, rows wrap inside their card", async ({
   page,
 }) => {
