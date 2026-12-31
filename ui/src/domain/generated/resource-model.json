@@ -1670,6 +1670,15 @@
           "optional": false
         },
         {
+          "name": "refreshRevision",
+          "type": {
+            "kind": "number",
+            "format": "int64"
+          },
+          "nullable": false,
+          "optional": false
+        },
+        {
           "name": "registryPath",
           "type": {
             "kind": "string"
