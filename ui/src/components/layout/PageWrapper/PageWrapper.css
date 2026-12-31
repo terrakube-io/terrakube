@@ -45,6 +45,17 @@
 
 .page-wrapper-crumbs {
   margin: 16px 0;
+  overflow-wrap: anywhere;
+
+  /* Ant's fixed link height leaves the focus outline on the first line of a wrapped name. */
+  .ant-breadcrumb-item a[href] {
+    height: auto;
+
+    &:focus-visible {
+      outline-color: var(--tk-link);
+    }
+  }
+
   .active {
     font-weight: bold;
   }
