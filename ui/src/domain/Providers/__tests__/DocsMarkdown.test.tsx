@@ -67,6 +67,7 @@ describe("DocsMarkdown", () => {
     expect(screen.getByRole("cell", { name: "The id." })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(await screen.findByText("Code copied")).toBeVisible();
     await waitFor(() => expect(copyValue).toHaveBeenCalledWith(expect.stringContaining('resource "internal_widget"')));
     expect((copyValue as jest.Mock).mock.calls[0][0]).not.toMatch(/\n$/);
   });
