@@ -22,7 +22,7 @@
         <jgit.version>8.0.0.202612020050-r</jgit.version>
         <bouncy.castle>1.87</bouncy.castle>
         <commons-io.version>2.22.0</commons-io.version>
-        <rest-assured.version>6.3.0</rest-assured.version>
+        <rest-assured.version>7.0.1</rest-assured.version>
         <wiremock.version>4.4.5</wiremock.version>
         <!--groovy.version>3.0.8</groovy.version-->
         <aws-sdk.version>2.61.5</aws-sdk.version>
