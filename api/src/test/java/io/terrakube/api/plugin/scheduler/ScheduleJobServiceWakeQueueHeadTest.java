@@ -86,8 +86,8 @@ class ScheduleJobServiceWakeQueueHeadTest {
         var rejected = job(77);
         var key = new org.quartz.JobKey(ScheduleJobService.PREFIX_JOB_CONTEXT + rejected.getId());
         when(scheduler.checkExists(key)).thenReturn(false, true);
-        service.ensureRejectionRetry(rejected);
-        service.ensureRejectionRetry(rejected);
+        service.ensureTerminalRetry(rejected);
+        service.ensureTerminalRetry(rejected);
         var trigger = ArgumentCaptor.forClass(org.quartz.Trigger.class);
         verify(scheduler).scheduleJob(any(org.quartz.JobDetail.class), trigger.capture());
         assertThat(trigger.getValue().getJobKey()).isEqualTo(key);

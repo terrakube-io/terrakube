@@ -31,7 +31,6 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
@@ -295,7 +294,7 @@ public class JobReconciliationSweep implements org.quartz.Job {
         } catch (ObjectAlreadyExistsException e) {
             metrics.quartzTriggerRace();
             log.info("Job {}'s trigger was recreated by another cluster member first, ignoring", job.getId());
-        } catch (ParseException | SchedulerException e) {
+        } catch (SchedulerException e) {
             log.warn("Could not reconcile trigger for Job {}, will retry next sweep: {}", job.getId(), e.getMessage());
         }
     }

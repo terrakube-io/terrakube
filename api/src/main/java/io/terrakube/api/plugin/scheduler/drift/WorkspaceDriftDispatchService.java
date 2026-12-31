@@ -14,7 +14,6 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.text.ParseException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -124,7 +123,7 @@ public class WorkspaceDriftDispatchService {
         try {
             // Writer methods persist and commit each Job in REQUIRES_NEW, so schedule the Quartz job immediately.
             scheduleJobService.createJobContext(job);
-        } catch (ParseException | SchedulerException e) {
+        } catch (SchedulerException e) {
             log.error("Failed to schedule Quartz context for drift job {}: {}", job.getId(), e.getMessage(), e);
             throw new RuntimeException("Failed to schedule workspace drift job: " + e.getMessage(), e);
         }

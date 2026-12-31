@@ -254,11 +254,28 @@ public class ScheduleJob implements org.quartz.Job {
     }
 
     private boolean doRunExecution(Job job) {
-        boolean complete = doRunExecution(job, true);
-        if (!complete && job.getStatus() == JobStatus.rejected && usesPullAgent(job)) {
-            scheduleJobService.ensureRejectionRetry(job);
+        boolean complete;
+        try {
+            complete = doRunExecution(job, true);
+        } catch (RuntimeException failure) {
+            try {
+                restoreTerminalRetry(job);
+            } catch (RuntimeException retryFailure) {
+                failure.addSuppressed(retryFailure);
+            }
+            throw failure;
         }
+        if (!complete) restoreTerminalRetry(job);
         return complete;
+    }
+
+    // A status-change trigger is consumed even when a lease or database failure
+    // defers terminal processing. Reconciliation only recreates nonterminal jobs.
+    private void restoreTerminalRetry(Job job) {
+        if (job.getStatus() != null && job.getStatus().isTerminal()
+                && job.getWorkspace() != null && usesPullAgent(job)) {
+            scheduleJobService.ensureTerminalRetry(job);
+        }
     }
 
     private boolean usesPullAgent(Job job) {

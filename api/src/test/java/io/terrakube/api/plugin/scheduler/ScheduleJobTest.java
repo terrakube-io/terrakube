@@ -2298,15 +2298,47 @@ public class ScheduleJobTest {
         return flow;
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = JobStatus.class, names = {"completed", "failed"})
+    void terminalPullJobRetriesAfterWorkspaceHold(JobStatus status) {
+        Job job = job(status);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = terminalPullScheduler(job, pull);
+        doReturn(true).when(pull).holds(any());
+        doNothing().when(scheduleJobService).ensureTerminalRetry(job);
+        Assertions.assertFalse(scheduler.runExecution(job));
+        verify(scheduleJobService).ensureTerminalRetry(job);
+    }
+
+    @Test
+    void failedRejectionRestoresRetryAndPreservesOriginalDatabaseFailure() {
+        Job job = job(JobStatus.rejected);
+        PullExecutorService pull = mock(PullExecutorService.class);
+        var scheduler = terminalPullScheduler(job, pull);
+        var database = new org.springframework.dao.DataAccessResourceFailureException("lease lookup failed");
+        var quartz = new IllegalStateException("retry unavailable");
+        doThrow(database).when(pull).holds(any());
+        doThrow(quartz).when(scheduleJobService).ensureTerminalRetry(job);
+        var thrown = Assertions.assertThrows(org.springframework.dao.DataAccessException.class,
+                () -> scheduler.runExecution(job));
+        Assertions.assertSame(database, thrown);
+        Assertions.assertArrayEquals(new Throwable[] {quartz}, thrown.getSuppressed());
+        verify(scheduleJobService).ensureTerminalRetry(job);
+    }
+
     private ScheduleJob rejectedPullScheduler(Job job, PullExecutorService pull) {
         stubRejectedTeardown(job);
+        doReturn(approvalFlowWithOnReject()).when(tclService).getNextFlow(job);
+        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
+        return terminalPullScheduler(job, pull);
+    }
+
+    private ScheduleJob terminalPullScheduler(Job job, PullExecutorService pull) {
         Agent agent = new Agent();
         agent.setDispatchMode(Agent.DispatchMode.PULL);
         job.getWorkspace().setId(UUID.randomUUID());
         job.getWorkspace().setInheritAgent(false);
         job.getWorkspace().setAgent(agent);
-        doReturn(approvalFlowWithOnReject()).when(tclService).getNextFlow(job);
-        doReturn(stepId.toString()).when(tclService).getCurrentStepId(job);
         var scheduler = subject();
         org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "pull", pull);
         return scheduler;
@@ -2315,7 +2347,7 @@ public class ScheduleJobTest {
     @Test
     void pullRejectionWaitsForCapacityAndNeverRepeatsAnAcceptedHook() throws Exception {
         Job job = job(JobStatus.rejected);
-        doNothing().when(scheduleJobService).ensureRejectionRetry(job);
+        doNothing().when(scheduleJobService).ensureTerminalRetry(job);
         PullExecutorService pull = mock(PullExecutorService.class);
         var scheduler = rejectedPullScheduler(job, pull);
         doReturn(HookState.UNCLAIMED, HookState.UNCLAIMED, HookState.WAITING, HookState.DONE)
@@ -2328,7 +2360,7 @@ public class ScheduleJobTest {
         Assertions.assertEquals(JobStatus.pending, job.getStep().getFirst().getStatus());
         Assertions.assertTrue(scheduler.runExecution(job));
         verify(executorService, times(2)).execute(any(), any(), any());
-        verify(scheduleJobService, times(3)).ensureRejectionRetry(job);
+        verify(scheduleJobService, times(3)).ensureTerminalRetry(job);
         Assertions.assertEquals(JobStatus.rejected, job.getStep().getFirst().getStatus());
         Assertions.assertEquals(JobStatus.rejected, job.getStatus());
     }
@@ -2336,7 +2368,7 @@ public class ScheduleJobTest {
     @Test
     void laterApprovalsCannotRunTheirHooksAfterTheFirstWorkerReportsRejection() throws Exception {
         Job job = job(JobStatus.rejected);
-        doNothing().when(scheduleJobService).ensureRejectionRetry(job);
+        doNothing().when(scheduleJobService).ensureTerminalRetry(job);
         Step first = job.getStep().getFirst();
         first.setStepNumber(150);
         Step second = addApplyStep(job);
