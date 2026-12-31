@@ -92,10 +92,13 @@ public class PullIdentity {
 
     record Command(Runner runner, String argument) { }
 
+    private record VerificationKey(String agent, String key) {}
+
     Command authenticate(UUID id, String action, String proof) {
-        return db.query("select agent_id,verify_key from pull_runner where runner_id=? and runner_state in ('ACTIVE','DRAINING','OFFLINE')",
-                (rs, row) -> new Command(new Runner(id.toString(), rs.getString(1)),
-                        verify(proof, rs.getString(2), id.toString(), action)), id.toString())
+        var identity = db.query("select agent_id,verify_key from pull_runner where runner_id=? and runner_state in ('ACTIVE','DRAINING','OFFLINE')",
+                (rs, row) -> new VerificationKey(rs.getString(1), rs.getString(2)), id.toString())
                 .stream().findFirst().orElseThrow(PullIdentity::denied);
+        // Return the JDBC connection before RSA verification and the Redis round trip.
+        return new Command(new Runner(id.toString(), identity.agent()), verify(proof, identity.key(), id.toString(), action));
     }
 }

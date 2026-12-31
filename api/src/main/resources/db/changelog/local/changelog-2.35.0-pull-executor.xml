@@ -87,4 +87,10 @@
             <column name="phase"/>
         </createIndex>
     </changeSet>
+    <changeSet id="pull-offer-delivery-index" author="terrakube">
+        <createIndex tableName="pull_assignment" indexName="ix_pull_phase_deadline">
+            <column name="phase"/>
+            <column name="deadline_ms"/>
+        </createIndex>
+    </changeSet>
 </databaseChangeLog>

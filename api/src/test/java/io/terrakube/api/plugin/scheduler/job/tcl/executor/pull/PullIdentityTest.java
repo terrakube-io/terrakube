@@ -23,6 +23,24 @@ import static org.mockito.Mockito.*;
 
 class PullIdentityTest {
     @Test
+    void authenticationReturnsConnectionBeforeVerifyingProof() {
+        try (var pool = new com.zaxxer.hikari.HikariDataSource()) {
+            pool.setJdbcUrl("jdbc:h2:mem:" + UUID.randomUUID());
+            pool.setMaximumPoolSize(1);
+            var db = new JdbcTemplate(pool);
+            var runner = UUID.randomUUID();
+            db.execute("create table pull_runner(runner_id varchar, agent_id varchar, verify_key varchar, runner_state varchar)");
+            db.update("insert into pull_runner values (?, 'agent', 'key', 'ACTIVE')", runner.toString());
+            var identity = spy(new PullIdentity(db, null));
+            doAnswer(invocation -> {
+                assertEquals(0, pool.getHikariPoolMXBean().getActiveConnections());
+                return "argument";
+            }).when(identity).verify("proof", "key", runner.toString(), "request");
+            assertEquals("argument", identity.authenticate(runner, "request", "proof").argument());
+        }
+    }
+
+    @Test
     void retryAfterLostRegistrationResponseRecoversOfflineButCannotUndoAdminActions() {
         var db = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1"));

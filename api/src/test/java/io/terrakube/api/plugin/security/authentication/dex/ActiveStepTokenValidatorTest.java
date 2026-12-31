@@ -339,4 +339,14 @@ class ActiveStepTokenValidatorTest {
         assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.cancelled)).isFalse();
         assertThat(ActiveStepTokenValidator.isAllowedExecutorServiceJobStatus(JobStatus.noChanges)).isFalse();
     }
+
+    @Test
+    void pullAttemptDatabaseFailureFailsClosed() {
+        Jwt jwt = Jwt.withTokenValue("test").header("alg", "RS256")
+                .claim("pullAttempt", "offer").claim("stepId", "step").build();
+        when(stepRepository.countActivePullAttempt(org.mockito.ArgumentMatchers.eq("offer"),
+                org.mockito.ArgumentMatchers.eq("step"), org.mockito.ArgumentMatchers.anyLong()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("offline"));
+        assertThat(validator.validate(jwt).getErrors()).extracting(error -> error.getErrorCode()).containsExactly("server_error");
+    }
 }

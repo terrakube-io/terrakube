@@ -260,6 +260,7 @@ public class ScheduleJob implements org.quartz.Job {
         int jobId = job.getId();
         Optional<InactiveJobsProperties.Expiry> expired = inactiveJobsProperties.expiryOf(job, new Date(System.currentTimeMillis()), jobRepository);
         if (expired.isPresent()) {
+            if (pull != null && pull.owns(job.getId())) return false;
             InactiveJobsProperties.Expiry expiry = expired.get();
             log.error("Job {} is past its limit, closing it as {}: {}", jobId, expiry.finalStatus(), expiry.reason());
             try {

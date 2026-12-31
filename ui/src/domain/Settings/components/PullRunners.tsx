@@ -115,7 +115,7 @@ export function PullRunners({ id }: { id: string }) {
                   <Space>
                     {r.phase === "ORPHANED" && (
                       <Popconfirm
-                        title="Confirm the old worker has stopped, the job is terminal and state has been checked before releasing this workspace."
+                        title="Confirm the old worker has stopped, the assigned step or job has ended, and you have checked infrastructure state."
                         onConfirm={() => manage(`assignments/${r.assignment}/resolve`)}
                       >
                         <Button size="small" danger>

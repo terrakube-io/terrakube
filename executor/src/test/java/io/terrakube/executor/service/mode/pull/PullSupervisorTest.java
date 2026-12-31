@@ -25,4 +25,16 @@ class PullSupervisorTest {
         assertNotEquals(first.getJWTClaimsSet().getJWTID(), second.getJWTClaimsSet().getJWTID());
         assertEquals("worker", first.getJWTClaimsSet().getStringClaim("argument"));
     }
+
+    @Test
+    void idlePollingBacksOffAndResetsAfterRecovery() {
+        var supervisor = new PullSupervisor("https://api.example.org");
+        assertEquals(5000, supervisor.pollDelay(401));
+        assertEquals(10000, supervisor.pollDelay(401));
+        for (int i = 0; i < 10; i++) supervisor.pollDelay(401);
+        assertEquals(60000, supervisor.pollDelay(401));
+        assertEquals(5000, supervisor.pollDelay(409));
+        assertEquals(0, supervisor.pollDelay(204));
+        assertEquals(5000, supervisor.pollDelay(409));
+    }
 }

@@ -5,6 +5,8 @@ import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.repository.AgentRepository;
 import io.terrakube.api.rs.agent.Agent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,7 +42,7 @@ public class PullAdminController {
 
     @PostMapping("/{id}/{kind:enrollment|metrics}/{action:rotate|revoke}")
     @Transactional
-    public Map<String,String> credential(@PathVariable UUID id, @PathVariable String kind, @PathVariable String action, JwtAuthenticationToken user) {
+    public ResponseEntity<Map<String,String>> credential(@PathVariable UUID id, @PathVariable String kind, @PathVariable String action, JwtAuthenticationToken user) {
         authorize(user,id);
         String token = "";
         String hash = null;
@@ -58,7 +60,7 @@ public class PullAdminController {
                     : "insert into pull_authority (agent_id,enrollment) values (?,?)", id.toString(), hash);
         }
         log.info("Pull {} {} agent={} actor={}", kind, action, id, user.getName());
-        return Map.of("token", token);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("token", token));
     }
 
     record Runner(String id, String state, long lastSeen, Integer job, String phase, String assignment) {}
@@ -69,9 +71,10 @@ public class PullAdminController {
         return db.query("""
                 select r.runner_id,r.runner_state,r.last_seen,a.job_id,a.phase,a.offer_id from pull_runner r
                 left join pull_assignment a on r.runner_id=a.runner_id and a.phase in ('OFFERED','ACCEPTED','ORPHANED')
-                where r.agent_id=? order by r.last_seen desc
+                where r.agent_id=? and (r.runner_state='ACTIVE' or a.offer_id is not null or r.last_seen>=?)
+                order by r.last_seen desc
                 """, (rs,n) -> new Runner(rs.getString(1),rs.getString(2),rs.getLong(3),
-                rs.getObject(4,Integer.class),rs.getString(5),rs.getString(6)),id.toString());
+                rs.getObject(4,Integer.class),rs.getString(5),rs.getString(6)),id.toString(), System.currentTimeMillis() - java.time.Duration.ofDays(1).toMillis());
     }
 
     @Transactional
@@ -90,11 +93,7 @@ public class PullAdminController {
     @PostMapping("/{id}/assignments/{offer}/resolve")
     public void resolve(@PathVariable UUID id, @PathVariable UUID offer, JwtAuthenticationToken user) {
         authorize(user, id);
-        // The operator must stop the original worker and cancel any still-running job first.
-        if (db.update("""
-                update pull_assignment set phase='RESOLVED' where agent_id=? and offer_id=? and phase='ORPHANED'
-                and job_id in (select id from job where status in ('completed','noChanges','rejected','cancelled','failed'))
-                """, id.toString(), offer.toString()) != 1) throw PullExecutorService.conflict();
+        pull.resolve(id.toString(), offer.toString());
         log.warn("Pull hold released agent={} attempt={} actor={}", id, offer, user.getName());
     }
 }

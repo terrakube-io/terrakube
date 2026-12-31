@@ -97,6 +97,7 @@ test("pull-agent-cross-namespace", async ({ page, request }) => {
     headers,
   });
   expect(enrollment.ok()).toBeTruthy();
+  expect(enrollment.headers()["cache-control"]).toContain("no-store");
   const secret = join(dir, "token");
   writeFileSync(secret, (await enrollment.json()).token, { mode: 0o600 });
   const runs = async () =>

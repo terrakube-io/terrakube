@@ -8,7 +8,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import io.terrakube.api.plugin.scheduler.ScheduleJobService;
+
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class PullAssignmentTest {
     private final JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
@@ -68,5 +73,55 @@ class PullAssignmentTest {
         assertFalse(service.owns(1));
         assertEquals("EXPIRED", db.queryForObject("select phase from pull_assignment", String.class));
         assertNull(db.queryForObject("select payload from pull_assignment", String.class));
+    }
+
+    @Test
+    void terminalStepAllowsManualReleaseAndQueueWakeOnlyAfterCommit() {
+        db.execute("alter table pull_assignment add agent_id varchar default 'agent'");
+        db.update("update pull_assignment set phase='ORPHANED'");
+        db.update("update job set status='waitingApproval'");
+        ObjectProvider<ScheduleJobService> provider = mock();
+        ScheduleJobService scheduler = mock();
+        when(provider.getObject()).thenReturn(scheduler);
+        var recovery = new PullExecutorService(db, null, null, null, null, null, provider);
+        assertThrows(ResponseStatusException.class, () -> recovery.resolve("agent", "offer"));
+        db.update("update step set status='completed'");
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            recovery.resolve("agent", "offer");
+            verifyNoInteractions(scheduler);
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
+            verify(scheduler).wakeAgent("agent");
+            assertFalse(service.holds("workspace"));
+            assertEquals("waitingApproval", db.queryForObject("select status from job", String.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void retentionPreservesHoldsAndDeniedKeys() {
+        db.update("update pull_runner set runner_state='OFFLINE', last_seen=0");
+        db.update("insert into pull_runner values ('denied',0,'REVOKED')");
+        db.update("update pull_assignment set phase='ORPHANED',deadline_ms=0");
+        service.pruneHistory();
+        assertTrue(service.owns(1));
+        assertEquals(2, db.queryForObject("select count(*) from pull_runner", Integer.class));
+        db.update("update pull_assignment set phase='RESOLVED'");
+        service.pruneHistory();
+        assertEquals(0, db.queryForObject("select count(*) from pull_assignment", Integer.class));
+        assertEquals("denied", db.queryForObject("select runner_id from pull_runner", String.class));
+    }
+
+    @Test
+    void batchOnlyIncludesUnexpiredOffersForActiveRunners() {
+        db.execute("alter table pull_assignment add poll_id varchar default 'poll'");
+        db.update("update pull_assignment set phase='OFFERED'");
+        assertEquals("poll", service.offers().getFirst().poll());
+        db.update("update pull_runner set runner_state='REVOKED'");
+        assertTrue(service.offers().isEmpty());
+        db.update("update pull_runner set runner_state='ACTIVE'");
+        db.update("update pull_assignment set deadline_ms=0");
+        assertTrue(service.offers().isEmpty());
     }
 }

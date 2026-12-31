@@ -389,6 +389,7 @@ public class ExecutorService {
             var agent = ExecutionSettings.agent(job.getWorkspace());
             if (agent != null && agent.getDispatchMode() == io.terrakube.api.rs.agent.Agent.DispatchMode.PULL) {
                 pull.send(agent, executorContext);
+                // DispatchNotClaimedException is pre-acceptance, so the handler below releases the Redis claim.
                 // The durable offer protects this step. Only its authenticated redemption advances the job.
                 throw new DispatchNotClaimedException("Waiting for pull acceptance");
             }

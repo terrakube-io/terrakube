@@ -36,6 +36,19 @@ A claim commits the dispatch and binds scoped execution tokens to the attempt. A
 claim response can therefore require operator intervention. The worker's normal running
 update remains separate from acceptance.
 
+The scheduler releases the Redis step claim after staging a pull offer, including
+when another job wins the last slot. SQL protects the live offer and accepted
+attempt. Each API replica with outstanding polls fetches active offers in one
+indexed query every 500 ms and matches both runner and poll IDs locally.
+Idle runners log polling failures on status changes and back off to about one
+minute between retries.
+
+The runner list includes active runners, every unresolved assignment and
+runners seen in the last 24 hours. Hourly cleanup removes terminal assignments
+30 days after their deadline and offline runners unseen for 30 days with no
+remaining assignments. Drained and revoked keys stay blocked until Agent deletion.
+Deletion requires removing references and reconciling outstanding assignments.
+
 ## Trust boundaries
 
 The init container and supervisor each call `GET /executor/v1/csrf` over HTTPS.
@@ -72,8 +85,10 @@ Unclaimed offers expire after 30 seconds. An accepted attempt missing its 90-sec
 lease becomes ORPHANED and blocks further dispatch for its workspace. An expired
 lease invalidates API authority but cannot cancel external infrastructure operations.
 Revoke the old runner and replace the entire Pod. Confirm the old worker has
-stopped, inspect provider activity and state, and cancel any unfinished job
-before using **Release hold**. A supervisor with a stale assignment fails closed
+stopped and inspect provider activity and state before using **Release hold**.
+If neither the job nor its assigned step has ended, cancel the job first. A
+completed step can be released without cancelling a job awaiting approval.
+After the release commits, the API wakes the Agent queue. A supervisor with a stale assignment fails closed
 on a rejected report. Restarting just that container preserves the assignment
 in the Pod volume and can cause a restart loop. Never approve a replacement apply based on a
 timeout alone. Drain workers and reconcile all holds before changing the Agent,

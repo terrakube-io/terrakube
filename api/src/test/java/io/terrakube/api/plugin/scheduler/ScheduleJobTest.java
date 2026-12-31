@@ -2580,4 +2580,17 @@ public class ScheduleJobTest {
         // Must execute once and bail out without recursing into executorService.execute a second time.
         verify(executorService, times(1)).execute(any(), eq(stepId.toString()), any());
     }
+
+    @Test
+    void expiredPullOwnerRemainsUnderRunnerOrOperatorControl() {
+        Job job = job(JobStatus.running);
+        job.setCreatedDate(DateUtils.addDays(new Date(), -1));
+        var scheduler = subject();
+        var pull = org.mockito.Mockito.mock(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "pull", pull);
+        doReturn(true).when(pull).owns(job.getId());
+        Assertions.assertFalse(scheduler.runExecution(job));
+        verify(pull).owns(job.getId());
+        Assertions.assertEquals(JobStatus.running, job.getStatus());
+    }
 }

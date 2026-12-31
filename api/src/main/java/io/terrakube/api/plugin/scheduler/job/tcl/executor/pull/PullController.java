@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+@lombok.extern.slf4j.Slf4j
 @RestController
 @ConditionalOnProperty(name="io.terrakube.executor.pull.enabled", havingValue="true")
 @RequestMapping("/executor/v1")
@@ -36,10 +37,11 @@ public class PullController {
     }
 
     @PostMapping("/register")
-    public Map<String,String> register(@RequestHeader("X-Enrollment") String credential,
+    public ResponseEntity<Map<String,String>> register(@RequestHeader("X-Enrollment") String credential,
                                        @RequestBody Registration registration) {
         if (!service.enabled()) throw PullIdentity.denied();
-        return Map.of("id", identities.register(credential, registration.publicKey(), registration.proof()));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+                Map.of("id", identities.register(credential, registration.publicKey(), registration.proof())));
     }
 
     @PostMapping("/work/request")
@@ -58,18 +60,31 @@ public class PullController {
 
     @Scheduled(fixedDelay=500)
     public void deliver() {
-        waiters.forEach((poll, waiter) -> service.offer(waiter.runner(), poll).ifPresent(offer -> {
-            if (waiters.remove(poll, waiter)) {
-                waiter.result().setResult(ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(offer));
-            }
-        }));
+        if (waiters.isEmpty()) return;
+        try {
+            service.offers().forEach(this::deliverOffer);
+        } catch (org.springframework.dao.DataAccessException failure) {
+            log.warn("Pull offer lookup failed, retrying on next tick", failure);
+        }
+    }
+
+    private void deliverOffer(PullExecutorService.Delivery delivery) {
+        Waiter waiter = waiters.get(delivery.poll());
+        if (waiter == null || !waiter.runner().equals(delivery.runner())
+                || !waiters.remove(delivery.poll(), waiter)) return;
+        try {
+            waiter.result().setResult(ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(delivery.offer()));
+        } catch (RuntimeException failure) {
+            log.warn("Could not deliver pull offer to runner {}", delivery.runner(), failure);
+        }
     }
 
     @PostMapping("/work/claim")
-    public EnvelopeCrypto.EncryptedEnvelope claim(@RequestHeader("X-Runner") UUID id,
+    public ResponseEntity<EnvelopeCrypto.EncryptedEnvelope> claim(@RequestHeader("X-Runner") UUID id,
                                                    @RequestHeader("X-Proof") String proof) {
         var command = identities.authenticate(id, "claim", proof);
-        return service.claim(command.runner(), command.argument());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(service.claim(command.runner(), command.argument()));
     }
 
     @PostMapping("/work/{action:heartbeat|complete}")

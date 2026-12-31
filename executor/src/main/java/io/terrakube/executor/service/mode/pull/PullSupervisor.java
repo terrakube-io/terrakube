@@ -168,6 +168,25 @@ public final class PullSupervisor {
         } else Thread.sleep(10000);
     }
 
+    private int lastPollStatus;
+    private long retryMillis;
+
+    long pollDelay(int status) {
+        if (status == 200 || status == 204) {
+            if (lastPollStatus != 0) log.info("Pull polling resumed");
+            lastPollStatus = 0;
+            retryMillis = 0;
+            return 0;
+        }
+        if (lastPollStatus != status) {
+            log.warn("Pull poll returned HTTP {}. Check runner authorization, drain state and active leases", status);
+            lastPollStatus = status;
+            retryMillis = 0;
+        }
+        retryMillis = Math.min(60000, Math.max(5000, retryMillis * 2));
+        return retryMillis;
+    }
+
     private void request(Path active) throws IOException, InterruptedException, JOSEException {
         Path ready = BUS.resolve("ready");
         if (!Files.exists(ready)) {
@@ -179,9 +198,9 @@ public final class PullSupervisor {
         }
         String worker = Files.readString(ready);
         var response = post("request", worker);
-        if (response.statusCode() == 204) return;
+        long delay = pollDelay(response.statusCode());
         if (response.statusCode() != 200) {
-            Thread.sleep(5000);
+            if (delay > 0) Thread.sleep(delay + JITTER.nextLong(1000));
             return;
         }
         String offer = UUID.fromString(json.readTree(response.body()).path("assignmentId").asText()).toString();

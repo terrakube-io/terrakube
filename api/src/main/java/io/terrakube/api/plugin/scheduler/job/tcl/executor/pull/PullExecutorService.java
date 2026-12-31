@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 @lombok.extern.slf4j.Slf4j
@@ -93,8 +93,8 @@ public class PullExecutorService {
     public void send(Agent agent, ExecutorContext context) {
         String id = agent.getId().toString();
         if (db.update("update pull_authority set agent_id=agent_id where agent_id=?", id) != 1) return;
-        Integer limit = db.queryForObject("select max_concurrency from agent where id=? and dispatch_mode='PULL'",
-                Integer.class, id);
+        Integer limit = db.queryForList("select max_concurrency from agent where id=? and dispatch_mode='PULL'",
+                Integer.class, id).stream().findFirst().orElse(null);
         if (!enabled() || limit == null || !available(id, context.getStepId(), limit)) return;
         long now = System.currentTimeMillis();
         var slots = db.query("select runner_id,poll_id,response_key " + WAITING + " order by poll_until",
@@ -128,12 +128,15 @@ public class PullExecutorService {
         scheduler.getObject().wakeAgent(runner.agent());
     }
 
-    Optional<Offer> offer(String runner, String poll) {
+    record Delivery(String poll, String runner, Offer offer) {}
+
+    List<Delivery> offers() {
         return db.query("""
-                select a.offer_id,a.deadline_ms from pull_assignment a join pull_runner r on r.runner_id=a.runner_id
-                where a.runner_id=? and a.poll_id=? and a.phase='OFFERED' and a.deadline_ms>? and r.runner_state='ACTIVE'
-                """, (rs,n) -> new Offer(rs.getString(1), rs.getLong(2)), runner, poll, System.currentTimeMillis())
-                .stream().findFirst();
+                select a.poll_id,a.runner_id,a.offer_id,a.deadline_ms
+                from pull_assignment a join pull_runner r on r.runner_id=a.runner_id
+                where a.phase='OFFERED' and a.deadline_ms>? and r.runner_state='ACTIVE'
+                """, (rs,n) -> new Delivery(rs.getString(1), rs.getString(2),
+                new Offer(rs.getString(3), rs.getLong(4))), System.currentTimeMillis());
     }
 
     record Assignment(String payload, String responseKey) {}
@@ -204,6 +207,39 @@ public class PullExecutorService {
         }
         if (complete) log.info("Pull completion runner={} attempt={} phase={}", runner.id(), id, phase);
         db.update("update pull_runner set last_seen=? where runner_id=?", now, runner.id());
+    }
+
+    // A completed step may leave the job awaiting approval for a later step.
+    @Transactional
+    public void resolve(String agent, String offer) {
+        if (db.update("""
+                update pull_assignment set phase='RESOLVED',deadline_ms=?
+                where agent_id=? and offer_id=? and phase='ORPHANED'
+                and (job_id in (select id from job where status in ('completed','noChanges','rejected','cancelled','failed'))
+                or step_id in (select id from step where status in ('completed','noChanges','rejected','cancelled','failed')))
+                """, System.currentTimeMillis(), agent, offer) != 1) throw conflict();
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            scheduler.getObject().wakeAgent(agent);
+                        } catch (RuntimeException failure) {
+                            log.warn("Queue wake failed after releasing pull hold for agent {}", agent, failure);
+                        }
+                    }
+                });
+    }
+
+    @Scheduled(fixedDelay = 3600000)
+    public void pruneHistory() {
+        long cutoff = System.currentTimeMillis() - java.time.Duration.ofDays(30).toMillis();
+        db.update("delete from pull_assignment where phase in ('FINISHED','EXPIRED','RESOLVED') and deadline_ms<?", cutoff);
+        // Keep denied keys as tombstones until the Agent is removed. Never hide a hold from operators.
+        db.update("""
+                delete from pull_runner where runner_state='OFFLINE' and last_seen<?
+                and not exists (select 1 from pull_assignment a where a.runner_id=pull_runner.runner_id)
+                """, cutoff);
     }
 
     @Scheduled(fixedDelay = 5000)

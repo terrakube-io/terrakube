@@ -29,8 +29,22 @@ class AgentReferenceHookTest {
     private WorkspaceRepository workspaces;
     @Mock
     private ExecutionModeGuard guard;
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate db;
     @InjectMocks
     private AgentReferenceHook hook;
+
+    @Test
+    void referencedPullPoolIsRejectedBeforeWritingCredentialsOrHistory() {
+        Agent agent = new Agent();
+        agent.setId(UUID.randomUUID());
+        agent.setDispatchMode(Agent.DispatchMode.PULL);
+        when(organizations.existsByDefaultAgent(agent)).thenReturn(true);
+        assertThatCode(() -> hook.execute(LifeCycleHookBinding.Operation.DELETE,
+                LifeCycleHookBinding.TransactionPhase.PREFLUSH, agent, null, Optional.empty()))
+                .isInstanceOf(AgentReferenceException.class);
+        verifyNoInteractions(db);
+    }
 
     @Test
     void agentWithoutOrganizationCanBeDeleted() {

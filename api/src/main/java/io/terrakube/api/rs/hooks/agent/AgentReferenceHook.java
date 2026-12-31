@@ -30,6 +30,11 @@ public class AgentReferenceHook implements LifeCycleHook<Agent> {
         if (agent.getOrganization() != null) {
             guard.lockOrganization(agent.getOrganization());
         }
+        if (organizations.existsByDefaultAgent(agent) || projects.existsByDefaultAgent(agent)
+                || workspaces.countAllByAgentId(agent.getId().toString()) > 0) {
+            throw new AgentReferenceException(
+                    "This agent pool is referenced by an organization, project, or workspace; change those settings first");
+        }
         if (agent.getDispatchMode() == Agent.DispatchMode.PULL) {
             String id = agent.getId().toString();
             db.update("update pull_authority set enrollment=null where agent_id=?", id);
@@ -38,12 +43,9 @@ public class AgentReferenceHook implements LifeCycleHook<Agent> {
                     Integer.class, id) != 0) {
                 throw new AgentReferenceException("Reconcile outstanding assignments before removing this agent");
             }
+            db.update("delete from pull_assignment where agent_id=?", id);
+            db.update("delete from pull_runner where agent_id=?", id);
             db.update("delete from pull_authority where agent_id=?", id);
-        }
-        if (organizations.existsByDefaultAgent(agent) || projects.existsByDefaultAgent(agent)
-                || workspaces.countAllByAgentId(agent.getId().toString()) > 0) {
-            throw new AgentReferenceException(
-                    "This agent pool is referenced by an organization, project, or workspace; change those settings first");
         }
     }
 }

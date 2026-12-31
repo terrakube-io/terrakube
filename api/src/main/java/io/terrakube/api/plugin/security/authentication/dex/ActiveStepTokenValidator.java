@@ -28,6 +28,15 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
 
     @Override
     public OAuth2TokenValidatorResult validate(Jwt token) {
+        try {
+            return validateClaims(token);
+        } catch (RuntimeException e) {
+            log.error("Failed to check runner token lifecycle", e);
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error("server_error", "Failed to verify step status", null));
+        }
+    }
+
+    private OAuth2TokenValidatorResult validateClaims(Jwt token) {
         if (token.hasClaim("pullAttempt") && stepRepository.countActivePullAttempt(token.getClaimAsString("pullAttempt"),
                 token.getClaimAsString("stepId"), System.currentTimeMillis()) != 1) {
             return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Inactive pull assignment", null));
@@ -51,36 +60,31 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
             return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Malformed stepId in runner token", null));
         }
 
-        try {
-            Optional<Step> stepOptional = stepRepository.findById(stepUuid);
-            if (stepOptional.isEmpty()) {
-                log.warn("WORKSPACE_EXECUTOR token rejected: step {} does not exist", stepUuid);
-                return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Step not found for runner token", null));
-            }
-
-            if (token.hasClaim("executorPurpose")) {
-                var job = stepOptional.get().getJob();
-                if (job == null || job.getWorkspace() == null || job.getOrganization() == null
-                        || !job.getWorkspace().getId().toString().equals(token.getClaimAsString("workspaceId"))
-                        || !job.getOrganization().getId().toString().equals(token.getClaimAsString("organizationId"))
-                        || job.getStatus() == null
-                        || !io.terrakube.api.plugin.security.token.ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus())
-                        || !String.valueOf(job.getId()).equals(token.getClaimAsString("jobId"))) {
-                    return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN));
-                }
-            }
-            JobStatus status = stepOptional.get().getStatus();
-            if (isTerminalStatus(status)) {
-                log.warn("WORKSPACE_EXECUTOR token rejected: step {} is in terminal status {}", stepUuid, status);
-                return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Runner token is revoked: step is in terminal state (" + status + ")", null));
-            }
-
-            log.debug("WORKSPACE_EXECUTOR token validated successfully: step {} is in active status {}", stepUuid, status);
-            return OAuth2TokenValidatorResult.success();
-        } catch (Exception e) {
-            log.error("Failed to verify step lifecycle for runner token {}: {}", stepUuid, e.getMessage(), e);
-            return OAuth2TokenValidatorResult.failure(new OAuth2Error("server_error", "Failed to verify step status", null));
+        Optional<Step> stepOptional = stepRepository.findById(stepUuid);
+        if (stepOptional.isEmpty()) {
+            log.warn("WORKSPACE_EXECUTOR token rejected: step {} does not exist", stepUuid);
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Step not found for runner token", null));
         }
+
+        if (token.hasClaim("executorPurpose")) {
+            var job = stepOptional.get().getJob();
+            if (job == null || job.getWorkspace() == null || job.getOrganization() == null
+                    || !job.getWorkspace().getId().toString().equals(token.getClaimAsString("workspaceId"))
+                    || !job.getOrganization().getId().toString().equals(token.getClaimAsString("organizationId"))
+                    || job.getStatus() == null
+                    || !io.terrakube.api.plugin.security.token.ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus())
+                    || !String.valueOf(job.getId()).equals(token.getClaimAsString("jobId"))) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN));
+            }
+        }
+        JobStatus status = stepOptional.get().getStatus();
+        if (isTerminalStatus(status)) {
+            log.warn("WORKSPACE_EXECUTOR token rejected: step {} is in terminal status {}", stepUuid, status);
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Runner token is revoked: step is in terminal state (" + status + ")", null));
+        }
+
+        log.debug("WORKSPACE_EXECUTOR token validated successfully: step {} is in active status {}", stepUuid, status);
+        return OAuth2TokenValidatorResult.success();
     }
 
     public static boolean isAllowedExecutorServiceJobStatus(JobStatus status) {
