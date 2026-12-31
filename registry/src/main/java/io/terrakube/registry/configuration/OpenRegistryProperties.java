@@ -41,6 +41,12 @@ public class OpenRegistryProperties {
      */
     private boolean directStorageDownload = false;
 
+    /**
+     * When true, X-Terraform-Get is a ticketed module.zip URL relative to the download request, so Terraform fetches
+     * it from the same host and prefix it called, e.g. through an authenticating local proxy.
+     */
+    private boolean relativeDownloadUrls = false;
+
     /** Single-domain public URL (TerrakubePublicUrl); empty in split-domain mode. */
     @Value("${io.terrakube.public-url:}")
     private String publicUrl;

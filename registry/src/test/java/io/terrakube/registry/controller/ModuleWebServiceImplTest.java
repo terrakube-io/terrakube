@@ -212,6 +212,21 @@ class ModuleWebServiceImplTest {
     }
 
     @Test
+    void relativeDownloadUrlKeepsTicket() throws Exception {
+        OpenRegistryProperties properties = new OpenRegistryProperties();
+        properties.setRelativeDownloadUrls(true);
+        controller.openRegistryProperties = properties;
+        controller.ticketService = mock(ModuleDownloadTicketService.class);
+        when(controller.ticketService.generateTicket("org", "module", "aws", "1.0.0")).thenReturn("t1");
+        when(moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0")).thenReturn("https://registry/module.zip");
+
+        mockMvc.perform(get("/terraform/modules/v1/org/module/aws/1.0.0/download"))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("X-Terraform-Get",
+                        "../../../../download/org/module/aws/1.0.0/module.zip?ticket=t1"));
+    }
+
+    @Test
     void removedVersionNeverPresigns() throws Exception {
         enableDirectDownload();
         when(moduleService.isVersionRemoved("org", "module", "aws", "1.0.0")).thenReturn(true);
