@@ -116,6 +116,12 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     @Query("SELECT m.refreshRevision FROM module m WHERE m.id = :id")
     long refreshRevisionAtSync(@Param("id") UUID id);
 
+    // Elide still needs the managed edits and the stored owner and source for its PREFLUSH checks.
+    @Modifying
+    @QueryHints(@QueryHint(name = "org.hibernate.flushMode", value = "COMMIT"))
+    @Query("UPDATE module m SET m.nextRefresh = NULL, m.refreshClaimId = NULL WHERE m.id = :id")
+    void markDueOnSourceChange(@Param("id") UUID id);
+
     // Webhook-triggered refresh (RepoWebhookService). No clearing: it runs inside webhook transactions that keep
     // using the entities they loaded, and no module entity is saved there.
     @Modifying

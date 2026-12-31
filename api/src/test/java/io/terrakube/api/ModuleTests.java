@@ -133,10 +133,25 @@ class ModuleTests extends ServerApplicationTests {
 
         Module stored = moduleRepository.findById(id).orElseThrow();
         assertThat(stored.getNextRefresh()).isNull();
+        assertThat(stored.getRefreshClaimId()).isNull();
         moduleRefreshTransactions.recordFailure(id, oldLease, "old repository");
         assertThat(moduleRepository.findById(id).orElseThrow().getLastRefreshError()).isNull();
         assertThat(stored.getNormalizedSource())
                 .isEqualTo(RepoUrlNormalizer.lookupKey("https://git.example.test/acme/network-v2"));
+    }
+
+    @Test
+    void rejectedSourceChangeKeepsTheClaim() {
+        var lease = new ModuleRefreshLease(LEASE);
+        UUID id = claimedModule(lease);
+
+        assertThat(patchModule(id, "{\"source\":\"https://git.example.test/acme/new.git\",\"provider\":\"not-valid\"}"))
+                .isEqualTo(HttpStatus.BAD_REQUEST.value());
+
+        Module stored = moduleRepository.findById(id).orElseThrow();
+        assertThat(stored.getSource()).isEqualTo("https://git.example.test/acme/network.git");
+        assertThat(stored.getNextRefresh().getTime()).isEqualTo(LEASE.getTime());
+        assertThat(stored.getRefreshClaimId()).isEqualTo(lease.id());
     }
 
     @Test

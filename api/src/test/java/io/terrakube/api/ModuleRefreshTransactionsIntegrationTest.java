@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,8 +33,10 @@ import io.terrakube.api.plugin.scheduler.module.ModuleLatestVersion;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshLease;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
+import io.terrakube.api.plugin.security.rbac.RbacService;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
+import io.terrakube.api.repository.ModuleShareRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.VersionStatus;
@@ -42,8 +45,14 @@ import io.terrakube.api.rs.module.ModuleVersion;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
 
+import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
@@ -63,6 +72,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
     @Autowired
     PlatformTransactionManager transactionManager;
+
+    @MockitoSpyBean
+    RbacService rbac;
 
     private static Date nowSeconds() {
         return Date.from(Instant.now().truncatedTo(ChronoUnit.SECONDS));
@@ -411,6 +423,61 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module stored = reload(module);
         assertThat(stored.getDescription()).isEqualTo("changed while claimed");
         assertThat(stored.getNextRefresh().getTime()).isEqualTo(lease.expiry().getTime());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sourceChangeInvalidatesAClaimMadeAfterThePatchLoadedADueModule(boolean workerFinished) {
+        Module module = seed(null);
+        UUID id = module.getId();
+        Date now = nowSeconds();
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        var poller = new TransactionTemplate(transactionManager);
+        poller.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        // Elide checks the loaded module before PREFLUSH. Commit a claim in that gap without
+        // changing the permission decision or scheduling a background thread.
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        doAnswer(check -> {
+            poller.executeWithoutResult(tx -> assertThat(transactions.claim(id, lease, now)).isTrue());
+            if (workerFinished) {
+                poller.executeWithoutResult(tx -> transactions.recordSuccess(id, lease, Map.of(), Map.of()));
+            }
+            return check.callRealMethod();
+        }).doCallRealMethod().when(rbac).canManageModule(any());
+
+        String source = "https://git.example.test/acme/network-v2.git";
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", "application/vnd.api+json")
+                .body("""
+                        {"data":{"type":"module","id":"%s","attributes":{"source":"%s"}}}
+                        """.formatted(id, source))
+                .patch("/api/v1/organization/" + DEMO_ORGANIZATION_ID + "/module/" + id)
+                .then().statusCode(204);
+        verify(rbac, atLeastOnce()).canManageModule(any());
+
+        if (!workerFinished) {
+            transactions.recordSuccess(id, lease, canonical("v1.0.0"), refs("v1.0.0"));
+        }
+        assertThat(moduleVersionRepository.findAllByModuleId(id)).extracting(ModuleVersion::getVersion).isEmpty();
+        Module changed = reload(module);
+        assertThat(changed.getSource()).isEqualTo(source);
+        assertThat(changed.getNextRefresh()).isNull();
+        assertThat(changed.getRefreshClaimId()).isNull();
+        assertThat(changed.getRefreshRevision()).isEqualTo(workerFinished ? 1 : 0);
+    }
+
+    @Test
+    @Transactional
+    void sourceChangeKeepsTheStoredOriginVisibleToPreflushChecks(@Autowired ModuleShareRepository shares) {
+        Module module = seed(null);
+        moduleRepository.flush();
+        String original = module.getSource();
+        module.setSource("https://git.example.test/acme/network-v2.git");
+
+        moduleRepository.markDueOnSourceChange(module.getId());
+
+        assertThat(shares.lockOrigin(module.getId()).orElseThrow().getSource()).isEqualTo(original);
     }
 
     @Test
