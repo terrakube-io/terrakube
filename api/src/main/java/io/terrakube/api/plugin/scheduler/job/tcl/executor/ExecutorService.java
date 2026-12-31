@@ -20,6 +20,7 @@ import java.util.function.BooleanSupplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.util.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.common.credentials.DynamicCredentialFlags;
@@ -239,8 +240,13 @@ public class ExecutorService {
         environmentVariables.put("organizationName", job.getOrganization().getName());
         splitWorkspaceVariablesByCategory(job, terraformVariables, environmentVariables);
 
-        environmentVariables = loadOtherEnvironmentVariables(job, flow, environmentVariables, executorContext);
-        terraformVariables = loadOtherTerraformVariables(job, flow, terraformVariables);
+        // Resolve defaults on first use. Both categories share the same rows for this dispatch attempt,
+        // but a template that maps both categories needs no defaults and a retry must read them afresh.
+        Lazy<VariableDefaults> defaults = Lazy.of(() -> new VariableDefaults(
+                globalVarRepository.findByOrganization(job.getOrganization()),
+                collectionResolutionService.resolve(job.getWorkspace(), job.getOrganization())));
+        environmentVariables = loadOtherEnvironmentVariables(job, flow, environmentVariables, executorContext, defaults);
+        terraformVariables = loadOtherTerraformVariables(job, flow, terraformVariables, defaults);
 
         if (job.getEncryptedVariables() != null) {
             try {
@@ -670,7 +676,8 @@ public class ExecutorService {
     }
 
     private HashMap<String, String> loadOtherEnvironmentVariables(Job job, Flow flow,
-            HashMap<String, String> workspaceEnvVariables, ExecutorContext executorContext) throws ExecutionException {
+            HashMap<String, String> workspaceEnvVariables, ExecutorContext executorContext,
+            Lazy<VariableDefaults> defaults) throws ExecutionException {
         if (flow.getInputsEnv() != null
                 || (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null)) {
             if (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null) {
@@ -687,7 +694,7 @@ public class ExecutorService {
 
         } else {
             log.info("Loading default env variables to job");
-            workspaceEnvVariables = loadDefault(job, Category.ENV, workspaceEnvVariables);
+            workspaceEnvVariables = loadDefault(defaults.get(), Category.ENV, workspaceEnvVariables);
         }
 
         Set<String> awsTags;
@@ -816,7 +823,7 @@ public class ExecutorService {
     }
 
     private HashMap<String, String> loadOtherTerraformVariables(Job job, Flow flow,
-            HashMap<String, String> workspaceTerraformVariables) {
+            HashMap<String, String> workspaceTerraformVariables, Lazy<VariableDefaults> defaults) {
         if (flow.getInputsTerraform() != null
                 || (flow.getImportCommands() != null && flow.getImportCommands().getInputsTerraform() != null)) {
             if (flow.getImportCommands() != null && flow.getImportCommands().getInputsTerraform() != null) {
@@ -833,7 +840,7 @@ public class ExecutorService {
 
         } else {
             log.info("Loading default env variables to job");
-            workspaceTerraformVariables = loadDefault(job, Category.TERRAFORM, workspaceTerraformVariables);
+            workspaceTerraformVariables = loadDefault(defaults.get(), Category.TERRAFORM, workspaceTerraformVariables);
         }
         return workspaceTerraformVariables;
     }
@@ -855,8 +862,12 @@ public class ExecutorService {
         return new HashMap(finalWorkspaceEnvVariables);
     }
 
-    private HashMap<String, String> loadDefault(Job job, Category category, HashMap<String, String> workspaceData) {
-        for (Globalvar globalvar : globalVarRepository.findByOrganization(job.getOrganization())) {
+    private record VariableDefaults(List<Globalvar> globals, List<Collection> collections) {
+    }
+
+    private HashMap<String, String> loadDefault(VariableDefaults defaults, Category category,
+            HashMap<String, String> workspaceData) {
+        for (Globalvar globalvar : defaults.globals()) {
             if (globalvar.getCategory().equals(category)) {
                 workspaceData.putIfAbsent(globalvar.getKey(), globalvar.getValue());
                 log.info("Adding {} Global Variable Key: {} Value {}", category, globalvar.getKey(),
@@ -867,9 +878,7 @@ public class ExecutorService {
         // This runs after ScheduleJob has deliberately released its transaction before making
         // external calls. The repository query fetches Collection.item, preventing a detached
         // collection proxy from trying to acquire a session here.
-        List<Collection> sortedList = collectionResolutionService.resolve(job.getWorkspace(), job.getOrganization());
-
-        sortedList.forEach(collection -> {
+        defaults.collections().forEach(collection -> {
             log.info("Adding data from collection {} using priority {}", collection.getName(), collection.getPriority());
 
             for (Item item : collection.getItem()) {
