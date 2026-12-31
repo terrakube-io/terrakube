@@ -174,6 +174,117 @@ describe("ModuleDetails version refresh", () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
+  const oldRevision = "Invalid value: module does not contain the fields: [refreshRevision]";
+
+  it.each([oldModule, oldVersion])("keeps status and deletion on 2.34.4 after %s", async (detail) => {
+    mockGet.mockRejectedValueOnce(elideError(400, detail));
+    renderPage();
+    const manage = await screen.findByRole("button", { name: /Manage module/ });
+    expect(screen.getByRole("note")).toHaveTextContent("version checks, preview publishing, and sharing");
+    expect(screen.queryByRole("button", { name: "Check for new versions" })).toBeNull();
+    manage.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    const status = await screen.findByRole("menuitem", { name: /Change status/ });
+    await waitFor(() => expect(status).toHaveFocus());
+    expect(screen.getByRole("menuitem", { name: /Delete module/ })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(manage).toHaveFocus());
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([oldRevision, oldVersion])(
+    "retains beta version checks before the first refresh after %s",
+    async (detail) => {
+      mockGet.mockRejectedValueOnce(elideError(400, detail));
+      mockModuleAttributes.lastRefresh = null;
+      mockIncluded = [];
+      mockPost.mockResolvedValueOnce({ status: 202 });
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Check for new versions" }));
+      expect(await screen.findByText(/Version check queued/)).toBeVisible();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      expect(mockStatus).not.toHaveBeenCalled();
+      expect(screen.getByRole("note")).toHaveTextContent("preview publishing and sharing");
+      fireEvent.click(screen.getByRole("button", { name: /Manage module/ }));
+      expect(await screen.findByRole("menuitem", { name: /Delete module/ })).not.toHaveAttribute(
+        "aria-disabled",
+        "true"
+      );
+      expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+      expect(screen.queryByRole("separator")).toBeNull();
+    }
+  );
+
+  it("supports revision checks without sharing or previews on an API with only the poller", async () => {
+    mockGet.mockRejectedValueOnce(elideError(400, oldVersion));
+    mockModuleAttributes.refreshRevision = 0;
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Manage module/ }));
+    expect(await screen.findByRole("menuitem", { name: /Change status/ })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("menuitem", { name: /Publish preview|Share module/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
+  });
+
+  it("allows a first grant even without releases or existing grants on an older API", async () => {
+    mockIncluded = [];
+    const { data } = moduleResponse("m1");
+    const resource = { ...data.data, relationships: { share: { data: [] } } };
+    mockGet
+      .mockRejectedValueOnce(elideError(400, oldVersion))
+      .mockResolvedValueOnce({ data: { ...data, data: resource } });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Manage module/ }));
+    expect(await screen.findByRole("menuitem", { name: /Share module/ })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("menuitem", { name: /Publish preview/ })).toBeNull();
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("recognizes nullable preview metadata when the fallback lands on a newer replica", async () => {
+    const { data } = moduleResponse("m1");
+    const attributes = { ...data.data.attributes, refreshRevision: 0 };
+    const resource = { ...data.data, attributes, relationships: { share: { data: [] } } };
+    const row = { ...stable, attributes: { ...stable.attributes, previewBranch: null, previewSha256: null } };
+    mockGet.mockRejectedValueOnce(elideError(400, oldRevision)).mockResolvedValueOnce({
+      data: { data: resource, included: [row] },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Manage module/ }));
+    expect(await screen.findByRole("menuitem", { name: /Publish preview/ })).not.toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+    expect(screen.getByRole("menuitem", { name: /Share module/ })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("keeps current actions for an empty sparse response without probing for capabilities", async () => {
+    mockIncluded = [];
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Manage module/ }));
+    expect(await screen.findByRole("menuitem", { name: /Publish preview/ })).not.toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+    expect(screen.getByRole("menuitem", { name: /Share module/ })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the legacy explanation private to managers and resets capabilities on navigation", async () => {
+    permissions.manageModule = false;
+    mockGet.mockRejectedValueOnce(elideError(400, oldModule));
+    renderPage();
+    await screen.findByRole("region", { name: "Usage" });
+    expect(screen.queryByRole("note")).toBeNull();
+    permissions.manageModule = true;
+    fireEvent.click(screen.getByRole("link", { name: "Other module" }));
+    expect(await screen.findByRole("button", { name: "Check for new versions" })).toBeEnabled();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it.each([
     [400, "Invalid request"],
     [401, oldModule],
@@ -232,6 +343,18 @@ describe("ModuleDetails version refresh", () => {
     expect(mockGet.mock.calls[2][1].params).toBeUndefined();
     expect(mockGet.mock.calls[2][1].signal).toBe(mockGet.mock.calls[1][1].signal);
     expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the queued check without overwriting the selection if the fallback also lacks a revision", async () => {
+    await check();
+    const fallback = moduleResponse("m1");
+    fallback.data.included = [];
+    mockGet.mockRejectedValueOnce(elideError(400, oldVersion)).mockResolvedValueOnce(fallback);
+    await complete();
+    expect(screen.getByRole("status")).toHaveTextContent("Version check queued.");
+    expect(screen.getByRole("region", { name: "Usage" })).toHaveTextContent('version = "1.0.0"');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(3);
   });
 
   it.each(["poll", "snapshot"])("keeps the current version if an older API handles the %s", async (request) => {

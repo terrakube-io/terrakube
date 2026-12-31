@@ -1,5 +1,6 @@
 import axiosInstance, { axiosAuxiliary, axiosRegistry } from "../../config/axiosConfig";
 import { apiUrl } from "../../config/apiUrls";
+import { readProviderDocument } from "./providerDocument";
 import {
   DocsKind,
   DocumentationUploadResult,
@@ -27,22 +28,26 @@ export const listProviders = async (orgId: string): Promise<{ data: ProviderMode
   return response.data;
 };
 
+type ProviderDocument = {
+  data: ProviderModel;
+  included?: (ProviderVersionModel | ProviderImplementationModel | ProviderSigningKeyModel)[];
+};
+
 export const getProvider = async (
   orgId: string,
   providerId: string,
   options?: { background?: boolean; signal?: AbortSignal }
-): Promise<{
-  data: ProviderModel;
-  included?: (ProviderVersionModel | ProviderImplementationModel | ProviderSigningKeyModel)[];
-}> => {
+): Promise<ProviderDocument> => {
   // Platforms and signing keys only with the fields the page shows: an imported platform carries a whole public key.
   // Once any fields[...] is given, Elide returns no attributes or relationships for the types it does not list,
   // so the provider and its versions list theirs too.
   // A refresh after a partially successful upload must leave the drawer's retry queue mounted.
   const client = options?.background ? axiosAuxiliary : axiosInstance;
-  const response = await client.get(`organization/${orgId}/provider/${providerId}`, {
-    signal: options?.signal,
-    params: {
+  const response = await readProviderDocument<ProviderDocument>(
+    client,
+    `organization/${orgId}/provider/${providerId}`,
+    { signal: options?.signal },
+    {
       include: "version,version.implementation,version.signingKey",
       "fields[provider]":
         "name,description,hosted,imported,registryNamespace,createdBy,createdDate,updatedBy,updatedDate,version",
@@ -51,7 +56,13 @@ export const getProvider = async (
       "fields[implementation]": "os,arch,sizeBytes,createdBy,createdDate",
       "fields[provider_signing_key]": "keyId,fingerprint,identity",
     },
-  });
+    {
+      include: "version,version.implementation",
+      "fields[provider]": "name,description,imported,registryNamespace,version",
+      "fields[version]": "versionNumber,protocols,status,deprecationMessage,implementation",
+      "fields[implementation]": "os,arch",
+    }
+  );
   return response.data;
 };
 

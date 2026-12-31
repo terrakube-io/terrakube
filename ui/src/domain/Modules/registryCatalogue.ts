@@ -1,6 +1,7 @@
 import axiosInstance, { axiosAuxiliary } from "@/config/axiosConfig";
 import { ModuleModel } from "../types";
 import { ProviderModel, ProviderVersionModel } from "../Providers/types";
+import { readProviderDocument } from "../Providers/providerDocument";
 import { preferProviderVersion, PublishedCandidate } from "../Providers/versionInfo";
 import { compareVersionsDesc, isModuleVersion, isPrerelease, parseProviderDescription } from "./registryHelpers";
 
@@ -104,21 +105,36 @@ export async function fetchCatalogue(
   tab: RegistryTab,
   { signal, hasCachedTab }: { signal: AbortSignal; hasCachedTab: boolean }
 ): Promise<Catalogue> {
-  const fields =
-    tab === "modules"
-      ? { include: "module", "fields[module]": "name,description,provider,latestVersion,downloadQuantity,updatedDate" }
-      : {
-          include: "provider.version",
-          "fields[provider]": "name,description,hosted,imported,registryNamespace",
-          "fields[version]": "versionNumber,status,verified,provider,implementation",
-        };
   // Report an initial outage globally. Once a tab has loaded, a failed read must leave it available.
   const client = hasCachedTab ? axiosAuxiliary : axiosInstance;
-  const { data } = await client.get<OrganizationResponse>(`organization/${orgId}`, {
-    signal,
-    ...(hasCachedTab && { auxClass: "registry-catalogue" }),
-    params: { "fields[organization]": "name", ...fields },
-  });
+  const path = `organization/${orgId}`;
+  const config = { signal, ...(hasCachedTab && { auxClass: "registry-catalogue" }) };
+  const providerInclude = { include: "provider.version", "fields[organization]": "name" };
+  const { data } =
+    tab === "modules"
+      ? await client.get<OrganizationResponse>(path, {
+          ...config,
+          params: {
+            include: "module",
+            "fields[organization]": "name",
+            "fields[module]": "name,description,provider,latestVersion,downloadQuantity,updatedDate",
+          },
+        })
+      : await readProviderDocument<OrganizationResponse>(
+          client,
+          path,
+          config,
+          {
+            ...providerInclude,
+            "fields[provider]": "name,description,hosted,imported,registryNamespace",
+            "fields[version]": "versionNumber,status,verified,provider,implementation",
+          },
+          {
+            ...providerInclude,
+            "fields[provider]": "name,description,imported,registryNamespace",
+            "fields[version]": "versionNumber,status,provider,implementation",
+          }
+        );
   const organization = data.data.attributes.name;
   const included = data.included ?? [];
   return {
