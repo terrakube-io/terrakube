@@ -279,7 +279,7 @@ public class ModuleRefreshTransactions {
         outdatedArchives.forEach(outdated -> deleteArchivesAfterCommit(module, outdated));
     }
 
-    /** The folder with the archives of a commit the version no longer has, or of a row that is gone. */
+    /** A moved commit identifies a stale legacy ZIP. A deleted row identifies all its archives. */
     private record OutdatedArchives(ModuleVersion row, String folder) {
     }
 

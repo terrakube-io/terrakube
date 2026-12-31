@@ -16,7 +16,7 @@ final class ModuleVersionResponses {
     }
 
     static RegistryModuleClient.Version version(String id, String commit, String status, String gitTag) {
-        return new RegistryModuleClient.Version(id, "1.0.0", commit, gitTag, status);
+        return new RegistryModuleClient.Version(id, "1.0.0", commit, gitTag, status, null);
     }
 
     static RegistryModuleClient.SearchResponse response(String organization, String module, String folder,

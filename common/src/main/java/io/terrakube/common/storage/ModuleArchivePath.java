@@ -28,7 +28,22 @@ public final class ModuleArchivePath {
     }
 
     public static String of(String version, String versionId, String commit, String folder) {
-        return ofCommit(version, versionId, commit) + "/" + hash(folder == null ? "" : folder);
+        return ofCommit(version, versionId, commit) + "/" + hash(folder == null ? "" : folder, 16);
+    }
+
+    /** Bind the pre-upgrade, version-only ZIP to its original coordinates and archive path. */
+    public static String legacyArchiveKey(String organization, String module, String provider,
+                                          String version, String versionId, String commit, String folder) {
+        if (!isCommit(commit) || versionId == null || versionId.length() != 36) {
+            return null;
+        }
+        try {
+            String path = of(version, versionId, commit, folder);
+            return hash(organization + "/" + module + "/" + provider + "/" + path, 32);
+        } catch (IllegalArgumentException invalidVersionId) {
+            // Older schemas store IDs as text. Leave an unrecognisable row unbound during upgrade.
+            return null;
+        }
     }
 
     /** Holds the archives of one commit, for every module folder. */
@@ -41,10 +56,10 @@ public final class ModuleArchivePath {
         return version + "/" + UUID.fromString(versionId);
     }
 
-    private static String hash(String folder) {
+    private static String hash(String value, int bytes) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(folder.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest, 0, 16);
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, bytes);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

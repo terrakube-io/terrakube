@@ -1763,6 +1763,14 @@
           "optional": false
         },
         {
+          "name": "legacyArchiveKey",
+          "type": {
+            "kind": "string"
+          },
+          "nullable": true,
+          "optional": true
+        },
+        {
           "name": "status",
           "type": {
             "kind": "enum",

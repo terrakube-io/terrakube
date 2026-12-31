@@ -105,7 +105,7 @@ public class ModuleServiceImpl implements ModuleService {
         }
         """;
 
-    public static final String SEARCH_MODULE_VERSION = """
+    private static final String VERSION_QUERY = """
         query ($organizationFilter: String, $moduleFilter: String, $versionFilter: String) {
           organization(filter: $organizationFilter) {
             edges {
@@ -124,7 +124,7 @@ public class ModuleServiceImpl implements ModuleService {
                             version
                             commit
                             gitTag
-                            status
+                            status%s
                           }
                         }
                       }
@@ -137,8 +137,13 @@ public class ModuleServiceImpl implements ModuleService {
         }
         """;
 
+    // Older API replicas can answer ordinary downloads. Only a legacy fallback needs the migration key.
+    public static final String SEARCH_MODULE_VERSION = VERSION_QUERY.formatted("");
+    private static final String SEARCH_LEGACY_ARCHIVE = VERSION_QUERY.formatted(" legacyArchiveKey");
+
     /** What decides which archive a version is served from, as the API has it. */
-    private record VersionRow(String id, String version, String commit, String gitTag, String folder, String status) {
+    private record VersionRow(String id, String version, String commit, String gitTag, String folder, String status,
+                              String legacyArchiveKey) {
 
         boolean removed() {
             return "removed".equals(status);
@@ -146,6 +151,11 @@ public class ModuleServiceImpl implements ModuleService {
 
         String archiveKey() {
             return ModuleArchivePath.of(version, id, commit, folder);
+        }
+
+        boolean matchesLegacyArchive(String organization, String module, String provider) {
+            return legacyArchiveKey != null && legacyArchiveKey.equals(
+                    ModuleArchivePath.legacyArchiveKey(organization, module, provider, version, id, commit, folder));
         }
     }
 
@@ -170,15 +180,16 @@ public class ModuleServiceImpl implements ModuleService {
     private VersionRow cachedVersion(String organizationName, String moduleName, String providerName, String version) {
         VersionRow row = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE)
                 .get(registryCacheKeys.moduleKey(organizationName, moduleName, providerName, version), VersionRow.class);
-        return row != null ? row : loadVersion(organizationName, moduleName, providerName, version);
+        return row != null ? row : loadVersion(organizationName, moduleName, providerName, version, SEARCH_MODULE_VERSION);
     }
 
-    private VersionRow loadVersion(String organizationName, String moduleName, String providerName, String version) {
+    private VersionRow loadVersion(String organizationName, String moduleName, String providerName, String version,
+                                   String query) {
         Cache versions = cacheManager.getCache(CacheConfig.MODULE_VERSION_CACHE);
         // Captured before the lookup: a change hint that lands while it runs bumps the module's generation, so this
         // write goes to a key no later read builds, and the next read resolves afresh instead of seeing a stale row.
         Object key = registryCacheKeys.moduleKey(organizationName, moduleName, providerName, version);
-        VersionRow row = registryModuleClient.search(new RegistryModuleClient.Query(SEARCH_MODULE_VERSION, Map.of(
+        VersionRow row = registryModuleClient.search(new RegistryModuleClient.Query(query, Map.of(
                         "organizationFilter", "name==" + organizationName,
                         "moduleFilter", "name==" + moduleName + ";provider==" + providerName,
                         "versionFilter", "version==" + version)))
@@ -192,7 +203,7 @@ public class ModuleServiceImpl implements ModuleService {
                         .map(RegistryModuleClient.Edge::node)
                         .filter(node -> version.equals(node.version()))
                         .map(node -> new VersionRow(node.id(), version, node.commit(), node.gitTag(), module.folder(),
-                                node.status())))
+                                node.status(), node.legacyArchiveKey())))
                 .min(Comparator.comparing((VersionRow found) -> !found.removed()).thenComparing(VersionRow::id))
                 .orElse(null);
         if (row == null) {
@@ -274,7 +285,7 @@ public class ModuleServiceImpl implements ModuleService {
             Object key = registryCacheKeys.moduleKey(organizationName, moduleName, providerName, row.status(), row.archiveKey());
             ModuleArchive cached = archives.get(key, ModuleArchive.class);
             if (cached != null) {
-                // The API deletes the archive of a version whose tag moved or is gone.
+                // A deleted version or a missing object invalidates even a cached path.
                 if (storageService.moduleExists(organizationName, moduleName, providerName, cached.key())) {
                     return cached;
                 }
@@ -295,23 +306,23 @@ public class ModuleServiceImpl implements ModuleService {
         throw new StorageUnavailableException("Version " + version + " of module " + moduleName + " keeps changing", null);
     }
 
-    // The version is read again after the archive is stored. If it changed, the refresh committed first and the new
-    // commit is served instead. If not, the API's cleanup, which starts after that commit, finds this archive.
+    // Check the version again after storing the archive. A concurrent refresh may have changed what to serve.
     private ModuleArchive packArchive(String organizationName, String moduleName, String providerName, VersionRow row) {
         requireUnchanged(organizationName, moduleName, providerName, row);
         ModuleArchive archive;
         try {
             archive = storeArchive(organizationName, moduleName, providerName, row);
         } catch (RuntimeException e) {
-            requireUnchanged(organizationName, moduleName, providerName, row);
-            // A deprecated version stays when its tag is deleted, but only an archive from before the commit was
-            // part of the path can still hold its code. It is deleted like the others when the tag moves.
-            if (!"deprecated".equals(row.status())
+            // Deletion runs asynchronously. An old ZIP can still exist after a move or a row replacement.
+            boolean deprecated = "deprecated".equals(row.status());
+            VersionRow current = requireUnchanged(organizationName, moduleName, providerName, row,
+                    deprecated ? SEARCH_LEGACY_ARCHIVE : SEARCH_MODULE_VERSION);
+            if (!deprecated || !current.matchesLegacyArchive(organizationName, moduleName, providerName)
                     || !storageService.moduleExists(organizationName, moduleName, providerName, row.version())) {
                 throw e;
             }
-            log.warn("Serving the earlier archive of deprecated version {} of module {}/{}: {}", row.version(),
-                    moduleName, providerName, e.getMessage());
+            log.warn("Serving the pre-upgrade archive of deprecated version {} of module {}/{}", row.version(),
+                    moduleName, providerName);
             String downloadUrl = storageService.searchModule(organizationName, moduleName, providerName,
                     new ModuleVersionDownload(null, row.version(), row.gitTag(), null, null, null, null, row.folder()));
             archive = new ModuleArchive(downloadUrl, row.version());
@@ -321,12 +332,18 @@ public class ModuleServiceImpl implements ModuleService {
     }
 
     private void requireUnchanged(String organizationName, String moduleName, String providerName, VersionRow row) {
-        VersionRow current = loadVersion(organizationName, moduleName, providerName, row.version());
+        requireUnchanged(organizationName, moduleName, providerName, row, SEARCH_MODULE_VERSION);
+    }
+
+    private VersionRow requireUnchanged(String organizationName, String moduleName, String providerName,
+                                        VersionRow row, String query) {
+        VersionRow current = loadVersion(organizationName, moduleName, providerName, row.version(), query);
         if (current == null || current.removed() || !current.archiveKey().equals(row.archiveKey())
                 || !Objects.equals(current.status(), row.status())
                 || !Objects.equals(current.gitTag(), row.gitTag())) {
             throw new VersionChangedException();
         }
+        return current;
     }
 
     private ModuleArchive storeArchive(String organizationName, String moduleName, String providerName, VersionRow row) {

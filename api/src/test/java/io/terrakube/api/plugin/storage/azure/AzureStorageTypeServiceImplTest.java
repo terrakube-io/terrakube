@@ -242,21 +242,35 @@ class AzureStorageTypeServiceImplTest {
     }
 
     @Test
-    void deleteModuleVersionStorageDeletesTheArchivesOfTheFolderAndTheEarlierOne() {
+    void aTagMoveDeletesOnlyTheLegacyZip() {
+        when(blobServiceClient.getBlobContainerClient("registry")).thenReturn(containerClient);
+        when(containerClient.exists()).thenReturn(true);
+        when(containerClient.getBlobClient("org/mod/prov/1.0.0/module.zip")).thenReturn(blobClient);
+
+        azureStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", null);
+
+        verify(blobClient).deleteIfExists();
+        verify(containerClient, never()).listBlobs(any(ListBlobsOptions.class), any());
+    }
+
+    @Test
+    void deletingARowRemovesItsCommitArchivesAndTheLegacyZip() {
+        String row = "4d85165f-0e99-4d45-bdcc-6b6bf4577f27";
+        String folder = "org/mod/prov/1.0.0/" + row + "/";
         when(blobServiceClient.getBlobContainerClient("registry")).thenReturn(containerClient);
         when(containerClient.exists()).thenReturn(true);
         when(containerClient.getBlobClient("org/mod/prov/1.0.0/module.zip")).thenReturn(blobClient);
 
         BlobItem blobItem = mock(BlobItem.class);
-        when(blobItem.getName()).thenReturn("org/mod/prov/1.0.0/row/commit/folder/module.zip");
+        when(blobItem.getName()).thenReturn(folder + "commit/folder/module.zip");
         com.azure.core.http.rest.PagedIterable<BlobItem> blobs = mock(com.azure.core.http.rest.PagedIterable.class);
         when(blobs.iterator()).thenReturn(Collections.singletonList(blobItem).iterator());
-        when(containerClient.listBlobs(argThat(options -> options.getPrefix().equals("org/mod/prov/1.0.0/row/commit/")),
+        when(containerClient.listBlobs(argThat(options -> options.getPrefix().equals(folder)),
                 any())).thenReturn(blobs);
         BlobClient archive = mock(BlobClient.class);
-        when(containerClient.getBlobClient("org/mod/prov/1.0.0/row/commit/folder/module.zip")).thenReturn(archive);
+        when(containerClient.getBlobClient(folder + "commit/folder/module.zip")).thenReturn(archive);
 
-        azureStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
+        azureStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", row);
 
         verify(archive).delete();
         verify(blobClient).deleteIfExists();

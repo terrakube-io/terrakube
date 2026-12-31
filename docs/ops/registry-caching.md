@@ -42,11 +42,10 @@ expiry alone. These settings do not affect authorization or client-side caches.
 ## Moving a Git tag
 
 Treat a published version as immutable. If a tag moves, the next successful
-module refresh records the new commit and notifies the registry. The archive is
-stored under the version's commit, so once a download has packed the new commit,
-that is what is served; the archive under the old commit is no longer used, and a
-Quartz job of the API deletes it. See [When a tag moves](#when-a-tag-moves) below
-for the timing and the edge cases.
+module refresh records the new commit and notifies the registry. Downloads
+use the archive for that commit. If the tag moves back, the registry can
+reuse the earlier archive. See [When a tag moves](#when-a-tag-moves) below
+for timing and storage costs.
 
 Publish a new version and update the version constraint to distribute a fix.
 For example, publish `1.0.1` instead of moving `v1.0.0`.
@@ -76,12 +75,12 @@ The `ETag` is computed over the response body, and the body comes from the serve
 
 ## When a tag moves
 
-The registry stores the `module.zip` of a version under the id of the version row, its commit and the module folder. When the [module refresh](module-version-refresh.md) finds that a tag points at another commit, or that a deleted tag was created again, the version has another path, and the next download packs it again. Each replica sees the change within 30 seconds, because it caches the version for that long.
+The registry stores the `module.zip` of a version under the id of the version row, its commit and the module folder. When the [module refresh](module-version-refresh.md) finds that a tag points at another commit, or that a deleted tag was created again, the version has another path. The next download packs the ZIP if it is missing. Each replica sees the change within 30 seconds, because it caches the version for that long.
 
 * While it packs, the registry checks that the tag it cloned is at the recorded commit, and afterwards that the version still has that commit. A slow clone of the old commit is therefore not served, whenever it finishes.
 * When the tag of an active version is deleted, its downloads answer `404`, also while the archive is still in storage.
-* A Quartz job of the API deletes the old archives. It normally runs within 30 seconds after the refresh, and again every 10 minutes for 6 hours while storage fails. If the tag is back at the old commit by then, the job keeps the archive. A clone that finishes after it can leave an old archive in storage, which is not used.
-* A deprecated version whose tag is gone keeps its archive, because it could not be packed again.
+* The registry keeps one ZIP for each packed commit and folder until the version row is deleted. Repeated moves to new commits increase storage use. If a tag moves back, the original ZIP remains available even if the version is later deprecated and its tag disappears.
+* When a refresh deletes an active version, an API Quartz job removes all archives for that row. It retries storage failures every 10 minutes for six hours. A clone that finishes after cleanup can leave an unused ZIP.
 * If a tag moved and the refresh has not seen it yet, a version whose archive is stored is served as before. A version that still has to be packed answers `503` until the next refresh; use **Check for new versions** to start one.
 * A version without a full commit id is packed without the check.
 * A download that is under way while the archive is deleted can fail. Run `terraform init` again.
@@ -112,9 +111,11 @@ The cache lifetimes must be at least 1. Lower values make new versions show up s
 
 ## Upgrade notes
 
-No required action.
+Upgrade the API before the registry. The migration records each existing module version’s location, row ID, commit and folder in `module_version.legacy_archive_key`. New rows have no key. The migration reads metadata only, so it cannot verify the contents of a ZIP that was already stale before the upgrade.
 
-* Each module version is packed once more on its first download after the upgrade, because archives from before do not say which commit they hold. They stay in storage until the tag of their version moves or is deleted, and are used only for a deprecated version that can't be packed any more.
+The first download repacks the version if its new archive is missing. If repacking fails for a deprecated version, the registry can use the old ZIP only when the recorded key still matches. A moved tag, changed folder, replacement row or missing key prevents fallback even while cleanup is pending. If you rely on a deprecated version whose tag is gone, check its archive before upgrading and test a clean install afterwards. Restore the original tag at its recorded commit if repacking is required.
+
+### Other changes
 * Responses carry the new headers and provider lookups are cached for 60 s.
 * Download counts are written every 30 s instead of on each download. `DownloadCountExecutorCorePoolSize`, `DownloadCountExecutorMaxPoolSize` and `DownloadCountExecutorQueueCapacity` are no longer read and can be removed.
 * On startup the API adds two indexes: `idx_team_organization_id` on `team(organization_id)`, used by permission checks, and `idx_federated_issuer_url` on `federated(issuer_url)`, used to look up federated credentials on each request. Both tables are small, so the migration is quick. An index of the same name that was added by hand is kept.

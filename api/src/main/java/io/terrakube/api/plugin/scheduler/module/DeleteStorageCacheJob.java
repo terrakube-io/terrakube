@@ -40,13 +40,22 @@ public class DeleteStorageCacheJob implements Job {
     private void deleteVersion(JobExecutionContext context) throws JobExecutionException {
         JobDataMap data = context.getJobDetail().getJobDataMap();
         try {
-            if (isInUseAgain(data)) {
+            UUID versionId = UUID.fromString(data.getString("versionId"));
+            String archives = data.getString("versionArchives");
+            if (archives == null || archives.isBlank()) {
+                throw new IllegalArgumentException("Missing module archive path");
+            }
+            var current = moduleVersionRepository.findById(versionId);
+            if (current.map(row -> ModuleArchivePath.ofCommit(row.getVersion(), row.getId().toString(), row.getCommit()))
+                    .filter(archives::equals).isPresent()) {
                 log.info("Keeping the archives of version {} of module {}: its tag is back at their commit",
                         data.getString("version"), data.getString("versionModule"));
             } else {
+                // A tag can return to the old commit while storage is deleting it. Keep every commit path
+                // until the version row is gone. Only the legacy ZIP has to go when a tag moves.
                 storageTypeService.deleteModuleVersionStorage(data.getString("versionOrganization"),
                         data.getString("versionModule"), data.getString("versionProvider"), data.getString("version"),
-                        data.getString("versionArchives"));
+                        current.isEmpty() ? versionId.toString() : null);
             }
             // The other runs of the trigger are retries. Without a trigger Quartz removes the job too.
             context.getScheduler().unscheduleJob(context.getTrigger().getKey());
@@ -55,13 +64,5 @@ public class DeleteStorageCacheJob implements Job {
                     data.getString("versionModule"), context.getNextFireTime(), e);
             throw new JobExecutionException(e);
         }
-    }
-
-    // A retry can run hours after the refresh that scheduled it, and the tag can have moved back since.
-    private boolean isInUseAgain(JobDataMap data) {
-        return moduleVersionRepository.findById(UUID.fromString(data.getString("versionId")))
-                .map(row -> ModuleArchivePath.ofCommit(row.getVersion(), row.getId().toString(), row.getCommit()))
-                .filter(data.getString("versionArchives")::equals)
-                .isPresent();
     }
 }

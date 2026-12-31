@@ -38,6 +38,6 @@ public interface RegistryModuleClient {
     record Module(String name, String provider, String folder, Connection<Version> version) {
     }
 
-    record Version(String id, String version, String commit, String gitTag, String status) {
+    record Version(String id, String version, String commit, String gitTag, String status, String legacyArchiveKey) {
     }
 }

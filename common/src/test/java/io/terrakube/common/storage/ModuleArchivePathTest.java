@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,23 @@ class ModuleArchivePathTest {
                 ModuleArchivePath.of("1.0.0", ROW, OTHER_COMMIT, null),
                 ModuleArchivePath.of("1.0.0", ROW, COMMIT, "modules/vpc")).size());
         assertEquals(path, ModuleArchivePath.of("1.0.0", ROW, COMMIT, ""));
+    }
+
+    @Test
+    void oldArchivesAreBoundToTheirOriginalLocationAndContents() {
+        String key = ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", ROW, COMMIT, null);
+        assertEquals(64, key.length());
+        assertEquals(key, ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", ROW, COMMIT, ""));
+        assertEquals(8, Set.of(key,
+                ModuleArchivePath.legacyArchiveKey("other", "vpc", "aws", "1.0.0", ROW, COMMIT, null),
+                ModuleArchivePath.legacyArchiveKey("org", "other", "aws", "1.0.0", ROW, COMMIT, null),
+                ModuleArchivePath.legacyArchiveKey("org", "vpc", "other", "1.0.0", ROW, COMMIT, null),
+                ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "2.0.0", ROW, COMMIT, null),
+                ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", OTHER_ROW, COMMIT, null),
+                ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", ROW, OTHER_COMMIT, null),
+                ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", ROW, COMMIT, "nested")).size());
+        assertNull(ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", ROW, "0000000", null));
+        assertNull(ModuleArchivePath.legacyArchiveKey("org", "vpc", "aws", "1.0.0", "x".repeat(36), COMMIT, null));
     }
 
     @Test

@@ -329,10 +329,13 @@ public class GcpStorageTypeServiceImpl implements StorageTypeService {
 
     @Override
     public void deleteModuleVersionStorage(String organizationName, String moduleName, String providerName, String version,
-            String archives) {
+            String deletedVersionId) {
+        String archives = StorageTypeService.deletedVersionArchives(version, deletedVersionId);
         String modulePath = String.format("registry/%s/%s/%s/", organizationName, moduleName, providerName);
         storageRetryMetrics.withRetry("gcp", "delete", () -> {
-            deleteFolderFromBucket(modulePath + archives + "/");
+            if (archives != null) {
+                deleteFolderFromBucket(modulePath + archives + "/");
+            }
             return storage.delete(BlobId.of(bucketName, modulePath + version + "/module.zip"));
         });
     }

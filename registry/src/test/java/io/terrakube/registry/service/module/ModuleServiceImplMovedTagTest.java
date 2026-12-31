@@ -46,7 +46,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import static io.terrakube.registry.service.module.ModuleVersionResponses.response;
-import static io.terrakube.registry.service.module.ModuleVersionResponses.version;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -78,6 +77,7 @@ class ModuleServiceImplMovedTagTest {
     private String status = "active";
     private String gitTag = "v1.0.0";
     private String folder;
+    private String legacyArchiveKey;
 
     /** One registry process: caches and a storage client of its own. */
     private class Replica {
@@ -157,8 +157,11 @@ class ModuleServiceImplMovedTagTest {
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(modules);
         when(api.search(any())).thenAnswer(invocation -> {
             synchronized (this) {
+                RegistryModuleClient.Query query = invocation.getArgument(0);
+                String key = query.query().contains("legacyArchiveKey") ? legacyArchiveKey : null;
                 return row == null ? response("org", "module", folder)
-                        : response("org", "module", folder, version(row, commit, status, gitTag));
+                        : response("org", "module", folder,
+                                new RegistryModuleClient.Version(row, "1.0.0", commit, gitTag, status, key));
             }
         });
     }
@@ -166,6 +169,31 @@ class ModuleServiceImplMovedTagTest {
     @AfterEach
     void tearDown() {
         System.setProperty("user.home", userHome);
+    }
+
+    @Test
+    void bothReplicasReuseAReturnedCommitAfterDeprecationAndTagDeletion() throws Exception {
+        String original = commitAndTag("original");
+        refresh(original);
+        assertThat(first.download()).isEqualTo("original");
+        refresh(commitAndTag("alternate"));
+        assertThat(second.download()).isEqualTo("alternate");
+
+        try (Git git = Git.open(repository.toFile());
+                var walk = new org.eclipse.jgit.revwalk.RevWalk(git.getRepository())) {
+            git.tagDelete().setTags("v1.0.0").call();
+            var returned = walk.parseCommit(org.eclipse.jgit.lib.ObjectId.fromString(original));
+            git.tag().setName("v1.0.0").setObjectId(returned).setAnnotated(false).setSigned(false).call();
+        }
+        refresh(original);
+        status = "deprecated";
+        deleteTag();
+        first.versionCacheExpires();
+        second.versionCacheExpires();
+
+        assertThat(first.download()).isEqualTo("original");
+        assertThat(second.download()).isEqualTo("original");
+        assertThat(archives()).hasSize(2);
     }
 
     @Test
@@ -310,13 +338,55 @@ class ModuleServiceImplMovedTagTest {
     }
 
     @Test
+    void aMovedDeprecatedVersionCannotUseThePreviousCommitsLegacyArchive() throws Exception {
+        Path legacy = upgradeWithArchive("original");
+
+        // Refresh has recorded the new target but the asynchronous cleanup hasn't run.
+        refresh(commitAndTag("replacement"));
+        status = "deprecated";
+        deleteTag();
+        for (Replica replica : List.of(first, second)) {
+            replica.versionCacheExpires();
+            assertThatThrownBy(() -> replica.request(MODULE + "download"))
+                    .hasStackTraceContaining("Failed to clone tag v1.0.0");
+        }
+        assertThat(legacy).exists();
+
+        try (Git git = Git.open(repository.toFile())) {
+            git.tag().setName("v1.0.0").setAnnotated(false).setSigned(false).call();
+        }
+        assertThat(second.download()).isEqualTo("replacement");
+        assertThat(first.download()).isEqualTo("replacement");
+    }
+
+    private Path upgradeWithArchive(String content) throws Exception {
+        refresh(commitAndTag(content));
+        assertThat(first.download()).isEqualTo(content);
+        legacyArchiveKey = ModuleArchivePath.legacyArchiveKey("org", "module", "aws", "1.0.0", row, commit, folder);
+        return Files.move(archives().get(0), moduleDirectory().resolve("1.0.0/module.zip"));
+    }
+
+    @Test
+    void theLegacyArchiveIsBoundToTheOriginalRowAndFolder() throws Exception {
+        upgradeWithArchive("original");
+        status = "deprecated";
+        deleteTag();
+        gitTag = "1.0.0";
+        assertThat(second.download()).isEqualTo("original");
+        folder = "different";
+        first.versionCacheExpires();
+        assertThatThrownBy(() -> first.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag 1.0.0");
+
+        folder = null;
+        row = UUID.randomUUID().toString();
+        legacyArchiveKey = null;
+        second.versionCacheExpires();
+        assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag 1.0.0");
+    }
+
+    @Test
     void aDeprecatedVersionWithoutATagKeepsTheArchiveOfAnEarlierRelease() throws Exception {
-        String tagged = commitAndTag("old");
-        refresh(tagged);
-        assertThat(first.download()).isEqualTo("old");
-        // Where a release without the commit in the path stored it.
-        Path earlier = moduleDirectory().resolve("1.0.0/module.zip");
-        Files.move(archives().get(0), earlier);
+        Path earlier = upgradeWithArchive("old");
         deleteTag();
 
         assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");
@@ -340,7 +410,7 @@ class ModuleServiceImplMovedTagTest {
         assertThatThrownBy(() -> second.request(MODULE + "download")).hasStackTraceContaining("Failed to clone tag v1.0.0");
     }
 
-    /** What the API commits after it read the tag; null when the tag is gone. The cleanup job runs later. */
+    /** Models a refresh. Tests can also force the previous archive to disappear, even for a tag move. */
     private synchronized Runnable refresh(String newCommit) {
         String outdated = newCommit == null ? ModuleArchivePath.ofVersion("1.0.0", row)
                 : ModuleArchivePath.ofCommit("1.0.0", row, commit);
