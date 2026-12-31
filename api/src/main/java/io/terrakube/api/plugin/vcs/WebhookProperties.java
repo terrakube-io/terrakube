@@ -1,6 +1,8 @@
 package io.terrakube.api.plugin.vcs;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 import lombok.Setter;
@@ -17,6 +19,18 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "io.terrakube.webhook")
 public class WebhookProperties {
+
+    public static final int DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
+    public static final int HARD_MAX_PAYLOAD_BYTES = 5 * 1024 * 1024;
+
+    /**
+     * Maximum raw request-body size accepted by the public v1 and v2 webhook endpoints.
+     * The upper validation bound keeps the limit mandatory and prevents configuration from
+     * restoring an effectively unbounded pre-authentication allocation.
+     */
+    @Min(1)
+    @Max(HARD_MAX_PAYLOAD_BYTES)
+    private int maxPayloadBytes = DEFAULT_MAX_PAYLOAD_BYTES;
 
     /**
      * Whether to filter pull request webhooks and PR comments by target (base) branch.
@@ -127,7 +141,7 @@ public class WebhookProperties {
     @Getter
     @Setter
     public static class Delivery {
-        /** Retention period in days for terminal shared-webhook delivery rows. */
+        /** Retention period in days for sensitive data on terminal shared-webhook delivery rows. */
         private long retentionDays = 30;
     }
 

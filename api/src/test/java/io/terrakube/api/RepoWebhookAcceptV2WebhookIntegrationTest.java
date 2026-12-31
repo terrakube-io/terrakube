@@ -2,6 +2,9 @@ package io.terrakube.api;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
 import javax.crypto.Mac;
@@ -10,6 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import io.terrakube.api.plugin.vcs.RepoWebhookDeliveryTransactions.EnqueueResult;
 import io.terrakube.api.plugin.vcs.RepoWebhookService;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.RepoWebhookRepository;
@@ -73,9 +77,27 @@ class RepoWebhookAcceptV2WebhookIntegrationTest extends ServerApplicationTests {
         // even gets to signature verification - if acceptV2Webhook isn't itself @Transactional,
         // that lazy proxy has no session left to load through and throws
         // org.hibernate.LazyInitializationException.
-        UUID deliveryId = repoWebhookService.acceptV2Webhook(repoWebhook.getId().toString(), payload, headers);
+        String hookId = repoWebhook.getId().toString();
+        var start = new CyclicBarrier(2);
+        UUID deliveryId;
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<EnqueueResult> accept = () -> {
+                start.await(10, TimeUnit.SECONDS);
+                return repoWebhookService.acceptV2Webhook(hookId, payload, headers);
+            };
+            var first = workers.submit(accept);
+            var second = workers.submit(accept);
+            EnqueueResult a = first.get(20, TimeUnit.SECONDS);
+            EnqueueResult b = second.get(20, TimeUnit.SECONDS);
+            deliveryId = a.deliveryId();
+            assertThat(deliveryId).isNotNull();
+            assertThat(b.deliveryId()).isEqualTo(deliveryId);
+            assertThat(a.duplicate()).isNotEqualTo(b.duplicate());
+        }
+        EnqueueResult replay = repoWebhookService.acceptV2Webhook(
+                repoWebhook.getId().toString(), payload, headers);
 
-        assertThat(deliveryId).isNotNull();
+        assertThat(replay).isEqualTo(new EnqueueResult(deliveryId, true));
     }
 
     private String computeHmac(String secret, String payload) throws Exception {

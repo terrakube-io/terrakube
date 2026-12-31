@@ -11,6 +11,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import io.terrakube.api.repository.RepoWebhookDeliveryRepository;
+import io.terrakube.api.repository.RepoWebhookRepository;
 import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.RepoWebhookDelivery;
 import io.terrakube.api.rs.webhook.RepoWebhookDeliveryStatus;
@@ -26,28 +27,56 @@ class RepoWebhookDeliveryTransactionsTest {
 
     @Mock
     RepoWebhookDeliveryRepository repoWebhookDeliveryRepository;
+    @Mock
+    RepoWebhookRepository repoWebhookRepository;
 
     RepoWebhookDeliveryTransactions subject;
 
     @BeforeEach
     void setUp() {
-        subject = new RepoWebhookDeliveryTransactions(repoWebhookDeliveryRepository);
+        subject = new RepoWebhookDeliveryTransactions(repoWebhookDeliveryRepository, repoWebhookRepository);
     }
 
     @Test
     void enqueueSavesAPendingRowAndReturnsItsId() {
         RepoWebhook repoWebhook = new RepoWebhook();
         repoWebhook.setId(UUID.randomUUID());
+        String deliveryKey = "a".repeat(64);
+        when(repoWebhookRepository.lockForDeliveryEnqueue(repoWebhook.getId()))
+                .thenReturn(Optional.of(repoWebhook.getId()));
+        when(repoWebhookDeliveryRepository.findDeliveryIdByKey(repoWebhook.getId(), deliveryKey))
+                .thenReturn(Optional.empty());
 
-        UUID id = subject.enqueue(repoWebhook, "{\"a\":1}", "{\"x-github-event\":\"push\"}");
+        var result = subject.enqueue(repoWebhook, "{\"a\":1}", "{\"x-github-event\":\"push\"}", deliveryKey);
 
+        assertThat(result.duplicate()).isFalse();
+        UUID id = result.deliveryId();
         assertThat(id).isNotNull();
-        verify(repoWebhookDeliveryRepository).save(argThat(delivery ->
+        verify(repoWebhookDeliveryRepository).saveAndFlush(argThat(delivery ->
                 delivery.getId().equals(id)
                         && delivery.getRepoWebhook() == repoWebhook
                         && delivery.getPayload().equals("{\"a\":1}")
                         && delivery.getHeaders().equals("{\"x-github-event\":\"push\"}")
+                        && delivery.getDeliveryKey().equals(deliveryKey)
                         && delivery.getStatus() == RepoWebhookDeliveryStatus.PENDING));
+    }
+
+    @Test
+    void enqueueReturnsExistingDeliveryForDuplicateKey() {
+        RepoWebhook repoWebhook = new RepoWebhook();
+        repoWebhook.setId(UUID.randomUUID());
+        String deliveryKey = "b".repeat(64);
+        UUID existingId = UUID.randomUUID();
+        when(repoWebhookRepository.lockForDeliveryEnqueue(repoWebhook.getId()))
+                .thenReturn(Optional.of(repoWebhook.getId()));
+        when(repoWebhookDeliveryRepository.findDeliveryIdByKey(repoWebhook.getId(), deliveryKey))
+                .thenReturn(Optional.of(existingId));
+
+        var result = subject.enqueue(repoWebhook, "{\"a\":1}", "{}", deliveryKey);
+
+        assertThat(result.duplicate()).isTrue();
+        assertThat(result.deliveryId()).isEqualTo(existingId);
+        verify(repoWebhookDeliveryRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -111,14 +140,15 @@ class RepoWebhookDeliveryTransactionsTest {
     }
 
     @Test
-    void pruneTerminalRowsOlderThanDelegatesToTheDeleteQuery() {
+    void redactTerminalRowsOlderThanDelegatesToTheRedactionQuery() {
         Date cutoff = new Date();
-        when(repoWebhookDeliveryRepository.deleteTerminalRowsCreatedBefore(
-                eq(java.util.List.of(RepoWebhookDeliveryStatus.PROCESSED, RepoWebhookDeliveryStatus.FAILED)), eq(cutoff)))
+        when(repoWebhookDeliveryRepository.redactTerminalRowsCreatedBefore(
+                eq(java.util.List.of(RepoWebhookDeliveryStatus.PROCESSED, RepoWebhookDeliveryStatus.FAILED)),
+                eq(cutoff), any()))
                 .thenReturn(5);
 
-        int deleted = subject.pruneTerminalRowsOlderThan(cutoff);
+        int redacted = subject.redactTerminalRowsOlderThan(cutoff);
 
-        assertThat(deleted).isEqualTo(5);
+        assertThat(redacted).isEqualTo(5);
     }
 }
