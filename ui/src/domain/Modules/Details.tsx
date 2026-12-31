@@ -1,14 +1,14 @@
 import { CopyOutlined, DeleteOutlined, DownOutlined, SettingOutlined } from "@ant-design/icons";
-import { Alert, Button, Dropdown, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Alert, Button, Dropdown, Grid, message, Select, Spin, Table, Tabs, Tooltip, Typography } from "antd";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal/DeleteConfirmationModal";
 import { copyValue } from "@/modules/utils/clipboard";
 import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
-import axiosInstance, { getErrorMessage } from "../../config/axiosConfig";
-import { apiUrl } from "../../config/apiUrls";
+import axiosInstance, { axiosAuxiliary, getErrorMessage } from "../../config/axiosConfig";
+import ModuleVersionCheck, { type ModuleDocument, type CheckResult } from "./components/ModuleVersionCheck";
 import { ModuleModel, ModuleVersionAttributes, VcsType } from "../types";
 import {
   compareDefaultVersions,
@@ -16,6 +16,7 @@ import {
   isPrerelease,
   moduleBlockLabel,
   providerIcon,
+  REGISTRY_ADDRESS_MISSING,
   registryHostname,
   renderRegistryAddress,
   versionLabel,
@@ -74,7 +75,9 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending";
+type ModuleAction = "status" | "delete";
+
+type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending" | "unconfigured";
 
 // CacheConfig keeps removed versions for 30 seconds. Check at 1, 3, 7, 15 and 31 seconds.
 const RESTORE_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
@@ -83,6 +86,7 @@ const UNAVAILABLE: Record<Exclude<DetailsState, "ready">, React.ReactNode> = {
   loading: <Spin />,
   restoring: <span role="status">Restoring module details…</span>,
   pending: "Available after the first version is published.",
+  unconfigured: null,
   failed: "The module details could not be loaded.",
   removed: "Not available because this version was removed from the registry.",
 };
@@ -92,23 +96,60 @@ const machineValue = (value: string | null) =>
 
 export const ModuleDetails = ({ organizationName }: Props) => {
   const { orgid, id } = useParams<Params>();
+  return <ModuleView key={`${orgid}/${id}`} organizationName={organizationName} orgid={orgid!} id={id!} />;
+};
+
+const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
+  const registryHost = registryHostname("");
+  const modulePath = `organization/${encodeURIComponent(orgid)}/module/${encodeURIComponent(id)}`;
+  const currentSelection = useRef<{ item: ModuleVersionItem; path: string } | undefined>(undefined);
+  const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [module, setModule] = useState<ModuleModel>();
   const [moduleName, setModuleName] = useState("...");
   const [version, setVersion] = useState("...");
   const [allVersions, setAllVersions] = useState<ModuleVersionItem[]>([]);
-  const [versionStatusOpen, setVersionStatusOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const versionEdits = useRef(0);
+  const menuId = useId();
+  const manageButton = useRef<HTMLButtonElement>(null);
+  const previousAction = useRef<ModuleAction | undefined>(undefined);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [requestedAction, setAction] = useState<ModuleAction>();
   const [vcsProvider, setVCSProvider] = useState<VcsType>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const currentVersionId = useRef<string | undefined>(undefined);
-  const detailsRequest = useRef<AbortController | undefined>(undefined);
   const [details, setDetails] = useState<ModuleDetails | null>(null);
   const [detailsState, setDetailsState] = useState<DetailsState>("loading");
   const [submodules, setSubmodules] = useState<string[]>([]);
   const [submodule, setSubmodule] = useState("");
+  const narrow = Grid.useBreakpoint().md === false;
+  // Keep the chosen path visible while checking the contents of a replacement archive.
+  const verifyingSubmodule = Boolean(submodule) && submodules.length === 0;
   const navigate = useNavigate();
-  const { permissions } = useOrgPermissions();
+  const { permissions, loading: checkingPermissions } = useOrgPermissions();
+  const canManage = Boolean(!checkingPermissions && permissions.manageModule && orgid && id && module?.id === id);
+  const action = canManage ? requestedAction : undefined;
+  useEffect(() => {
+    if (!canManage) setAction(undefined);
+  }, [canManage]);
+
+  // Ant renders the menu in a portal. Keep focus on the trigger when its dialog or menu closes.
+  useEffect(() => {
+    const trigger = manageButton.current;
+    const menu = document.getElementById(menuId);
+    if (!action && !menuOpen && (previousAction.current || menu?.contains(document.activeElement))) {
+      trigger?.focus({ preventScroll: true });
+    }
+    previousAction.current = action;
+    if (!menuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== trigger) return;
+      document
+        .getElementById(menuId)
+        ?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+        ?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [menuOpen, menuId, action]);
 
   const selectedVersion = allVersions.find((v) => v.version === version);
   const upgradeTo = recommendedVersion(allVersions.filter((v) => !isPrerelease(v.version)))?.version;
@@ -122,43 +163,50 @@ export const ModuleDetails = ({ organizationName }: Props) => {
   }));
 
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
-    if (!selectedVersion) return;
+    if (action !== "status" || !selectedVersion) return;
     try {
       await axiosInstance.patch(
-        `organization/${orgid}/module/${id}/version/${selectedVersion.id}`,
+        `${modulePath}/version/${selectedVersion.id}`,
         { data: { type: "module_version", id: selectedVersion.id, attributes: status } },
         { headers: { "Content-Type": "application/vnd.api+json" } }
       );
-      setAllVersions((versions) => versions.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
-      const availabilityChanged = (selectedVersion.status === "removed") !== (status.status === "removed");
-      if (module && availabilityChanged && currentVersionId.current === selectedVersion.id) {
-        if (status.status === "removed") {
-          showVersion(module.attributes.registryPath, selectedVersion.version, [{ ...selectedVersion, ...status }]);
-        } else {
-          loadModuleDetails(module.attributes.registryPath, selectedVersion.version, { restoring: true });
-        }
+      // Keep tag and commit metadata from a refresh that completed during the PATCH.
+      // A different row can now occupy the same version, so match only by ID.
+      versionEdits.current += 1;
+      setAllVersions((current) => current.map((v) => (v.id === selectedVersion.id ? { ...v, ...status } : v)));
+      const current = currentSelection.current;
+      if (current?.item.id !== selectedVersion.id) return;
+      if ((current.item.status === "removed") !== (status.status === "removed")) {
+        showVersion(current.path, current.item.version, [{ ...current.item, ...status }]);
       }
-      setVersionStatusOpen(false);
+      setAction((current) => (current === "status" ? undefined : current));
       message.success(versionStatusChangeMessage(selectedVersion.version, status, "module"));
     } catch (err) {
-      message.error("Failed to update version: " + getErrorMessage(err));
+      if (currentSelection.current?.item.id === selectedVersion.id) {
+        message.error("Failed to update version: " + getErrorMessage(err));
+      }
     }
   };
 
   // Removed versions are no longer served by the registry, so there is nothing to load for them.
-  const showVersion = (path: string, selected: string, versions: ModuleVersionItem[]) => {
+  const showVersion = (path: string, selected: string, versions: ModuleVersionItem[], preferredSubmodule = "") => {
     const item = versions.find((v) => v.version === selected);
-    currentVersionId.current = item?.id;
+    const previous = currentSelection.current?.item;
+    const restoring = previous?.status === "removed" && previous.id === item?.id;
+    if (previous && previous.id !== item?.id) {
+      setAction((current) => (current === "status" ? undefined : current));
+    }
+    currentSelection.current = item ? { item, path } : undefined;
     setVersion(selected);
-    setSubmodule("");
+    setSubmodule(selected && item?.status !== "removed" ? preferredSubmodule : "");
     setSubmodules([]);
-    if (!selected || item?.status === "removed") {
+    if (!selected || item?.status === "removed" || !registryHost) {
       detailsRequest.current?.abort();
       setDetails(null);
-      setDetailsState(selected ? "removed" : "pending");
+      setDetailsState(!selected ? "pending" : item?.status === "removed" ? "removed" : "unconfigured");
       return;
     }
-    loadModuleDetails(path, selected);
+    loadModuleDetails(path, selected, { preferredSubmodule, restoring });
   };
 
   const onSelectSubmodule = (name: string) => {
@@ -166,17 +214,55 @@ export const ModuleDetails = ({ organizationName }: Props) => {
     loadModuleDetails(module!.attributes.registryPath, version, { submodule: name });
   };
 
-  // The API only marks the module due; the refresh poller reads its tags within a minute.
-  const checkForNewVersions = () => {
-    axiosInstance
-      .post(apiUrl(`/module/v1/organization/${orgid}/module/${id}/sync`))
-      .then(() => message.success("Version check queued"))
-      .catch((error) => message.error("Failed to queue the version check: " + getErrorMessage(error)));
+  const applySnapshot = ({ data, included }: ModuleDocument) => {
+    if (data.id !== id) throw new Error("The module response does not match this page.");
+    const resources = included ?? [];
+    const versions = resources
+      .filter((item) => item.type === "module_version")
+      .filter((item) => isModuleVersion(item.attributes?.version))
+      .map((item) => ({ id: item.id, ...item.attributes }))
+      .sort((a, b) => compareDefaultVersions(a.version, b.version));
+    setModule(data);
+    setModuleName(data.attributes.name);
+    setVCSProvider(resources.find((item) => item.type === "vcs")?.attributes.vcsType);
+    setAllVersions(versions);
+    return versions;
+  };
+
+  const refreshVersions = (document: ModuleDocument): CheckResult => {
+    const versions = applySnapshot(document);
+    const { registryPath, lastRefreshError } = document.data.attributes;
+    const current = versions.find((v) => v.version === version);
+    if (!current || archiveChanged(current, selectedVersion) || registryPath !== module?.attributes.registryPath) {
+      setAction((current) => (current === "status" ? undefined : current));
+      showVersion(registryPath, current?.version ?? defaultVersion(versions), versions, current ? submodule : "");
+    }
+    if (lastRefreshError) return { failed: true, message: "Could not read versions from the repository." };
+
+    const previous = new Map(allVersions.map((v) => [v.version, v]));
+    const added = versions.filter((v) => v.status !== "removed" && !previous.has(v.version));
+    if (added.length) {
+      return {
+        message: `Found ${added.length} new version${added.length === 1 ? "" : "s"}. The registry may take time to update.`,
+        version: added[0].version,
+      };
+    }
+    const changed =
+      versions.length !== allVersions.length ||
+      versions.some((v) => {
+        const prior = previous.get(v.version);
+        return (
+          archiveChanged(v, prior) || v.status !== prior?.status || v.deprecationMessage !== prior?.deprecationMessage
+        );
+      });
+    return { message: changed ? "Version list updated." : "No version changes." };
   };
 
   const onDelete = () => {
+    if (action !== "delete") return;
+    setAction(undefined);
     axiosInstance
-      .delete(`organization/${orgid}/module/${id}`)
+      .delete(modulePath)
       .then(() => {
         message.success(`Module ${moduleName} deleted`);
         navigate(`/organizations/${orgid}/registry`);
@@ -188,33 +274,36 @@ export const ModuleDetails = ({ organizationName }: Props) => {
 
   useEffect(() => {
     const request = new AbortController();
+    const { signal } = request;
     setLoading(true);
     setError(null);
-    sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid!);
+    sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
     axiosInstance
-      .get(`organization/${orgid}/module/${id}?include=vcs,version`, { signal: request.signal })
-      .then((response) => {
-        if (request.signal.aborted) return;
-        setModule(response.data.data);
-        setModuleName(response.data.data.attributes.name);
-        const versions = setModuleInclude(response.data.included, setVCSProvider, setAllVersions);
-        showVersion(response.data.data.attributes.registryPath, defaultVersion(versions), versions);
+      .get<ModuleDocument>(`${modulePath}?include=vcs,version`, { signal })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        const versions = applySnapshot(data);
+        showVersion(data.data.attributes.registryPath, defaultVersion(versions), versions);
       })
       .catch((err) => {
-        if (!request.signal.aborted) setError(getErrorMessage(err));
+        if (!signal.aborted) setError(getErrorMessage(err));
       })
       .finally(() => {
-        if (!request.signal.aborted) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       });
     return () => {
       request.abort();
-      currentVersionId.current = undefined;
+      currentSelection.current = undefined;
       detailsRequest.current?.abort();
     };
-  }, [orgid, id]);
+  }, [orgid, modulePath]);
 
   // The registry unpacks the module archive and parses the HCL; the browser only renders the result.
-  const loadModuleDetails = (path: string, version: string, { submodule = "", restoring = false } = {}) => {
+  const loadModuleDetails = (
+    path: string,
+    version: string,
+    { submodule = "", preferredSubmodule = "", restoring = false } = {}
+  ) => {
     detailsRequest.current?.abort();
     const request = new AbortController();
     detailsRequest.current = request;
@@ -224,16 +313,25 @@ export const ModuleDetails = ({ organizationName }: Props) => {
     request.signal.addEventListener("abort", () => clearTimeout(retry), { once: true });
     const read = (attempt: number) => {
       if (request.signal.aborted) return;
-      axiosInstance
+      axiosAuxiliary
         .get<ModuleDetails>(`${window._env_.REACT_APP_REGISTRY_URI}/terraform/modules/v1/${path}/${version}/details`, {
           signal: request.signal,
+          auxClass: "module-details",
           params: submodule ? { submodule } : undefined,
         })
         .then((resp) => {
           if (request.signal.aborted) return;
+          if (!submodule) {
+            setSubmodules(resp.data.submodules);
+            // A moved tag may have changed the archive. Restore the submodule only if it still exists.
+            if (preferredSubmodule && resp.data.submodules.includes(preferredSubmodule)) {
+              loadModuleDetails(path, version, { submodule: preferredSubmodule });
+              return;
+            }
+            setSubmodule("");
+          }
           setDetails(resp.data);
           setDetailsState("ready");
-          if (submodule === "") setSubmodules(resp.data.submodules);
         })
         .catch((error) => {
           if (request.signal.aborted) return;
@@ -248,11 +346,9 @@ export const ModuleDetails = ({ organizationName }: Props) => {
     read(0);
   };
 
-  const registryHost = registryHostname();
   const attributes = module?.attributes;
-  const address = attributes
-    ? `${registryHost}/${attributes.registryPath}${submodule ? `//modules/${submodule}` : ""}`
-    : "";
+  const rootAddress = attributes && registryHost ? `${registryHost}/${attributes.registryPath}` : "";
+  const address = rootAddress && submodule ? `${rootAddress}//modules/${submodule}` : rootAddress;
   const snippet = `module "${moduleBlockLabel(submodule || moduleName)}" {
   source  = "${address}"
   version = "${version}"
@@ -275,8 +371,39 @@ export const ModuleDetails = ({ organizationName }: Props) => {
     detailsState === "ready" && details ? (
       render(details)
     ) : (
-      <span className="registry-tab-empty">{UNAVAILABLE[detailsState as Exclude<DetailsState, "ready">]}</span>
+      <span className="registry-tab-empty">
+        {UNAVAILABLE[detailsState as Exclude<DetailsState, "ready">]}
+        {detailsState === "failed" && attributes && selectedVersion?.status !== "removed" && (
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              loadModuleDetails(
+                attributes.registryPath,
+                version,
+                verifyingSubmodule ? { preferredSubmodule: submodule } : { submodule }
+              )
+            }
+          >
+            Retry module details
+          </Button>
+        )}
+      </span>
     );
+
+  const submoduleSelect = submodules.length > 0 && (
+    <Select
+      aria-label="Submodule"
+      className="registry-submodule"
+      value={submodule}
+      onChange={onSelectSubmodule}
+      options={[
+        { value: "", label: "Root module" },
+        ...submodules.map((name) => ({ value: name, label: `modules/${name}` })),
+      ]}
+      showSearch
+    />
+  );
 
   const count = (label: string, items?: unknown[]) => (items?.length ? `${label} (${items.length})` : label);
 
@@ -302,16 +429,19 @@ export const ModuleDetails = ({ organizationName }: Props) => {
             </span>
             <div className="registry-detail-title">
               <Typography.Title level={2}>{moduleName}</Typography.Title>
-              <span className="registry-detail-address">
-                {renderRegistryAddress(address)}
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CopyOutlined />}
-                  aria-label="Copy module address"
-                  onClick={() => copy(address, "Module address")}
-                />
-              </span>
+              {address && (
+                <span className="registry-detail-address">
+                  {renderRegistryAddress(address)}
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CopyOutlined />}
+                    aria-label="Copy module address"
+                    disabled={verifyingSubmodule}
+                    onClick={() => copy(address, "Module address")}
+                  />
+                </span>
+              )}
             </div>
             <div className="registry-detail-actions">
               <Select
@@ -324,38 +454,67 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                 options={versionOptions}
               />
               <Dropdown
+                open={menuOpen}
+                onOpenChange={setMenuOpen}
                 trigger={["click"]}
                 menu={{
+                  id: menuId,
+                  onClick: ({ domEvent }) => {
+                    // Enter opens the dialog on keydown. Consume it before the browser can click the focused Close button.
+                    if (domEvent.type === "keydown") domEvent.preventDefault();
+                  },
                   items: [
-                    ...(permissions.manageModule && selectedVersion
+                    ...(canManage
                       ? [
-                          {
-                            key: "versionStatus",
-                            label: `Change status of version ${version}…`,
-                            onClick: () => setVersionStatusOpen(true),
-                          },
+                          ...(selectedVersion
+                            ? [
+                                {
+                                  key: "status",
+                                  label: (
+                                    <span className="registry-module-status-label">
+                                      Change status of version {version}…
+                                    </span>
+                                  ),
+                                  onClick: () => setAction("status"),
+                                },
+                              ]
+                            : []),
                           { type: "divider" as const },
                         ]
                       : []),
                     {
                       key: "delete",
                       danger: true,
-                      icon: <DeleteOutlined />,
-                      disabled: !permissions.manageModule,
-                      label: permissions.manageModule ? (
+                      icon: <DeleteOutlined aria-hidden="true" />,
+                      disabled: !canManage,
+                      label: canManage ? (
                         "Delete module"
                       ) : (
                         <Tooltip title="You need the Manage modules permission to delete this module." placement="left">
                           <span>Delete module</span>
                         </Tooltip>
                       ),
-                      onClick: () => setDeleteOpen(true),
+                      onClick: () => {
+                        if (canManage) setAction("delete");
+                      },
                     },
                   ],
                 }}
               >
-                <Button icon={<SettingOutlined />}>
-                  Manage module <DownOutlined />
+                <Button
+                  ref={manageButton}
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  aria-controls={menuOpen ? menuId : undefined}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setMenuOpen(true);
+                    }
+                  }}
+                  icon={<SettingOutlined aria-hidden="true" />}
+                >
+                  Manage module <DownOutlined aria-hidden="true" />
                 </Button>
               </Dropdown>
             </div>
@@ -399,6 +558,8 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                     Version {version} is no longer served by the registry.
                     {upgradeTo ? ` Use version ${upgradeTo} instead.` : ""}
                   </Typography.Paragraph>
+                ) : !registryHost ? (
+                  <Typography.Paragraph type="secondary">{REGISTRY_ADDRESS_MISSING}</Typography.Paragraph>
                 ) : (
                   <>
                     <Typography.Paragraph type="secondary">
@@ -409,10 +570,18 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                         ? ` Version ${version} is deprecated; consider version ${upgradeTo}.`
                         : ""}
                     </Typography.Paragraph>
+                    {verifyingSubmodule && (
+                      <Typography.Paragraph type="secondary">
+                        {detailsState === "failed"
+                          ? "Retry module details to confirm the submodule before copying."
+                          : "Checking the selected submodule…"}
+                      </Typography.Paragraph>
+                    )}
                     <pre className="registry-snippet">{snippet}</pre>
                     <Button
                       type="primary"
                       icon={<CopyOutlined aria-hidden="true" />}
+                      disabled={verifyingSubmodule}
                       onClick={() => copy(snippet, "Configuration")}
                     >
                       Copy configuration
@@ -429,25 +598,12 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                 )}
               </section>
 
-              <section className="registry-section">
+              <section className="registry-section" hidden={!registryHost}>
+                {narrow && submoduleSelect}
                 <Tabs
                   className="registry-tabs"
                   defaultActiveKey="readme"
-                  tabBarExtraContent={
-                    submodules.length > 0 && (
-                      <Select
-                        aria-label="Submodule"
-                        className="registry-submodule"
-                        value={submodule}
-                        onChange={onSelectSubmodule}
-                        options={[
-                          { value: "", label: "Root module" },
-                          ...submodules.map((name) => ({ value: name, label: `modules/${name}` })),
-                        ]}
-                        showSearch
-                      />
-                    )
-                  }
+                  tabBarExtraContent={!narrow && submoduleSelect}
                   items={[
                     {
                       key: "readme",
@@ -626,10 +782,15 @@ export const ModuleDetails = ({ organizationName }: Props) => {
                   <span title={attributes.lastRefresh ?? undefined}>
                     {attributes.lastRefresh ? relativeTime(attributes.lastRefresh) : "Not yet"}
                   </span>
-                  {permissions.manageModule && (
-                    <Button type="link" size="small" className="registry-rail-action" onClick={checkForNewVersions}>
-                      Check for new versions
-                    </Button>
+                  {canManage && (
+                    <ModuleVersionCheck
+                      versionEdits={versionEdits}
+                      path={modulePath}
+                      selected={version}
+                      lastRevision={attributes.refreshRevision}
+                      onView={(v) => showVersion(attributes.registryPath, v, allVersions)}
+                      onRefresh={refreshVersions}
+                    />
                   )}
                 </li>
                 {(attributes.updatedDate || attributes.createdDate) && (
@@ -647,31 +808,30 @@ export const ModuleDetails = ({ organizationName }: Props) => {
       )}
       {selectedVersion && (
         <VersionStatusModal
-          open={versionStatusOpen}
+          open={action === "status"}
           version={selectedVersion.version}
           kind="module"
           status={selectedVersion}
-          onCancel={() => setVersionStatusOpen(false)}
+          onCancel={() => setAction(undefined)}
           onSave={saveVersionStatus}
         />
       )}
       <DeleteConfirmationModal
-        open={deleteOpen}
+        open={action === "delete"}
         title="Delete module"
         okText="Delete module"
         confirmValue={moduleName}
         message={
           <>
-            This permanently deletes the <strong>{moduleName}</strong> module and all {allVersions.length} of its
-            versions from the {organizationName} registry. Configurations that use <code>{address}</code> fail on their
-            next init. This cannot be undone.
+            This permanently deletes the <strong>{moduleName}</strong> module
+            {allVersions.length === 1 && " and its only version"}
+            {allVersions.length > 1 && ` and all ${allVersions.length} versions`} from the {organizationName} registry.
+            Configurations that use {rootAddress ? <code>{rootAddress}</code> : "this module"} will fail when they next
+            download it. This cannot be undone.
           </>
         }
-        onConfirm={() => {
-          setDeleteOpen(false);
-          onDelete();
-        }}
-        onCancel={() => setDeleteOpen(false)}
+        onConfirm={onDelete}
+        onCancel={() => setAction(undefined)}
       />
     </PageWrapper>
   );
@@ -695,23 +855,14 @@ function repositoryPath(url: string): string {
   }
 }
 
-function setModuleInclude(
-  includes: any[],
-  setVCSProvider: React.Dispatch<React.SetStateAction<VcsType | undefined>>,
-  setAllVersions: React.Dispatch<React.SetStateAction<ModuleVersionItem[]>>
-): ModuleVersionItem[] {
-  const versions: ModuleVersionItem[] = [];
-  (includes ?? []).forEach((element: any) => {
-    if (element.type === "vcs") {
-      setVCSProvider(element.attributes.vcsType);
-    }
-    if (element.type === "module_version" && isModuleVersion(element.attributes?.version)) {
-      versions.push({ id: element.id, ...element.attributes });
-    }
-  });
-  versions.sort((a, b) => compareDefaultVersions(a.version, b.version));
-  setAllVersions(versions);
-  return versions;
+function archiveChanged(version: ModuleVersionItem, previous?: ModuleVersionItem): boolean {
+  return (
+    !previous ||
+    version.id !== previous.id ||
+    version.commit !== previous.commit ||
+    version.gitTag !== previous.gitTag ||
+    (version.status === "removed") !== (previous.status === "removed")
+  );
 }
 
 // A prior API may still name a removed or preview version as latest. Use the current rows.

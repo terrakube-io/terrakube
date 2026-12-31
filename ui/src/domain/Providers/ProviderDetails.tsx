@@ -41,7 +41,7 @@ import {
   updateVersionProtocols,
   updateVersionStatus,
 } from "./providerService";
-import { providerConfiguration } from "./providerConfiguration";
+import { providerAddressHint, providerConfiguration } from "./providerConfiguration";
 import { ProviderModel } from "./types";
 import {
   isInstallableVersion,
@@ -53,7 +53,7 @@ import {
   VersionInfo,
 } from "./versionInfo";
 import { buildDocsPath } from "./docs/docsNav";
-import { CustomProviderTag } from "./ProviderList";
+import { CustomProviderTag } from "./CustomProviderTag";
 import HostedVersionsTable from "./components/HostedVersionsTable";
 import ProviderActivity from "./components/ProviderActivity";
 import PublishVersionDrawer from "./components/PublishVersionDrawer";
@@ -378,7 +378,7 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
                 </Typography.Title>
                 {!configuration ? (
                   <Typography.Paragraph type="secondary" role="status">
-                    The provider address will appear once the organization name loads.
+                    {providerAddressHint(organizationName)}
                   </Typography.Paragraph>
                 ) : selected?.status === "removed" ? (
                   <Typography.Paragraph type="secondary">
@@ -587,10 +587,8 @@ const ProviderPage = ({ organizationName, orgid, providerid }: Props & Params) =
             message={
               <>
                 This deletes version <strong>{deleteVersionTarget?.versionNumber}</strong> with its packages, checksums
-                file, signature, and documentation. Workspaces that use this version will fail at <code>init</code>;
-                consider deprecating it first. If this version number is published again with different content,
-                configurations whose lock file recorded the old checksums fail until they update their lock file (
-                <code>terraform init -upgrade</code>).
+                file, signature, and documentation. Workspaces pinned to this version may fail at <code>init</code>.
+                Consider deprecating it first. Keep the lock file. Publish changed packages under a new version.
               </>
             }
             onConfirm={() => {

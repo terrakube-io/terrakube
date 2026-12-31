@@ -2,6 +2,7 @@ package io.terrakube.api.repository;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
@@ -17,6 +18,11 @@ import io.terrakube.api.rs.webhook.RepoWebhookDeliveryStatus;
 // Hibernate's first-level cache, so without clearing, an entity already loaded in the caller's
 // persistence context would keep showing its pre-update values on a subsequent find/query.
 public interface RepoWebhookDeliveryRepository extends JpaRepository<RepoWebhookDelivery, UUID> {
+
+    @Query("SELECT d.id FROM repo_webhook_delivery d "
+            + "WHERE d.repoWebhook.id = :repoWebhookId AND d.deliveryKey = :deliveryKey")
+    Optional<UUID> findDeliveryIdByKey(@Param("repoWebhookId") UUID repoWebhookId,
+            @Param("deliveryKey") String deliveryKey);
 
     // Atomic claim: flips PENDING -> PROCESSING and bumps bookkeeping in one statement, so two
     // concurrent callers on the same row (the immediate post-accept dispatch racing the poller)
@@ -67,13 +73,15 @@ public interface RepoWebhookDeliveryRepository extends JpaRepository<RepoWebhook
             @Param("maxAttempts") int maxAttempts, @Param("note") String note,
             @Param("cutoffQueriedAt") Date cutoffQueriedAt);
 
-    // Retention sweep: only ever targets rows in a terminal state (PROCESSED/FAILED) older than
-    // the cutoff - a row still PENDING/PROCESSING is mid-flight regardless of age and must never
-    // be deleted out from under the dispatch pipeline.
+    // Retention sweep: remove sensitive request data from old terminal rows, but preserve the row's
+    // deliveryKey so replay protection outlives payload retention. PENDING/PROCESSING rows remain
+    // untouched because dispatch may still need their payload and headers.
     @Modifying(clearAutomatically = true)
-    @Query("DELETE FROM repo_webhook_delivery d WHERE d.status IN :terminalStatuses AND d.createdDate < :cutoff")
-    int deleteTerminalRowsCreatedBefore(@Param("terminalStatuses") List<RepoWebhookDeliveryStatus> terminalStatuses,
-            @Param("cutoff") Date cutoff);
+    @Query("UPDATE repo_webhook_delivery d SET d.payload = NULL, d.headers = NULL, d.lastError = NULL, "
+            + "d.updatedDate = :now WHERE d.status IN :terminalStatuses AND d.createdDate < :cutoff "
+            + "AND (d.payload IS NOT NULL OR d.headers IS NOT NULL OR d.lastError IS NOT NULL)")
+    int redactTerminalRowsCreatedBefore(@Param("terminalStatuses") List<RepoWebhookDeliveryStatus> terminalStatuses,
+            @Param("cutoff") Date cutoff, @Param("now") Date now);
 
     // Backs the webhook.delivery.queue.depth/oldest.age.seconds Micrometer gauges (see
     // RepoWebhookDeliveryMetrics).

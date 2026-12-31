@@ -1,5 +1,8 @@
 package io.terrakube.api.plugin.scheduler.job.tcl;
 
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
+import io.terrakube.common.vcs.OriginScopedCredentialsProvider;
+import org.eclipse.jgit.transport.URIish;
 import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.vcs.OAuthTokenReader;
 import io.terrakube.api.plugin.metrics.JobOutcomeMetrics;
@@ -221,7 +224,7 @@ public class TclService {
         try {
             // Resolve credentials before allocating a checkout directory on every retry.
             CredentialsProvider credentials = vcsId == null || vcsId.isEmpty()
-                    ? null : setupImportCredentials(organization, vcsId);
+                    ? null : setupImportCredentials(organization, vcsId, repository);
             File importFolder = generateImportFolder();
             log.info("Get commands text");
             String commandsText = getCommandList(repository, branch, folder, importFolder, credentials);
@@ -277,7 +280,7 @@ public class TclService {
         return commandList;
     }
 
-    private CredentialsProvider setupImportCredentials(Organization organization, String vcsId) {
+    private CredentialsProvider setupImportCredentials(Organization organization, String vcsId, String repository) {
         CredentialsProvider importCredentialProvider = null;
         Vcs vcs = vcsRepository.findById(UUID.fromString(vcsId)).orElse(null);
         if (vcs == null || organization == null || organization.getId() == null
@@ -285,6 +288,9 @@ public class TclService {
             log.error("VCS {} for template import does not belong to job organization {}",
                     vcsId, organization != null ? organization.getId() : "null");
             throw new IllegalStateException("VCS for template import does not belong to the job organization");
+        }
+        if (!VcsApiUrlValidator.isAllowedGitSource(vcs, repository)) {
+            throw new IllegalStateException("Import repository does not match the VCS connection origin");
         }
         log.info("Import using VCS id: {}", vcs.getId());
         switch (vcs.getVcsType().toString()) {
@@ -308,7 +314,12 @@ public class TclService {
                 importCredentialProvider = null;
                 break;
         }
-        return importCredentialProvider;
+        try {
+            return importCredentialProvider == null ? null
+                    : new OriginScopedCredentialsProvider(importCredentialProvider, new URIish(repository));
+        } catch (java.net.URISyntaxException e) {
+            throw new IllegalStateException("Invalid import repository URL", e);
+        }
     }
 
     private File generateImportFolder() {

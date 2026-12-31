@@ -1,5 +1,6 @@
 package io.terrakube.api.rs.hooks.workspace;
 
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
@@ -67,7 +68,7 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
                             String fieldName = optional.get().getFieldName();
                             if ("name".equals(fieldName)) {
                                 validateWorkspaceNameConflict(workspace);
-                            } else if ("agent".equals(fieldName) || "vcs".equals(fieldName) || "ssh".equals(fieldName) || "moduleSshKey".equals(fieldName) || "project".equals(fieldName) || "organization".equals(fieldName)) {
+                            } else if ("source".equals(fieldName) || "agent".equals(fieldName) || "vcs".equals(fieldName) || "ssh".equals(fieldName) || "moduleSshKey".equals(fieldName) || "project".equals(fieldName) || "organization".equals(fieldName)) {
                                 validateWorkspaceRelationships(workspace);
                             } else if ("globalRemoteState".equals(fieldName) || "projectRemoteState".equals(fieldName)) {
                                 validateStateSharing(workspace);
@@ -215,6 +216,10 @@ public class WorkspaceManageHook implements LifeCycleHook<Workspace> {
             if (vcsOrgId == null || !orgId.equals(vcsOrgId)) {
                 throw new WorkspaceManagementException(HttpStatus.FORBIDDEN.value(),
                         "VCS does not belong to the workspace organization");
+            }
+            if (!VcsApiUrlValidator.isAllowedGitSource(workspace.getVcs(), workspace.getSource())) {
+                throw new WorkspaceManagementException(HttpStatus.BAD_REQUEST.value(),
+                        "Workspace source does not match the VCS connection origin");
             }
         }
         if (workspace.getSsh() != null) {

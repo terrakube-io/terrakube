@@ -8,11 +8,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.repository.ModuleRepository;
 import io.terrakube.api.rs.module.Module;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.equalTo;
 
 class ModuleSyncControllerTests extends ServerApplicationTests {
 
@@ -51,6 +53,21 @@ class ModuleSyncControllerTests extends ServerApplicationTests {
     @Test
     void moduleManagerMarksTheModuleDue() {
         assertThat(sync(generatePAT("TERRAKUBE_DEVELOPERS"), ORGANIZATION_ID)).isEqualTo(HttpStatus.ACCEPTED.value());
+        assertThat(nextRefresh()).isNull();
+    }
+
+    @Test
+    void queuedResponseMatchesTheLastCommittedRevisionInElide(@Autowired ModuleRefreshTransactions transactions) {
+        transactions.recordFailure(moduleId, nextRefresh(), "test failure");
+        String path = "/organization/" + ORGANIZATION_ID + "/module/" + moduleId;
+        String auth = "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS");
+        given().header("Authorization", auth)
+                .when().post("/module/v1" + path + "/sync")
+                .then().statusCode(202).header("Cache-Control", "no-store")
+                .body("refreshRevision", equalTo(1));
+        given().header("Authorization", auth)
+                .when().get("/api/v1" + path)
+                .then().statusCode(200).body("data.attributes.refreshRevision", equalTo(1));
         assertThat(nextRefresh()).isNull();
     }
 

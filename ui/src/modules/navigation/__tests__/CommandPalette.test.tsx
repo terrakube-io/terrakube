@@ -1,10 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import CommandPalette from "../CommandPalette";
+import { recentStorageKey } from "../paletteModel";
 import { openCommandPalette } from "../openPalette";
 import * as service from "../navigationService";
 import { confirmApprove } from "@/modules/inbox/confirmApprove";
 import { approveRuns, findWaitingRuns } from "@/modules/projects/bulkWorkspaceActions";
+
+const mockProfile = { iss: "https://id.example.test", sub: "alice" };
+jest.mock("@/config/authConfig", () => ({
+  useAuth: () => ({ isAuthenticated: true, user: { profile: mockProfile } }),
+}));
 
 jest.mock("../navigationService");
 jest.mock("@/modules/inbox/confirmApprove", () => ({ confirmApprove: jest.fn() }));
@@ -43,6 +49,7 @@ describe("CommandPalette", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    mockProfile.sub = "alice";
     mocked.searchOrganization.mockResolvedValue({ projects: [], workspaces: [] });
     // clearAllMocks keeps what a test set, so a waiting run from one test would be there in the next.
     (findWaitingRuns as jest.Mock).mockReset();
@@ -332,10 +339,64 @@ describe("CommandPalette", () => {
     expect(options[options.length - 1]).toHaveAttribute("aria-selected", "true");
   });
 
+  it("does not adopt unowned recent workspaces from an older version", async () => {
+    const entry = {
+      key: "workspace:w1",
+      kind: "workspace",
+      title: "Old workspace",
+      to: `/organizations/${ORG_A}/workspaces/w1`,
+    };
+    localStorage.setItem("terrakube-palette-recent", JSON.stringify([entry]));
+    renderPalette();
+    openWithKeyboard();
+    expect(await screen.findByRole("combobox", { name: "Search" })).toBeInTheDocument();
+    expect(screen.queryByText("Old workspace")).not.toBeInTheDocument();
+  });
+
+  it("clears the open search on account change and restores only the returning user's recents", async () => {
+    const palette = (organizations = orgs) => (
+      <MemoryRouter initialEntries={[`/organizations/${ORG_A}/projects`]}>
+        <CommandPalette organizations={organizations} />
+      </MemoryRouter>
+    );
+    mocked.searchOrganization.mockImplementation(async (id) => ({
+      projects: [],
+      workspaces: id === ORG_A ? [{ id: "w1", name: "ledger-db" }] : [],
+    }));
+    const { rerender } = render(palette());
+    openWithKeyboard();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Search" }), { target: { value: "ledger" } });
+    fireEvent.click(await screen.findByRole("option", { name: /ledger-db/ }));
+    openWithKeyboard();
+    expect(await screen.findByRole("option", { name: /ledger-db/ })).toBeInTheDocument();
+
+    mockProfile.sub = "bob";
+    rerender(palette());
+    expect(screen.queryByRole("combobox", { name: "Search" })).not.toBeInTheDocument();
+    openWithKeyboard();
+    await screen.findByRole("combobox", { name: "Search" });
+    expect(screen.queryByText("ledger-db")).not.toBeInTheDocument();
+    mockProfile.sub = "alice";
+    rerender(palette([orgs[1]]));
+    openWithKeyboard();
+    await screen.findByRole("combobox", { name: "Search" });
+    expect(screen.queryByText("ledger-db")).not.toBeInTheDocument();
+    rerender(palette());
+    expect(await screen.findByRole("option", { name: /ledger-db/ })).toBeInTheDocument();
+  });
+
   it("offers what was opened before when the box is empty", async () => {
     localStorage.setItem(
-      "terrakube-palette-recent",
-      JSON.stringify([{ key: "workspace:w9", kind: "workspace", title: "recent-one", subtitle: "JXP", to: "/x" }])
+      recentStorageKey(JSON.stringify([mockProfile.iss, mockProfile.sub])),
+      JSON.stringify([
+        {
+          key: "workspace:w9",
+          kind: "workspace",
+          title: "recent-one",
+          subtitle: "JXP",
+          to: `/organizations/${ORG_A}/workspaces/w9`,
+        },
+      ])
     );
     renderPalette();
 
@@ -352,7 +413,9 @@ describe("CommandPalette", () => {
     fireEvent.change(input, { target: { value: "ledger" } });
     fireEvent.click(await screen.findByRole("option", { name: /ledger-db/ }));
 
-    expect(JSON.parse(localStorage.getItem("terrakube-palette-recent") ?? "[]")[0]).toMatchObject({
+    expect(
+      JSON.parse(localStorage.getItem(recentStorageKey(JSON.stringify([mockProfile.iss, mockProfile.sub]))) ?? "[]")[0]
+    ).toMatchObject({
       title: "ledger-db",
     });
   });

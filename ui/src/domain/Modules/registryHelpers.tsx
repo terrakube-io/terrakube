@@ -2,6 +2,8 @@ import { CloudOutlined } from "@ant-design/icons";
 import { FaAws, FaGoogle } from "@/config/iconList";
 import { VscAzure } from "react-icons/vsc";
 
+export const REGISTRY_ADDRESS_MISSING = "Ask your administrator to configure the registry address.";
+
 // Logos take the text color of their tile so they stay visible in both themes.
 export function providerIcon(provider?: string) {
   switch (provider?.toLowerCase()) {
@@ -26,11 +28,12 @@ export function moduleBlockLabel(name: string): string {
   return /^[A-Za-z_]/.test(label) ? label : `module_${label}`;
 }
 
-export function registryHostname(): string {
+export function registryHostname(fallback = "registry.example.com"): string {
   try {
-    return new URL(window._env_.REACT_APP_REGISTRY_URI).host;
+    const uri = new URL(window._env_.REACT_APP_REGISTRY_URI);
+    return uri.protocol === "https:" || uri.protocol === "http:" ? uri.host : fallback;
   } catch {
-    return "registry.example.com";
+    return fallback;
   }
 }
 
@@ -51,10 +54,11 @@ export function renderRegistryAddress(address: string) {
  * Returns the description without it, and the URL with its owner/repo label.
  */
 export function parseProviderDescription(description = "") {
-  const match = description.match(/https?:\/\/[^\s]+/)?.[0];
-  const text = (match ? description.replace(match, "") : description).replace(/Source:?\s*/i, "").trim();
+  const match =
+    description.match(/(?:\bSource:\s*|^Source\s+)(https?:\/\/\S+)/i) ?? description.match(/(https?:\/\/\S+)/i);
+  const text = (match ? description.replace(match[0], "") : description).trim();
   // A clone URL ("…/repo.git") is not a page; links such as "/issues" are built on top of it.
-  const url = match?.replace(/\/+$/, "").replace(/\.git$/, "");
+  const url = match?.[1].replace(/\/+$/, "").replace(/\.git$/, "");
   let label = "";
   if (url) {
     try {

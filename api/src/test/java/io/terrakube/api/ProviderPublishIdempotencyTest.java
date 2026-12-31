@@ -133,12 +133,18 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
         upload(release, release.checksumsName()).statusCode(HttpStatus.CREATED.value());
 
         upload(other, other.checksumsName()).statusCode(HttpStatus.CONFLICT.value())
-                .body("errors[0].code", equalTo("version_exists"));
+                .body("errors[0].code", equalTo("version_exists"))
+                .body("errors[0].meta.file", equalTo(other.checksumsName()))
+                .body("errors[0].detail", equalTo("Version 1.3.0 already exists with a different checksums file. "
+                        + "Retry with the original file or publish changes under a new version."));
         upload(release, release.signatureName()).statusCode(HttpStatus.CREATED.value());
         upload(generatePAT(MANAGER), provider.getName(), "1.3.0", release.signatureName(),
                 second.sign(release.file(release.checksumsName())))
                 .statusCode(HttpStatus.CONFLICT.value())
-                .body("errors[0].code", equalTo("version_exists"));
+                .body("errors[0].code", equalTo("version_exists"))
+                .body("errors[0].meta.file", equalTo(release.signatureName()))
+                .body("errors[0].detail", equalTo("Version 1.3.0 already exists with a different signature. "
+                        + "Retry with the original file or publish changes under a new version."));
         assertThat(versionRepository.findByProviderIdAndVersionNumber(provider.getId(), "1.3.0").orElseThrow()
                 .getSigningKey().getKeyId()).isEqualTo(signer.keyId());
     }
@@ -154,7 +160,10 @@ class ProviderPublishIdempotencyTest extends ProviderPublishTestBase {
         versionRepository.saveAndFlush(version);
 
         upload(release, release.signatureName()).statusCode(HttpStatus.CONFLICT.value())
-                .body("errors[0].code", equalTo("version_removed"));
+                .body("errors[0].code", equalTo("version_removed"))
+                .body("errors[0].meta.file", equalTo(release.signatureName()))
+                .body("errors[0].detail", equalTo("Version 1.4.0 is removed. Restore it to retry the original files. "
+                        + "Publish changes under a new version."));
         upload(release, release.checksumsName()).statusCode(HttpStatus.CONFLICT.value())
                 .body("errors[0].code", equalTo("version_removed"));
 

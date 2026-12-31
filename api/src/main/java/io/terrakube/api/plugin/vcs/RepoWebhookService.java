@@ -7,6 +7,7 @@ import java.security.NoSuchAlgorithmException;
 import java.text.ParseException;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +51,7 @@ import io.terrakube.api.rs.workspace.Workspace;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -219,10 +221,10 @@ public class RepoWebhookService {
     // uninitialized proxy and throwing LazyInitializationException on every delivery. This is safe
     // for the immediate-dispatch ordering: a Spring transactional proxy commits the transaction
     // (including repoWebhookDeliveryTransactions.enqueue()'s nested, REQUIRED-propagation insert)
-    // before returning control to the caller, so by the time WebHookController receives the
-    // deliveryId and calls dispatchAsync, the enqueue is already committed and visible.
+    // before returning control to the caller. Only a newly committed delivery needs dispatch.
     @Transactional
-    public UUID acceptV2Webhook(String repoWebhookId, String jsonPayload, Map<String, String> headers) {
+    public RepoWebhookDeliveryTransactions.EnqueueResult acceptV2Webhook(
+            String repoWebhookId, String jsonPayload, Map<String, String> headers) {
         // HTTP header names are case-insensitive; downstream verification looks them up in lowercase.
         headers = WebhookHeaders.caseInsensitive(headers);
         RepoWebhook repoWebhook = repoWebhookRepository.findById(UUID.fromString(repoWebhookId))
@@ -252,12 +254,24 @@ public class RepoWebhookService {
         }
 
         String headersJson;
+        String deliveryKey;
         try {
             headersJson = objectMapper.writeValueAsString(headers);
+            // Header delivery identifiers are not covered by every provider's authentication
+            // scheme. Fingerprinting only canonical payload data prevents a replay from bypassing
+            // deduplication by changing an unsigned header or JSON object member order.
+            Object payload = objectMapper.readValue(jsonPayload, Object.class);
+            String canonicalPayload = objectMapper.writer()
+                    .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsString(payload);
+            deliveryKey = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(canonicalPayload.getBytes(StandardCharsets.UTF_8)));
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize webhook headers", e);
+            throw new IllegalStateException("Failed to canonicalize webhook delivery", e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
         }
-        return repoWebhookDeliveryTransactions.enqueue(repoWebhook, jsonPayload, headersJson);
+        return repoWebhookDeliveryTransactions.enqueue(repoWebhook, jsonPayload, headersJson, deliveryKey);
     }
 
     public void processClaimedDelivery(RepoWebhook repoWebhook, String jsonPayload, Map<String, String> headers) {

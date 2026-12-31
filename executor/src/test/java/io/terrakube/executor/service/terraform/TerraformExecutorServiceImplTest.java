@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -193,6 +194,42 @@ class TerraformExecutorServiceImplTest {
         assertEquals(1, result.getExitCode());
         org.junit.jupiter.api.Assertions.assertNull(terraformJob.getExecutionDurationMs());
         verify(terraformClient, never()).planDetailExitCode(any(TerraformProcessData.class), any(Consumer.class), any());
+    }
+
+    @Test
+    void sshPrivateKeyExistsOnlyForInitAndNotPlan() throws Exception {
+        TerraformExecutorServiceImpl subject = spy(subject());
+        TerraformJob terraformJob = createJob();
+        terraformJob.stageInitSshPrivateKey("module-private-key");
+        AtomicReference<Path> keyPath = new AtomicReference<>();
+
+        TerraformDownloader downloader = Mockito.mock(TerraformDownloader.class);
+        when(terraformClient.createTerraformDownloader()).thenReturn(downloader);
+        when(downloader.resolveTerraformVersion("1.9.0")).thenReturn("1.9.0");
+        when(binaryCacheRecoveryService.resolve("1.9.0", false)).thenReturn(
+                new BinaryCacheRecoveryService.Resolution(new File(tempDir.toFile(), "terraform"), true, "local"));
+        when(terraformClient.init(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenAnswer(invocation -> {
+                    File key = invocation.<TerraformProcessData>getArgument(0).getSshFile();
+                    assertNotNull(key);
+                    keyPath.set(key.toPath());
+                    assertFalse(key.toPath().startsWith(tempDir));
+                    assertEquals("module-private-key\n", Files.readString(key.toPath()));
+                    return CompletableFuture.completedFuture(true);
+                });
+        TerraformClient jsonPlanClient = Mockito.mock(TerraformClient.class);
+        when(jsonPlanClient.planDetailExitCode(any(TerraformProcessData.class), any(Consumer.class), any()))
+                .thenAnswer(invocation -> {
+                    assertNull(invocation.<TerraformProcessData>getArgument(0).getSshFile());
+                    return CompletableFuture.completedFuture(0);
+                });
+        doReturn(jsonPlanClient).when(subject).buildJsonEnabledPlanClient();
+
+        subject.plan(terraformJob, tempDir.toFile(), false);
+
+        assertNotNull(keyPath.get());
+        assertFalse(Files.exists(keyPath.get()));
+        assertNull(terraformJob.takeInitSshPrivateKey());
     }
 
     @Test

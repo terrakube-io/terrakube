@@ -81,7 +81,9 @@ public class CanonicalPathForwardFilter extends OncePerRequestFilter {
         FilterRegistrationBean<CanonicalPathForwardFilter> canonicalPathForwardFilter() {
             FilterRegistrationBean<CanonicalPathForwardFilter> bean =
                     new FilterRegistrationBean<>(new CanonicalPathForwardFilter());
-            bean.setOrder(Ordered.HIGHEST_PRECEDENCE);
+            // Leave the absolute highest order to pre-dispatch request guards, including the
+            // webhook body cap that must run before this filter forwards /api/webhook aliases.
+            bean.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
             bean.setDispatcherTypes(DispatcherType.REQUEST);
             // No URL pattern: the container matches patterns on the normalized path, which would let
             // raw paths such as /api/..;/actuator bypass the checks above.

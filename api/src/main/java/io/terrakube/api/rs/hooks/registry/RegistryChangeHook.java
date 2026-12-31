@@ -9,6 +9,7 @@ import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.security.request.RequestScopedMemo;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.module.Module;
+import io.terrakube.api.rs.module.ModuleShare;
 import io.terrakube.api.rs.provider.Provider;
 import io.terrakube.api.rs.provider.implementation.Implementation;
 import io.terrakube.api.rs.provider.implementation.Version;
@@ -39,6 +40,11 @@ public class RegistryChangeHook implements LifeCycleHook<Object> {
             return;
         }
         switch (resource) {
+            case ModuleShare share -> {
+                if (share.getModule() != null) {
+                    moduleChanged(share.getModule(), phase, Optional.empty());
+                }
+            }
             case Version version -> providerChanged(version.getProvider());
             case Implementation platform -> {
                 if (platform.getVersion() != null) {

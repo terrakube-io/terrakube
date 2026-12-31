@@ -83,6 +83,7 @@ class ConfigurationPropertiesBindingTest {
                         "io.terrakube.webhook.poller.stuckProcessingThresholdMinutes=10",
                         "io.terrakube.webhook.delivery.retentionDays=14",
                         "io.terrakube.webhook.orphan-sweep.cron=0 15 * * * ?",
+                        "io.terrakube.webhook.max-payload-bytes=2097152",
                         "io.terrakube.webhook.insecure-ssl=0")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
@@ -99,8 +100,16 @@ class ConfigurationPropertiesBindingTest {
                     assertThat(wh.getPoller().getStuckProcessingThresholdMinutes()).isEqualTo(10);
                     assertThat(wh.getDelivery().getRetentionDays()).isEqualTo(14);
                     assertThat(wh.getOrphanSweep().getCron()).isEqualTo("0 15 * * * ?");
+                    assertThat(wh.getMaxPayloadBytes()).isEqualTo(2097152);
                     assertThat(wh.getInsecureSsl()).isEqualTo("0");
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, WebhookProperties.HARD_MAX_PAYLOAD_BYTES + 1})
+    void rejectsUnsafeWebhookPayloadLimits(int maxPayloadBytes) {
+        runner.withPropertyValues("io.terrakube.webhook.max-payload-bytes=" + maxPayloadBytes)
+                .run(ctx -> assertThat(ctx).hasFailed());
     }
 
     @Test

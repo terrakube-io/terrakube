@@ -34,6 +34,7 @@ describe("ProjectVariablesTab", () => {
 
     expect(await screen.findByText("Shared tags")).toBeInTheDocument();
     expect(screen.queryByText("Unattached")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Detach Shared tags" })).toBeInTheDocument();
   });
 
   it("links to creating a collection when the person can manage them", async () => {
@@ -104,6 +105,7 @@ describe("ProjectVariablesTab", () => {
       "/organizations/org/settings/collection"
     );
     expect(screen.queryByText("Detach")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(3);
   });
 
   it("shows an error when the collections cannot be loaded", async () => {

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.rs.job.JobVia;
@@ -19,6 +20,7 @@ import java.util.function.BooleanSupplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.util.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import io.terrakube.common.credentials.DynamicCredentialFlags;
@@ -193,17 +195,25 @@ public class ExecutorService {
 
         UUID workspaceOrgId = resolveWorkspaceOrganizationId(job);
         log.info("Checking Variables");
-        if (job.getWorkspace().getVcs() != null) {
+        String source = job.getOverrideSource() == null ? job.getWorkspace().getSource() : job.getOverrideSource();
+        String branch = branchFor(job);
+        boolean policyEvaluation = FlowType.policyEvaluation.name().equals(flow.getType());
+        boolean gitCheckout = !policyEvaluation && !WorkspaceBranches.REMOTE_CONTENT.equals(branch);
+        if (gitCheckout && job.getWorkspace().getVcs() != null) {
             Vcs vcs = job.getWorkspace().getVcs();
             if (!belongsToOrganization(vcs.getOrganization(), workspaceOrgId)) {
                 throw new ExecutionException("VCS does not belong to the workspace organization");
+            }
+            // Check the exact URL sent to the executor before acquiring even a short-lived token.
+            if (!VcsApiUrlValidator.isAllowedGitSource(vcs, source)) {
+                throw new ExecutionException("Workspace source does not match the VCS connection origin");
             }
             executorContext.setVcsType(vcs.getVcsType().toString());
             executorContext.setConnectionType(vcs.getConnectionType().toString());
             executorContext.setExposeVcsTokenToScripts(
                     exposeVcsTokenToScripts && scopeToSingleRepo && isScopedGitHubAppVcs(vcs));
             try {
-                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), vcs));
+                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(source, vcs));
             } catch (OAuthUnavailableException e) {
                 throw ExecutionException.fromOAuth(e);
             } catch (VcsTokenAcquisitionException e) {
@@ -223,7 +233,7 @@ public class ExecutorService {
                         job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
             }
             log.info("Private Repository {}", executorContext.getVcsType());
-        } else if (job.getWorkspace().getSsh() != null) {
+        } else if (gitCheckout && job.getWorkspace().getSsh() != null) {
             Ssh ssh = job.getWorkspace().getSsh();
             if (!belongsToOrganization(ssh.getOrganization(), workspaceOrgId)) {
                 throw new ExecutionException("SSH does not belong to the workspace organization");
@@ -243,8 +253,13 @@ public class ExecutorService {
         environmentVariables.put("organizationName", job.getOrganization().getName());
         splitWorkspaceVariablesByCategory(job, terraformVariables, environmentVariables);
 
-        environmentVariables = loadOtherEnvironmentVariables(job, flow, environmentVariables, executorContext);
-        terraformVariables = loadOtherTerraformVariables(job, flow, terraformVariables);
+        // Resolve defaults on first use. Both categories share the same rows for this dispatch attempt,
+        // but a template that maps both categories needs no defaults and a retry must read them afresh.
+        Lazy<VariableDefaults> defaults = Lazy.of(() -> new VariableDefaults(
+                globalVarRepository.findByOrganization(job.getOrganization()),
+                collectionResolutionService.resolve(job.getWorkspace(), job.getOrganization())));
+        environmentVariables = loadOtherEnvironmentVariables(job, flow, environmentVariables, executorContext, defaults);
+        terraformVariables = loadOtherTerraformVariables(job, flow, terraformVariables, defaults);
 
         if (job.getEncryptedVariables() != null) {
             try {
@@ -276,12 +291,8 @@ public class ExecutorService {
                 || (JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())
                         && "terraformApply".equals(flow.getType())));
         executorContext.setTerraformVersion(terraformVersionFor(job));
-        if (job.getOverrideSource() == null) {
-            executorContext.setSource(job.getWorkspace().getSource());
-        } else {
-            executorContext.setSource(job.getOverrideSource());
-        }
-        executorContext.setBranch(branchFor(job));
+        executorContext.setSource(source);
+        executorContext.setBranch(branch);
         if (WorkspaceBranches.REMOTE_CONTENT.equals(job.getOverrideBranch())) {
             executorContext.setShowHeader(false);
         }
@@ -293,8 +304,7 @@ public class ExecutorService {
         // CLI/API workspace is created with) and would NPE later inside the executor when
         // constructing the download URL. The UI disables "Run now" for this case; this guard
         // is defense-in-depth for direct API calls / stale clients.
-        if (!FlowType.policyEvaluation.name().equals(flow.getType())
-                && WorkspaceBranches.REMOTE_CONTENT.equals(executorContext.getBranch())) {
+        if (!policyEvaluation && WorkspaceBranches.REMOTE_CONTENT.equals(executorContext.getBranch())) {
             if (executorContext.getSource() == null || executorContext.getSource().isBlank()
                     || "empty".equals(executorContext.getSource())) {
                 throw new ExecutionException(
@@ -330,7 +340,8 @@ public class ExecutorService {
         persistAppliedConfigurationSource(job, flow, executorContext.getSource());
 
         String moduleSshId = job.getWorkspace().getModuleSshKey();
-        if (moduleSshId != null && !moduleSshId.isBlank()) {
+        // Remote uploads may still run terraform init. Headless policy evaluation never does.
+        if (!policyEvaluation && moduleSshId != null && !moduleSshId.isBlank()) {
             UUID moduleSshUuid;
             try {
                 moduleSshUuid = UUID.fromString(moduleSshId.trim());
@@ -685,7 +696,8 @@ public class ExecutorService {
     }
 
     private HashMap<String, String> loadOtherEnvironmentVariables(Job job, Flow flow,
-            HashMap<String, String> workspaceEnvVariables, ExecutorContext executorContext) throws ExecutionException {
+            HashMap<String, String> workspaceEnvVariables, ExecutorContext executorContext,
+            Lazy<VariableDefaults> defaults) throws ExecutionException {
         if (flow.getInputsEnv() != null
                 || (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null)) {
             if (flow.getImportCommands() != null && flow.getImportCommands().getInputsEnv() != null) {
@@ -702,7 +714,7 @@ public class ExecutorService {
 
         } else {
             log.info("Loading default env variables to job");
-            workspaceEnvVariables = loadDefault(job, Category.ENV, workspaceEnvVariables);
+            workspaceEnvVariables = loadDefault(defaults.get(), Category.ENV, workspaceEnvVariables);
         }
 
         Set<String> awsTags;
@@ -831,7 +843,7 @@ public class ExecutorService {
     }
 
     private HashMap<String, String> loadOtherTerraformVariables(Job job, Flow flow,
-            HashMap<String, String> workspaceTerraformVariables) {
+            HashMap<String, String> workspaceTerraformVariables, Lazy<VariableDefaults> defaults) {
         if (flow.getInputsTerraform() != null
                 || (flow.getImportCommands() != null && flow.getImportCommands().getInputsTerraform() != null)) {
             if (flow.getImportCommands() != null && flow.getImportCommands().getInputsTerraform() != null) {
@@ -848,7 +860,7 @@ public class ExecutorService {
 
         } else {
             log.info("Loading default env variables to job");
-            workspaceTerraformVariables = loadDefault(job, Category.TERRAFORM, workspaceTerraformVariables);
+            workspaceTerraformVariables = loadDefault(defaults.get(), Category.TERRAFORM, workspaceTerraformVariables);
         }
         return workspaceTerraformVariables;
     }
@@ -870,8 +882,12 @@ public class ExecutorService {
         return new HashMap(finalWorkspaceEnvVariables);
     }
 
-    private HashMap<String, String> loadDefault(Job job, Category category, HashMap<String, String> workspaceData) {
-        for (Globalvar globalvar : globalVarRepository.findByOrganization(job.getOrganization())) {
+    private record VariableDefaults(List<Globalvar> globals, List<Collection> collections) {
+    }
+
+    private HashMap<String, String> loadDefault(VariableDefaults defaults, Category category,
+            HashMap<String, String> workspaceData) {
+        for (Globalvar globalvar : defaults.globals()) {
             if (globalvar.getCategory().equals(category)) {
                 workspaceData.putIfAbsent(globalvar.getKey(), globalvar.getValue());
                 log.info("Adding {} Global Variable Key: {} Value {}", category, globalvar.getKey(),
@@ -882,9 +898,7 @@ public class ExecutorService {
         // This runs after ScheduleJob has deliberately released its transaction before making
         // external calls. The repository query fetches Collection.item, preventing a detached
         // collection proxy from trying to acquire a session here.
-        List<Collection> sortedList = collectionResolutionService.resolve(job.getWorkspace(), job.getOrganization());
-
-        sortedList.forEach(collection -> {
+        defaults.collections().forEach(collection -> {
             log.info("Adding data from collection {} using priority {}", collection.getName(), collection.getPriority());
 
             for (Item item : collection.getItem()) {

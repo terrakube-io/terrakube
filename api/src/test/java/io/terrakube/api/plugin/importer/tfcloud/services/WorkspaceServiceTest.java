@@ -722,6 +722,7 @@ class WorkspaceServiceTest {
         Vcs vcsA = new Vcs();
         vcsA.setId(vcsAId);
         vcsA.setOrganization(orgA);
+        vcsA.setVcsType(io.terrakube.api.rs.vcs.VcsType.GITHUB);
 
         WorkspaceImportRequest request = new WorkspaceImportRequest();
         request.setId("ws-same-vcs");
@@ -733,6 +734,12 @@ class WorkspaceServiceTest {
 
         when(organizationRepository.findById(orgAId)).thenReturn(Optional.of(orgA));
         when(vcsRepository.findById(vcsAId)).thenReturn(Optional.of(vcsA));
+        request.setSource("https://other.example.org/example/repo.git");
+        assertThatThrownBy(() -> serviceSpy.importWorkspace("token", "https://app.terraform.io/api/v2", request))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(workspaceRepository, never()).save(any(Workspace.class));
+        request.setSource("https://github.com/example/repo.git");
         when(workspaceRepository.save(any(Workspace.class))).thenAnswer(invocation -> {
             Workspace workspace = invocation.getArgument(0);
             workspace.setId(workspaceId);

@@ -13,7 +13,7 @@ export type PaletteItem = {
   run?: () => Promise<void>;
 };
 
-const RECENT_KEY = "terrakube-palette-recent";
+export const recentStorageKey = (account: string) => `terrakube-palette-recent:v2:${account}`;
 const RECENT_LIMIT = 6;
 
 /** Case-insensitive match of every word of the query against the title and subtitle. */
@@ -72,6 +72,7 @@ function isSafeRecent(item: any): item is PaletteItem {
     item &&
     typeof item.key === "string" &&
     typeof item.title === "string" &&
+    (item.subtitle === undefined || typeof item.subtitle === "string") &&
     KINDS.includes(item.kind) &&
     typeof item.to === "string" &&
     item.to.startsWith("/") &&
@@ -80,9 +81,10 @@ function isSafeRecent(item: any): item is PaletteItem {
   );
 }
 
-export function loadRecents(): PaletteItem[] {
+export function loadRecents(account: string | undefined): PaletteItem[] {
+  if (!account) return [];
   try {
-    const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    const parsed = JSON.parse(localStorage.getItem(recentStorageKey(account)) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter(isSafeRecent).slice(0, RECENT_LIMIT) : [];
   } catch {
     return [];
@@ -90,10 +92,11 @@ export function loadRecents(): PaletteItem[] {
 }
 
 /** Remembers what was opened, newest first, once each, so the palette can offer it when empty. */
-export function rememberRecent(item: PaletteItem): void {
-  const next = [item, ...loadRecents().filter((existing) => existing.key !== item.key)].slice(0, RECENT_LIMIT);
+export function rememberRecent(account: string | undefined, item: PaletteItem): void {
+  if (!account) return;
+  const next = [item, ...loadRecents(account).filter((existing) => existing.key !== item.key)].slice(0, RECENT_LIMIT);
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(recentStorageKey(account), JSON.stringify(next));
   } catch {
     // Storage is full or blocked: not remembering a recent must never stop the person from getting where they chose.
   }

@@ -1,6 +1,7 @@
 package io.terrakube.executor.service.terraform;
 
 import io.terrakube.executor.service.workspace.AwsProviderConfigFiles;
+import io.terrakube.executor.service.workspace.TemporarySshKey;
 import com.diogonunes.jcolor.AnsiFormat;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,7 +50,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -66,8 +67,6 @@ import java.util.stream.Collectors;
 
 import static com.diogonunes.jcolor.Ansi.colorize;
 import static com.diogonunes.jcolor.Attribute.*;
-import static io.terrakube.executor.service.workspace.SetupWorkspaceImpl.SSH_DIRECTORY;
-import static io.terrakube.executor.service.workspace.SetupWorkspaceImpl.SSH_DIRECTORY_MODULE;
 
 @Slf4j
 @Service
@@ -1392,28 +1391,42 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
 
         boolean initSuccessful;
 
-        var credentials = workspaceSecurity == null ? null : workspaceSecurity.initCredentials(terraformJob);
-        try (var ignored = commandConfig(terraformProcessData, credentials)) {
-            if (terraformJob.isShowHeader()) {
-                initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, output, errorOutput).get());
-            } else {
-                // Remote operations (CLI-driven runs) keep init quiet on success, but the
-                // stream must still reach the step output when init fails; otherwise the
-                // error is only visible in the executor log and the client sees an empty
-                // step. Buffer the lines (stderr is merged into stdout via
-                // setRedirectErrorStream) and flush them on failure.
-                TextStringBuilder initOutput = new TextStringBuilder();
-                Consumer<String> quietOutput = s -> {
-                    if (echoToServiceLog) {
-                        log.info(s);
+        char[] initSshPrivateKey = terraformJob.takeInitSshPrivateKey();
+        try {
+            try (TemporarySshKey sshKey = initSshPrivateKey == null
+                    ? null : TemporarySshKey.create(initSshPrivateKey)) {
+                if (sshKey != null) {
+                    terraformProcessData.setSshFile(sshKey.file());
+                }
+                var credentials = workspaceSecurity == null ? null : workspaceSecurity.initCredentials(terraformJob);
+                try (var ignored = commandConfig(terraformProcessData, credentials)) {
+                    if (terraformJob.isShowHeader()) {
+                        initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, output, errorOutput).get());
+                    } else {
+                        // Remote operations (CLI-driven runs) keep init quiet on success, but the
+                        // stream must still reach the step output when init fails; otherwise the
+                        // error is only visible in the executor log and the client sees an empty
+                        // step. Buffer the lines (stderr is merged into stdout via
+                        // setRedirectErrorStream) and flush them on failure.
+                        TextStringBuilder initOutput = new TextStringBuilder();
+                        Consumer<String> quietOutput = s -> {
+                            if (echoToServiceLog) {
+                                log.info(s);
+                            }
+                            initOutput.appendln(s);
+                        };
+                        initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, quietOutput, quietOutput).get());
+                        if (!initSuccessful) {
+                            output.accept(initOutput.toString());
+                        }
                     }
-                    initOutput.appendln(s);
-                };
-                initSuccessful = Boolean.TRUE.equals(terraformClient.init(terraformProcessData, quietOutput, quietOutput).get());
-                if (!initSuccessful) {
-                    output.accept(initOutput.toString());
                 }
             }
+        } finally {
+            if (initSshPrivateKey != null) {
+                Arrays.fill(initSshPrivateKey, '\0');
+            }
+            terraformJob.clearInitSshPrivateKey();
         }
 
         // Binary cache: if the binary was freshly downloaded (not previously in storage),
@@ -1659,36 +1672,6 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
             terraformJob.getEnvironmentVariables().putAll(backendEnv);
         }
 
-        File sshKeyFile = null;
-
-        if (terraformJob.isSsh()
-                && terraformJob.getModuleSshKey() != null
-                && !terraformJob.getModuleSshKey().isEmpty()) {
-
-            sshKeyFile = getFile(workspaceRootDirectory, sshKeyFile);
-
-            log.warn("1 - Using module SSH key from root workspace: {}",
-                    sshKeyFile != null ? sshKeyFile.getAbsolutePath() : null);
-
-        } else if (terraformJob.isSsh()) {
-
-            sshKeyFile = getSshFile(workspaceRootDirectory, terraformJob);
-
-            log.warn("2 - Using SSH key from: {}",
-                    sshKeyFile != null ? sshKeyFile.getAbsolutePath() : null);
-
-        } else if (terraformJob.getModuleSshKey() != null
-                && !terraformJob.getModuleSshKey().isEmpty()) {
-
-            sshKeyFile = getFile(workspaceRootDirectory, sshKeyFile);
-
-            log.warn("3 - Using module SSH key from root workspace: {}",
-                    sshKeyFile != null ? sshKeyFile.getAbsolutePath() : null);
-
-        } else {
-            log.warn("Not using any SSH key to download modules");
-        }
-
         HashMap<String, String> environmentVariables = loadTempEnvironmentVariables(
                 workspaceRootDirectory,
                 terraformWorkingDir,
@@ -1713,7 +1696,6 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
                 .refresh(terraformJob.isRefresh())
                 .refreshOnly(terraformJob.isRefreshOnly())
                 .tofu(terraformJob.isTofu())
-                .sshFile(sshKeyFile)
                 .build();
     }
 
@@ -1767,47 +1749,6 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         HashMap<String, String> arguments = new HashMap<>(variables);
         arguments.keySet().removeAll(terraformJob.getHclVariables().keySet());
         return arguments;
-    }
-
-    private File getFile(File workspaceRootDirectory, File sshKeyFile) {
-
-        if (workspaceRootDirectory == null) {
-            log.error("Error SSH getFile - workspaceRootDirectory is null");
-            return sshKeyFile;
-        }
-
-        String folderPath = String.format(SSH_DIRECTORY_MODULE, workspaceRootDirectory);
-
-        File folder = new File(folderPath);
-
-        if (!folder.exists() || !folder.isDirectory()) {
-            log.error("Error SSH getFile - invalid SSH module folder='{}'", folder.getAbsolutePath());
-            return sshKeyFile;
-        }
-
-        Collection<File> files = FileUtils.listFiles(folder, null, false);
-
-        for (File file : files) {
-
-            if (file.getName().startsWith("id_")) {
-                sshKeyFile = file;
-            }
-        }
-
-        return sshKeyFile;
-    }
-
-    private File getSshFile(File workspaceRootDirectory, TerraformJob terraformJob) {
-
-        if (workspaceRootDirectory == null) {
-            log.error("Error SSH getSshFile - workspaceRootDirectory is null");
-            return null;
-        }
-
-        String sshFileName = terraformJob.getVcsType().split("~")[1];
-        File sshDirectory = new File(String.format(SSH_DIRECTORY, workspaceRootDirectory));
-
-        return new File(sshDirectory, sshFileName);
     }
 
     public HashMap<String, String> loadTempEnvironmentVariables(File workspaceRootDirectory, File workingDirectory, TerraformJob terraformJob) {

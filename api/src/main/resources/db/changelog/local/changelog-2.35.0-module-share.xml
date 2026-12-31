@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!-- Deliberately empty on upgrade. Both columns reference durable IDs, never display names. -->
+    <changeSet id="2-35-0-module-share" author="terrakube">
+        <createTable tableName="module_share">
+            <column name="id" type="varchar(36)">
+                <constraints nullable="false" primaryKey="true"/>
+            </column>
+            <column name="module_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="consumer_id" type="varchar(36)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_date" type="datetime"/>
+            <column name="created_by" type="varchar(256)"/>
+            <column name="updated_date" type="datetime"/>
+            <column name="updated_by" type="varchar(256)"/>
+        </createTable>
+        <addUniqueConstraint tableName="module_share" columnNames="module_id,consumer_id"
+                             constraintName="uq_module_share_consumer"/>
+        <createIndex tableName="module_share" indexName="idx_module_share_consumer">
+            <column name="consumer_id"/>
+        </createIndex>
+        <addForeignKeyConstraint baseTableName="module_share" baseColumnNames="module_id"
+                                 referencedTableName="module" referencedColumnNames="id"
+                                 constraintName="fk_module_share_module" onDelete="CASCADE"/>
+        <addForeignKeyConstraint baseTableName="module_share" baseColumnNames="consumer_id"
+                                 referencedTableName="organization" referencedColumnNames="id"
+                                 constraintName="fk_module_share_consumer" onDelete="CASCADE"/>
+    </changeSet>
+</databaseChangeLog>
