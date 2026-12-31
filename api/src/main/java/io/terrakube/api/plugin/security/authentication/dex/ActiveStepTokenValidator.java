@@ -19,6 +19,7 @@ import java.util.UUID;
 
 @Slf4j
 public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
+    private static final String EXECUTOR_PURPOSE = "executorPurpose";
     private static final String PULL_ATTEMPT = "pullAttempt";
     private static final String INVALID_TOKEN = "invalid_token";
 
@@ -69,7 +70,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
             return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Step not found for runner token", null));
         }
 
-        if (token.hasClaim("executorPurpose")) {
+        if (token.hasClaim(EXECUTOR_PURPOSE)) {
             var job = stepOptional.get().getJob();
             if (job == null || job.getWorkspace() == null || job.getOrganization() == null
                     || !job.getWorkspace().getId().toString().equals(token.getClaimAsString("workspaceId"))
@@ -91,13 +92,13 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
     }
 
     private static boolean isPushArchive(Jwt token) {
-        return InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString("executorPurpose"))
+        return InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString(EXECUTOR_PURPOSE))
                 && !token.hasClaim(PULL_ATTEMPT)
                 && Boolean.TRUE.equals(token.getClaimAsBoolean(InternalTokenMintingService.PUSH_ARCHIVE));
     }
 
     private static boolean validPurposeStatus(Jwt token, JobStatus status) {
-        if (InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString("executorPurpose"))) {
+        if (InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString(EXECUTOR_PURPOSE))) {
             return status == JobStatus.rejected && token.hasClaim("configurationVersion")
                     && (token.hasClaim(PULL_ATTEMPT) || isPushArchive(token));
         }
