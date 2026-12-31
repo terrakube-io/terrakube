@@ -109,8 +109,7 @@ function storedView(): ViewMode | null {
   }
 }
 
-// Below this width the table scrolls sideways instead of squeezing its seven columns.
-const TABLE_MIN_WIDTH = 900;
+const PROJECT_NAME_MIN_WIDTH = 180;
 
 export default function ProjectsPage({ organizationName, setOrganizationName }: Props) {
   const { id } = useParams();
@@ -372,6 +371,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
         </Popover>
       ),
       key: "health",
+      width: 192,
       render: (_: unknown, record) => <ProjectHealthBar summary={record} caption />,
     },
     { title: "Workspaces", dataIndex: "workspaceCount", ...sorter("workspaceCount") },
@@ -430,6 +430,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
     {
       title: "Teams",
       dataIndex: "teamCount",
+      width: 110,
       ...sorter("teamCount"),
       render: (count: number, record) => (record.id === "unassigned" ? "n/a" : count),
     },
@@ -444,7 +445,12 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
   // Fixed widths, so the Unassigned row (a table of its own under the page) lines up with the columns above it.
   const columns = allColumns
     .filter((column) => column.title !== "Teams" || permissions.manageWorkspace)
-    .map((column, index) => (index === 0 ? column : { width: column.key === "health" ? 220 : 140, ...column }));
+    .map((column, index) => (index === 0 ? column : { width: 140, ...column }));
+  // The Project column fills the remaining space. Reserve its minimum before the table starts scrolling.
+  const tableMinWidth = columns.reduce(
+    (total, { width }) => total + (typeof width === "number" ? width : PROJECT_NAME_MIN_WIDTH),
+    0
+  );
 
   const filtersActive = debouncedSearch.trim() !== "" || chip !== "all";
   const showUnassigned = unassigned !== null && !filtersActive && currentPage === 1;
@@ -595,7 +601,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
                     columns={columns}
                     rowKey="id"
                     loading={loading}
-                    scroll={{ x: TABLE_MIN_WIDTH }}
+                    scroll={{ x: tableMinWidth }}
                     onChange={handleTableChange}
                     pagination={{
                       showSizeChanger: true,
@@ -614,7 +620,7 @@ export default function ProjectsPage({ organizationName, setOrganizationName }: 
                     columns={columns}
                     rowKey="id"
                     showHeader={false}
-                    scroll={{ x: TABLE_MIN_WIDTH }}
+                    scroll={{ x: tableMinWidth }}
                     pagination={false}
                     rowClassName="project-unassigned-row"
                   />

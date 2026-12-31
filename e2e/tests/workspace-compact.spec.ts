@@ -53,3 +53,26 @@ test("project workspaces still offer page selection on a phone", async ({ page }
     await page.locator(".workspace-list").evaluate((list) => list.scrollWidth <= list.clientWidth),
   ).toBe(true);
 });
+
+for (const width of [320, 390, 768]) {
+  test(`compact Projects keeps names readable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${org}/projects?view=table`);
+    const table = page.locator(".projects-table:not(.project-unassigned-table)");
+    const name = table.locator(".project-name-cell a").first();
+    await expect(name).toBeVisible();
+    const dimensions = await name.evaluate((link) => {
+      const cell = link.closest("td")!;
+      const content = cell.closest(".ant-table-content")!;
+      const page = document.querySelector(".app-content-scroll")!;
+      return {
+        column: cell.clientWidth,
+        scrollable: content.scrollWidth > content.clientWidth,
+        pageOverflow: page.scrollWidth - page.clientWidth,
+      };
+    });
+    expect(dimensions.column).toBeGreaterThanOrEqual(160);
+    expect(dimensions.scrollable).toBe(true);
+    expect(dimensions.pageOverflow).toBe(0);
+  });
+}
