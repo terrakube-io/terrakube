@@ -2,16 +2,20 @@ package io.terrakube.api.rs.vcs;
 
 import java.sql.Types;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import com.yahoo.elide.annotation.*;
 import io.terrakube.api.rs.hooks.vcs.VcsCallbackHook;
 import io.terrakube.api.rs.hooks.vcs.VcsOAuthSettingsHook;
+import io.terrakube.api.rs.hooks.vcs.VcsUrlValidationHook;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import io.terrakube.api.plugin.security.audit.GenericAuditFields;
 import io.terrakube.api.rs.Organization;
+import io.terrakube.api.rs.hooks.vcs.VcsCredentialBindingHook;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -25,15 +29,19 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
+import jakarta.persistence.Transient;
 import lombok.Getter;
 import lombok.Setter;
 import io.terrakube.api.rs.workspace.Workspace;
 
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsCredentialBindingHook.class)
 @ReadPermission(expression = "team view vcs OR user is a registry service")
 @CreatePermission(expression = "team manage vcs")
 @UpdatePermission(expression = "team manage vcs")
 @DeletePermission(expression = "team manage vcs")
 @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsCallbackHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.CREATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsUrlValidationHook.class)
+@LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsUrlValidationHook.class)
 @Include(rootLevel = false)
 @Getter
 @Setter
@@ -54,6 +62,7 @@ public class Vcs extends GenericAuditFields {
     @Enumerated(EnumType.STRING)
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "vcs_type")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsCredentialBindingHook.class)
     private VcsType vcsType;
 
     @Column(name = "description")
@@ -61,6 +70,7 @@ public class Vcs extends GenericAuditFields {
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "client_id")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsCredentialBindingHook.class)
     private String clientId;
 
     // Checked only when it is set, so rows that shared a callback id before the check stay editable.
@@ -71,15 +81,18 @@ public class Vcs extends GenericAuditFields {
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "endpoint")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsCredentialBindingHook.class)
     private String endpoint;
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "api_url")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsCredentialBindingHook.class)
     private String apiUrl;
 
     @ReadPermission(expression = "read vcs secret")
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "client_secret")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsCredentialBindingHook.class)
     private String clientSecret;
 
     @ReadPermission(expression = "read vcs secret")
@@ -88,6 +101,7 @@ public class Vcs extends GenericAuditFields {
 
     @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "connection_type")
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PREFLUSH, hook = VcsCredentialBindingHook.class)
     @Enumerated(EnumType.STRING)
     private VcsConnectionType connectionType = VcsConnectionType.OAUTH;
    
@@ -122,6 +136,7 @@ public class Vcs extends GenericAuditFields {
     @Column(name = "refresh_failures")
     private Integer refreshFailures;
 
+    @LifeCycleHookBinding(operation = LifeCycleHookBinding.Operation.UPDATE, phase = LifeCycleHookBinding.TransactionPhase.PRECOMMIT, hook = VcsOAuthSettingsHook.class)
     @Column(name = "redirect_url")
     private String redirectUrl;
 
@@ -142,4 +157,9 @@ public class Vcs extends GenericAuditFields {
     @UpdatePermission(expression = "team manage vcs OR team view vcs")
     @OneToMany(mappedBy = "vcs")
     private List<Workspace> workspace;
+
+    // Collect field names only. The update hook evaluates all edits together, regardless of request order.
+    @Exclude
+    @Transient
+    private final Set<String> credentialChanges = new HashSet<>();
 }

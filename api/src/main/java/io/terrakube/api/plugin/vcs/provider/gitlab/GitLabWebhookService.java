@@ -468,9 +468,8 @@ public class GitLabWebhookService extends WebhookServiceBase {
 
         // Create the body
         String body = "{\"url\":\"" + webhookUrl
-                + "\",\"push_events\":\"true\", \"merge_requests_events\": \"true\", \"releases_events\": true" + noteEvents + ", \"enable_ssl_verification\":\"false\",\"token\":\"" + secret + "\"}";
+                + "\",\"push_events\":\"true\", \"merge_requests_events\": \"true\", \"releases_events\": true" + noteEvents + ", \"enable_ssl_verification\":true,\"token\":\"" + secret + "\"}";
 
-        log.info(body);
         String projectId;
         try {
             log.info("Search gitlab project id using {}, {}", ownerAndRepo, workspace.getVcs().getApiUrl());
@@ -1311,7 +1310,7 @@ public class GitLabWebhookService extends WebhookServiceBase {
                 + ",\"releases_events\":" + releasesEvents
                 + ",\"note_events\":" + noteEvents
                 + ",\"tag_push_events\":" + tagEvents
-                + ",\"enable_ssl_verification\":false,\"token\":\"" + repoWebhook.getWebhookSecret() + "\"}";
+                + ",\"enable_ssl_verification\":true,\"token\":\"" + repoWebhook.getWebhookSecret() + "\"}";
 
         String projectId;
         try {

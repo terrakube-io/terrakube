@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <changeSet id="2-35-0-repo-webhook-replay-protection" author="terrakube">
+        <addColumn tableName="repo_webhook_delivery">
+            <column name="delivery_key" type="varchar(64)"/>
+        </addColumn>
+        <!-- Existing rows predate payload fingerprints. Their globally unique local IDs provide
+             collision-free legacy keys while every newly accepted row receives a SHA-256 key. -->
+        <update tableName="repo_webhook_delivery">
+            <column name="delivery_key" valueComputed="id"/>
+            <where>delivery_key IS NULL</where>
+        </update>
+        <addNotNullConstraint tableName="repo_webhook_delivery" columnName="delivery_key"
+            columnDataType="varchar(64)"/>
+        <addUniqueConstraint tableName="repo_webhook_delivery"
+            columnNames="repo_webhook_id, delivery_key"
+            constraintName="uq_repo_webhook_delivery_key"/>
+    </changeSet>
+</databaseChangeLog>

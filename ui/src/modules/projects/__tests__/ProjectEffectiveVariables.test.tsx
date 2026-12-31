@@ -84,6 +84,14 @@ describe("ProjectEffectiveVariables", () => {
     expect(await screen.findByText(/Precedence: workspace, then organisation global variables/)).toBeInTheDocument();
   });
 
+  it("explains what an input mapping changes for its category", async () => {
+    renderIt();
+
+    const note = await screen.findByText(/template or imported command sets inputsEnv or inputsTerraform/);
+    expect(note).toHaveTextContent("skips collections and unmapped organisation globals for that category");
+    expect(note).toHaveTextContent("Workspace variables still take precedence");
+  });
+
   it("says when the variables could not be loaded", async () => {
     load.mockResolvedValue({ isError: true, data: undefined });
 

@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.importer.tfcloud.services;
 
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
@@ -559,6 +560,10 @@ public class WorkspaceService {
                 throw new ResponseStatusException(
                         HttpStatus.FORBIDDEN,
                         "VCS connection does not belong to the destination organization");
+            }
+            if (!VcsApiUrlValidator.isAllowedGitSource(vcs, workspaceImportRequest.getSource())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Imported source does not match the VCS connection origin");
             }
             workspace.setVcs(vcs);
             // if branch is not set, set it to main

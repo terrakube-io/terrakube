@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+    <!-- Legacy tags keep both markers NULL. The existing unique key on module_id and version
+         also reserves each preview version across replicas and tag refreshes. -->
+    <changeSet id="2-35-0-module-preview" author="terrakube">
+        <addColumn tableName="module_version">
+            <column name="preview_branch" type="varchar(128)"/>
+            <column name="preview_sha256" type="varchar(64)"/>
+        </addColumn>
+        <sql>
+            ALTER TABLE module_version ADD CONSTRAINT chk_module_version_preview
+                CHECK ((preview_branch IS NULL AND preview_sha256 IS NULL) OR
+                       (preview_branch IS NOT NULL AND preview_sha256 IS NOT NULL
+                        AND commit_info IS NOT NULL AND version IS NOT NULL AND git_tag IS NULL))
+        </sql>
+    </changeSet>
+</databaseChangeLog>

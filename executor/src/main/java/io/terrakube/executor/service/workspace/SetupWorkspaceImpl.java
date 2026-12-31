@@ -5,16 +5,13 @@ import java.net.*;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import io.terrakube.common.credentials.DynamicCredentialFlags;
 import io.terrakube.common.routing.RemoteContentSource;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 import com.azure.core.credential.AccessToken;
@@ -41,8 +38,10 @@ import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.CredentialsProvider;
+import io.terrakube.common.vcs.OriginScopedCredentialsProvider;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.SshTransport;
+import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.transport.sshd.JGitKeyCache;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
@@ -61,10 +60,6 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class SetupWorkspaceImpl implements SetupWorkspace {
 
-    public static final String SSH_DIRECTORY_FILE = "%s/.ssh/%s";
-    public static final String SSH_DIRECTORY_FILE_MODULE = "%s/.sshModule/%s";
-    public static final String SSH_DIRECTORY = "%s/.ssh";
-    public static final String SSH_DIRECTORY_MODULE = "%s/.sshModule";
     private static final Pattern COMMIT_ID_PATTERN = Pattern.compile("^[a-fA-F0-9]{40}$");
     static final int DEFAULT_GIT_TIMEOUT_SECONDS = 120;
     static final int CLONE_ATTEMPTS = 3;
@@ -123,10 +118,6 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                 downloadWorkspaceTarGz(workspaceCloneFolder, terraformJob);
             }
 
-            if (terraformJob.getModuleSshKey() != null && !terraformJob.getModuleSshKey().isEmpty()) {
-                generateSshFolder(workspaceCloneFolder, terraformJob.getModuleSshKey(), SSH_DIRECTORY_FILE_MODULE);
-            }
-
             workspaceSecurity.addTerraformCredentials(
                     terraformJob.getOrganizationId(),
                     terraformJob.getOrganizationName(),
@@ -159,6 +150,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
                 AwsProviderConfigFiles.prepare(workingDir, terraformJob, objectMapper);
                 terraformJob.setAwsProviderIdentities(null);
             }
+            stageTerraformInitSshKey(terraformJob);
             return workspaceCloneFolder;
         } catch (Exception e) {
             // No partial workspace is left behind (a rejected upload, a failed clone): the job fails
@@ -236,26 +228,34 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         // Resolved once and shared with the ref probe: for AZURE_SP_MI this acquires a token
         // over the network, and nothing caches it between calls.
         CredentialsProvider credentialsProvider = credentialsProvider(terraformJob);
-        String branchRef = resolveBranchRef(gitCloneFolder, terraformJob, credentialsProvider);
+        String branchRef = resolveBranchRef(terraformJob, credentialsProvider);
         if (terraformJob.isSsh()) {
-            CloneCommand cloneCommand = Git.cloneRepository()
-                    .setURI(terraformJob.getSource())
-                    .setDirectory(gitCloneFolder)
-                    .setBranch(terraformJob.getBranch())
-                    .setTransportConfigCallback(transport -> {
-                        try {
-                            ((SshTransport) transport).setSshSessionFactory(
-                                    getSshdSessionFactory(gitCloneFolder, terraformJob.getAccessToken()));
-                        } catch (IOException e) {
-                            throw new RuntimeException(e);
-                        }
-                    })
-                    .setCloneSubmodules(true)
-                    .setTimeout(gitTimeoutSeconds);
+            URIish root;
+            try {
+                root = new URIish(terraformJob.getSource());
+            } catch (java.net.URISyntaxException e) {
+                throw new IOException("Invalid SSH source URI", e);
+            }
+            try (SshCredentials sshCredentials = sshCredentials(terraformJob)) {
+                CloneCommand cloneCommand = Git.cloneRepository()
+                        .setURI(terraformJob.getSource())
+                        .setDirectory(gitCloneFolder)
+                        .setBranch(terraformJob.getBranch())
+                        .setTransportConfigCallback(transport -> {
+                            if (transport instanceof SshTransport ssh) {
+                                if (!sameSshOrigin(root, transport.getURI())) {
+                                    throw new IllegalArgumentException("SSH submodule must use the workspace SSH origin");
+                                }
+                                ssh.setSshSessionFactory(sshCredentials.sessionFactory());
+                            }
+                        })
+                        .setCloneSubmodules(true)
+                        .setTimeout(gitTimeoutSeconds);
 
-            cloneCommand.setDepth(1);
-            cloneCommand.setBranchesToClone(List.of(branchRef));
-            cloneWithRetry(cloneCommand, terraformJob.getSource());
+                cloneCommand.setDepth(1);
+                cloneCommand.setBranchesToClone(List.of(branchRef));
+                cloneWithRetry(cloneCommand, terraformJob.getSource());
+            }
         } else {
             CloneCommand cloneCommand = Git.cloneRepository()
                     .setURI(terraformJob.getSource())
@@ -304,17 +304,15 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
      * The branch field also accepts a tag name, so the namespace has to be resolved before the
      * fetch can be restricted to a single ref.
      */
-    private String resolveBranchRef(File gitClonefolder, TerraformJob terraformJob, CredentialsProvider credentialsProvider)
+    private String resolveBranchRef(TerraformJob terraformJob, CredentialsProvider credentialsProvider)
             throws IOException {
         String headRef = Constants.R_HEADS + terraformJob.getBranch();
         String tagRef = Constants.R_TAGS + terraformJob.getBranch();
 
-        // Key material lands inside the clone folder so it is cleaned up at the end of the job
-        // by ExecutorJobImpl.  The finally block below deletes the folder before the clone starts,
-        // so CloneCommand still sees an empty destination (SonarQube java:S5443).
-        File sshFolder = Files.createTempDirectory(gitClonefolder.toPath(), "terrakube-ls-remote").toFile();
-        SshdSessionFactory sshSessionFactory = sshSessionFactory(sshFolder, terraformJob);
-        try {
+        // SSH material exists only in SshCredentials' system temporary directory and is removed
+        // when this trusted ref probe completes, before repository-controlled code can run.
+        try (SshCredentials sshCredentials = sshCredentials(terraformJob)) {
+            SshdSessionFactory sshSessionFactory = sshCredentials == null ? null : sshCredentials.sessionFactory();
             Map<String, Ref> remoteRefs = configureTransport(
                     Git.lsRemoteRepository().setRemote(terraformJob.getSource()), sshSessionFactory,
                     credentialsProvider)
@@ -327,22 +325,36 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
             // transport and credential problems in the terms callers already expect.
             log.warn("Unable to list refs for {}: {}", terraformJob.getSource(), e.getMessage());
             return headRef;
-        } finally {
-            if (sshSessionFactory != null) {
-                sshSessionFactory.close();
-            }
-            FileUtils.deleteDirectory(sshFolder);
         }
     }
 
-    private SshdSessionFactory sshSessionFactory(File sshFolder, TerraformJob terraformJob) throws IOException {
-        return terraformJob.isSsh() ? getSshdSessionFactory(sshFolder, terraformJob.getAccessToken()) : null;
+    // A scp-style Git URL has no scheme and uses the default SSH port.
+    static boolean sameSshOrigin(URIish root, URIish target) {
+        return isSshRemote(root) && isSshRemote(target)
+                && OriginScopedCredentialsProvider.sameHost(root.getHost(), target.getHost())
+                && (root.getPort() < 0 ? 22 : root.getPort()) == (target.getPort() < 0 ? 22 : target.getPort());
     }
 
-    private CredentialsProvider credentialsProvider(TerraformJob terraformJob) {
-        return terraformJob.isSsh() ? null
-                : setupCredentials(terraformJob.getVcsType(), terraformJob.getConnectionType(),
-                        terraformJob.getAccessToken());
+    private static boolean isSshRemote(URIish uri) {
+        if (uri == null || uri.getHost() == null || uri.getHost().isBlank()) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        return scheme == null || "ssh".equalsIgnoreCase(scheme) || "git+ssh".equalsIgnoreCase(scheme)
+                || "ssh+git".equalsIgnoreCase(scheme);
+    }
+
+    private CredentialsProvider credentialsProvider(TerraformJob terraformJob) throws IOException {
+        CredentialsProvider credentialsProvider = terraformJob.isSsh() ? null
+                : setupCredentials(terraformJob.getVcsType(), terraformJob.getConnectionType(), terraformJob.getAccessToken());
+        if (credentialsProvider == null) {
+            return null;
+        }
+        try {
+            return new OriginScopedCredentialsProvider(credentialsProvider, new URIish(terraformJob.getSource()));
+        } catch (java.net.URISyntaxException e) {
+            throw new IOException("Invalid VCS source URI", e);
+        }
     }
 
     /**
@@ -438,8 +450,8 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         for (String refSpec : List.of(
                 "+" + Constants.R_HEADS + branch + ":" + Constants.R_REMOTES + "origin/" + branch,
                 "+" + Constants.R_TAGS + branch + ":" + Constants.R_TAGS + branch)) {
-            try (SshdSessionFactory sshSessionFactory = sshSessionFactory(gitCloneFolder, terraformJob)) {
-                configureFetchCommand(git.fetch(), sshSessionFactory, terraformJob)
+            try (SshCredentials sshCredentials = sshCredentials(terraformJob)) {
+                configureFetchCommand(git.fetch(), sessionFactory(sshCredentials), terraformJob)
                         .setRefSpecs(new RefSpec(refSpec))
                         .call();
                 return true;
@@ -506,8 +518,8 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
     void fetchCommitById(Git git, File gitCloneFolder, TerraformJob terraformJob, String commitId)
             throws GitAPIException, IOException {
         log.info("Fetching missing commit id {} with depth 1", commitId);
-        try (SshdSessionFactory sshSessionFactory = sshSessionFactory(gitCloneFolder, terraformJob)) {
-            configureFetchCommand(git.fetch(), sshSessionFactory, terraformJob)
+        try (SshCredentials sshCredentials = sshCredentials(terraformJob)) {
+            configureFetchCommand(git.fetch(), sessionFactory(sshCredentials), terraformJob)
                     .setRefSpecs(new RefSpec(commitId))
                     .setDepth(1)
                     .call();
@@ -516,15 +528,15 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
 
     void unshallowRepository(Git git, File gitCloneFolder, TerraformJob terraformJob)
             throws GitAPIException, IOException {
-        try (SshdSessionFactory sshSessionFactory = sshSessionFactory(gitCloneFolder, terraformJob)) {
-            configureFetchCommand(git.fetch(), sshSessionFactory, terraformJob)
+        try (SshCredentials sshCredentials = sshCredentials(terraformJob)) {
+            configureFetchCommand(git.fetch(), sessionFactory(sshCredentials), terraformJob)
                     .setUnshallow(true)
                     .call();
         }
     }
 
     private FetchCommand configureFetchCommand(FetchCommand fetchCommand,
-            SshdSessionFactory sshSessionFactory, TerraformJob terraformJob) {
+            SshdSessionFactory sshSessionFactory, TerraformJob terraformJob) throws IOException {
         fetchCommand.setRemote("origin");
         return configureTransport(fetchCommand, sshSessionFactory, credentialsProvider(terraformJob));
     }
@@ -619,30 +631,53 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
         }
     }
 
-    public SshdSessionFactory getSshdSessionFactory(File gitCloneDirectory, String accessToken) throws IOException {
-        log.info("Generate new file SSH Key to clone workspace...");
-        File sshDir = generateSshFolder(gitCloneDirectory, accessToken, SSH_DIRECTORY_FILE);
+    private SshCredentials sshCredentials(TerraformJob terraformJob) throws IOException {
+        if (!terraformJob.isSsh()) {
+            return null;
+        }
+        TemporarySshKey key = TemporarySshKey.create(terraformJob.getAccessToken());
+        try {
+            return new SshCredentials(key, getSshdSessionFactory(key.directory()));
+        } catch (IOException | RuntimeException error) {
+            key.close();
+            throw error;
+        }
+    }
+
+    private static SshdSessionFactory sessionFactory(SshCredentials sshCredentials) {
+        return sshCredentials == null ? null : sshCredentials.sessionFactory();
+    }
+
+    private SshdSessionFactory getSshdSessionFactory(File sshDir) throws IOException {
         return JGitSshDefaults.builder(serverKeyDatabase)
                 .setPreferredAuthentications("publickey")
                 .setSshDirectory(sshDir)
                 .build(new JGitKeyCache());
     }
 
-    private File generateSshFolder(File gitCloneDirectory, String privateKey, String location) throws IOException {
-        String sshFileName = "id_" + (privateKey.startsWith("-----BEGIN RSA PRIVATE KEY-----") ? "rsa": "ed25519");
-        String sshFilePath = String.format(location, gitCloneDirectory.getAbsolutePath(), sshFileName);
-        File sshFile = new File(sshFilePath);
-        log.info("SSH file {}", sshFilePath);
-        FileUtils.forceMkdirParent(sshFile);
-        FileUtils.writeStringToFile(sshFile, privateKey + "\n", Charset.defaultCharset());
+    private static void stageTerraformInitSshKey(TerraformJob terraformJob) {
+        String privateKey = terraformJob.getModuleSshKey();
+        if ((privateKey == null || privateKey.isBlank()) && terraformJob.isSsh()) {
+            privateKey = terraformJob.getAccessToken();
+        }
+        if (privateKey != null && !privateKey.isBlank()) {
+            terraformJob.stageInitSshPrivateKey(privateKey);
+        }
+        terraformJob.setModuleSshKey(null);
+        if (terraformJob.isSsh()) {
+            terraformJob.setAccessToken(null);
+        }
+    }
 
-        Set<PosixFilePermission> perms = new HashSet<>();
-        perms.add(PosixFilePermission.OWNER_READ);
-        perms.add(PosixFilePermission.OWNER_WRITE);
-
-        Files.setPosixFilePermissions(Path.of(sshFile.getAbsolutePath()), perms);
-        log.info("SSH folder {}", sshFile.getParentFile());
-        return sshFile.getParentFile();
+    private record SshCredentials(TemporarySshKey key, SshdSessionFactory sessionFactory) implements AutoCloseable {
+        @Override
+        public void close() throws IOException {
+            try {
+                sessionFactory.close();
+            } finally {
+                key.close();
+            }
+        }
     }
 
     public CredentialsProvider setupCredentials(String vcsType, String connectionType, String accessToken) {

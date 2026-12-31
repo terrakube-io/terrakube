@@ -65,7 +65,12 @@ public class WebHookController {
         }
         log.info("Processing v2 webhook");
         String jsonPayload = objectMapper.writeValueAsString(payload);
-        UUID deliveryId = repoWebhookService.acceptV2Webhook(repoWebhookId, jsonPayload, headers);
+        var result = repoWebhookService.acceptV2Webhook(repoWebhookId, jsonPayload, headers);
+        if (result.duplicate()) {
+            // The original submission or the poller owns dispatch, including retries.
+            return ResponseEntity.ok().build();
+        }
+        UUID deliveryId = result.deliveryId();
         try {
             repoWebhookDispatchService.dispatchAsync(deliveryId);
         } catch (RejectedExecutionException e) {

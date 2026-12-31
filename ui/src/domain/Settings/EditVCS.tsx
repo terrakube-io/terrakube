@@ -14,12 +14,15 @@ import {
   getDocsUrl,
   getSecretIdName,
   getVcsTypeExtended,
+  isValidVcsBaseUrl,
+  needsVcsReturnUrlRepair,
   usesAccessToken,
   usesFixedUrls,
   usesOAuthFlow,
   validatePrivateKeyFormat,
-  validateUrlFormat,
+  validateVcsBaseUrl,
   vcsLabel,
+  vcsReturnUrl,
 } from "./vcsProviders";
 
 type Props = {
@@ -48,6 +51,8 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
   const [vcsType, setVcsType] = useState<VcsType>(VcsType.GITHUB);
   const [connectionType, setConnectionType] = useState<VcsConnectionType>(VcsConnectionType.OAUTH);
   const [callbackId, setCallbackId] = useState(vcsId);
+  const [repairUrls, setRepairUrls] = useState(false);
+  const [repairReturnUrl, setRepairReturnUrl] = useState(false);
   const [form] = Form.useForm<EditVcsForm>();
 
   useEffect(() => {
@@ -63,6 +68,8 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
         setConnectionType(type);
         setVcsType(attrs.vcsType);
         setCallbackId(attrs.callback ?? vcsId);
+        setRepairUrls(!isValidVcsBaseUrl(attrs.endpoint) || !isValidVcsBaseUrl(attrs.apiUrl));
+        setRepairReturnUrl(needsVcsReturnUrlRepair(attrs.redirectUrl));
         form.setFieldsValue({
           name: attrs.name,
           endpoint: attrs.endpoint ?? "",
@@ -79,16 +86,20 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
       .finally(() => setLoading(false));
   }, [vcsId]);
 
-  const fixedUrls = usesFixedUrls(vcsTypeExtended);
+  const providerDefaults = usesFixedUrls(vcsTypeExtended);
+  const fixedUrls = providerDefaults && !repairUrls;
   const accessToken = usesAccessToken(vcsType, connectionType);
 
   const onFinish = async (values: EditVcsForm) => {
     const attributes: Record<string, unknown> = {
       name: values.name,
-      endpoint: fixedUrls ? undefined : values.endpoint,
-      apiUrl: fixedUrls ? undefined : values.apiUrl,
+      endpoint: fixedUrls ? undefined : values.endpoint?.trim() || null,
+      apiUrl: fixedUrls ? undefined : values.apiUrl?.trim() || null,
       clientId: accessToken ? undefined : values.clientId,
     };
+    if (repairReturnUrl && orgid) {
+      attributes.redirectUrl = vcsReturnUrl(orgid);
+    }
     if (accessToken && values.accessToken) {
       attributes.accessToken = values.accessToken;
     }
@@ -132,6 +143,9 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
       />
       <SettingsForm form={form} onFinish={onFinish} saveLabel="Update VCS provider" saving={saving}>
         <IdField id="vcs-id" value={vcsId} copiedMessage="VCS provider ID copied" />
+        {repairReturnUrl && (
+          <Alert type="warning" title="Saving will reset the invalid return URL to this organization's VCS settings." />
+        )}
         {usesOAuthFlow(vcsType, connectionType) &&
           (callbackError ? (
             <Alert type="error" title={callbackError} />
@@ -157,7 +171,10 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
           name="endpoint"
           label="HTTPS URL"
           hidden={fixedUrls}
-          rules={[{ required: !fixedUrls, message: "HTTPS URL is required" }, { validator: validateUrlFormat }]}
+          rules={[
+            { required: !providerDefaults, whitespace: true, message: "HTTPS URL is required" },
+            { validator: validateVcsBaseUrl },
+          ]}
         >
           <Input className="resource-mono" />
         </Form.Item>
@@ -165,7 +182,10 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
           name="apiUrl"
           label="API URL"
           hidden={fixedUrls}
-          rules={[{ required: !fixedUrls, message: "API URL is required" }, { validator: validateUrlFormat }]}
+          rules={[
+            { required: !providerDefaults, whitespace: true, message: "API URL is required" },
+            { validator: validateVcsBaseUrl },
+          ]}
         >
           <Input className="resource-mono" />
         </Form.Item>
@@ -173,7 +193,11 @@ export const EditVCS = ({ vcsId, setMode, loadVCS, callbackUrl }: Props) => {
           name="clientSecret"
           label={getSecretIdName(vcsTypeExtended, connectionType)}
           hidden={secretHidden}
-          extra="Leave blank to keep the current secret."
+          extra={
+            fixedUrls
+              ? "Leave blank to keep the current secret."
+              : "Changing the HTTPS URL clears the secret. Save that URL first, then enter a new secret. Otherwise, leave blank to keep it. Reconnect after changing either URL."
+          }
         >
           <Input.Password className="resource-mono" autoComplete="new-password" />
         </Form.Item>

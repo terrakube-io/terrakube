@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.storage;
 
 import io.terrakube.api.plugin.storage.model.PresignedUrl;
+import io.terrakube.common.storage.ModulePreviewObject;
 
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -138,12 +139,16 @@ public interface StorageTypeService {
     void deleteRegistryObjects(String keyPrefix);
 
     /**
-     * Guards the registry object methods. A key is {@code providers/{org}/{provider}/{version}/{file}}; a prefix is
+     * Guards the registry object methods. A preview allows one digest-addressed file, never a deletion prefix.
+     * A provider key is {@code providers/{org}/{provider}/{version}/{file}}; a prefix is
      * {@code providers/{org}/{provider}/} or {@code providers/{org}/{provider}/{version}/}, ending with a slash. No
      * segment may be empty, {@code .} or {@code ..}. A bad prefix could otherwise delete the modules, another
      * provider's files, or every hosted provider at once.
      */
     static String requireRegistryKey(String key, boolean prefix) {
+        if (!prefix && ModulePreviewObject.isKey(key)) {
+            return key;
+        }
         if (key == null || !key.startsWith(HOSTED_PROVIDER_PREFIX) || key.contains("\\")
                 || prefix != key.endsWith("/")) {
             throw notARegistryKey(key, prefix);

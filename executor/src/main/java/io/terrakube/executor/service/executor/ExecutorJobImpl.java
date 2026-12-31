@@ -202,8 +202,10 @@ public class ExecutorJobImpl implements ExecutorJob {
             }
         } finally {
             terraformJob.setAwsProviderIdentities(null);
-            // Unconditionally scrub accessToken and private extension repo token from memory
+            // Unconditionally scrub VCS credentials and the private extension repo token from memory.
             terraformJob.setAccessToken(null);
+            terraformJob.setModuleSshKey(null);
+            terraformJob.clearInitSshPrivateKey();
             if (terraformJob.getEnvironmentVariables() != null) {
                 terraformJob.getEnvironmentVariables().remove("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN");
             }

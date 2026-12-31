@@ -5,6 +5,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -89,8 +90,13 @@ public class ModuleRefreshTransactions {
     }
 
     @Transactional
-    public void markDue(UUID id) {
-        moduleRepository.markDue(id);
+    public OptionalLong markDue(UUID id, UUID organizationId) {
+        // The update takes the module row lock and invalidates any old lease. A scheduled
+        // refresh either finished before this write or can no longer publish its result.
+        if (moduleRepository.markDue(id, organizationId) != 1) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(moduleRepository.refreshRevisionAtSync(id));
     }
 
     /** Makes the modules of a repository due after a webhook reported a new tag. */
@@ -214,6 +220,10 @@ public class ModuleRefreshTransactions {
         List<ModuleVersion> retaggedVersions = new ArrayList<>();
         List<OutdatedArchives> outdatedArchives = new ArrayList<>();
         currentVersions.forEach(moduleVersion -> {
+            // An immutable branch snapshot reserves its exact version even if a matching tag appears.
+            if (moduleVersion.isPreview()) {
+                return;
+            }
             ModuleVersionNormalizer.NormalizedVersion normalized = canonicalVersions.get(moduleVersion.getVersion());
             Ref ref = normalized != null ? tags.get(normalized.originalTag()) : null;
             if (ref == null || ref.getObjectId() == null) {
@@ -238,6 +248,7 @@ public class ModuleRefreshTransactions {
         // Active versions whose tag was deleted from the repository. Deprecated and removed versions are kept with
         // their message, and a removed row also stops the version from being imported again.
         List<ModuleVersion> staleVersions = currentVersions.stream()
+                .filter(moduleVersion -> !moduleVersion.isPreview())
                 .filter(moduleVersion -> moduleVersion.getStatus() == VersionStatus.active)
                 .filter(moduleVersion -> !canonicalVersions.containsKey(moduleVersion.getVersion()))
                 .filter(moduleVersion -> !tags.containsKey(storedTag(moduleVersion)))

@@ -8,7 +8,6 @@ import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.ModuleRequest;
 import io.terrakube.client.model.organization.ssh.Ssh;
-import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppToken;
 import io.terrakube.client.model.response.Response;
 import io.terrakube.common.storage.ModuleArchivePath;
 import io.terrakube.common.vcs.VcsGitSourceValidator;
@@ -37,8 +36,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -362,7 +363,7 @@ public class ModuleServiceImpl implements ModuleService {
             }
             vcsType = vcsAttributes.vcsType();
             vcsConnectionType = vcsAttributes.connectionType();
-            accessToken = getAccessToken(vcsAttributes, moduleSource);
+            accessToken = getAccessToken(vcsAttributes, module.getRelationships().getVcs().getData().getId(), moduleSource);
         }
 
         if (module.getRelationships().getSsh().getData() != null) {
@@ -460,17 +461,16 @@ public class ModuleServiceImpl implements ModuleService {
         terrakubeClient.updateModule(moduleRequest, organizationId, module.getId());
     }
 
-    private String getAccessToken(RegistryVcsClient.VcsAttributes vcs, String repository_source) {
+    private String getAccessToken(RegistryVcsClient.VcsAttributes vcs, String vcsId, String repository_source) {
         String token = vcs.accessToken();
         if (token == null && "STANDALONE".equals(vcs.connectionType())) {
             log.info("The VCS connection is on a standalone app, getting the GitHub App token");
-            GitHubAppToken gitHubAppToken = getGitHubAppTokenInformation(vcs.clientId(), repository_source);
-            if (gitHubAppToken == null || gitHubAppToken.getAttributes() == null) {
+            token = getGitHubAppToken(vcsId, vcs.clientId(), repository_source);
+            if (token == null) {
                 log.warn("No GitHub App token found for VCS client id {} and repository source {}",
                         vcs.clientId(), repository_source);
                 return null;
             }
-            token = gitHubAppToken.getAttributes().getToken();
         }
         return token;
     }
@@ -484,7 +484,16 @@ public class ModuleServiceImpl implements ModuleService {
         return terrakubeClient.getSshById(organizationId, sshId).getData();
     }
 
-    private GitHubAppToken getGitHubAppTokenInformation(String vcsClientId, String repository_source) {
+    private String getGitHubAppToken(String connectionId, String vcsClientId, String repository_source) {
+        UUID vcsId;
+        try {
+            vcsId = UUID.fromString(connectionId);
+            if (!vcsId.toString().equalsIgnoreCase(connectionId)) {
+                return null;
+            }
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return null;
+        }
         URI uri;
         try {
             uri = URI.create(repository_source);
@@ -500,15 +509,18 @@ public class ModuleServiceImpl implements ModuleService {
             log.warn("Refusing GitHub App token lookup for repository source {}: invalid owner or app id", repository_source);
             return null;
         }
-        Response<List<GitHubAppToken>> response = terrakubeClient.getGitHubAppTokenByVcsIdAndOwner(owner, vcsClientId);
-        List<GitHubAppToken> gitHubAppTokens = response != null ? response.getData() : null;
-        if (gitHubAppTokens == null) {
+        var response = registryVcsClient.getAppTokens(vcsId, vcsClientId, owner.toLowerCase(Locale.ROOT));
+        if (response == null || response.data() == null) {
             return null;
         }
 
-        // Only a token minted for exactly this owner may be used for its repository.
-        return gitHubAppTokens.stream()
-                .filter(token -> token.getAttributes() != null && owner.equalsIgnoreCase(token.getAttributes().getOwner()))
+        // Also check the returned binding. Never fall back to a legacy app/owner-only response.
+        return response.data().stream()
+                .filter(row -> row != null && row.attributes() != null)
+                .map(RegistryVcsClient.AppToken::attributes)
+                .filter(attrs -> vcsId.equals(attrs.vcsId()) && vcsClientId.equals(attrs.appId())
+                        && owner.equalsIgnoreCase(attrs.owner()) && attrs.token() != null)
+                .map(RegistryVcsClient.AppTokenAttributes::token)
                 .findFirst()
                 .orElse(null);
     }

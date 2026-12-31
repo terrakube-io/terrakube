@@ -24,7 +24,10 @@ import io.terrakube.api.rs.workspace.Workspace;
 import io.terrakube.api.rs.workspace.tag.WorkspaceTag;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -83,6 +86,7 @@ class PolicyResolutionServiceTest {
         Project project = new Project();
         project.setId(UUID.randomUUID());
         project.setName("Payments");
+        project.setOrganization(org);
 
         Workspace ws = new Workspace();
         ws.setId(UUID.randomUUID());
@@ -94,6 +98,7 @@ class PolicyResolutionServiceTest {
         Tag tag = new Tag();
         tag.setId(tagId);
         tag.setName("env:prod");
+        tag.setOrganization(org);
 
         WorkspaceTag wt = new WorkspaceTag();
         wt.setTagId(tagId.toString());
@@ -119,6 +124,8 @@ class PolicyResolutionServiceTest {
         projectPolicy.setName("Project-PCI");
         projectPolicy.setEnforcementLevel(PolicyEnforcementLevel.HARD_MANDATORY);
         PolicyAttachment paProj = new PolicyAttachment();
+        projectPolicy.setOrganization(org);
+        paProj.setProject(project);
         paProj.setPolicySet(projectPolicy);
         when(policyAttachmentRepository.findByProject(project)).thenReturn(List.of(paProj));
 
@@ -128,12 +135,15 @@ class PolicyResolutionServiceTest {
         tagPolicy.setName("Tag-ProdGuardrails");
         tagPolicy.setEnforcementLevel(PolicyEnforcementLevel.SOFT_MANDATORY);
         PolicyAttachment paTag = new PolicyAttachment();
+        tagPolicy.setOrganization(org);
+        paTag.setTag(tag);
         paTag.setPolicySet(tagPolicy);
         when(tagRepository.findAllById(List.of(tagId))).thenReturn(List.of(tag));
         when(policyAttachmentRepository.findByTagIn(List.of(tag))).thenReturn(List.of(paTag));
 
         // 4. Workspace Policy (also references projectPolicy to test deduplication)
         PolicyAttachment paWs1 = new PolicyAttachment();
+        paWs1.setWorkspace(ws);
         paWs1.setPolicySet(projectPolicy); // Duplicate!
 
         PolicySet wsPolicy = new PolicySet();
@@ -141,6 +151,8 @@ class PolicyResolutionServiceTest {
         wsPolicy.setName("Workspace-Custom");
         wsPolicy.setEnforcementLevel(PolicyEnforcementLevel.ADVISORY);
         PolicyAttachment paWs2 = new PolicyAttachment();
+        wsPolicy.setOrganization(org);
+        paWs2.setWorkspace(ws);
         paWs2.setPolicySet(wsPolicy);
 
         when(policyAttachmentRepository.findByWorkspace(ws)).thenReturn(List.of(paWs1, paWs2));
@@ -304,6 +316,7 @@ class PolicyResolutionServiceTest {
 
         Job job = new Job();
         job.setId(400);
+        ws.setOrganization(org);
         job.setOrganization(org);
         job.setWorkspace(ws);
 
@@ -320,8 +333,12 @@ class PolicyResolutionServiceTest {
         defaultPolicy.setEnforcementLevel(PolicyEnforcementLevel.ADVISORY);
 
         PolicyAttachment pa1 = new PolicyAttachment();
+        customPolicy.setOrganization(org);
+        pa1.setWorkspace(ws);
         pa1.setPolicySet(customPolicy);
         PolicyAttachment pa2 = new PolicyAttachment();
+        defaultPolicy.setOrganization(org);
+        pa2.setWorkspace(ws);
         pa2.setPolicySet(defaultPolicy);
 
         when(policyAttachmentRepository.findByWorkspace(ws)).thenReturn(List.of(pa1, pa2));
@@ -363,11 +380,69 @@ class PolicyResolutionServiceTest {
         policySet.setVcs(foreignVcs);
 
         PolicyAttachment pa = new PolicyAttachment();
+        policySet.setOrganization(orgA);
+        pa.setWorkspace(ws);
         pa.setPolicySet(policySet);
         when(policyAttachmentRepository.findByWorkspace(ws)).thenReturn(List.of(pa));
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> policyResolutionService.resolvePoliciesForJob(job));
+        Mockito.verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void ignoresForeignPoliciesAndMismatchedStoredTargetsBeforeTokenLookup(CapturedOutput output) {
+        Organization local = new Organization();
+        local.setId(UUID.randomUUID());
+        Organization foreign = new Organization();
+        foreign.setId(UUID.randomUUID());
+        Workspace workspace = new Workspace();
+        workspace.setOrganization(local);
+        Project project = new Project();
+        project.setOrganization(local);
+        workspace.setProject(project);
+        Tag tag = new Tag();
+        tag.setId(UUID.randomUUID());
+        tag.setOrganization(local);
+        WorkspaceTag link = new WorkspaceTag();
+        link.setTagId(tag.getId().toString());
+        Job job = new Job();
+        job.setId(500);
+        job.setOrganization(local);
+        job.setWorkspace(workspace);
+
+        PolicySet policy = new PolicySet();
+        policy.setId(UUID.randomUUID());
+        policy.setOrganization(foreign);
+        PolicyAttachment direct = new PolicyAttachment();
+        direct.setId(UUID.randomUUID());
+        direct.setWorkspace(workspace);
+        direct.setPolicySet(policy);
+        PolicyAttachment tagged = new PolicyAttachment();
+        tagged.setId(UUID.randomUUID());
+        tagged.setTag(tag);
+        tagged.setPolicySet(policy);
+        PolicyAttachment inherited = new PolicyAttachment();
+        inherited.setId(UUID.randomUUID());
+        inherited.setProject(project);
+        inherited.setPolicySet(policy);
+        when(workspaceTagRepository.findByWorkspace(workspace)).thenReturn(List.of(link));
+        when(tagRepository.findAllById(List.of(tag.getId()))).thenReturn(List.of(tag));
+        when(policyAttachmentRepository.findByTagIn(List.of(tag))).thenReturn(List.of(tagged));
+        when(policyAttachmentRepository.findByWorkspace(workspace)).thenReturn(List.of(direct));
+        when(policyAttachmentRepository.findByProject(project)).thenReturn(List.of(inherited));
+
+        assertTrue(policyResolutionService.resolvePoliciesForJob(job).isEmpty());
+        for (PolicyAttachment attachment : List.of(direct, tagged, inherited)) {
+            assertTrue(output.getAll().contains("Ignoring invalid policy attachment " + attachment.getId()
+                    + " for job 500 in organization " + local.getId()));
+        }
+        policy.setOrganization(local);
+        tag.setOrganization(foreign);
+        project.setOrganization(foreign);
+        direct.setTag(tag);
+        assertTrue(policyResolutionService.resolvePoliciesForJob(job).isEmpty());
         Mockito.verifyNoInteractions(tokenService);
     }
 }

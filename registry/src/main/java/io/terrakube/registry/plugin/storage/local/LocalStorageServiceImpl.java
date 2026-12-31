@@ -49,7 +49,7 @@ public class LocalStorageServiceImpl implements StorageService {
                 gitService.withModuleZip(download, moduleZip -> Files.move(moduleZip.toPath(), moduleFile.toPath()));
             }
         } catch (IOException ex) {
-            log.error(ex.getLocalizedMessage());
+            throw new StorageUnavailableException("Failed to store the local module archive", ex);
         }
 
         return String.format(DOWNLOAD_MODULE_LOCATION, registryHostname, organizationName, moduleName, providerName,

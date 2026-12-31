@@ -17,6 +17,7 @@ import {
   TerraformRegistryProviderDetails,
 } from "./types";
 import { VersionStatus } from "@/components/modals/VersionStatusModal";
+import { isProviderVersion } from "./versionInfo";
 
 const JSON_API_CONTENT_TYPE = "application/vnd.api+json";
 
@@ -296,68 +297,6 @@ export const deleteDocumentation = async (
   );
 };
 
-export const createVersion = async (
-  orgId: string,
-  providerId: string,
-  versionNumber: string,
-  protocols: string
-): Promise<{ data: ProviderVersionModel }> => {
-  const response = await axiosInstance.post(
-    `organization/${orgId}/provider/${providerId}/version`,
-    {
-      data: {
-        type: "version",
-        attributes: {
-          versionNumber,
-          protocols,
-        },
-      },
-    },
-    {
-      headers: {
-        "Content-Type": JSON_API_CONTENT_TYPE,
-      },
-    }
-  );
-  return response.data;
-};
-
-export const createImplementation = async (
-  orgId: string,
-  providerId: string,
-  versionId: string,
-  impl: {
-    os: string;
-    arch: string;
-    filename: string;
-    downloadUrl: string;
-    shasumsUrl: string;
-    shasumsSignatureUrl: string;
-    shasum: string;
-    keyId: string;
-    asciiArmor: string;
-    trustSignature: string;
-    source: string;
-    sourceUrl: string;
-  }
-): Promise<{ data: ProviderImplementationModel }> => {
-  const response = await axiosInstance.post(
-    `organization/${orgId}/provider/${providerId}/version/${versionId}/implementation`,
-    {
-      data: {
-        type: "implementation",
-        attributes: impl,
-      },
-    },
-    {
-      headers: {
-        "Content-Type": JSON_API_CONTENT_TYPE,
-      },
-    }
-  );
-  return response.data;
-};
-
 /**
  * Delete an imported provider and all its children (implementations, then versions).
  * Hosted providers are deleted with one request: see deleteHostedProvider.
@@ -434,7 +373,11 @@ export const getPublicProvider = async (
   const path =
     `/registry/v1/providers/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}` +
     (version ? `/${encodeURIComponent(version)}` : "");
-  const response = await axiosRegistry.get(path);
+  // The selected release's date and source are optional. A registry outage must
+  // leave the version picker and any import confirmation on screen.
+  const response = version
+    ? await axiosAuxiliary.get(apiUrl(path), { auxClass: "provider-import", timeout: 15000 })
+    : await axiosRegistry.get(path);
   return response.data;
 };
 
@@ -445,13 +388,101 @@ export const getProviderDownload = async (
   os: string,
   arch: string
 ): Promise<TerraformRegistryProviderDownload> => {
-  const response = await axiosRegistry.get(
-    `/registry/v1/providers/${namespace}/${name}/${version}/download/${os}/${arch}`
-  );
+  const path = [namespace, name, version, "download", os, arch].map(encodeURIComponent).join("/");
+  // Losing one platform must not replace the page with a global backend error.
+  const response = await axiosAuxiliary.get(apiUrl(`/registry/v1/providers/${path}`), {
+    timeout: 35000,
+    auxClass: "provider-import",
+  });
   return response.data;
 };
 
-// Import provider from Terraform Registry to Terrakube
+const STANDARD_PLATFORMS = [
+  { os: "linux", arch: "amd64" },
+  { os: "linux", arch: "arm64" },
+  { os: "darwin", arch: "amd64" },
+  { os: "darwin", arch: "arm64" },
+  { os: "windows", arch: "amd64" },
+];
+
+export function importPlatforms(version: TerraformRegistryProviderVersions["versions"][number]) {
+  const protocols = version.protocols ?? [];
+  if (
+    !isProviderVersion(version.version) ||
+    !Array.isArray(version.platforms) ||
+    !Array.isArray(protocols) ||
+    !protocols.every((p) => typeof p === "string" && /^\d+\.\d+$/.test(p)) ||
+    protocols.join(",").length > 64
+  )
+    return [];
+  return STANDARD_PLATFORMS.filter(({ os, arch }) => version.platforms.some((p) => p?.os === os && p.arch === arch));
+}
+
+function validUrl(value: string) {
+  if (typeof value !== "string" || value.length > 1024 || /\s/.test(value) || !/^https:\/\//i.test(value)) return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password;
+}
+
+function optionalText(value: string | undefined, limit: number, fallback = "") {
+  if (value == null) return fallback;
+  if (typeof value !== "string" || value.length > limit || value.includes("\0")) {
+    throw new Error("Invalid signing metadata.");
+  }
+  return value;
+}
+
+function platformAttributes(download: TerraformRegistryProviderDownload, os: string, arch: string) {
+  const urls = [download.download_url, download.shasums_url, download.shasums_signature_url];
+  const key = download.signing_keys?.gpg_public_keys?.[0];
+  const asciiArmor = optionalText(key?.ascii_armor, 256 * 1024);
+  if (!asciiArmor.trim()) throw new Error("Missing provider public key.");
+  if (
+    download.os !== os ||
+    download.arch !== arch ||
+    typeof download.filename !== "string" ||
+    !download.filename.trim() ||
+    download.filename.length > 512 ||
+    [".", ".."].includes(download.filename) ||
+    /[/\\]/.test(download.filename) ||
+    Array.from(download.filename).some((c) => c.charCodeAt(0) < 32) ||
+    !urls.every(validUrl) ||
+    typeof download.shasum !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(download.shasum)
+  ) {
+    throw new Error("Missing or inconsistent platform metadata.");
+  }
+  return {
+    os,
+    arch,
+    filename: download.filename,
+    downloadUrl: download.download_url,
+    shasumsUrl: download.shasums_url,
+    shasumsSignatureUrl: download.shasums_signature_url,
+    shasum: download.shasum,
+    keyId: optionalText(key?.key_id, 32),
+    asciiArmor,
+    trustSignature: optionalText(key?.trust_signature, 256 * 1024),
+    source: optionalText(key?.source, 64, "unknown"),
+    sourceUrl: optionalText(key?.source_url, 512, "https://unknown"),
+  };
+}
+
+const ATOMIC_CONTENT_TYPE = 'application/vnd.api+json;ext="https://jsonapi.org/ext/atomic"';
+
+// Only a failed write or an incomplete receipt can hide a committed import.
+export class UnconfirmedImport extends Error {}
+
+export const listProvidersForImport = async (orgId: string): Promise<{ data: ProviderModel[] }> => {
+  const response = await axiosAuxiliary.get(`organization/${orgId}/provider`, {
+    auxClass: "provider-import",
+    timeout: 15000,
+  });
+  return response.data;
+};
+
+// Collect the five standard packages before committing anything. Provider creation schedules the
+// background refresh immediately, so the selected version must already exist at that point.
 export const importProvider = async (
   orgId: string,
   namespace: string,
@@ -459,84 +490,93 @@ export const importProvider = async (
   version: string,
   description?: string,
   prefetchedVersions?: TerraformRegistryProviderVersions
-): Promise<{ provider: ProviderModel; version: ProviderVersionModel }> => {
-  // 1. Get versions from registry (or use pre-fetched data to avoid duplicate call)
-  const versionsData = prefetchedVersions || (await getProviderVersions(namespace, name));
-  const versionInfo = versionsData.versions.find((v) => v.version === version);
-
-  if (!versionInfo) {
-    throw new Error(`Version ${version} not found for provider ${namespace}/${name}`);
+): Promise<{ provider: ProviderModel; version: ProviderVersionModel; missingPlatforms: string[] }> => {
+  if (![orgId, namespace, name].every((part) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(part))) {
+    throw new Error("Invalid provider address.");
   }
+  const versions = prefetchedVersions ?? (await getProviderVersions(namespace, name));
+  const info = versions.versions.find((v) => v.version === version);
+  if (!info) throw new Error(`Version ${version} not found for provider ${namespace}/${name}`);
+  const available = importPlatforms(info);
+  if (!available.length) throw new Error(`Version ${version} has no supported platforms. Choose another version.`);
 
-  // 2. Create provider in Terrakube (use only the short name, not namespace/name)
-  const desc = description || `${namespace}/${name}`;
-  const providerResult = await createProvider(orgId, name, desc.substring(0, 256), {
-    imported: true,
-    registryNamespace: namespace,
-  });
-  const providerId = providerResult.data.id;
-
-  // 3. Create version in Terrakube
-  const protocols = versionInfo.protocols?.join(",") || "5.0";
-  const versionResult = await createVersion(orgId, providerId, version, protocols);
-  const versionId = versionResult.data.id;
-
-  // 4. Get download info for each platform and create implementations (in parallel)
-  const platforms = [
-    { os: "linux", arch: "amd64" },
-    { os: "linux", arch: "arm64" },
-    { os: "darwin", arch: "amd64" },
-    { os: "darwin", arch: "arm64" },
-    { os: "windows", arch: "amd64" },
-  ];
-
-  // Filter to only available platforms
-  const availablePlatforms = platforms.filter((platform) =>
-    versionInfo.platforms?.some((p) => p.os === platform.os && p.arch === platform.arch)
-  );
-
-  // Fetch all download info in parallel
-  const downloadResults = await Promise.allSettled(
-    availablePlatforms.map((platform) => getProviderDownload(namespace, name, version, platform.os, platform.arch))
-  );
-
-  // Create all implementations in parallel
-  const implementationPromises = downloadResults
-    .filter(
-      (result): result is PromiseFulfilledResult<TerraformRegistryProviderDownload> => result.status === "fulfilled"
+  const results = await Promise.allSettled(
+    available.map(async ({ os, arch }) =>
+      platformAttributes(await getProviderDownload(namespace, name, version, os, arch), os, arch)
     )
-    .map((result) => {
-      const downloadInfo = result.value;
-      const gpgKey = downloadInfo.signing_keys?.gpg_public_keys?.[0];
+  );
+  const missingPlatforms: string[] = [];
+  const packages = results.flatMap((result, index) => {
+    if (result.status === "fulfilled") return [result.value];
+    const { os, arch } = available[index];
+    missingPlatforms.push(`${os}/${arch}`);
+    return [];
+  });
+  if (!packages.length) throw new Error("No platform metadata could be downloaded. Try again.");
 
-      // Truncate/default values to fit database column constraints
-      const trustSig = gpgKey?.trust_signature || "";
-      const keyId = gpgKey?.key_id || "";
-      const source = gpgKey?.source || "";
-      const sourceUrl = gpgKey?.source_url || "";
-
-      return createImplementation(orgId, providerId, versionId, {
-        os: downloadInfo.os?.substring(0, 32) || "",
-        arch: downloadInfo.arch?.substring(0, 32) || "",
-        filename: downloadInfo.filename?.substring(0, 512) || "",
-        downloadUrl: downloadInfo.download_url?.substring(0, 1024) || "",
-        shasumsUrl: downloadInfo.shasums_url?.substring(0, 1024) || "",
-        shasumsSignatureUrl: downloadInfo.shasums_signature_url?.substring(0, 1024) || "",
-        shasum: downloadInfo.shasum?.substring(0, 1024) || "",
-        keyId: keyId.substring(0, 32),
-        asciiArmor: gpgKey?.ascii_armor || "",
-        trustSignature: trustSig.substring(0, 32),
-        source: source.substring(0, 64) || "unknown",
-        sourceUrl: sourceUrl.substring(0, 512) || "https://unknown",
-      }).catch((error) => {
-        console.error(`Failed to create implementation for ${downloadInfo.os}/${downloadInfo.arch}:`, error);
-      });
+  // IDs in the request link the operations together. Elide supplies the stored IDs in the response.
+  const providerId = crypto.randomUUID();
+  const versionId = crypto.randomUUID();
+  const providers = `/organization/${orgId}/provider`;
+  const versionPath = `${providers}/${providerId}/version`;
+  const response = await axiosAuxiliary
+    .post(
+      "/operations",
+      {
+        "atomic:operations": [
+          {
+            op: "add",
+            href: providers,
+            data: {
+              type: "provider",
+              id: providerId,
+              attributes: {
+                name,
+                description: (description || `${namespace}/${name}`).substring(0, 256),
+                imported: true,
+                registryNamespace: namespace,
+              },
+            },
+          },
+          {
+            op: "add",
+            href: versionPath,
+            data: {
+              type: "version",
+              id: versionId,
+              attributes: { versionNumber: version, protocols: info.protocols?.join(",") || "5.0" },
+            },
+          },
+          ...packages.map((attributes) => ({
+            op: "add",
+            href: `${versionPath}/${versionId}/implementation`,
+            data: { type: "implementation", id: crypto.randomUUID(), attributes },
+          })),
+        ],
+      },
+      {
+        headers: { "Content-Type": ATOMIC_CONTENT_TYPE, Accept: ATOMIC_CONTENT_TYPE },
+        auxClass: "provider-import",
+        timeout: 35000,
+      }
+    )
+    .catch((error: unknown) => {
+      throw new UnconfirmedImport(error instanceof Error ? error.message : "Failed to add provider");
     });
-
-  await Promise.allSettled(implementationPromises);
-
-  return {
-    provider: providerResult.data,
-    version: versionResult.data,
-  };
+  const saved = response.data?.["atomic:results"];
+  const provider = saved?.[0]?.data;
+  const savedVersion = saved?.[1]?.data;
+  const expected = ["provider", "version", ...packages.map(() => "implementation")];
+  if (
+    !Array.isArray(saved) ||
+    saved.length !== expected.length ||
+    expected.some((type, i) => {
+      const data = saved[i]?.data;
+      return data?.type !== type || typeof data.id !== "string" || !/^[a-zA-Z0-9-]+$/.test(data.id);
+    }) ||
+    new Set(saved.map((item) => item.data.id)).size !== saved.length
+  ) {
+    throw new UnconfirmedImport("Could not confirm the import. Check the private registry before trying again.");
+  }
+  return { provider, version: savedVersion, missingPlatforms };
 };

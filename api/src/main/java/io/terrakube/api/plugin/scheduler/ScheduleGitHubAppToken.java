@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.quartz.Job;
+import org.quartz.SchedulerException;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,7 +38,15 @@ public class ScheduleGitHubAppToken implements Job {
         String token = null;
 
         Optional<GitHubAppToken> search = gitHubAppTokenRepository.findById(UUID.fromString(tokenId));        
-        if (search.isEmpty()) return;
+        if (search.isEmpty()) {
+            // Cache migrations discard unbound rows. Retire their recurring triggers too.
+            try {
+                scheduleGitHubAppTokenService.deleteTask(tokenId);
+            } catch (SchedulerException e) {
+                throw new JobExecutionException(e);
+            }
+            return;
+        }
         GitHubAppToken appToken = search.get();
         try {
             token = gitHubTokenService.refreshAccessToken(appToken);

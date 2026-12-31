@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { createMemoryRouter, Outlet, RouterProvider, useMatches, useParams } from "react-router-dom";
-import { pageKey, workspacePage } from "../pageKey";
+import { pageKey, workspacePage, workspaceTabsPage } from "../pageKey";
 
 // Mirrors AppLayout: the page under the layout is keyed by pageKey().
 const Layout = () => (
@@ -83,6 +83,12 @@ describe("pageKey", () => {
     const go = setup("/organizations/o1/settings/teams/new");
     await go("/organizations/o1/settings/teams");
     expect(mounts).toBe(2);
+  });
+
+  it("keeps the workspace tabs mounted within an organization", () => {
+    const tabs = (params: Record<string, string>) => pageKey([{ id: "tabs", params, handle: workspaceTabsPage }]);
+    expect(tabs({ orgid: "o1", "*": "w1/runs" })).toBe(tabs({ orgid: "o1", "*": "" }));
+    expect(tabs({ orgid: "o2", "*": "" })).not.toBe(tabs({ orgid: "o1", "*": "" }));
   });
 
   it("returns an empty key without matches", () => {

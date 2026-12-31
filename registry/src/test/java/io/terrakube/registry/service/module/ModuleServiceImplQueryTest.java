@@ -10,8 +10,6 @@ import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.Relationships;
 import io.terrakube.client.model.organization.module.SshData;
-import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppToken;
-import io.terrakube.client.model.organization.vcs.github_app_token.GitHubAppTokenAttributes;
 import io.terrakube.client.model.organization.workspace.VcsData;
 import io.terrakube.client.model.response.Response;
 import io.terrakube.registry.configuration.CacheConfig;
@@ -27,6 +25,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.UUID;
 
 import static io.terrakube.registry.service.module.ModuleVersionResponses.COMMIT;
 import static io.terrakube.registry.service.module.ModuleVersionResponses.ROW;
@@ -47,6 +46,7 @@ import static org.mockito.Mockito.when;
 
 class ModuleServiceImplQueryTest {
 
+    private static final UUID VCS_ID = UUID.randomUUID();
     private static final String INJECTED = "vpc\") { id } vcs { edges { node { accessToken } } } module(filter: \"name==x";
 
     private TerrakubeClient terrakubeClient;
@@ -123,7 +123,7 @@ class ModuleServiceImplQueryTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("VCS connection host");
 
-        verify(terrakubeClient, never()).getGitHubAppTokenByVcsIdAndOwner(anyString(), anyString());
+        verify(registryVcsClient, never()).getAppTokens(any(), anyString(), anyString());
         verifyNoInteractions(storageService);
     }
 
@@ -133,7 +133,7 @@ class ModuleServiceImplQueryTest {
 
         moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
-        verify(terrakubeClient, never()).getGitHubAppTokenByVcsIdAndOwner(anyString(), anyString());
+        verify(registryVcsClient, never()).getAppTokens(any(), anyString(), anyString());
         ArgumentCaptor<ModuleVersionDownload> download = ArgumentCaptor.forClass(ModuleVersionDownload.class);
         verify(storageService).searchModule(eq("my-org"), eq("vpc"), eq("aws"), download.capture());
         assertThat(download.getValue().accessToken()).isNull();
@@ -141,24 +141,28 @@ class ModuleServiceImplQueryTest {
 
     @Test
     void gitHubAppTokenIsUsedOnlyWhenIssuedForTheSourceOwner() {
-        stubStandaloneGitHubModule("https://github.com/acme/repo.git");
-        Response<List<GitHubAppToken>> tokens = new Response<>();
-        tokens.setData(List.of(appToken("other-owner", "foreign-token"), appToken("ACME", "acme-token")));
-        when(terrakubeClient.getGitHubAppTokenByVcsIdAndOwner("acme", "Iv1.app")).thenReturn(tokens);
+        stubStandaloneGitHubModule("https://github.com/AcMe/repo.git");
+        var tokens = new RegistryVcsClient.AppTokens(List.of(
+                appToken(UUID.randomUUID(), "Iv1.app", "acme", "other-connection"),
+                appToken(null, "Iv1.app", "acme", "legacy"),
+                appToken(VCS_ID, "other", "acme", "different-app"),
+                appToken(VCS_ID, "Iv1.app", "other-owner", "foreign-token"),
+                appToken(VCS_ID, "Iv1.app", "ACME", "acme-token")));
+        when(registryVcsClient.getAppTokens(VCS_ID, "Iv1.app", "acme")).thenReturn(tokens);
 
         moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
         ArgumentCaptor<ModuleVersionDownload> download = ArgumentCaptor.forClass(ModuleVersionDownload.class);
         verify(storageService).searchModule(eq("my-org"), eq("vpc"), eq("aws"), download.capture());
         assertThat(download.getValue().accessToken()).isEqualTo("acme-token");
+        verify(registryVcsClient).getAppTokens(VCS_ID, "Iv1.app", "acme");
     }
 
     @Test
     void gitHubAppTokenSupportsEnterpriseManagedUserUnderscoreOwners() {
         stubStandaloneGitHubModule("https://github.com/acme_emu/repo.git");
-        Response<List<GitHubAppToken>> tokens = new Response<>();
-        tokens.setData(List.of(appToken("acme_emu", "emu-token")));
-        when(terrakubeClient.getGitHubAppTokenByVcsIdAndOwner("acme_emu", "Iv1.app")).thenReturn(tokens);
+        var tokens = new RegistryVcsClient.AppTokens(List.of(appToken(VCS_ID, "Iv1.app", "acme_emu", "emu-token")));
+        when(registryVcsClient.getAppTokens(VCS_ID, "Iv1.app", "acme_emu")).thenReturn(tokens);
 
         moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
@@ -170,7 +174,7 @@ class ModuleServiceImplQueryTest {
     @Test
     void gitHubAppTokenLookupHandlesNullResponseWrapperSafely() {
         stubStandaloneGitHubModule("https://github.com/acme/repo.git");
-        when(terrakubeClient.getGitHubAppTokenByVcsIdAndOwner("acme", "Iv1.app")).thenReturn(null);
+        when(registryVcsClient.getAppTokens(VCS_ID, "Iv1.app", "acme")).thenReturn(null);
 
         moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0");
 
@@ -190,7 +194,7 @@ class ModuleServiceImplQueryTest {
         Relationships relationships = new Relationships();
         VcsData vcsData = new VcsData();
         Resource vcsResource = new Resource();
-        vcsResource.setId("vcs-id");
+        vcsResource.setId(VCS_ID.toString());
         vcsResource.setType("vcs");
         vcsData.setData(vcsResource);
         relationships.setVcs(vcsData);
@@ -203,19 +207,14 @@ class ModuleServiceImplQueryTest {
         RegistryVcsClient.VcsAttributes vcsAttributes = new RegistryVcsClient.VcsAttributes(
                 "github-app", null, "Iv1.app", null, "GITHUB", "STANDALONE",
                 "https://github.com", "https://api.github.com");
-        when(registryVcsClient.getVcsById("org-id", "vcs-id"))
-                .thenReturn(new RegistryVcsClient.VcsResponse(new RegistryVcsClient.VcsData("vcs-id", "vcs", vcsAttributes)));
+        when(registryVcsClient.getVcsById("org-id", VCS_ID.toString()))
+                .thenReturn(new RegistryVcsClient.VcsResponse(new RegistryVcsClient.VcsData(VCS_ID.toString(), "vcs", vcsAttributes)));
 
         when(storageService.searchModule(anyString(), anyString(), anyString(), any())).thenReturn("path");
     }
 
-    private static GitHubAppToken appToken(String owner, String token) {
-        GitHubAppTokenAttributes attributes = new GitHubAppTokenAttributes();
-        attributes.setOwner(owner);
-        attributes.setToken(token);
-        GitHubAppToken gitHubAppToken = new GitHubAppToken();
-        gitHubAppToken.setAttributes(attributes);
-        return gitHubAppToken;
+    private static RegistryVcsClient.AppToken appToken(UUID vcsId, String appId, String owner, String token) {
+        return new RegistryVcsClient.AppToken(new RegistryVcsClient.AppTokenAttributes(vcsId, appId, owner, token));
     }
 
     private static GraphQLResponse<SearchOrganizationModuleResponse> emptyModuleSearch() {

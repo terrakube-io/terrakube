@@ -17,6 +17,8 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
+import java.io.FileFilter;
+import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -70,7 +72,7 @@ class GitServiceImplTest {
         }
         GitServiceImpl gitService = spy(new GitServiceImpl(mock(ServerKeyDatabase.class)));
         doAnswer(invocation -> {
-            assertThat(new File(invocation.<File>getArgument(0), ".git/shallow")).exists();
+            assertThat(new File(invocation.<File>getArgument(0), "shallow")).exists();
             return invocation.callRealMethod();
         }).when(gitService).deleteGitMetadata(any(File.class));
 
@@ -79,6 +81,39 @@ class GitServiceImplTest {
         assertThat(entries).contains("main.tf", "variables.tf").noneMatch(name -> name.startsWith(".git/"));
         verify(gitService).deleteGitMetadata(any(File.class));
         assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @Test
+    void disappearingGcLockDoesNotPreventRemovingTheMetadata() throws Exception {
+        Path metadata = Files.createDirectory(tempDir.resolve(".git"));
+        Path lock = Files.createFile(metadata.resolve("gc.log.lock"));
+        Files.writeString(metadata.resolve("config"), "local configuration");
+        // JGit finishes its background work just after the directory listing.
+        File snapshot = snapshotOf(metadata);
+        Files.delete(lock);
+
+        new GitServiceImpl(mock(ServerKeyDatabase.class)).deleteGitMetadata(snapshot);
+
+        assertThat(metadata).doesNotExist();
+    }
+
+    @Test
+    void incompleteMetadataCleanupStillFails() throws Exception {
+        Path metadata = Files.createDirectory(tempDir.resolve(".git"));
+        File snapshot = snapshotOf(metadata);
+        Path config = Files.createFile(metadata.resolve("config"));
+        var git = new GitServiceImpl(mock(ServerKeyDatabase.class));
+
+        assertThatThrownBy(() -> git.deleteGitMetadata(snapshot)).isInstanceOf(IOException.class);
+        assertThat(config).exists();
+    }
+
+    private static File snapshotOf(Path directory) {
+        File metadata = spy(directory.toFile());
+        File[] listing = metadata.listFiles();
+        doReturn(listing).when(metadata).listFiles();
+        doReturn(listing).when(metadata).listFiles((FileFilter) null);
+        return metadata;
     }
 
     @Test

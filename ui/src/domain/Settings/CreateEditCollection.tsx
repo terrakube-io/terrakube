@@ -572,7 +572,7 @@ export const CreateEditCollection = ({
             name="priority"
             label="Priority"
             rules={[{ required: true, message: "Enter a priority from 1 to 100" }]}
-            extra="For the same category and key, Terrakube checks collections attached to the workspace, then project, then organization. Higher priority wins within the same scope. If priorities tie, the lowest collection ID wins."
+            extra="For the same category and key, workspace variables override organization globals. Both override collections. Terrakube checks workspace, then project, then organization collections. Higher priority wins within the same scope. If priorities tie, the lowest collection ID wins."
           >
             <InputNumber min={1} max={100} precision={0} />
           </Form.Item>

@@ -14,9 +14,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.context.TestPropertySource;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -33,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.when;
 
 /** GHSA-3gxq-4hpv-r8g2: the public OAuth callback connects a VCS only with a state issued to one of its managers. */
+@TestPropertySource(properties = {"io.terrakube.ui.url=https://terrakube.test", "io.terrakube.vcs.allow-http-loopback=true"})
 class VcsOAuthCallbackTests extends ServerApplicationTests {
 
     private static final String ORGANIZATION_ID = "d9b58bd3-f3fc-4056-a026-1163297e80a8";
@@ -333,7 +336,7 @@ class VcsOAuthCallbackTests extends ServerApplicationTests {
 
     @ParameterizedTest
     @CsvSource({"apiUrl,https://changed.example.org", "endpoint,https://changed.example.org",
-            "clientId,changed", "clientSecret,changed", "callback,changed"})
+            "clientId,changed", "clientSecret,changed", "callback,changed", "redirectUrl,https://terrakube.test/settings"})
     void onlyOAuthSettingsChangesInvalidatePendingConnect(String attribute, String value) {
         String state = issueState("TERRAKUBE_DEVELOPERS").extract().path("state");
         String token = generatePAT("TERRAKUBE_DEVELOPERS");
@@ -346,6 +349,72 @@ class VcsOAuthCallbackTests extends ServerApplicationTests {
         assertNull(edited.getOauthStateHash());
         assertNull(edited.getOauthStateExpiration());
         callback("code-1", state).statusCode(HttpStatus.FORBIDDEN.value());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"endpoint", "apiUrl", "redirectUrl"})
+    void rejectsInvalidProviderUrlsOnCreateAndUpdate(String field) {
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        String name = "invalid-" + UUID.randomUUID();
+        given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                .body("""
+                        {"data":{"type":"vcs","attributes":{"name":"%s","description":"URL validation",
+                        "vcsType":"GITHUB","clientId":"test","clientSecret":"test","%s":"javascript:void(0)"}}}
+                        """.formatted(name, field))
+                .post("/api/v1/organization/" + ORGANIZATION_ID + "/vcs")
+                .then().statusCode(HttpStatus.BAD_REQUEST.value());
+        patchVcs(ORGANIZATION_ID, vcs, token, field, "javascript:void(0)")
+                .statusCode(HttpStatus.BAD_REQUEST.value());
+        Vcs stored = vcsRepository.findById(vcs.getId()).orElseThrow();
+        assertEquals(wireMockServer.baseUrl(), stored.getEndpoint());
+        assertNull(stored.getApiUrl());
+        assertEquals(vcs.getRedirectUrl(), stored.getRedirectUrl());
+    }
+
+    @Test
+    void aDifferentHttpsOriginCannotBeSavedAsTheReturnUrl() {
+        patchVcs(ORGANIZATION_ID, vcs, generatePAT("TERRAKUBE_DEVELOPERS"),
+                "redirectUrl", "https://other.example.org/settings").statusCode(HttpStatus.BAD_REQUEST.value());
+        assertEquals(vcs.getRedirectUrl(), vcsRepository.findById(vcs.getId()).orElseThrow().getRedirectUrl());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"endpoint", "apiUrl", "redirectUrl"})
+    void invalidLegacyUrlsCannotStartOrFinishConnect(String field) {
+        String state = issueState("TERRAKUBE_DEVELOPERS").statusCode(200).extract().path("state");
+        Vcs legacy = vcsRepository.findById(vcs.getId()).orElseThrow();
+        switch (field) {
+            case "endpoint" -> legacy.setEndpoint("http://git.example.org");
+            case "apiUrl" -> legacy.setApiUrl("/relative");
+            case "redirectUrl" -> legacy.setRedirectUrl("https://other.example.org/settings");
+        }
+        vcsRepository.save(legacy);
+        issueState("TERRAKUBE_DEVELOPERS").statusCode(HttpStatus.BAD_REQUEST.value());
+        assertEquals(VcsOAuthStateService.hash(state), vcsRepository.findById(vcs.getId()).orElseThrow().getOauthStateHash());
+        var refused = callback("code", state).statusCode(HttpStatus.BAD_REQUEST.value());
+        assertNull(refused.extract().header("Location"));
+        callback("code", state).statusCode(HttpStatus.FORBIDDEN.value());
+        wireMockServer.verify(0, postRequestedFor(urlPathEqualTo("/login/oauth/access_token")));
+        assertNotConnected(vcs);
+    }
+
+    @Test
+    void blankBaseUrlsSelectTheProviderDefaults() {
+        String token = generatePAT("TERRAKUBE_DEVELOPERS");
+        patchVcs(ORGANIZATION_ID, vcs, token, "apiUrl", "   ").statusCode(204);
+        patchVcs(ORGANIZATION_ID, vcs, token, "endpoint", "").statusCode(204);
+        Vcs stored = vcsRepository.findById(vcs.getId()).orElseThrow();
+        assertNull(stored.getEndpoint());
+        assertNull(stored.getApiUrl());
+    }
+
+    @Test
+    void blankReturnUrlCompletesWithoutARedirect() {
+        patchVcs(ORGANIZATION_ID, vcs, generatePAT("TERRAKUBE_DEVELOPERS"), "redirectUrl", " ").statusCode(204);
+        String state = issueState("TERRAKUBE_DEVELOPERS").statusCode(200).extract().path("state");
+        var connected = callback("code", state).statusCode(HttpStatus.OK.value());
+        assertNull(connected.extract().header("Location"));
+        assertEquals(VcsStatus.COMPLETED, vcsRepository.findById(vcs.getId()).orElseThrow().getStatus());
     }
 
     @Test

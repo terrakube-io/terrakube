@@ -15,6 +15,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Optional;
+import io.terrakube.api.rs.vcs.VcsConnectionType;
+import io.terrakube.api.rs.vcs.VcsType;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -23,8 +26,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.quartz.SchedulerException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -48,11 +55,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -151,9 +160,124 @@ public class GitHubTokenServiceTest {
         });
     }
 
+    @Test
+    void sameAppAndOwnerOnTwoConnectionsRequireIndependentTokens() throws Exception {
+        Vcs first = createVcs();
+        Vcs second = createVcs();
+        GitHubAppToken cached = createCachedToken(Instant.now().plusSeconds(1800));
+        cached.setVcsId(first.getId());
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(first.getId(), APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.insertToken(any(GitHubAppToken.class))).thenAnswer(call -> {
+            GitHubAppToken row = call.getArgument(0);
+            row.setId(UUID.randomUUID());
+            return row;
+        });
+
+        assertEquals(cached.getToken(), subject.getAccessToken(first, new String[] { OWNER, REPO }));
+        GitHubAppToken issued = subject.getGitHubAppToken(second, new String[] { "TestOwner", REPO });
+        assertEquals(second.getId(), issued.getVcsId());
+        assertEquals(OWNER, issued.getOwner());
+        assertEquals(tokenToReturn, issued.getToken());
+        verify(scheduleGitHubAppTokenService).createTask(3300, issued.getId().toString());
+        assertEquals(1, installationHits.get());
+        assertEquals(1, accessTokenHits.get());
+        verify(gitHubAppTokenRepository).findByVcsIdAndAppIdAndOwner(second.getId(), APP_ID, OWNER);
+    }
+
+    @Test
+    void concurrentInsertReusesTheWinnerWithoutSchedulingAnotherRefresh() throws Exception {
+        Vcs vcs = createVcs();
+        GitHubAppToken winner = createCachedToken(Instant.now().plusSeconds(1800));
+        winner.setVcsId(vcs.getId());
+        when(gitHubAppTokenRepository.insertToken(any()))
+                .thenThrow(new DataIntegrityViolationException("duplicate"));
+        when(gitHubAppTokenRepository.findAfterConcurrentInsert(vcs.getId(), APP_ID, OWNER)).thenReturn(winner);
+
+        assertEquals(winner, subject.getGitHubAppToken(vcs, new String[] { "TestOwner", REPO }));
+        verify(gitHubAppTokenRepository).findByVcsIdAndAppIdAndOwner(vcs.getId(), APP_ID, OWNER);
+        verifyNoInteractions(scheduleGitHubAppTokenService);
+    }
+
+    @Test
+    void failedInsertWithoutAScopedWinnerDoesNotReturnAnUncachedToken() {
+        Vcs vcs = createVcs();
+        when(gitHubAppTokenRepository.insertToken(any()))
+                .thenThrow(new DataIntegrityViolationException("failed insert"));
+
+        VcsTokenAcquisitionException failure = assertThrows(VcsTokenAcquisitionException.class,
+                () -> subject.getGitHubAppToken(vcs, new String[] { OWNER, REPO }));
+        assertTrue(failure.isRetryable());
+        verify(gitHubAppTokenRepository).findAfterConcurrentInsert(vcs.getId(), APP_ID, OWNER);
+        verifyNoInteractions(scheduleGitHubAppTokenService);
+    }
+
+    @Test
+    void unexpectedInstallationStatusIsNeverPersisted() {
+        stubInstallationLookup(202, Map.of(), "{\"id\":\"" + INSTALLATION_ID + "\"}");
+        assertThrows(VcsTokenAcquisitionException.class,
+                () -> subject.getGitHubAppToken(createVcs(), new String[] { OWNER, REPO }));
+        assertEquals(0, accessTokenHits.get());
+        verify(gitHubAppTokenRepository, never()).insertToken(any());
+        verifyNoInteractions(scheduleGitHubAppTokenService);
+    }
+
+    @Test
+    void emptyTokenIsNeverPersisted() {
+        tokenToReturn = "";
+        assertThrows(VcsTokenAcquisitionException.class,
+                () -> subject.getGitHubAppToken(createVcs(), new String[] { OWNER, REPO }));
+        verify(gitHubAppTokenRepository, never()).insertToken(any());
+        verifyNoInteractions(scheduleGitHubAppTokenService);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "  ")
+    void refreshRetiresRowsWithMissingPrivateKeys(String privateKey) throws Exception {
+        Vcs vcs = createVcs();
+        vcs.setPrivateKey(privateKey);
+        GitHubAppToken row = createCachedToken(Instant.now());
+        row.setVcsId(vcs.getId());
+        when(vcsRepository.findById(vcs.getId())).thenReturn(Optional.of(vcs));
+
+        assertNull(subject.refreshAccessToken(row));
+        verify(gitHubAppTokenRepository).delete(row);
+        verify(scheduleGitHubAppTokenService).deleteTask(row.getId().toString());
+        assertEquals(0, accessTokenHits.get());
+    }
+
+    @Test
+    void scopedLookupCannotBorrowAnotherConnectionsInstallation() throws Exception {
+        Vcs first = createVcs();
+        Vcs second = createVcs();
+        GitHubAppToken cached = createCachedToken(Instant.now().plusSeconds(1800));
+        cached.setVcsId(first.getId());
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(first.getId(), APP_ID, OWNER)).thenReturn(cached);
+        subject.getReadOnlyRepositoryAccessToken(first, new String[] { "TestOwner", REPO });
+        assertEquals(0, installationHits.get());
+        subject.getReadOnlyRepositoryAccessToken(second, new String[] { OWNER, REPO });
+        verify(gitHubAppTokenRepository).findByVcsIdAndAppIdAndOwner(second.getId(), APP_ID, OWNER);
+        assertEquals(1, installationHits.get());
+    }
+
+    @Test
+    void refreshDiscardsRowsWhenTheConnectionHasChangedApp() throws Exception {
+        Vcs vcs = createVcs();
+        GitHubAppToken row = createCachedToken(Instant.now());
+        row.setVcsId(vcs.getId());
+        vcs.setClientId("replacement");
+        when(vcsRepository.findById(vcs.getId())).thenReturn(Optional.of(vcs));
+        assertNull(subject.refreshAccessToken(row));
+        verify(gitHubAppTokenRepository).delete(row);
+        verify(scheduleGitHubAppTokenService).deleteTask(row.getId().toString());
+        assertEquals(0, accessTokenHits.get());
+    }
+
     private Vcs createVcs() {
         Vcs vcs = new Vcs();
         vcs.setId(UUID.randomUUID());
+        vcs.setVcsType(VcsType.GITHUB);
+        vcs.setConnectionType(VcsConnectionType.STANDALONE);
         vcs.setClientId(APP_ID);
         vcs.setPrivateKey(privateKeyPem);
         vcs.setApiUrl("http://localhost:" + httpServer.getAddress().getPort());
@@ -163,6 +287,7 @@ public class GitHubTokenServiceTest {
     private GitHubAppToken createCachedToken(Instant expiresAt) {
         GitHubAppToken token = new GitHubAppToken();
         token.setId(UUID.randomUUID());
+        token.setVcsId(UUID.randomUUID());
         token.setAppId(APP_ID);
         token.setOwner(OWNER);
         token.setInstallationId(INSTALLATION_ID);
@@ -178,7 +303,7 @@ public class GitHubTokenServiceTest {
         Vcs vcs = createVcs();
         GitHubAppToken cached = createCachedToken(Instant.now().minus(5, ChronoUnit.MINUTES));
 
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
         when(gitHubAppTokenRepository.save(any(GitHubAppToken.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -198,7 +323,7 @@ public class GitHubTokenServiceTest {
         Vcs vcs = createVcs();
         GitHubAppToken cached = createCachedToken(null);
 
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
         when(gitHubAppTokenRepository.save(any(GitHubAppToken.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -213,7 +338,7 @@ public class GitHubTokenServiceTest {
         Vcs vcs = createVcs();
         GitHubAppToken cached = createCachedToken(Instant.now().plus(30, ChronoUnit.MINUTES));
 
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         GitHubAppToken result = subject.getGitHubAppToken(vcs, new String[] { OWNER, REPO });
 
@@ -229,7 +354,7 @@ public class GitHubTokenServiceTest {
     @Test
     public void refreshAccessToken_noMatchingVcs_deletesOrphanedTokenAndSchedule() throws Exception {
         GitHubAppToken orphaned = createCachedToken(Instant.now().minus(1, ChronoUnit.HOURS));
-        when(vcsRepository.findFirstByClientId(APP_ID)).thenReturn(null);
+        when(vcsRepository.findById(orphaned.getVcsId())).thenReturn(Optional.empty());
 
         String result = subject.refreshAccessToken(orphaned);
 
@@ -242,7 +367,7 @@ public class GitHubTokenServiceTest {
     @Test
     public void refreshAccessToken_schedulerFailureDuringCleanup_stillDeletesOrphanedRow() throws Exception {
         GitHubAppToken orphaned = createCachedToken(Instant.now().minus(1, ChronoUnit.HOURS));
-        when(vcsRepository.findFirstByClientId(APP_ID)).thenReturn(null);
+        when(vcsRepository.findById(orphaned.getVcsId())).thenReturn(Optional.empty());
         doAnswer(invocation -> {
             throw new SchedulerException("boom");
         }).when(scheduleGitHubAppTokenService).deleteTask(orphaned.getId().toString());
@@ -272,7 +397,8 @@ public class GitHubTokenServiceTest {
     public void refreshAccessToken_matchingVcs_returnsRefreshedTokenAndSetsExpiry() throws Exception {
         Vcs vcs = createVcs();
         GitHubAppToken existing = createCachedToken(Instant.now().minus(1, ChronoUnit.HOURS));
-        when(vcsRepository.findFirstByClientId(APP_ID)).thenReturn(vcs);
+        existing.setVcsId(vcs.getId());
+        when(vcsRepository.findById(vcs.getId())).thenReturn(Optional.of(vcs));
 
         String result = subject.refreshAccessToken(existing);
 
@@ -521,7 +647,7 @@ public class GitHubTokenServiceTest {
         GitHubAppToken cached = new GitHubAppToken();
         cached.setInstallationId(INSTALLATION_ID);
         cached.setOwner(OWNER);
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         Vcs vcs = createVcs();
         String token = subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO });
@@ -537,7 +663,7 @@ public class GitHubTokenServiceTest {
 
     @Test
     public void getReadOnlyRepositoryAccessToken_fetchesInstallationIdWhenNotCached_andStripsGitSuffix() throws Exception {
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(null);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(null);
 
         Vcs vcs = createVcs();
         String token = subject.getReadOnlyRepositoryAccessToken(vcs, new String[] { OWNER, REPO + ".git" });
@@ -564,7 +690,7 @@ public class GitHubTokenServiceTest {
         GitHubAppToken cached = new GitHubAppToken();
         cached.setInstallationId(INSTALLATION_ID);
         cached.setOwner(OWNER);
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         Map<String, Object> redisStore = new ConcurrentHashMap<>();
         configureEncryptedRedisCache(redisStore);
@@ -578,7 +704,7 @@ public class GitHubTokenServiceTest {
         assertFalse(lastAccessTokenRequestBody.get().contains("\"repositories\""),
                 "Should omit repositories restriction when scopeToSingleRepo=false");
         assertTrue(lastAccessTokenRequestBody.get().contains("\"contents\":\"read\""));
-        String expectedKey = GitHubTokenService.SCOPED_TOKEN_REDIS_PREFIX + vcs.getId() + ":" + INSTALLATION_ID + ":" + OWNER + ":*";
+        String expectedKey = GitHubTokenService.SCOPED_TOKEN_REDIS_PREFIX + vcs.getId() + ":" + APP_ID + ":" + INSTALLATION_ID + ":" + OWNER + ":*";
         assertTrue(redisStore.containsKey(expectedKey), "Should cache under wildcard scope key");
     }
 
@@ -587,7 +713,7 @@ public class GitHubTokenServiceTest {
         GitHubAppToken cached = new GitHubAppToken();
         cached.setInstallationId(INSTALLATION_ID);
         cached.setOwner(OWNER);
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         Map<String, Object> redisStore = new ConcurrentHashMap<>();
         EncryptionService encryptionService = configureEncryptedRedisCache(redisStore);
@@ -600,7 +726,7 @@ public class GitHubTokenServiceTest {
         assertEquals(tokenToReturn, second);
         assertEquals(1, accessTokenHits.get(), "Second call for same VCS must reuse encrypted Redis cache");
 
-        String expectedKeyVcs1 = GitHubTokenService.SCOPED_TOKEN_REDIS_PREFIX + vcs1.getId() + ":" + INSTALLATION_ID + ":" + OWNER + ":" + REPO;
+        String expectedKeyVcs1 = GitHubTokenService.SCOPED_TOKEN_REDIS_PREFIX + vcs1.getId() + ":" + APP_ID + ":" + INSTALLATION_ID + ":" + OWNER + ":" + REPO;
         Object storedValue = redisStore.get(expectedKeyVcs1);
         assertNotNull(storedValue);
         assertFalse(storedValue.toString().contains(tokenToReturn), "Token must be encrypted in Redis, never plaintext");
@@ -618,7 +744,7 @@ public class GitHubTokenServiceTest {
         GitHubAppToken cached = new GitHubAppToken();
         cached.setInstallationId(INSTALLATION_ID);
         cached.setOwner(OWNER);
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         Map<String, Object> redisStore = new ConcurrentHashMap<>();
         configureEncryptedRedisCache(redisStore);
@@ -637,7 +763,7 @@ public class GitHubTokenServiceTest {
         GitHubAppToken cached = new GitHubAppToken();
         cached.setInstallationId(INSTALLATION_ID);
         cached.setOwner(OWNER);
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         @SuppressWarnings("unchecked")
         RedisTemplate<String, Object> failingRedis = mock(RedisTemplate.class);
@@ -659,7 +785,7 @@ public class GitHubTokenServiceTest {
         GitHubAppToken cached = new GitHubAppToken();
         cached.setInstallationId(INSTALLATION_ID);
         cached.setOwner(OWNER);
-        when(gitHubAppTokenRepository.findByAppIdAndOwner(APP_ID, OWNER)).thenReturn(cached);
+        when(gitHubAppTokenRepository.findByVcsIdAndAppIdAndOwner(any(UUID.class), eq(APP_ID), eq(OWNER))).thenReturn(cached);
 
         httpServer.removeContext("/app/installations/" + INSTALLATION_ID + "/access_tokens");
         httpServer.createContext("/app/installations/" + INSTALLATION_ID + "/access_tokens", exchange -> {

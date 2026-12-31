@@ -365,7 +365,7 @@ public class AwsStorageTypeServiceImpl implements StorageTypeService {
     @Override
     public void deleteModuleStorage(String organizationName, String moduleName, String providerName) {
         String registryPath = String.format("registry/%s/%s/%s/", organizationName, moduleName, providerName);
-        deleteFolderFromBucket(registryPath);
+        deleteAllUnder(registryPath);
     }
 
     @Override

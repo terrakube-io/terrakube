@@ -36,6 +36,10 @@ public class GitHubAppToken extends GenericAuditFields {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @JdbcTypeCode(Types.VARCHAR)
+    @Column(name = "vcs_id", nullable = false)
+    private UUID vcsId;
+
     @Column(name = "owner")
     private String owner;
 

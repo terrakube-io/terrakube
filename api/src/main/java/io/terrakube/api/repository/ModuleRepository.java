@@ -2,14 +2,19 @@ package io.terrakube.api.repository;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.vcs.VcsType;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -21,6 +26,29 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     List<Module> findByOrganizationId(UUID organizationId);
     List<Module> findByOrganizationIn(List<Organization> organizations);
     List<Module> findAllByOrganizationIdAndNameAndProvider(UUID organizationId, String name, String provider);
+
+    @Query("SELECT m FROM module m WHERE m.id = :id AND m.organization.id = :org "
+            + "AND m.organization.disabled = false")
+    Optional<Module> findPreviewSource(@Param("org") UUID organizationId, @Param("id") UUID moduleId);
+
+    // Serialize publication, tag refresh and owner changes on the same module row. Read the stored
+    // owner before Elide flushes an organization transfer, without locking a shared VCS connection.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({
+            @QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"),
+            @QueryHint(name = "org.hibernate.flushMode", value = "COMMIT")
+    })
+    @Query("select m.id from module m where m.id = :id")
+    Optional<UUID> lockPreviewModuleId(@Param("id") UUID moduleId);
+
+    @QueryHints(@QueryHint(name = "org.hibernate.flushMode", value = "COMMIT"))
+    @Query("select m.organization.id from module m where m.id = :id")
+    Optional<UUID> findPreviewOwner(@Param("id") UUID moduleId);
+
+    // Selecting organization.id under the lock would lock the organization instead of the module.
+    default Optional<UUID> lockPreviewOwner(UUID moduleId) {
+        return lockPreviewModuleId(moduleId).flatMap(this::findPreviewOwner);
+    }
 
     // The module refresh poller (ModuleRefreshPoller) and its writes (ModuleRefreshTransactions).
     // next_refresh NULL means due now; a claimed module holds its lease expiry there, so every write of
@@ -48,7 +76,8 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     // the caller loads the module in between and keeps using it. Refresh results never go through an
     // entity save, which would also move updatedDate on every refresh.
     @Modifying
-    @Query("UPDATE module m SET m.lastRefresh = :now WHERE m.id = :id AND m.nextRefresh = :lease")
+    @Query("UPDATE module m SET m.lastRefresh = :now, m.refreshRevision = m.refreshRevision + 1 "
+            + "WHERE m.id = :id AND m.nextRefresh = :lease")
     int markRefreshed(@Param("id") UUID id, @Param("lease") Date lease, @Param("now") Date now);
 
     @Modifying
@@ -58,7 +87,8 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
             @Param("lastTagDetectedAt") Date lastTagDetectedAt);
 
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = :next, m.lastRefresh = :now, m.lastRefreshError = :error "
+    @Query("UPDATE module m SET m.nextRefresh = :next, m.lastRefresh = :now, m.lastRefreshError = :error, "
+            + "m.refreshRevision = m.refreshRevision + 1 "
             + "WHERE m.id = :id AND m.nextRefresh = :lease")
     int recordFailure(@Param("id") UUID id, @Param("lease") Date lease, @Param("next") Date next,
             @Param("now") Date now, @Param("error") String error);
@@ -75,8 +105,11 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     // Manual sync. A refresh still running under the old lease then writes nothing, and the module is
     // claimed again on the next tick.
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id = :id")
-    int markDue(@Param("id") UUID id);
+    @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id = :id AND m.organization.id = :organizationId")
+    int markDue(@Param("id") UUID id, @Param("organizationId") UUID organizationId);
+
+    @Query("SELECT m.refreshRevision FROM module m WHERE m.id = :id")
+    long refreshRevisionAtSync(@Param("id") UUID id);
 
     // Webhook-triggered refresh (RepoWebhookService). No clearing: it runs inside webhook transactions that keep
     // using the entities they loaded, and no module entity is saved there.

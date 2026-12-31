@@ -118,7 +118,7 @@ public class GitServiceImpl implements GitService {
                 throw new RuntimeException(String.format("Failed to clone tag %s from repository %s", correctTag, repository), ex);
             }
 
-            deleteGitMetadata(gitCloneRoot);
+            deleteGitMetadata(new File(gitCloneRoot, ".git"));
 
             File gitCloneRepository = gitCloneRoot;
             if (folder != null && !folder.isEmpty()) {
@@ -169,8 +169,11 @@ public class GitServiceImpl implements GitService {
     }
 
     // Git metadata is never part of the module, and is most of the archive size
-    void deleteGitMetadata(File gitCloneRoot) throws IOException {
-        FileUtils.deleteDirectory(new File(gitCloneRoot, ".git"));
+    void deleteGitMetadata(File metadata) throws IOException {
+        // JGit's background GC can remove gc.log.lock between listing and deletion.
+        // Missing entries are fine. Any failure to remove the directory must stop packaging.
+        org.eclipse.jgit.util.FileUtils.delete(metadata,
+                org.eclipse.jgit.util.FileUtils.RECURSIVE | org.eclipse.jgit.util.FileUtils.SKIP_MISSING);
     }
 
     private static void rejectSymbolicLinks(Path root) throws IOException {

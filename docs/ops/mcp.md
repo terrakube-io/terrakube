@@ -105,7 +105,7 @@ mvn -pl api -am test -Dtest=McpDefinitionExportTest -Dmcp.update=true -Dsurefire
 (cd ui && yarn api-types:generate && yarn api-types:test)
 ```
 
-Review `api/src/test/java/io/terrakube/api/schema/ReadCatalog.java` for the approved paths, fields and filters. The current catalog covers 48 of 49 types. The GitHub app token resource issues credentials and is excluded. There are 94 generated reads and two custom tools. Check new resources for read side effects and sensitive fields before adding them. A new field stays hidden unless selected. Run the export tests without update flags to verify committed files.
+Review `api/src/test/java/io/terrakube/api/schema/ReadCatalog.java` for the approved paths, fields and filters. The current catalog covers 48 of 50 types. It excludes the GitHub app token resource because it issues credentials and `module_share` because it names consuming organisations. There are 94 generated reads and two custom tools. Check new resources for read side effects and sensitive fields before adding them. A new field stays hidden unless selected. Run the export tests without update flags to verify committed files.
 
 ## One end-to-end Codex scenario
 

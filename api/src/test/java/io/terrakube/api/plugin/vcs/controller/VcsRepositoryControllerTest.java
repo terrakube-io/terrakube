@@ -1,6 +1,8 @@
 package io.terrakube.api.plugin.vcs.controller;
 
 import io.terrakube.api.plugin.http.TerrakubeApiExceptionHandler;
+import io.terrakube.api.plugin.vcs.VcsOAuthStateService;
+import io.terrakube.api.plugin.vcs.VcsUrlPolicy;
 import io.terrakube.api.plugin.vcs.discovery.VcsDiscoveryNotSupportedException;
 import io.terrakube.api.plugin.vcs.discovery.VcsGroupSummary;
 import io.terrakube.api.plugin.vcs.discovery.VcsRepositoryDiscoveryFacade;
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -39,7 +42,8 @@ class VcsRepositoryControllerTest {
     void setup() {
         discoveryFacade = mock(VcsRepositoryDiscoveryFacade.class);
         vcsRepository = mock(VcsRepository.class);
-        subject = new VcsRepositoryController(discoveryFacade, vcsRepository, mock(io.terrakube.api.plugin.vcs.VcsOAuthStateService.class));
+        subject = new VcsRepositoryController(discoveryFacade, vcsRepository, mock(VcsOAuthStateService.class),
+                new VcsUrlPolicy("https://terrakube.test", false, new MockEnvironment()));
         mockMvc = MockMvcBuilders.standaloneSetup(subject)
                 .setControllerAdvice(new TerrakubeApiExceptionHandler())
                 .build();

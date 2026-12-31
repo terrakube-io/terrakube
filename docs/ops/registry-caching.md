@@ -51,6 +51,10 @@ for the timing and the edge cases.
 Publish a new version and update the version constraint to distribute a fix.
 For example, publish `1.0.1` instead of moving `v1.0.0`.
 
+Protect stable module tags in Git. Even an exact constraint such as
+`version = "1.0.0"` can select different code if the tag moves.
+`.terraform.lock.hcl` does not pin module commits.
+
 ## HTTP revalidation
 
 The registry sends an `ETag` on successful `GET` responses of the discovery, module, provider and readme endpoints. A request with a matching `If-None-Match` gets `304 Not Modified` without a body. Terraform and OpenTofu do not send `If-None-Match`, so their behavior is unchanged; the headers help browsers, proxies and other clients.
