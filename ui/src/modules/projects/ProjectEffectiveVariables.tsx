@@ -9,6 +9,7 @@ import { EffectiveVariable, VariableSource, describeSource, resolveEffectiveVari
 type Props = {
   orgid: string;
   projectId: string;
+  collectionRevision?: number;
 };
 
 function SourceLink({ orgid, workspaceId, source }: { orgid: string; workspaceId: string; source: VariableSource }) {
@@ -24,7 +25,7 @@ function SourceLink({ orgid, workspaceId, source }: { orgid: string; workspaceId
 }
 
 /** The variables one workspace of the project will run with, and where each of them is defined. */
-export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
+export default function ProjectEffectiveVariables({ orgid, projectId, collectionRevision }: Props) {
   const [workspaces, setWorkspaces] = useState<WorkspaceListItem[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string>();
   const workspaceIdRef = useRef<string | undefined>(undefined);
@@ -80,7 +81,7 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [orgid, workspaceId, attempt]);
+  }, [orgid, workspaceId, attempt, collectionRevision]);
 
   const workspaceName = workspaces.find((workspace) => workspace.id === workspaceId)?.name;
 
@@ -150,8 +151,9 @@ export default function ProjectEffectiveVariables({ orgid, projectId }: Props) {
       )}
       <Typography.Paragraph type="secondary" className="project-overview-meta">
         Precedence: workspace, then organisation global variables, then collections (workspace, project, organisation
-        tier, then priority). Each source links to where it is edited. A workflow template that sets its own inputsEnv
-        or inputsTerraform does not load the default collections.
+        tier, then priority). Each source links to where it is edited. If a template or imported command sets inputsEnv
+        or inputsTerraform, Terrakube skips collections and unmapped organisation globals for that category. Workspace
+        variables still take precedence.
       </Typography.Paragraph>
     </div>
   );

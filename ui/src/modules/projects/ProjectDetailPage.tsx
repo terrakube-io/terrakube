@@ -2,7 +2,7 @@ import { DeleteOutlined } from "@ant-design/icons";
 import { ManagedInCodeBanner } from "@/components/settings/ManagedInCodeBanner";
 import { useManagedInCode } from "@/modules/organizations/managedInCode";
 import { Alert, AutoComplete, Button, Flex, Form, Input, Select, Space, Spin, Typography, message } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
 import projectService, { OrganizationTemplate } from "./projectService";
@@ -497,6 +497,7 @@ export default function ProjectDetailPage({ organizationName, setOrganizationNam
     }
   });
   const [summary, setSummary] = useState<ProjectSummaryModel | null>(null);
+  const [collectionRevision, setCollectionRevision] = useState(0);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const { permissions } = useOrgPermissions();
@@ -579,10 +580,15 @@ export default function ProjectDetailPage({ organizationName, setOrganizationNam
         return <ProjectAccessTab orgid={orgid!} projectId={id!} canManage={canManageProject} />;
       case "variables":
         return (
-          <>
-            <ProjectVariablesTab orgid={orgid!} projectId={id!} canManage={permissions.manageCollection} />
-            <ProjectEffectiveVariables orgid={orgid!} projectId={id!} />
-          </>
+          <Fragment key={`${orgid}:${id}`}>
+            <ProjectVariablesTab
+              orgid={orgid!}
+              projectId={id!}
+              canManage={permissions.manageCollection}
+              onCollectionsChanged={() => setCollectionRevision((revision) => revision + 1)}
+            />
+            <ProjectEffectiveVariables orgid={orgid!} projectId={id!} collectionRevision={collectionRevision} />
+          </Fragment>
         );
       case "settings":
         // The form is filled from the project once, when it mounts: it must not mount with the last project's.
