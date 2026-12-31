@@ -25,7 +25,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.zeroturnaround.zip.ZipUtil;
+import org.zeroturnaround.zip.extra.AsiExtraField;
+import org.zeroturnaround.zip.extra.ExtraFieldUtils;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -35,7 +38,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.net.InetSocketAddress;
+import java.time.LocalDateTime;
 import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 @Slf4j
 @Service
@@ -108,10 +114,13 @@ public class GitServiceImpl implements GitService {
                 cloneCommand.setTransportConfigCallback(transportConfigCallback);
             }
 
-            try (Git ignored = cloneCommand.call()) {
+            try (Git checkout = cloneCommand.call()) {
+                if (download.expectedObjectId() != null) {
+                    verifyTag(checkout, correctTag, download.expectedObjectId());
+                }
                 log.info("Clone of {} completed", repository);
             } catch (GitAPIException ex) {
-                throw new RuntimeException(String.format("Failed to clone tag %s from repository %s", correctTag, repository), ex);
+                throw new ModuleCheckoutException(ex);
             }
 
             deleteGitMetadata(new File(gitCloneRoot, ".git"));
@@ -137,7 +146,11 @@ public class GitServiceImpl implements GitService {
             }
 
             rejectSymbolicLinks(gitCloneRepository.toPath());
-            ZipUtil.pack(gitCloneRepository, moduleZip);
+            if (download.expectedObjectId() == null) {
+                ZipUtil.pack(gitCloneRepository, moduleZip);
+            } else {
+                packTagTree(gitCloneRepository.toPath(), moduleZip.toPath());
+            }
             handler.accept(moduleZip);
         } finally {
             FileUtils.deleteQuietly(gitCloneRoot);
@@ -153,6 +166,47 @@ public class GitServiceImpl implements GitService {
         // Missing entries are fine. Any failure to remove the directory must stop packaging.
         org.eclipse.jgit.util.FileUtils.delete(metadata,
                 org.eclipse.jgit.util.FileUtils.RECURSIVE | org.eclipse.jgit.util.FileUtils.SKIP_MISSING);
+    }
+
+    // ls-remote records the tag object for annotated tags and the commit for lightweight tags.
+    // Prove both the ref identity and the checked-out tree before packaging bytes for another org.
+    static void verifyTag(Git checkout, String name, String expectedObjectId) throws IOException {
+        var repository = checkout.getRepository();
+        Ref ref = repository.exactRef("refs/tags/" + name);
+        if (ref == null || ref.getObjectId() == null || !ref.getObjectId().name().equals(expectedObjectId)) {
+            throw new InvalidModuleSourceException("The module tag changed after the version check");
+        }
+        Ref peeled = repository.getRefDatabase().peel(ref);
+        var commit = peeled.getPeeledObjectId() == null ? ref.getObjectId() : peeled.getPeeledObjectId();
+        if (!commit.equals(repository.resolve("HEAD"))) {
+            throw new InvalidModuleSourceException("The module checkout does not match its tag");
+        }
+    }
+
+    // A per-replica single-flight cache cannot exclude two writers in different pods. Make the
+    // same verified tree produce the same ZIP regardless of checkout time, list order and umask.
+    static void packTagTree(Path root, Path output) throws IOException {
+        try (var paths = Files.walk(root);
+                var zip = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(output)))) {
+            var files = paths.skip(1).sorted().iterator();
+            while (files.hasNext()) {
+                Path file = files.next();
+                boolean directory = Files.isDirectory(file);
+                String path = root.relativize(file).toString().replace(File.separatorChar, '/');
+                var entry = new ZipEntry(directory ? path + "/" : path);
+                entry.setTimeLocal(LocalDateTime.of(2000, 1, 1, 0, 0));
+                // Keep the zt-zip Unix permission format and the executable bit from Git.
+                var permissions = new AsiExtraField();
+                permissions.setDirectory(directory);
+                permissions.setMode(directory || Files.isExecutable(file) ? 0755 : 0644);
+                entry.setExtra(ExtraFieldUtils.mergeLocalFileDataData(List.of(permissions)));
+                zip.putNextEntry(entry);
+                if (!directory) {
+                    Files.copy(file, zip);
+                }
+                zip.closeEntry();
+            }
+        }
     }
 
     private static void rejectSymbolicLinks(Path root) throws IOException {

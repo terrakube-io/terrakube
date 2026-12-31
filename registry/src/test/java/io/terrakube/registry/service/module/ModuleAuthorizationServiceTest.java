@@ -343,6 +343,35 @@ class ModuleAuthorizationServiceTest {
         assertFalse(authService.isAuthorized(runner, ORG_NAME));
     }
 
+    @Test
+    void sharingUsesFreshConsumerMembershipAndNeverMakesAMachineAnOrganisationMember() {
+        var user = jwtToken(Map.of("iss", OIDC_ISSUER, "groups", List.of("dev-team")));
+        when(terrakubeClient.getAllTeams(ORG_ID)).thenReturn(teamsResponse("dev-team"), teamsResponse());
+        when(terrakubeClient.getWorkspacesWithAccess(ORG_ID)).thenReturn(accessResponse("another-team"));
+        var caller = authService.moduleReader(user).orElseThrow();
+        assertTrue(authService.hasLiveMembership(caller, ORG_ID));
+        assertFalse(authService.hasLiveMembership(caller, ORG_ID));
+        verify(terrakubeClient, times(2)).getAllTeams(ORG_ID);
+        assertTrue(authService.moduleReader(null).isEmpty());
+        for (String subject : List.of("TerrakubeInternal (REGISTRY)", "TerrakubeInternal (EXECUTOR)", "unknown")) {
+            assertTrue(authService.moduleReader(jwtToken(Map.of(
+                    "iss", "TerrakubeInternal", "sub", subject))).isEmpty());
+        }
+    }
+
+    @Test
+    void sharedModuleRunnerStaysInItsActiveConsumingWorkspace() {
+        when(terrakubeClient.getJobById(ORG_ID, "101")).thenReturn(
+                jobResponse("running", WS_ID, "running"), jobResponse("running", WS_ID, "completed"));
+        var runner = jwtToken(Map.of(
+                "iss", "TerrakubeInternal", "sub", "TerrakubeInternal (EXECUTOR)",
+                "organizationId", ORG_ID, "workspaceId", WS_ID, "jobId", "101", "stepId", STEP_ID));
+        var caller = authService.moduleReader(runner).orElseThrow();
+        assertFalse(authService.hasLiveMembership(caller, OTHER_ORG_ID));
+        assertTrue(authService.hasLiveMembership(caller, ORG_ID));
+        assertFalse(authService.hasLiveMembership(authService.moduleReader(runner).orElseThrow(), ORG_ID));
+    }
+
     private JwtAuthenticationToken jwtToken(Map<String, Object> claims) {
         Jwt jwt = new Jwt(
                 "token",

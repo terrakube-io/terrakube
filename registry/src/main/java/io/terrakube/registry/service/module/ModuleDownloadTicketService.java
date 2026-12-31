@@ -1,6 +1,7 @@
 package io.terrakube.registry.service.module;
 
 import io.jsonwebtoken.io.Decoders;
+import io.terrakube.registry.service.module.RegistryModuleCatalogClient.Address;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -11,10 +12,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
 public class ModuleDownloadTicketService {
+
+    private static final Pattern BOUND = Pattern.compile("([0-9a-f]{64})\\.([0-9]{1,19}\\.[0-9a-f]{64})");
 
     private final String internalSecret;
     private final int ticketTtlSeconds;
@@ -35,6 +40,28 @@ public class ModuleDownloadTicketService {
 
     public boolean validateTicket(String ticket, String organization, String module, String provider, String version) {
         return validate(ticket, String.join("/", organization, module, provider, version));
+    }
+
+    /**
+     * A separate, short-lived ticket binds a shared download to the live grant and release. The
+     * opaque binding contains no token or tenant identifier. Check the signature before any API call.
+     */
+    String generateBoundTicket(String purpose, Address address, String version, String binding) {
+        String path = String.join("/", purpose, address.organization(), address.module(), address.provider(), version, binding);
+        return purpose + "." + binding + "." + generate(path, Math.min(60, ticketTtlSeconds));
+    }
+
+    Optional<String> binding(String purpose, String ticket, Address address, String version) {
+        if (ticket == null || !ticket.startsWith(purpose + ".")) {
+            return Optional.empty();
+        }
+        var match = BOUND.matcher(ticket.substring(purpose.length() + 1));
+        if (!match.matches()) {
+            return Optional.empty();
+        }
+        String binding = match.group(1);
+        String path = String.join("/", purpose, address.organization(), address.module(), address.provider(), version, binding);
+        return validate(match.group(2), path) ? Optional.of(binding) : Optional.empty();
     }
 
     /**
@@ -75,7 +102,11 @@ public class ModuleDownloadTicketService {
     }
 
     private String generate(String path) {
-        long expTimestamp = Instant.now().getEpochSecond() + ticketTtlSeconds;
+        return generate(path, ticketTtlSeconds);
+    }
+
+    private String generate(String path, int ttl) {
+        long expTimestamp = Instant.now().getEpochSecond() + ttl;
         byte[] signature = sign(path + "/" + expTimestamp);
         return expTimestamp + "." + HexFormat.of().formatHex(signature);
     }

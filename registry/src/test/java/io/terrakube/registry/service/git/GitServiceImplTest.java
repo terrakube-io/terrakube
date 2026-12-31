@@ -22,6 +22,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -136,6 +137,57 @@ class GitServiceImplTest {
     }
 
     @Test
+    void repeatedPinnedArchivesIgnoreCheckoutTimeDirectoryOrderAndPathPrefix() throws Exception {
+        for (int i = 0; i < 2; i++) {
+            Path root = Files.createDirectory(tempDir.resolve("copy" + i));
+            List<String> paths = List.of("main.tf", "modules/child/variables.tf", "README.md");
+            for (String path : i == 0 ? paths : paths.reversed()) {
+                Path entry = root.resolve(path);
+                Files.createDirectories(entry.getParent());
+                Files.writeString(entry, path);
+                Files.setLastModifiedTime(entry, FileTime.fromMillis(1600000000000L + i * 60000L));
+            }
+            GitServiceImpl.packTagTree(root, tempDir.resolve("copy" + i + ".zip"));
+        }
+        assertThat(Files.mismatch(tempDir.resolve("copy0.zip"), tempDir.resolve("copy1.zip"))).isEqualTo(-1);
+        try (ZipFile archive = new ZipFile(tempDir.resolve("copy0.zip").toFile())) {
+            assertThat(archive.stream().map(e -> e.getName())).containsExactly(
+                    "README.md", "main.tf", "modules/", "modules/child/", "modules/child/variables.tf");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void pinnedDownloadsCheckTheAdvertisedTagBeforePackaging(boolean annotated) throws Exception {
+        Path repository = tempDir.resolve("source");
+        String tag = "modules/network/v1.0.0";
+        String object;
+        try (Git git = Git.init().setDirectory(repository.toFile()).call()) {
+            Files.writeString(repository.resolve("main.tf"), "variable \"region\" {}");
+            git.add().addFilepattern(".").call();
+            git.commit().setMessage("release").setSign(false).call();
+            object = git.tag().setName(tag).setAnnotated(annotated).setSigned(false).call().getObjectId().name();
+        }
+        GitServiceImpl service = new GitServiceImpl(mock(ServerKeyDatabase.class));
+        ModuleVersionDownload pinned = new ModuleVersionDownload(repository.toUri().toString(),
+                "1.0.0", tag, "PUBLIC", null, null, "modules/network/", null, object);
+        List<File> handled = new ArrayList<>();
+        service.withModuleZip(pinned, handled::add);
+        assertThat(handled).hasSize(1);
+
+        try (Git git = Git.open(repository.toFile())) {
+            Files.writeString(repository.resolve("main.tf"), "variable \"relocated\" {}");
+            git.add().addFilepattern(".").call();
+            git.commit().setMessage("subsequent commit").setSign(false).call();
+            git.tag().setName(tag).setAnnotated(annotated).setSigned(false).setForceUpdate(true).call();
+        }
+        assertThatThrownBy(() -> service.withModuleZip(pinned, handled::add))
+                .isInstanceOf(InvalidModuleSourceException.class);
+        assertThat(handled).hasSize(1);
+        assertThat(cloneDirectory().listFiles()).isEmpty();
+    }
+
+    @Test
     void failedCloneThrowsAndTempDirIsRemoved() {
         String missingRepository = tempDir.resolve("missing").toUri().toString();
         GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class));
@@ -144,8 +196,9 @@ class GitServiceImplTest {
         List<File> handled = new ArrayList<>();
 
         assertThatThrownBy(() -> gitService.withModuleZip(download, handled::add))
-                .isExactlyInstanceOf(RuntimeException.class)
-                .hasMessageContaining("Failed to clone");
+                .isInstanceOf(ModuleCheckoutException.class)
+                .hasMessageContaining("Failed to clone")
+                .hasMessageNotContaining(missingRepository);
         assertThat(handled).isEmpty();
         File cloneDirectory = cloneDirectory();
         assertThat(cloneDirectory.exists() ? cloneDirectory.listFiles() : new File[0]).isEmpty();
@@ -280,12 +333,21 @@ class GitServiceImplTest {
     @ValueSource(strings = "v1.0.0")
     void aGitHostThatDoesNotAnswerFailsAtTheTimeout(String gitTag) throws Exception {
         // Without a tag the version is looked up with ls-remote first.
+        assertSilentHostTimesOut(gitTag, null);
+    }
+
+    @Test
+    void verifiedTagCloneRespectsTheConfiguredTimeout() throws Exception {
+        assertSilentHostTimesOut("v1.0.0", "a".repeat(40));
+    }
+
+    private void assertSilentHostTimesOut(String gitTag, String expectedObjectId) throws Exception {
         GitServiceImpl gitService = new GitServiceImpl(mock(ServerKeyDatabase.class), 1);
         // Connections are accepted by the operating system and never answered.
         try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             ModuleVersionDownload download = new ModuleVersionDownload(
                     "http://127.0.0.1:" + silent.getLocalPort() + "/org/repo.git", "1.0.0", gitTag, "PUBLIC",
-                    null, null, null, null);
+                    null, null, null, null, expectedObjectId);
 
             assertTimeoutPreemptively(Duration.ofSeconds(20),
                     () -> assertThatThrownBy(() -> gitService.withModuleZip(download, moduleZip -> { }))

@@ -2,8 +2,6 @@ package io.terrakube.registry.service.module;
 
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.model.graphql.GraphQLRequest;
-import io.terrakube.client.model.graphql.GraphQLResponse;
-import io.terrakube.client.model.graphql.queries.search.module.SearchOrganizationModuleResponse;
 import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.ModuleRequest;
@@ -25,16 +23,13 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -49,46 +44,18 @@ public class ModuleServiceImpl implements ModuleService {
     StorageService storageService;
     CommonSearchService commonSearchService;
     RegistryVcsClient registryVcsClient;
+    private final RegistryModuleCatalogClient catalog;
 
     @Autowired
     public ModuleServiceImpl(TerrakubeClient terrakubeClient, StorageService storageService,
-            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
+            CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
+            RegistryModuleCatalogClient catalog) {
         this.terrakubeClient = terrakubeClient;
         this.storageService = storageService;
         this.commonSearchService = commonSearchService;
         this.registryVcsClient = registryVcsClient;
+        this.catalog = catalog;
     }
-
-    // Path values travel as GraphQL variables so they can never change the query itself.
-    public static final String SEARCH_ORGANIZATION_MODULE_VERSION = """
-        query ($organizationFilter: String, $moduleFilter: String) {
-          organization(filter: $organizationFilter) {
-            edges {
-              node {
-                id
-                name
-                module(filter: $moduleFilter) {
-                  edges {
-                    node {
-                      id
-                      name
-                      provider
-                      version(filter: "status!=removed") {
-                        edges {
-                          node {
-                            id
-                            version
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-        """;
 
     public static final String SEARCH_REMOVED_MODULE_VERSION = """
         query ($organizationFilter: String, $moduleFilter: String, $versionFilter: String) {
@@ -167,35 +134,7 @@ public class ModuleServiceImpl implements ModuleService {
         }
         log.info("Search Module versions {}/{} in Organization {}", moduleName, providerName, organizationName);
 
-        GraphQLRequest query = new GraphQLRequest(SEARCH_ORGANIZATION_MODULE_VERSION, Map.of(
-                "organizationFilter", "name==" + organizationName,
-                "moduleFilter", "name==" + moduleName + ";provider==" + providerName));
-
-        AtomicInteger count = new AtomicInteger();
-        List<String> definitionVersions = new ArrayList<>();
-
-        GraphQLResponse<SearchOrganizationModuleResponse> moduleVersionResponse = terrakubeClient.searchOrganizationModules(query);
-        var orgEdges = moduleVersionResponse.getData().getOrganization().getEdges().stream()
-                .filter(edge -> edge != null && edge.getNode() != null && organizationName.equals(edge.getNode().getName()))
-                .toList();
-        if (orgEdges.size() != 1) {
-            log.warn("Expected 1 organization matching '{}' for module versions, found {}", organizationName, orgEdges.size());
-            return Collections.emptyList();
-        }
-
-        orgEdges.get(0).getNode().getModule().getEdges().stream()
-                .filter(moduleEdge -> moduleEdge != null && moduleEdge.getNode() != null
-                        && moduleName.equals(moduleEdge.getNode().getName())
-                        && providerName.equals(moduleEdge.getNode().getProvider()))
-                .forEach(moduleEdge -> {
-                    moduleEdge.getNode().getVersion().getEdges().forEach(versionEdge -> {
-                        definitionVersions.add(versionEdge.getNode().getVersion());
-                        count.getAndIncrement();
-                    });
-                });
-        log.info("Found {} versions for module {}/{}", count.get(), moduleName, providerName);
-
-        return definitionVersions;
+        return ModuleVersions.list(catalog, organizationName, moduleName, providerName);
     }
 
     // sync = true coalesces concurrent cache misses for the same key into a single resolution -
@@ -218,21 +157,36 @@ public class ModuleServiceImpl implements ModuleService {
         }
         Module module = terrakubeClient.getModuleByNameAndProvider(organizationId, moduleName, providerName).getData()
                 .get(0);
+        String gitTag = ModuleVersions.gitTag(terrakubeClient, organizationId, module.getId(), version);
+
+        ModuleVersionDownload download = prepareDownload(organizationId, module, version, gitTag, null);
+        moduleVersionPath = storageService.searchModule(organizationName, moduleName, providerName, download);
+
+        log.info("Registry Path: {} (resolved git tag: {})", moduleVersionPath, gitTag);
+        return moduleVersionPath;
+    }
+
+    @Override
+    public ModuleVersionDownload sharedSource(SharedModuleAccess.Tag release) {
+        String organizationId = release.publisherId().toString();
+        var address = release.address();
+        var modules = terrakubeClient.getModuleByNameAndProvider(
+                organizationId, address.module(), address.provider()).getData();
+        if (modules == null || modules.size() != 1 || !release.moduleId().toString().equals(modules.getFirst().getId())
+                || !java.util.Objects.equals(release.folder(), modules.getFirst().getAttributes().getFolder())) {
+            throw new InvalidModuleSourceException("Shared module changed while reading its source");
+        }
+        return prepareDownload(organizationId, modules.getFirst(), release.version(), release.gitTag(), release.commit());
+    }
+
+    private ModuleVersionDownload prepareDownload(String organizationId, Module module, String version,
+            String gitTag, String expectedObjectId) {
         String moduleSource = module.getAttributes().getSource();
         String vcsType = "PUBLIC";
         String accessToken = null;
         String vcsConnectionType = null;
         String folder = module.getAttributes().getFolder();
         String tagPrefix = module.getAttributes().getTagPrefix();
-
-        String gitTag = Optional.ofNullable(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId(organizationId, module.getId()))
-                .map(Response::getData)
-                .orElseGet(Collections::emptyList)
-                .stream()
-                .filter(moduleVersion -> version.equals(moduleVersion.getAttributes().getVersion()))
-                .findFirst()
-                .map(moduleVersion -> moduleVersion.getAttributes().getGitTag())
-                .orElse(null);
 
         if (module.getRelationships().getVcs().getData() != null) {
             if (registryVcsClient == null) {
@@ -264,12 +218,12 @@ public class ModuleServiceImpl implements ModuleService {
             accessToken = sshInformation.getAttributes().getPrivateKey();
         }
 
-        ModuleVersionDownload download = new ModuleVersionDownload(moduleSource, version, gitTag, vcsType,
-                vcsConnectionType, accessToken, tagPrefix, folder);
-        moduleVersionPath = storageService.searchModule(organizationName, moduleName, providerName, download);
-
-        log.info("Registry Path: {} (resolved git tag: {})", moduleVersionPath, gitTag);
-        return moduleVersionPath;
+        if (expectedObjectId != null && !"PUBLIC".equals(vcsType) && !"AZURE_SP_MI".equals(vcsType)
+                && (accessToken == null || accessToken.isBlank())) {
+            throw new InvalidModuleSourceException("Missing repository credentials for a shared module");
+        }
+        return new ModuleVersionDownload(moduleSource, version, gitTag, vcsType,
+                vcsConnectionType, accessToken, tagPrefix, folder, expectedObjectId);
     }
 
     // Downloads not yet written to the API, per module. A download only adds to this map; flushDownloadCounts writes

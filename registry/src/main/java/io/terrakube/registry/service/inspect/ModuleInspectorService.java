@@ -13,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -50,13 +51,18 @@ public class ModuleInspectorService {
     }
 
     ModuleDetailsDTO inspect(byte[] zip, String submodule) {
+        return inspectArchive(new ByteArrayInputStream(zip), submodule);
+    }
+
+    /** Reads and closes a freshly authorised object without using the publisher's details cache. */
+    public static ModuleDetailsDTO inspectArchive(InputStream zip, String submodule) {
         String prefix = submodule == null || submodule.isEmpty() ? "" : SUBMODULES_DIR + submodule + "/";
         TreeSet<String> submodules = new TreeSet<>();
         StringBuilder hcl = new StringBuilder();
         String readme = null;
         long totalBytes = 0;
 
-        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
+        try (ZipInputStream in = new ZipInputStream(zip)) {
             ZipEntry entry;
             while ((entry = in.getNextEntry()) != null) {
                 if (entry.isDirectory()) {

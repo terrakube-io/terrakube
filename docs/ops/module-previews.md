@@ -12,8 +12,12 @@ storage. The API checks for and writes objects under `module-previews/` and
 the registry reads them. Keep the bucket private and back up these objects
 with the database. Complete the rollout before creating previews.
 
-Sign in with a user who can manage modules in the owning organization. Review
-the saved repository, module folder and full commit ID. Check all tracked
+Use an interactive sign-in with permission to manage modules in the owning
+organization. Personal and service tokens cannot publish a preview. Use an
+HTTPS source without embedded credentials or an SSH source with its deploy
+key configured in Terrakube.
+
+Review the saved repository, module folder and full commit ID. Check all tracked
 files in that folder for sensitive material. The publisher rejects Terraform
 working directories, state files, CLI credentials, symbolic links and Git
 submodules. It cannot detect every committed secret. A preview allows up to
@@ -23,7 +27,8 @@ storage for two concurrent fetches, especially for large repositories.
 
 ## Publish and install
 
-Send an authenticated JSON request to
+Keep the final version, including the label and commit suffix, within
+64 characters. Send an authenticated JSON request to
 `POST /module/v1/organization/{orgId}/module/{moduleId}/preview` on the API.
 
 ```json

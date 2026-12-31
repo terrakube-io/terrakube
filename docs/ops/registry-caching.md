@@ -100,9 +100,22 @@ The count is a display figure and can come out a little low:
 
 The cache lifetimes must be at least 1. Lower values make new versions show up sooner and increase the load on the API.
 
+## Large module catalogues
+
+The registry reads versions in pages of 500 and caches a publisher’s list only
+after the last page. A shared list checks the same grant on each page and
+excludes previews. The registry stops if a page repeats, the publisher changes
+or the list exceeds 100,000 rows. Retry the request after publishing finishes
+if the catalogue changed during the read.
+
 ## Upgrade notes
 
-No required action.
+Upgrade all API replicas before the registry. An older API cannot page grants.
+A newer registry refuses shared downloads and cannot confirm stable tags
+against an incompatible API. Before any grants or previews are created, roll
+back the registry first. Once these records exist, follow the recovery steps
+for [sharing](module-sharing.md) and [previews](module-previews.md) before
+replacing either service.
 
 * Responses carry the new headers and provider lookups are cached for 60 s.
 * Download counts are written every 30 s instead of on each download. `DownloadCountExecutorCorePoolSize`, `DownloadCountExecutorMaxPoolSize` and `DownloadCountExecutorQueueCapacity` are no longer read and can be removed.
