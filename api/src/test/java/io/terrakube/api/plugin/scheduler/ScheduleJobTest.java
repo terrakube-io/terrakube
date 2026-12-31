@@ -2586,7 +2586,7 @@ public class ScheduleJobTest {
         Job job = job(JobStatus.running);
         job.setCreatedDate(DateUtils.addDays(new Date(), -1));
         var scheduler = subject();
-        var pull = org.mockito.Mockito.mock(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.class);
+        var pull = mock(io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "pull", pull);
         doReturn(true).when(pull).owns(job.getId());
         Assertions.assertFalse(scheduler.runExecution(job));

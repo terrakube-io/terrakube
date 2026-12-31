@@ -183,7 +183,7 @@ public final class PullSupervisor {
             lastPollStatus = status;
             retryMillis = 0;
         }
-        retryMillis = Math.min(60000, Math.max(5000, retryMillis * 2));
+        retryMillis = Math.clamp(retryMillis * 2, 5000L, 60000L);
         return retryMillis;
     }
 

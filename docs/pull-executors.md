@@ -46,7 +46,10 @@ minute between retries.
 The runner list includes active runners, every unresolved assignment and
 runners seen in the last 24 hours. Hourly cleanup removes terminal assignments
 30 days after their deadline and offline runners unseen for 30 days with no
-remaining assignments. Drained and revoked keys stay blocked until Agent deletion.
+remaining assignments. If an idle Pod reconnects after its identity was pruned,
+it receives HTTP 401. Check the current enrollment Secret and replace the entire
+Pod so its init container can enroll a new key. Restarting only the supervisor
+reuses the stale identity. Drained and revoked keys stay blocked until Agent deletion.
 Deletion requires removing references and reconciling outstanding assignments.
 
 ## Trust boundaries
@@ -88,6 +91,8 @@ Revoke the old runner and replace the entire Pod. Confirm the old worker has
 stopped and inspect provider activity and state before using **Release hold**.
 If neither the job nor its assigned step has ended, cancel the job first. A
 completed step can be released without cancelling a job awaiting approval.
+If job history was deleted, an operator can still release the orphaned hold
+after the same worker and state checks. Deletion never releases it automatically.
 After the release commits, the API wakes the Agent queue. A supervisor with a stale assignment fails closed
 on a rejected report. Restarting just that container preserves the assignment
 in the Pod volume and can cause a restart loop. Never approve a replacement apply based on a

@@ -215,7 +215,8 @@ public class PullExecutorService {
         if (db.update("""
                 update pull_assignment set phase='RESOLVED',deadline_ms=?
                 where agent_id=? and offer_id=? and phase='ORPHANED'
-                and (job_id in (select id from job where status in ('completed','noChanges','rejected','cancelled','failed'))
+                and (not exists (select 1 from job j where j.id=pull_assignment.job_id and j.deleted=false)
+                or job_id in (select id from job where status in ('completed','noChanges','rejected','cancelled','failed'))
                 or step_id in (select id from step where status in ('completed','noChanges','rejected','cancelled','failed')))
                 """, System.currentTimeMillis(), agent, offer) != 1) throw conflict();
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

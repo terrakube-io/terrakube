@@ -23,14 +23,14 @@ class PullAssignmentTest {
 
     @BeforeEach
     void setup() {
-        db.execute("create table job(id int primary key, status varchar)");
+        db.execute("create table job(id int primary key, status varchar, deleted boolean default false)");
         db.execute("create table step(id varchar primary key, status varchar)");
         db.execute("create table pull_runner(runner_id varchar, last_seen bigint, runner_state varchar)");
         db.execute("""
                 create table pull_assignment(offer_id varchar, runner_id varchar, phase varchar, deadline_ms bigint,
                     job_id int, step_id varchar, workspace_id varchar, payload varchar)
                 """);
-        db.update("insert into job values (1, 'running')");
+        db.update("insert into job (id,status) values (1, 'running')");
         db.update("insert into step values ('step', 'running')");
         db.update("insert into pull_runner values ('worker', ?, 'ACTIVE')", System.currentTimeMillis());
         db.update("insert into pull_assignment values ('offer','worker','ACCEPTED',?,1,'step','workspace',null)",
@@ -75,8 +75,9 @@ class PullAssignmentTest {
         assertNull(db.queryForObject("select payload from pull_assignment", String.class));
     }
 
-    @Test
-    void terminalStepAllowsManualReleaseAndQueueWakeOnlyAfterCommit() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"completed", "pruned", "deleted"})
+    void manualReleaseWakesQueueOnlyAfterCommit(String recoveryCase) {
         db.execute("alter table pull_assignment add agent_id varchar default 'agent'");
         db.update("update pull_assignment set phase='ORPHANED'");
         db.update("update job set status='waitingApproval'");
@@ -85,7 +86,14 @@ class PullAssignmentTest {
         when(provider.getObject()).thenReturn(scheduler);
         var recovery = new PullExecutorService(db, null, null, null, null, null, provider);
         assertThrows(ResponseStatusException.class, () -> recovery.resolve("agent", "offer"));
-        db.update("update step set status='completed'");
+        switch (recoveryCase) {
+            case "pruned" -> {
+                db.update("delete from step");
+                db.update("delete from job");
+            }
+            case "deleted" -> db.update("update job set deleted=true");
+            default -> db.update("update step set status='completed'");
+        }
         TransactionSynchronizationManager.initSynchronization();
         try {
             recovery.resolve("agent", "offer");
@@ -93,7 +101,9 @@ class PullAssignmentTest {
             TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
             verify(scheduler).wakeAgent("agent");
             assertFalse(service.holds("workspace"));
-            assertEquals("waitingApproval", db.queryForObject("select status from job", String.class));
+            if ("completed".equals(recoveryCase)) {
+                assertEquals("waitingApproval", db.queryForObject("select status from job", String.class));
+            }
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }

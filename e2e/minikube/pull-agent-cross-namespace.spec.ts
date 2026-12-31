@@ -93,9 +93,13 @@ test("pull-agent-cross-namespace", async ({ page, request }) => {
   expect(response.ok()).toBeTruthy();
   const agent = (await response.json()).data.id;
   const admin = api + "/agents/v1/" + agent;
-  const enrollment = await request.post(admin + "/enrollment/rotate", {
-    headers,
-  });
+  // Both requests must work on a newly created Agent with no authority row.
+  const [enrollment, metricResponse] = await Promise.all([
+    request.post(admin + "/enrollment/rotate", { headers }),
+    request.post(admin + "/metrics/rotate", { headers }),
+  ]);
+  expect(metricResponse.ok()).toBeTruthy();
+  expect(metricResponse.headers()["cache-control"]).toContain("no-store");
   expect(enrollment.ok()).toBeTruthy();
   expect(enrollment.headers()["cache-control"]).toContain("no-store");
   const secret = join(dir, "token");
@@ -221,10 +225,6 @@ output "label" { value = terraform_data.example.output }
   }
   const pull = await workspace("pull"),
     push = await workspace("push");
-  const metricResponse = await request.post(admin + "/metrics/rotate", {
-    headers,
-  });
-  expect(metricResponse.ok()).toBeTruthy();
   const metrics = { "X-Metrics": (await metricResponse.json()).token };
   const demand = async () =>
     (
