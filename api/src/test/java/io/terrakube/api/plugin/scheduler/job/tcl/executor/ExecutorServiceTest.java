@@ -28,6 +28,7 @@ import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.ssh.Ssh;
+import io.terrakube.api.rs.ssh.SshType;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -584,6 +585,102 @@ class ExecutorServiceTest {
         vcsJob.setOrganization(organization);
         vcsJob.setWorkspace(vcsWorkspace);
         return vcsJob;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsUntrustedGitSourcesBeforeAcquiringCredentials(boolean override) {
+        Job job = jobWithVcsWorkspace();
+        if (override) {
+            job.setOverrideSource("https://github.com:8443/example/repo.git");
+        } else {
+            job.getWorkspace().setSource("https://other.example.org/example/repo.git");
+        }
+        var error = org.junit.jupiter.api.Assertions.assertThrows(ExecutionException.class,
+                () -> executorService.execute(job, "step", flow(FlowType.terraformPlan)));
+        assertThat(error.getMessage()).contains("VCS connection origin");
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    void cliUploadOnVcsWorkspaceDoesNotRequestGitCredentials() throws Exception {
+        dispatchableJob();
+        workspace.setVcs(jobWithVcsWorkspace().getWorkspace().getVcs());
+        workspace.getVcs().setOrganization(workspace.getOrganization());
+        job.setOverrideBranch("remote-content");
+        job.setOverrideSource("https://localhost/remote/tfe/v2/configuration-versions/" + UUID.randomUUID()
+                + "/terraformContent.tar.gz");
+        executorService.publicUrls = new PublicUrls("", "localhost", "", "");
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getAccessToken()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
+    private void configureSshWorkspace(boolean withVcs) {
+        dispatchableJob();
+        Ssh ssh = new Ssh();
+        ssh.setOrganization(workspace.getOrganization());
+        ssh.setSshType(SshType.ed25519);
+        ssh.setPrivateKey("checkout-key");
+        workspace.setSsh(ssh);
+        workspace.setSource("git@github.com:example/repo.git");
+        if (withVcs) {
+            workspace.setVcs(jobWithVcsWorkspace().getWorkspace().getVcs());
+            workspace.getVcs().setOrganization(workspace.getOrganization());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void policyEvaluationDoesNotDispatchWorkspaceOrModuleKeys(boolean withVcs) throws Exception {
+        configureSshWorkspace(withVcs);
+        workspace.setModuleSshKey(UUID.randomUUID().toString());
+
+        executorService.execute(job, "policy", flow(FlowType.policyEvaluation));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getAccessToken()).isNull();
+        assertThat(captor.getValue().getVcsType()).isEqualTo("PUBLIC");
+        assertThat(captor.getValue().getModuleSshKey()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(tokenService, sshRepository);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void remoteContentOnlyUsesTheExplicitModuleKeyForInit(boolean withVcs) throws Exception {
+        configureSshWorkspace(withVcs);
+        job.setOverrideBranch("remote-content");
+        job.setOverrideSource("https://localhost/remote/tfe/v2/configuration-versions/" + UUID.randomUUID()
+                + "/terraformContent.tar.gz");
+        Ssh moduleKey = new Ssh();
+        moduleKey.setId(UUID.randomUUID());
+        moduleKey.setOrganization(workspace.getOrganization());
+        moduleKey.setPrivateKey("module-key");
+        workspace.setModuleSshKey(moduleKey.getId().toString());
+        when(sshRepository.findById(moduleKey.getId())).thenReturn(Optional.of(moduleKey));
+
+        executorService.execute(job, "plan", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getAccessToken()).isNull();
+        assertThat(captor.getValue().getVcsType()).isEqualTo("PUBLIC");
+        assertThat(captor.getValue().getModuleSshKey()).isEqualTo("module-key");
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    void gitCheckoutStillDispatchesTheWorkspaceSshKey() throws Exception {
+        configureSshWorkspace(false);
+        executorService.execute(job, "plan", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getVcsType()).isEqualTo("SSH~id_ed25519");
+        assertThat(captor.getValue().getAccessToken()).isEqualTo("checkout-key");
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
     }
 
     // Issue #3665: a terminal VcsTokenAcquisitionException (e.g. the GitHub App is not

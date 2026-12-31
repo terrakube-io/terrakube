@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.scheduler.job.tcl.executor;
 
+import io.terrakube.api.plugin.vcs.VcsApiUrlValidator;
 import io.terrakube.api.plugin.vcs.OAuthUnavailableException;
 import io.terrakube.api.plugin.scheduler.job.tcl.TclService;
 import io.terrakube.api.rs.job.JobVia;
@@ -180,17 +181,25 @@ public class ExecutorService {
 
         UUID workspaceOrgId = resolveWorkspaceOrganizationId(job);
         log.info("Checking Variables");
-        if (job.getWorkspace().getVcs() != null) {
+        String source = job.getOverrideSource() == null ? job.getWorkspace().getSource() : job.getOverrideSource();
+        String branch = branchFor(job);
+        boolean policyEvaluation = FlowType.policyEvaluation.name().equals(flow.getType());
+        boolean gitCheckout = !policyEvaluation && !WorkspaceBranches.REMOTE_CONTENT.equals(branch);
+        if (gitCheckout && job.getWorkspace().getVcs() != null) {
             Vcs vcs = job.getWorkspace().getVcs();
             if (!belongsToOrganization(vcs.getOrganization(), workspaceOrgId)) {
                 throw new ExecutionException("VCS does not belong to the workspace organization");
+            }
+            // Check the exact URL sent to the executor before acquiring even a short-lived token.
+            if (!VcsApiUrlValidator.isAllowedGitSource(vcs, source)) {
+                throw new ExecutionException("Workspace source does not match the VCS connection origin");
             }
             executorContext.setVcsType(vcs.getVcsType().toString());
             executorContext.setConnectionType(vcs.getConnectionType().toString());
             executorContext.setExposeVcsTokenToScripts(
                     exposeVcsTokenToScripts && scopeToSingleRepo && isScopedGitHubAppVcs(vcs));
             try {
-                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(job.getWorkspace().getSource(), vcs));
+                executorContext.setAccessToken(tokenService.getReadOnlyRepositoryAccessToken(source, vcs));
             } catch (OAuthUnavailableException e) {
                 throw ExecutionException.fromOAuth(e);
             } catch (VcsTokenAcquisitionException e) {
@@ -210,7 +219,7 @@ public class ExecutorService {
                         job.getWorkspace().getName(), e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e, DispatchDiagnostic.VCS_TOKEN);
             }
             log.info("Private Repository {}", executorContext.getVcsType());
-        } else if (job.getWorkspace().getSsh() != null) {
+        } else if (gitCheckout && job.getWorkspace().getSsh() != null) {
             Ssh ssh = job.getWorkspace().getSsh();
             if (!belongsToOrganization(ssh.getOrganization(), workspaceOrgId)) {
                 throw new ExecutionException("SSH does not belong to the workspace organization");
@@ -263,12 +272,8 @@ public class ExecutorService {
                 || (JobVia.WORKSPACE_DRIFT_REMEDIATE.getValue().equals(job.getVia())
                         && "terraformApply".equals(flow.getType())));
         executorContext.setTerraformVersion(terraformVersionFor(job));
-        if (job.getOverrideSource() == null) {
-            executorContext.setSource(job.getWorkspace().getSource());
-        } else {
-            executorContext.setSource(job.getOverrideSource());
-        }
-        executorContext.setBranch(branchFor(job));
+        executorContext.setSource(source);
+        executorContext.setBranch(branch);
         if (WorkspaceBranches.REMOTE_CONTENT.equals(job.getOverrideBranch())) {
             executorContext.setShowHeader(false);
         }
@@ -280,8 +285,7 @@ public class ExecutorService {
         // CLI/API workspace is created with) and would NPE later inside the executor when
         // constructing the download URL. The UI disables "Run now" for this case; this guard
         // is defense-in-depth for direct API calls / stale clients.
-        if (!FlowType.policyEvaluation.name().equals(flow.getType())
-                && WorkspaceBranches.REMOTE_CONTENT.equals(executorContext.getBranch())) {
+        if (!policyEvaluation && WorkspaceBranches.REMOTE_CONTENT.equals(executorContext.getBranch())) {
             if (executorContext.getSource() == null || executorContext.getSource().isBlank()
                     || "empty".equals(executorContext.getSource())) {
                 throw new ExecutionException(
@@ -317,7 +321,8 @@ public class ExecutorService {
         persistAppliedConfigurationSource(job, flow, executorContext.getSource());
 
         String moduleSshId = job.getWorkspace().getModuleSshKey();
-        if (moduleSshId != null && !moduleSshId.isBlank()) {
+        // Remote uploads may still run terraform init. Headless policy evaluation never does.
+        if (!policyEvaluation && moduleSshId != null && !moduleSshId.isBlank()) {
             UUID moduleSshUuid;
             try {
                 moduleSshUuid = UUID.fromString(moduleSshId.trim());
