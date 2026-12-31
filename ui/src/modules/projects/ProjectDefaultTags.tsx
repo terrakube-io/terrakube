@@ -112,7 +112,7 @@ export default function ProjectDefaultTags({ orgid, projectId, canManage }: Prop
         ))}
       </Flex>
       {canManage && (
-        <Flex gap={8}>
+        <Flex gap={8} wrap>
           <Select
             showSearch
             optionFilterProp="label"

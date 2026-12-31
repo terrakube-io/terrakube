@@ -44,7 +44,7 @@ const PAGE_POLL_MS = 10000;
 const STATUS_REFRESH_MS = 2000;
 
 export default function OrganizationsDetailPage({ organizationName, setOrganizationName }: Props) {
-  const { id } = useParams();
+  const { orgid: id } = useParams();
   const filterState = useWorkspaceFilterState();
   const auth = useAuth();
   const collapsedGroups = useCollapsedProjectGroups(auth.user?.profile?.sub, id);

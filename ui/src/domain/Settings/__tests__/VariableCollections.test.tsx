@@ -85,11 +85,14 @@ describe("CreateEditCollection", () => {
     expect(axiosInstance.get).not.toHaveBeenCalledWith("organization/org-1/workspace");
   });
 
-  it("explains which scope wins before comparing collection priorities", async () => {
+  it("explains which variable sources and collection scopes take precedence", async () => {
     mockGet([]);
     renderAt("/organizations/org-1/settings/collection/new");
 
     const priority = await screen.findByLabelText("Priority");
+    expect(priority).toHaveAccessibleDescription(
+      /for the same category and key, workspace variables override organization globals\. Both override collections/i
+    );
     expect(priority).toHaveAccessibleDescription(/workspace, then project, then organization/i);
     expect(priority).toHaveAccessibleDescription(/higher priority wins within the same scope/i);
     expect(priority).toHaveAccessibleDescription(/if priorities tie, the lowest collection ID wins/i);

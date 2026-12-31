@@ -18,6 +18,8 @@ import io.terrakube.common.routing.RemoteContentSource;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Command;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
+import io.terrakube.api.plugin.scheduler.job.tcl.model.ImportCommands;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsException;
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.provider.exception.VcsTokenAcquisitionException;
 import io.terrakube.api.repository.AddressRepository;
@@ -26,8 +28,10 @@ import io.terrakube.api.repository.VariableRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
+import io.terrakube.api.rs.collection.item.Item;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.ssh.Ssh;
+import io.terrakube.api.rs.ssh.SshType;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsConnectionType;
 import io.terrakube.api.rs.vcs.VcsType;
@@ -586,6 +590,102 @@ class ExecutorServiceTest {
         return vcsJob;
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsUntrustedGitSourcesBeforeAcquiringCredentials(boolean override) {
+        Job job = jobWithVcsWorkspace();
+        if (override) {
+            job.setOverrideSource("https://github.com:8443/example/repo.git");
+        } else {
+            job.getWorkspace().setSource("https://other.example.org/example/repo.git");
+        }
+        var error = org.junit.jupiter.api.Assertions.assertThrows(ExecutionException.class,
+                () -> executorService.execute(job, "step", flow(FlowType.terraformPlan)));
+        assertThat(error.getMessage()).contains("VCS connection origin");
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    void cliUploadOnVcsWorkspaceDoesNotRequestGitCredentials() throws Exception {
+        dispatchableJob();
+        workspace.setVcs(jobWithVcsWorkspace().getWorkspace().getVcs());
+        workspace.getVcs().setOrganization(workspace.getOrganization());
+        job.setOverrideBranch("remote-content");
+        job.setOverrideSource("https://localhost/remote/tfe/v2/configuration-versions/" + UUID.randomUUID()
+                + "/terraformContent.tar.gz");
+        executorService.publicUrls = new PublicUrls("", "localhost", "", "");
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getAccessToken()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
+    private void configureSshWorkspace(boolean withVcs) {
+        dispatchableJob();
+        Ssh ssh = new Ssh();
+        ssh.setOrganization(workspace.getOrganization());
+        ssh.setSshType(SshType.ed25519);
+        ssh.setPrivateKey("checkout-key");
+        workspace.setSsh(ssh);
+        workspace.setSource("git@github.com:example/repo.git");
+        if (withVcs) {
+            workspace.setVcs(jobWithVcsWorkspace().getWorkspace().getVcs());
+            workspace.getVcs().setOrganization(workspace.getOrganization());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void policyEvaluationDoesNotDispatchWorkspaceOrModuleKeys(boolean withVcs) throws Exception {
+        configureSshWorkspace(withVcs);
+        workspace.setModuleSshKey(UUID.randomUUID().toString());
+
+        executorService.execute(job, "policy", flow(FlowType.policyEvaluation));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getAccessToken()).isNull();
+        assertThat(captor.getValue().getVcsType()).isEqualTo("PUBLIC");
+        assertThat(captor.getValue().getModuleSshKey()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(tokenService, sshRepository);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void remoteContentOnlyUsesTheExplicitModuleKeyForInit(boolean withVcs) throws Exception {
+        configureSshWorkspace(withVcs);
+        job.setOverrideBranch("remote-content");
+        job.setOverrideSource("https://localhost/remote/tfe/v2/configuration-versions/" + UUID.randomUUID()
+                + "/terraformContent.tar.gz");
+        Ssh moduleKey = new Ssh();
+        moduleKey.setId(UUID.randomUUID());
+        moduleKey.setOrganization(workspace.getOrganization());
+        moduleKey.setPrivateKey("module-key");
+        workspace.setModuleSshKey(moduleKey.getId().toString());
+        when(sshRepository.findById(moduleKey.getId())).thenReturn(Optional.of(moduleKey));
+
+        executorService.execute(job, "plan", flow(FlowType.terraformPlan));
+
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getAccessToken()).isNull();
+        assertThat(captor.getValue().getVcsType()).isEqualTo("PUBLIC");
+        assertThat(captor.getValue().getModuleSshKey()).isEqualTo("module-key");
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    void gitCheckoutStillDispatchesTheWorkspaceSshKey() throws Exception {
+        configureSshWorkspace(false);
+        executorService.execute(job, "plan", flow(FlowType.terraformPlan));
+        ArgumentCaptor<ExecutorContext> captor = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), captor.capture());
+        assertThat(captor.getValue().getVcsType()).isEqualTo("SSH~id_ed25519");
+        assertThat(captor.getValue().getAccessToken()).isEqualTo("checkout-key");
+        org.mockito.Mockito.verifyNoInteractions(tokenService);
+    }
+
     // Issue #3665: a terminal VcsTokenAcquisitionException (e.g. the GitHub App is not
     // installed) must stop dispatch with a plain terminal ExecutionException, not escape
     // unchecked or be swallowed.
@@ -803,6 +903,82 @@ class ExecutorServiceTest {
         io.terrakube.api.rs.collection.Collection collection = new io.terrakube.api.rs.collection.Collection();
         collection.setItem(List.of(item));
         return collection;
+    }
+
+    @Test
+    void bothCategoriesUseOneSetOfDefaultsPerDispatch() throws Exception {
+        dispatchableJob();
+        var collection = collectionWithFlag("0");
+        var region = new Item();
+        region.setKey("region");
+        region.setCategory(Category.TERRAFORM);
+        region.setValue("west");
+        collection.setItem(List.of(collection.getItem().getFirst(), region));
+        when(collectionResolutionService.resolve(workspace, job.getOrganization())).thenReturn(List.of(collection));
+
+        executorService.execute(job, "plan-step", flow(FlowType.terraformPlan));
+
+        var sent = ArgumentCaptor.forClass(ExecutorContext.class);
+        verify(persistentExecutorService).send(eq(job), sent.capture());
+        assertThat(sent.getValue().getEnvironmentVariables())
+                .containsEntry("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "0").doesNotContainKey("region");
+        assertThat(sent.getValue().getVariables()).containsOnly(Map.entry("region", "west"));
+        verify(collectionResolutionService).resolve(workspace, job.getOrganization());
+        verify(globalVarRepository).findByOrganization(job.getOrganization());
+    }
+
+    @Test
+    void declaredInputsInBothCategoriesSkipDefaultsEvenWhenOneMappingIsEmpty() throws Exception {
+        dispatchableJob();
+        organizationFlag("EPHEMERAL", "1");
+        var imported = new ImportCommands();
+        imported.setInputsEnv(Map.of("TERRAKUBE_ENABLE_EPHEMERAL_EXECUTOR", "$EPHEMERAL"));
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setImportCommands(imported);
+        flow.setInputsTerraform(Map.of());
+
+        executorService.execute(job, "plan-step", flow);
+
+        verify(ephemeralExecutorService).send(eq(job), any());
+        verify(collectionResolutionService, never()).resolve(any(), any());
+        verify(globalVarRepository, never()).findByOrganization(any());
+    }
+
+    @Test
+    void credentialFailureBeforeTerraformInputsDoesNotReadUnusedDefaults() throws Exception {
+        dispatchableJob();
+        organizationFlag("USE_AWS", "true");
+        Flow flow = flow(FlowType.terraformPlan);
+        flow.setInputsEnv(Map.of("ENABLE_DYNAMIC_CREDENTIALS_AWS", "$USE_AWS"));
+        when(dynamicCredentialsService.generateDynamicCredentialsAws(eq(job), any(), isNull()))
+                .thenThrow(new DynamicCredentialsException("Temporarily unavailable", null, true));
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow))
+                .isInstanceOf(DispatchRetryableException.class);
+
+        verify(collectionResolutionService, never()).resolve(any(), any());
+        verify(globalVarRepository, never()).findByOrganization(any());
+        verify(persistentExecutorService, never()).send(any(), any());
+        verify(ephemeralExecutorService, never()).send(any(), any());
+    }
+
+    @Test
+    void aRejectedDispatchReadsCurrentDefaultsWhenTheSameStepIsRetried() throws Exception {
+        dispatchableJob();
+        when(collectionResolutionService.resolve(workspace, job.getOrganization()))
+                .thenReturn(List.of(collectionWithFlag("0")))
+                .thenReturn(List.of(collectionWithFlag("1")));
+        org.mockito.Mockito.doThrow(new ExecutorUnavailableException("busy"))
+                .when(persistentExecutorService).send(eq(job), any());
+        Flow flow = flow(FlowType.terraformPlan);
+
+        assertThatThrownBy(() -> executorService.execute(job, "plan-step", flow))
+                .isInstanceOf(ExecutorUnavailableException.class);
+        executorService.execute(job, "plan-step", flow);
+
+        verify(ephemeralExecutorService).send(eq(job), any());
+        verify(globalVarRepository, times(2)).findByOrganization(job.getOrganization());
+        verify(collectionResolutionService, times(2)).resolve(workspace, job.getOrganization());
     }
 
     @Test

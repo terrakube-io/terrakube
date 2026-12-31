@@ -17,7 +17,8 @@ final class ReadCatalog {
     }
 
     static final Map<String, String> EXCLUDED = Map.of(
-        "github_app_token", "Credential issuance");
+        "github_app_token", "Credential issuance",
+        "module_share", "Restricted cross-organization grant metadata");
 
     static List<ReadResource> resources() {
         return List.of(

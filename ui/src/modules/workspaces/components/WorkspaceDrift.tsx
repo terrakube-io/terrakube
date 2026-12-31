@@ -3,7 +3,8 @@ import { SwapOutlined } from "@ant-design/icons";
 import { StatusBadge } from "@/components/display/OverviewCards/OverviewCards";
 import { useEffect, useState } from "react";
 import type { RunLink } from "@/modules/navigation/workspaceAddress";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { useTabNavigate } from "@/modules/workspaces/tabs/WorkspaceTabContext";
 import { Workspace } from "@/domain/types";
 import { shortAgo } from "@/modules/projects/projectHealth";
 import { formatDateTime } from "@/modules/utils/dates";
@@ -52,7 +53,7 @@ export default function WorkspaceDrift({
   const [checks, setChecks] = useState<DriftCheck[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [checking, setChecking] = useState(false);
-  const navigate = useNavigate();
+  const navigate = useTabNavigate();
 
   useEffect(() => {
     setChecks(null);

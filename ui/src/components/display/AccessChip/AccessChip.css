@@ -1,6 +1,7 @@
 .access-chip-panel {
   width: 340px;
   max-width: calc(100vw - 48px);
+  overflow-wrap: anywhere;
 }
 
 .access-chip-list {
@@ -29,5 +30,9 @@
 }
 
 .access-chip-via {
+  /* Keep the role visible on a phone. The popover shows the full team name. */
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--tk-text-secondary, #595959);
 }

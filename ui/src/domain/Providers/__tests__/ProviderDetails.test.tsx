@@ -111,13 +111,13 @@ const hostedProvider = {
   ],
 };
 
-const renderPage = () =>
+const renderPage = (organizationName = "acme") =>
   render(
     <MemoryRouter initialEntries={["/organizations/org-1/registry/providers/p1"]}>
       <Routes>
         <Route
           path="/organizations/:orgid/registry/providers/:providerid"
-          element={<ProviderDetails organizationName="acme" />}
+          element={<ProviderDetails organizationName={organizationName} />}
         />
         <Route path="/organizations/:orgid/registry" element={<div>Registry page</div>} />
       </Routes>
@@ -202,6 +202,41 @@ describe("ProviderDetails for a hosted provider", () => {
     const section = await screen.findByRole("region", { name: "Versions" });
     return within(section).getByText(version).closest("tr")!;
   };
+
+  it("withholds provider installation without a configured registry address", async () => {
+    const previous = window._env_;
+    window._env_ = { ...previous, REACT_APP_REGISTRY_URI: "" };
+    try {
+      renderPage();
+      expect(await screen.findByRole("region", { name: "Usage" })).toHaveTextContent(/configure the registry address/);
+      expect(screen.queryByRole("button", { name: "Copy provider address" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/registry\.example\.com/)).not.toBeInTheDocument();
+    } finally {
+      window._env_ = previous;
+    }
+  });
+
+  it("withholds the address and configuration until the organization name loads", async () => {
+    renderPage("");
+    await screen.findByRole("region", { name: "Usage" });
+    expect(screen.queryByRole("button", { name: "Copy provider address" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy configuration" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/\/internal/)).not.toBeInTheDocument();
+  });
+
+  it("copies a valid local name without changing the source of a provider starting with a digit", async () => {
+    (getProvider as jest.Mock).mockResolvedValue({
+      ...hostedProvider,
+      data: { ...hostedProvider.data, attributes: { ...hostedProvider.data.attributes, name: "1password" } },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Copy configuration" }));
+    expect(await screen.findByText("Configuration copied")).toBeVisible();
+    expect(copyValue).toHaveBeenCalledWith(
+      expect.stringContaining('provider-1password = {\n      source  = "terrakube-registry.test/acme/1password"')
+    );
+  });
 
   it("shows platforms, size, publisher, publish time, status, and signing key for each version", async () => {
     renderPage();
@@ -327,10 +362,13 @@ describe("ProviderDetails for a hosted provider", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(/fail at\s+init/);
-    expect(dialog).toHaveTextContent(/lock file/);
+    expect(dialog).toHaveTextContent("Keep the lock file");
+    expect(dialog).toHaveTextContent("Publish changed packages under a new version");
+    expect(dialog).not.toHaveTextContent("init -upgrade");
     expect(deleteVersion).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText("Type the name to confirm"), { target: { value: "1.1.0" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete version" }));
+    expect(await screen.findByText("Version 1.1.0 deleted")).toBeVisible();
 
     await waitFor(() => expect(deleteVersion).toHaveBeenCalledWith("org-1", "p1", "v1"));
   });
@@ -342,6 +380,7 @@ describe("ProviderDetails for a hosted provider", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Type the name to confirm"), { target: { value: "internal" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete provider" }));
+    expect(await screen.findByText("Provider internal deleted")).toBeVisible();
 
     await waitFor(() => expect(deleteHostedProvider).toHaveBeenCalledWith("org-1", "p1"));
     expect(deleteProviderCascade).not.toHaveBeenCalled();

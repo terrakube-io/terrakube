@@ -1,16 +1,4 @@
 /* Custom (hosted) providers: list label, versions table, publish drawer, activity. */
-.registry-card-title,
-.registry-table-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.registry-table-title a.registry-table-name {
-  display: inline;
-}
-
 :root .registry-custom-tag {
   margin: 0;
   border-color: var(--tk-border-primary);

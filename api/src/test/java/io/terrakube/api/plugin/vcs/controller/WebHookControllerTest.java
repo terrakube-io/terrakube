@@ -1,6 +1,7 @@
 package io.terrakube.api.plugin.vcs.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.terrakube.api.plugin.vcs.RepoWebhookDeliveryTransactions.EnqueueResult;
 import io.terrakube.api.plugin.vcs.RepoWebhookDispatchService;
 import io.terrakube.api.plugin.vcs.RepoWebhookService;
 import io.terrakube.api.plugin.vcs.WebhookProperties;
@@ -15,14 +16,17 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -72,6 +76,39 @@ class WebHookControllerTest {
         assertEquals(HttpStatus.UNAUTHORIZED, invalidResponse.getStatusCode());
         assertEquals(HttpStatus.OK, validResponse.getStatusCode());
         verify(webhookService).processWebhook(eq(webhookId), any(), eq(Map.of("X-Test", "1")));
+    }
+
+    @Test
+    void v2AcknowledgesDuplicatesWithoutSubmittingAnotherDispatch() throws Exception {
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        String webhookId = UUID.randomUUID().toString();
+        UUID deliveryId = UUID.randomUUID();
+        when(controller.repoWebhookService.acceptV2Webhook(eq(webhookId), any(), any()))
+                .thenReturn(new EnqueueResult(deliveryId, false), new EnqueueResult(deliveryId, true));
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            mockMvc.perform(post("/webhook/v2/{id}", webhookId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(""));
+        }
+        verify(controller.repoWebhookDispatchService).dispatchAsync(deliveryId);
+        verifyNoMoreInteractions(controller.repoWebhookDispatchService);
+    }
+
+    @Test
+    void v2LeavesRejectedDispatchToThePollerEvenWhenTheProviderRetries() throws Exception {
+        String webhookId = UUID.randomUUID().toString();
+        UUID deliveryId = UUID.randomUUID();
+        when(controller.repoWebhookService.acceptV2Webhook(eq(webhookId), any(), any()))
+                .thenReturn(new EnqueueResult(deliveryId, false), new EnqueueResult(deliveryId, true));
+        doThrow(new RejectedExecutionException()).when(controller.repoWebhookDispatchService).dispatchAsync(deliveryId);
+
+        assertEquals(HttpStatus.OK, controller.processV2Webhook(webhookId, Map.of(), Map.of()).getStatusCode());
+        assertEquals(HttpStatus.OK, controller.processV2Webhook(webhookId, Map.of(), Map.of()).getStatusCode());
+        verify(controller.repoWebhookDispatchService).dispatchAsync(deliveryId);
+        verifyNoMoreInteractions(controller.repoWebhookDispatchService);
     }
 
     @Test

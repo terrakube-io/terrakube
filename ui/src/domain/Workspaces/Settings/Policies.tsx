@@ -2,7 +2,7 @@ import { apiUrl } from "@/config/apiUrls";
 import { PlayCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Tooltip, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useTabNavigate } from "@/modules/workspaces/tabs/WorkspaceTabContext";
 import axiosInstance, { getErrorMessage } from "../../../config/axiosConfig";
 import { ORGANIZATION_ARCHIVE } from "../../../config/actionTypes";
 import { Workspace } from "../../types";
@@ -21,7 +21,7 @@ type Props = {
 };
 
 export const WorkspacePolicies = ({ workspace, manageWorkspace, planJob = false, onWorkspaceUpdate }: Props) => {
-  const navigate = useNavigate();
+  const navigate = useTabNavigate();
   const organizationId =
     workspace?.relationships?.organization?.data?.id || sessionStorage.getItem(ORGANIZATION_ARCHIVE);
   const workspaceId = workspace?.id;

@@ -1,12 +1,21 @@
 package io.terrakube.api;
 
 import io.terrakube.api.repository.VcsRepository;
+import io.terrakube.api.repository.GitHubAppTokenRepository;
+import io.terrakube.api.rs.vcs.GitHubAppToken;
+import java.util.UUID;
+import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.hamcrest.core.IsEqual;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockitoAnnotations;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.hasKey;
@@ -17,6 +26,64 @@ class VcsTests extends ServerApplicationTests{
 
     @Autowired
     private VcsRepository vcsRepository;
+
+    @Autowired
+    private GitHubAppTokenRepository tokens;
+
+    @Test
+    void conflictingTokenInsertDoesNotRollBackTheCaller(@Autowired PlatformTransactionManager transactions) {
+        UUID vcsId = UUID.randomUUID();
+        GitHubAppToken winner = installation(vcsId, "one");
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                GitHubAppToken duplicate = new GitHubAppToken();
+                duplicate.setVcsId(vcsId);
+                duplicate.setAppId(winner.getAppId());
+                duplicate.setOwner(winner.getOwner());
+                duplicate.setInstallationId(winner.getInstallationId());
+                duplicate.setToken("two");
+                assertThrows(DataIntegrityViolationException.class, () -> tokens.insertToken(duplicate));
+                GitHubAppToken found = tokens.findAfterConcurrentInsert(vcsId, "Iv1.example", "acme");
+                assertEquals(winner.getId(), found.getId());
+                assertEquals("one", tokens.findById(winner.getId()).orElseThrow().getToken());
+            });
+        } finally {
+            tokens.delete(winner);
+        }
+    }
+
+    @Test
+    void registryAndRepositorySelectOnlyTheRequestedConnectionsToken() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        GitHubAppToken one = installation(first, "one");
+        try {
+            GitHubAppToken two = installation(second, "two");
+            try {
+                assertEquals(one.getId(), tokens.findByVcsIdAndAppIdAndOwner(first, "Iv1.example", "acme").getId());
+                given().header("Authorization", "Bearer " + generateRegistryToken())
+                        .queryParam("filter[github_app_token]", "vcsId==" + second + ";appId==Iv1.example;owner==acme")
+                        .get("/api/v1/github_app_token").then().statusCode(200)
+                        .body("data.size()", equalTo(1))
+                        .body("data[0].attributes.vcsId", equalTo(second.toString()))
+                        .body("data[0].attributes.token", equalTo("two"));
+            } finally {
+                tokens.delete(two);
+            }
+        } finally {
+            tokens.delete(one);
+        }
+    }
+
+    private GitHubAppToken installation(UUID vcsId, String value) {
+        GitHubAppToken row = new GitHubAppToken();
+        row.setVcsId(vcsId);
+        row.setAppId("Iv1.example");
+        row.setOwner("acme");
+        row.setInstallationId("123");
+        row.setToken(value);
+        return tokens.save(row);
+    }
 
     @BeforeEach
     public void setup() {

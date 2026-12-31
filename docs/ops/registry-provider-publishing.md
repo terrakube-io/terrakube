@@ -9,7 +9,7 @@ A provider published this way is a *custom provider* (`hosted = true` in the API
 1. A manager registers the organization's public signing key, once.
 2. A manager creates the custom provider, once.
 3. For each release, a publisher uploads the files that release tooling produced: the checksums file, its signature, optionally the manifest, and one package per platform.
-4. Terrakube accepts a package only if its SHA-256 is in the checksums file, and the checksums file only if its signature verifies against a registered key.
+4. Terrakube stores the checksums file as a draft. It verifies the signature with a registered key before accepting packages and checks each package against its signed SHA-256.
 5. Terraform and OpenTofu find the version through the private registry protocol and download the files through short-lived links the registry hands out.
 
 Who may do what:
@@ -140,9 +140,9 @@ if [ -d docs ]; then
 fi
 ```
 
-- Running the script again is safe. Files that are already published answer `200` with `"result": "unchanged"`, and missing ones are added, so a run interrupted by a network error is completed by running it again.
-- Published files cannot be replaced. A different checksums file or signature for an existing version is refused with `409 version_exists`. To fix a broken release, delete the version and publish it again. Consumers who locked the old content then get a checksum error until they run `terraform init -upgrade`.
-- If two pipelines publish the same version at the same time, the first checksums file wins. The other pipeline gets `409 version_exists` and stores nothing.
+- Retry an interrupted upload with the original checksums file, signature, optional manifest and packages. Matching files already in place return `200` with `"result": "unchanged"`. You can still add missing packages listed in the signed checksums.
+- The first accepted checksums file fixes the filenames and hashes, even if two pipelines run at once. A different checksums file or a change to a verified signature returns `409 version_exists`.
+- Publish changed packages under a new version, such as `1.4.1` for a fix to `1.4.0`. A lock file can reject a replacement under the same version. [Deprecate the old version](#manage-versions) while consumers migrate.
 - A new version becomes visible to consumers within 60 seconds, because the registry caches version lists.
 
 Each response is JSON:
@@ -155,7 +155,7 @@ Each response is JSON:
 
 ### Refusals
 
-A refused upload stores nothing and returns `{"errors":[{"status","code","detail","meta":{"file"}}]}`. The `detail` says what to do.
+A refused upload stores nothing and returns `{"errors":[{"status","code","detail","meta":{"file"}}]}`. Check the error code before retrying.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
@@ -163,10 +163,10 @@ A refused upload stores nothing and returns `{"errors":[{"status","code","detail
 | `400` | `incomplete_upload` | The body ended early. Upload the file again. |
 | `403` | `forbidden` | The token may not publish in this organization, or the organization does not exist. Internal tokens never may. |
 | `404` | `provider_not_found` | Create the custom provider first. |
-| `409` | `provider_not_hosted` | The provider was imported from a public registry. |
+| `409` | `provider_not_hosted` | Only custom providers accept uploads. Manually managed and imported providers use external packages. |
 | `409` | `checksums_required` | Upload the checksums file (and then its signature) first. |
 | `409` | `version_exists` | The version already has a different checksums file or signature. |
-| `409` | `version_removed` | The version is marked removed. Delete it to publish the number again. |
+| `409` | `version_removed` | Restore the version before retrying its original files. Use a new version for changed packages. |
 | `413` | `file_too_large` | The file is over the limit, which the detail states. |
 | `422` | `invalid_checksums_file`, `invalid_manifest` | The file is not in the expected format. |
 | `422` | `signature_armored` | Sign without `--armor`. |
@@ -195,13 +195,15 @@ terraform {
 - **On a member's machine**, log in first (`terraform login terrakube-registry.example.com` or `tofu login ...`), or add a `credentials` block with a Terrakube token. `init` then installs the provider and checks its signature.
 - **In a Terrakube workspace** of the same organization, nothing needs to be configured: runs already carry a token for the registry.
 
-Lock files: `init` records the hashes for the current platform only. To make one lock file work everywhere, run:
+Commit `.terraform.lock.hcl` with your configuration to preserve the selected provider versions and package hashes. To include hashes for multiple platforms, run the following command.
 
 ```bash
 terraform providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=windows_amd64
 ```
 
 This also works with `tofu`.
+
+If `init` reports a checksum mismatch, stop and keep the lock file. Confirm the provider address and version, then compare the SHA-256 of your platform package with the publisher's signed checksums. `init -upgrade` can select a newer allowed version. It cannot explain a mismatch for the locked version. For an intentional upgrade, review the lock file diff and the plan before applying.
 
 Deprecated versions still install, and `init` shows the deprecation message. Removed and deleted versions are no longer offered.
 
@@ -234,7 +236,7 @@ Limits: see `ProviderMaxDocumentation*` under [Settings](#settings-api). An arch
 
 - **Deprecate or remove a version**: on the provider page in the UI, or with `PATCH .../version/{id}` and `status`/`deprecationMessage`.
 - **Delete a platform**: the platform is no longer offered. Its stored file is removed when the version is deleted.
-- **Delete a version or the provider**: its files and documentation are removed from storage after the delete commits.
+- **Delete a version** to discard an abandoned draft or retire a release no workspace needs. Deletion frees the number and leaves existing configurations, state and lock files unchanged. Delete the provider only when no workspace needs any of its versions. Terrakube schedules cleanup of files and documentation after deletion.
 - Every publish, verification, platform, documentation change, deletion and signing key change is recorded with the actor and time, and shown under **Activity** on the provider page.
 
 ## Operations
@@ -268,3 +270,11 @@ The registry's download links use `io.terrakube.registry.ticket-ttl-seconds` (30
 ### Network mirror
 
 The provider network mirror does not serve custom providers. With `TerrakubeProviderMirrorOnly=true` on the executors, runs cannot install them; see [Registry provider network mirror](registry-provider-mirror.md#providers-in-terrakubes-private-provider-registry).
+
+## Importing a public provider
+
+In **Public Registry Search**, open the provider and choose a version. Terrakube selects the newest stable release with a supported platform when one is available. Choose **Add to Terrakube** to [review the platforms](../images/registry/provider-import.png), then **Add** to save the provider, version and available platform metadata together.
+
+If no platform metadata can be downloaded, Terrakube saves nothing. [Try again in the open dialog](../images/registry/provider-import-retry.png). After a timeout, check your registry before trying again.
+
+If only some platforms fail, Terrakube saves the available ones and names the missing platforms in a warning. Some API versions skip existing releases during refresh. Check the saved version’s platform list before running `terraform init`.

@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.terrakube.api.repository.RepoWebhookDeliveryRepository;
@@ -19,6 +20,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 // @Modifying bulk-update queries (claimForDelivery, recordDeliveryResult, the stuck-row sweep)
 // require an active transaction to execute at all - unlike save()/findById(), they don't get one
@@ -59,6 +61,7 @@ class RepoWebhookDeliveryRepositoryTest extends ServerApplicationTests {
         delivery.setRepoWebhook(repoWebhook);
         delivery.setPayload("{}");
         delivery.setHeaders("{}");
+        delivery.setDeliveryKey(UUID.randomUUID().toString());
         delivery.setStatus(RepoWebhookDeliveryStatus.PENDING);
         return delivery;
     }
@@ -157,7 +160,7 @@ class RepoWebhookDeliveryRepositoryTest extends ServerApplicationTests {
     }
 
     @Test
-    void deleteTerminalRowsCreatedBeforeOnlyRemovesOldTerminalRows() {
+    void redactTerminalRowsCreatedBeforePreservesDeliveryIdentity() {
         RepoWebhook repoWebhook = savedRepoWebhook("https://github.com/org/repo-" + UUID.randomUUID() + ".git");
         Date cutoff = new Date();
         Date old = new Date(cutoff.getTime() - 1000);
@@ -165,6 +168,7 @@ class RepoWebhookDeliveryRepositoryTest extends ServerApplicationTests {
 
         RepoWebhookDelivery oldProcessed = newDelivery(repoWebhook);
         oldProcessed.setStatus(RepoWebhookDeliveryStatus.PROCESSED);
+        oldProcessed.setLastError("sensitive provider response");
         repoWebhookDeliveryRepository.saveAndFlush(oldProcessed);
         backdate(oldProcessed.getId(), old);
 
@@ -177,11 +181,51 @@ class RepoWebhookDeliveryRepositoryTest extends ServerApplicationTests {
         repoWebhookDeliveryRepository.saveAndFlush(oldPending);
         backdate(oldPending.getId(), old);
 
-        repoWebhookDeliveryRepository.deleteTerminalRowsCreatedBefore(
-                List.of(RepoWebhookDeliveryStatus.PROCESSED, RepoWebhookDeliveryStatus.FAILED), cutoff);
+        repoWebhookDeliveryRepository.redactTerminalRowsCreatedBefore(
+                List.of(RepoWebhookDeliveryStatus.PROCESSED, RepoWebhookDeliveryStatus.FAILED), cutoff, new Date());
 
-        assertThat(repoWebhookDeliveryRepository.findById(oldProcessed.getId())).isEmpty();
-        assertThat(repoWebhookDeliveryRepository.findById(recentProcessed.getId())).isPresent();
-        assertThat(repoWebhookDeliveryRepository.findById(oldPending.getId())).isPresent();
+        RepoWebhookDelivery redacted = repoWebhookDeliveryRepository.findById(oldProcessed.getId()).orElseThrow();
+        assertThat(redacted.getPayload()).isNull();
+        assertThat(redacted.getHeaders()).isNull();
+        assertThat(redacted.getLastError()).isNull();
+        assertThat(redacted.getDeliveryKey()).isEqualTo(oldProcessed.getDeliveryKey());
+        assertThat(repoWebhookDeliveryRepository.findDeliveryIdByKey(
+                repoWebhook.getId(), oldProcessed.getDeliveryKey())).contains(oldProcessed.getId());
+        assertThat(repoWebhookDeliveryRepository.findById(recentProcessed.getId()).orElseThrow().getPayload())
+                .isNotNull();
+        assertThat(repoWebhookDeliveryRepository.findById(oldPending.getId()).orElseThrow().getPayload())
+                .isNotNull();
+    }
+
+    @Test
+    void deliveryKeyIsUniqueWithinARepoWebhook() {
+        RepoWebhook repoWebhook = savedRepoWebhook("https://github.com/org/repo-" + UUID.randomUUID() + ".git");
+        RepoWebhookDelivery first = newDelivery(repoWebhook);
+        first.setDeliveryKey("a".repeat(64));
+        repoWebhookDeliveryRepository.saveAndFlush(first);
+        RepoWebhookDelivery duplicate = newDelivery(repoWebhook);
+        duplicate.setDeliveryKey(first.getDeliveryKey());
+
+        assertThatThrownBy(() -> repoWebhookDeliveryRepository.saveAndFlush(duplicate))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void deliveryKeyCanBeReusedByDifferentRepoWebhooks() {
+        RepoWebhook firstRepoWebhook = savedRepoWebhook(
+                "https://github.com/org/repo-" + UUID.randomUUID() + ".git");
+        RepoWebhook secondRepoWebhook = savedRepoWebhook(
+                "https://github.com/org/repo-" + UUID.randomUUID() + ".git");
+        String deliveryKey = "b".repeat(64);
+        RepoWebhookDelivery first = newDelivery(firstRepoWebhook);
+        first.setDeliveryKey(deliveryKey);
+        RepoWebhookDelivery second = newDelivery(secondRepoWebhook);
+        second.setDeliveryKey(deliveryKey);
+
+        repoWebhookDeliveryRepository.saveAndFlush(first);
+        repoWebhookDeliveryRepository.saveAndFlush(second);
+
+        assertThat(repoWebhookDeliveryRepository.findById(first.getId())).isPresent();
+        assertThat(repoWebhookDeliveryRepository.findById(second.getId())).isPresent();
     }
 }

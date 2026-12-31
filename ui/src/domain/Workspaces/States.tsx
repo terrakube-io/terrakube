@@ -99,6 +99,7 @@ export const States = ({
   const onEdgesChange = useCallback((changes: EdgeChange[]) => setEdges((es) => applyEdgeChanges(changes, es)), []);
   // The version whose files the latest select() asked for; slower responses for other versions are dropped.
   const requested = useRef<string>(undefined);
+  const diagramRef = useRef<HTMLDivElement>(null);
 
   const versions = useMemo(
     () => [...history].sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime()),
@@ -345,7 +346,7 @@ export const States = ({
 
       <div className="state-version-toolbar">
         <Space wrap size={8}>
-          <DownloadState stateUrl={current.output} manageState={manageState} />
+          <DownloadState stateUrl={current.output} manageState={manageState} diagramRef={diagramRef} />
           <Button icon={<RollbackOutlined />} danger disabled={!manageState} onClick={() => setRollbackOpen(true)}>
             Roll back to this version
           </Button>
@@ -372,7 +373,7 @@ export const States = ({
             label: "Diagram",
             disabled: !manageState,
             children: (
-              <div className="state-diagram">
+              <div ref={diagramRef} className="state-diagram">
                 <ResourceDrawer resource={resource} setOpen={setOpen} open={open} workspace={workspace} />
                 <ReactFlow
                   zoomOnScroll={false}

@@ -1,5 +1,9 @@
 package io.terrakube.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import io.terrakube.api.rs.vcs.Vcs;
+import io.terrakube.api.rs.vcs.VcsType;
+import io.terrakube.api.repository.VcsRepository;
 import org.apache.commons.io.FileUtils;
 import org.hamcrest.core.IsEqual;
 import org.junit.jupiter.api.BeforeEach;
@@ -868,6 +872,51 @@ class WorkspaceTests extends ServerApplicationTests {
                     .statusCode(HttpStatus.CREATED.value());
         } finally {
             workspaceRepository.deleteById(legacy.getId());
+        }
+    }
+
+    @Autowired
+    private VcsRepository vcsRepository;
+
+    @Test
+    void sourceOnlyEditCannotRedirectAnAttachedConnection() {
+        Organization org = organizationRepository.findById(UUID.fromString("d9b58bd3-f3fc-4056-a026-1163297e80a8"))
+                .orElseThrow();
+        Vcs vcs = new Vcs();
+        vcs.setName("source-" + UUID.randomUUID());
+        vcs.setDescription("Source validation");
+        vcs.setOrganization(org);
+        vcs.setVcsType(VcsType.GITHUB);
+        vcs.setEndpoint("https://git.example.org:8443");
+        vcs.setClientId("test");
+        vcs.setClientSecret("test");
+        vcs.setCallback(UUID.randomUUID().toString());
+        vcs = vcsRepository.save(vcs);
+        var workspace = new io.terrakube.api.rs.workspace.Workspace();
+        workspace.setName("source-" + UUID.randomUUID());
+        workspace.setSource("https://git.example.org:8443/team/original.git");
+        workspace.setVcs(vcs);
+        workspace.setBranch("main");
+        workspace.setTerraformVersion("1.9.0");
+        workspace.setOrganization(org);
+        workspace = workspaceRepository.save(workspace);
+        try {
+            String path = "/api/v1/organization/" + org.getId() + "/workspace/" + workspace.getId();
+            String token = generatePAT("TERRAKUBE_DEVELOPERS");
+            String body = """
+                    {"data":{"type":"workspace","id":"%s","attributes":{"source":"%s"}}}
+                    """;
+            given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                    .body(body.formatted(workspace.getId(), "https://git.example.org/team/new.git"))
+                    .patch(path).then().statusCode(400);
+            assertEquals(workspace.getSource(),
+                    workspaceRepository.findById(workspace.getId()).orElseThrow().getSource());
+            given().headers("Authorization", "Bearer " + token, "Content-Type", "application/vnd.api+json")
+                    .body(body.formatted(workspace.getId(), "https://git.example.org:8443/team/new.git"))
+                    .patch(path).then().statusCode(204);
+        } finally {
+            workspaceRepository.deleteById(workspace.getId());
+            vcsRepository.deleteById(vcs.getId());
         }
     }
 

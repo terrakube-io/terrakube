@@ -45,6 +45,7 @@ import io.terrakube.api.plugin.execution.WorkspaceBranchPolicy;
 import io.terrakube.api.plugin.scheduler.ScheduleJobService;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshProperties;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
+import io.terrakube.api.plugin.vcs.RepoWebhookDeliveryTransactions.EnqueueResult;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsWebhookService;
 import io.terrakube.api.plugin.vcs.provider.bitbucket.BitBucketWebhookService;
 import io.terrakube.api.plugin.vcs.provider.github.GitHubWebhookService;
@@ -465,7 +466,7 @@ class RepoWebhookServiceTest {
                     .isInstanceOf(SecurityException.class)
                     .hasMessageContaining("HMAC signature verification failed");
 
-            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any(), any());
         }
 
         @Test
@@ -485,19 +486,23 @@ class RepoWebhookServiceTest {
             RepoWebhook rw = repoWebhookWith("https://github.com/owner/repo", secret);
             when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
             UUID deliveryId = UUID.randomUUID();
-            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any())).thenReturn(deliveryId);
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any(), anyString()))
+                    .thenReturn(new EnqueueResult(deliveryId, false));
 
             String sig = computeHmac(secret, payload);
             Map<String, String> headers = Map.of(
                     "x-hub-signature-256", sig,
                     "x-github-event", "push");
 
-            UUID result = subject.acceptV2Webhook(rw.getId().toString(), payload, headers);
+            EnqueueResult result = subject.acceptV2Webhook(rw.getId().toString(), payload, headers);
 
-            assertThat(result).isEqualTo(deliveryId);
+            assertThat(result).isEqualTo(new EnqueueResult(deliveryId, false));
             ArgumentCaptor<String> headersJsonCaptor = ArgumentCaptor.forClass(String.class);
-            verify(repoWebhookDeliveryTransactions).enqueue(eq(rw), eq(payload), headersJsonCaptor.capture());
+            ArgumentCaptor<String> deliveryKeyCaptor = ArgumentCaptor.forClass(String.class);
+            verify(repoWebhookDeliveryTransactions).enqueue(
+                    eq(rw), eq(payload), headersJsonCaptor.capture(), deliveryKeyCaptor.capture());
             assertThat(headersJsonCaptor.getValue()).contains("x-github-event").contains("push");
+            assertThat(deliveryKeyCaptor.getValue()).hasSize(64);
         }
 
         @Test
@@ -510,16 +515,41 @@ class RepoWebhookServiceTest {
             RepoWebhook rw = repoWebhookWith("https://github.com/owner/repo", secret);
             when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
             UUID deliveryId = UUID.randomUUID();
-            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any())).thenReturn(deliveryId);
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any(), anyString()))
+                    .thenReturn(new EnqueueResult(deliveryId, false));
 
             String sig = computeHmac(secret, payload);
             Map<String, String> headers = Map.of(
                     "X-Hub-Signature-256", sig,
                     "X-GitHub-Event", "push");
 
-            UUID result = subject.acceptV2Webhook(rw.getId().toString(), payload, headers);
+            EnqueueResult result = subject.acceptV2Webhook(rw.getId().toString(), payload, headers);
 
-            assertThat(result).isEqualTo(deliveryId);
+            assertThat(result).isEqualTo(new EnqueueResult(deliveryId, false));
+        }
+
+        @Test
+        void canonicalPayloadOrderProducesTheSameDeliveryKey() throws Exception {
+            String secret = "test-secret";
+            String firstPayload = "{\"ref\":\"refs/heads/main\",\"after\":\"abc\"}";
+            String reorderedPayload = "{\"after\":\"abc\",\"ref\":\"refs/heads/main\"}";
+            RepoWebhook rw = repoWebhookWith("https://github.com/owner/repo", secret);
+            when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), anyString(), anyString(), anyString()))
+                    .thenReturn(new EnqueueResult(UUID.randomUUID(), false));
+
+            subject.acceptV2Webhook(rw.getId().toString(), firstPayload,
+                    Map.of("x-hub-signature-256", computeHmac(secret, firstPayload),
+                            "x-github-delivery", UUID.randomUUID().toString()));
+            subject.acceptV2Webhook(rw.getId().toString(), reorderedPayload,
+                    Map.of("x-hub-signature-256", computeHmac(secret, reorderedPayload),
+                            "x-github-delivery", UUID.randomUUID().toString()));
+
+            ArgumentCaptor<String> deliveryKeyCaptor = ArgumentCaptor.forClass(String.class);
+            verify(repoWebhookDeliveryTransactions, times(2)).enqueue(
+                    eq(rw), anyString(), anyString(), deliveryKeyCaptor.capture());
+            assertThat(deliveryKeyCaptor.getAllValues()).containsExactly(
+                    deliveryKeyCaptor.getAllValues().get(0), deliveryKeyCaptor.getAllValues().get(0));
         }
     }
 
@@ -1570,7 +1600,8 @@ class RepoWebhookServiceTest {
             String payload = "{\"action\":\"push\"}";
             RepoWebhook rw = repoWebhookWith("https://github.com/owner/repo", secret);
             when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
-            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any())).thenReturn(UUID.randomUUID());
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), any(), anyString()))
+                    .thenReturn(new EnqueueResult(UUID.randomUUID(), false));
 
             String sig = computeHmac(secret, payload);
             Map<String, String> headers = Map.of(
@@ -1809,7 +1840,7 @@ class RepoWebhookServiceTest {
                     .isInstanceOf(SecurityException.class)
                     .hasMessageContaining("GitLab token verification failed");
 
-            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any(), any());
         }
 
         @Test
@@ -1820,7 +1851,7 @@ class RepoWebhookServiceTest {
             assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), "{}", Map.of()))
                     .isInstanceOf(SecurityException.class);
 
-            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any(), any());
         }
 
         @Test
@@ -1931,14 +1962,15 @@ class RepoWebhookServiceTest {
             String secret = "az-test-secret";
             RepoWebhook rw = azDevOpsRepoWebhookWith(repoUrl, secret);
             when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
-            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), any(), any())).thenReturn(UUID.randomUUID());
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), any(), any(), anyString()))
+                    .thenReturn(new EnqueueResult(UUID.randomUUID(), false));
 
             Map<String, String> headers = Map.of("x-terrakube-token", secret);
 
             // Should not throw
             subject.acceptV2Webhook(rw.getId().toString(), "{\"eventType\":\"git.push\"}", headers);
 
-            verify(repoWebhookDeliveryTransactions).enqueue(eq(rw), any(), any());
+            verify(repoWebhookDeliveryTransactions).enqueue(eq(rw), any(), any(), anyString());
         }
 
         @Test
@@ -1980,7 +2012,7 @@ class RepoWebhookServiceTest {
                     .isInstanceOf(SecurityException.class)
                     .hasMessageContaining("Azure DevOps token verification failed");
 
-            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any(), any());
         }
 
         @Test
@@ -1991,7 +2023,7 @@ class RepoWebhookServiceTest {
             assertThatThrownBy(() -> subject.acceptV2Webhook(rw.getId().toString(), "{}", Map.of()))
                     .isInstanceOf(SecurityException.class);
 
-            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any());
+            verify(repoWebhookDeliveryTransactions, never()).enqueue(any(), any(), any(), any());
         }
 
         @Test
@@ -2776,11 +2808,12 @@ class RepoWebhookServiceTest {
             }
             UUID deliveryId = UUID.randomUUID();
             when(repoWebhookRepository.findById(rw.getId())).thenReturn(Optional.of(rw));
-            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), anyString())).thenReturn(deliveryId);
+            when(repoWebhookDeliveryTransactions.enqueue(eq(rw), eq(payload), anyString(), anyString()))
+                    .thenReturn(new EnqueueResult(deliveryId, false));
 
-            UUID accepted = subject.acceptV2Webhook(
+            EnqueueResult accepted = subject.acceptV2Webhook(
                     rw.getId().toString(), payload, Map.of("X-Hub-Signature", hex.toString()));
-            assertThat(accepted).isEqualTo(deliveryId);
+            assertThat(accepted).isEqualTo(new EnqueueResult(deliveryId, false));
 
             assertThatThrownBy(() -> subject.acceptV2Webhook(
                     rw.getId().toString(), payload, Map.of("X-Hub-Signature", "sha256=wrong")))

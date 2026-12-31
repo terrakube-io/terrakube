@@ -209,6 +209,10 @@ public class ModuleRefreshTransactions {
         // pointed at the tag that exists now: the registry clones refs/tags/<git_tag> on an uncached download.
         List<ModuleVersion> retaggedVersions = new ArrayList<>();
         currentVersions.forEach(moduleVersion -> {
+            // An immutable branch snapshot reserves its exact version even if a matching tag appears.
+            if (moduleVersion.isPreview()) {
+                return;
+            }
             ModuleVersionNormalizer.NormalizedVersion normalized = canonicalVersions.get(moduleVersion.getVersion());
             Ref ref = normalized != null ? tags.get(normalized.originalTag()) : null;
             if (ref == null || ref.getObjectId() == null) {
@@ -228,6 +232,7 @@ public class ModuleRefreshTransactions {
         // Active versions whose tag was deleted from the repository. Deprecated and removed versions are kept with
         // their message, and a removed row also stops the version from being imported again.
         List<ModuleVersion> staleVersions = currentVersions.stream()
+                .filter(moduleVersion -> !moduleVersion.isPreview())
                 .filter(moduleVersion -> moduleVersion.getStatus() == VersionStatus.active)
                 .filter(moduleVersion -> !canonicalVersions.containsKey(moduleVersion.getVersion()))
                 .filter(moduleVersion -> !tags.containsKey(storedTag(moduleVersion)))

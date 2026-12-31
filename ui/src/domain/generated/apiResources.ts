@@ -343,9 +343,16 @@ export const API_SCHEMA = literal({
     root: false,
     relationships: {
       organization: { type: "organization", many: false, required: true },
+      share: { type: "module_share", many: true, required: false },
       ssh: { type: "ssh", many: false, required: false },
       vcs: { type: "vcs", many: false, required: false },
       version: { type: "module_version", many: true, required: false },
+    },
+  },
+  module_share: {
+    root: false,
+    relationships: {
+      module: { type: "module", many: false, required: true },
     },
   },
   module_version: {
@@ -741,6 +748,7 @@ export const API_FIELDS = literal({
       owner: f("owner", "string"),
       updatedBy: f("updatedBy", "string", "nullable"),
       updatedDate: f("updatedDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
+      vcsId: f("vcsId", "uuid"),
     }),
     selectOnly: {
       token: ["string", "nullable", "optional"],
@@ -886,12 +894,25 @@ export const API_FIELDS = literal({
       registryPath: ["string", "nullable", "computed"],
     },
   },
+  module_share: {
+    bind: <T>(f: FieldBuilder<T>) => ({
+      id: f("id", "uuid"),
+      consumerId: f("consumerId", "string"),
+      createdBy: f("createdBy", "string", "nullable"),
+      createdDate: f("createdDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
+      updatedBy: f("updatedBy", "string", "nullable"),
+      updatedDate: f("updatedDate", { datetime: "rfc3339-seconds-utc" }, "nullable"),
+    }),
+    selectOnly: {},
+  },
   module_version: {
     bind: <T>(f: FieldBuilder<T>) => ({
       id: f("id", "uuid"),
       commit: f("commit", "string"),
       deprecationMessage: f("deprecationMessage", "string", "nullable"),
       gitTag: f("gitTag", "string", "nullable"),
+      previewBranch: f("previewBranch", "string", "nullable"),
+      previewSha256: f("previewSha256", "string", "nullable"),
       status: f("status", { enum: VersionStatus }),
       version: f("version", "string"),
     }),
@@ -1459,6 +1480,7 @@ export interface ApiAttributes {
   item: ResourceAttributes<(typeof API_FIELDS)["item"]>;
   job: ResourceAttributes<(typeof API_FIELDS)["job"]>;
   module: ResourceAttributes<(typeof API_FIELDS)["module"]>;
+  module_share: ResourceAttributes<(typeof API_FIELDS)["module_share"]>;
   module_version: ResourceAttributes<(typeof API_FIELDS)["module_version"]>;
   notification_configuration: ResourceAttributes<(typeof API_FIELDS)["notification_configuration"]>;
   notification_trigger: ResourceAttributes<(typeof API_FIELDS)["notification_trigger"]>;

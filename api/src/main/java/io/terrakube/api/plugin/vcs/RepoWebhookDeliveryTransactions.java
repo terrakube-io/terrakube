@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.terrakube.api.repository.RepoWebhookDeliveryRepository;
+import io.terrakube.api.repository.RepoWebhookRepository;
 import io.terrakube.api.rs.webhook.RepoWebhook;
 import io.terrakube.api.rs.webhook.RepoWebhookDelivery;
 import io.terrakube.api.rs.webhook.RepoWebhookDeliveryStatus;
@@ -28,25 +29,41 @@ import lombok.extern.slf4j.Slf4j;
 public class RepoWebhookDeliveryTransactions {
 
     private final RepoWebhookDeliveryRepository repoWebhookDeliveryRepository;
+    private final RepoWebhookRepository repoWebhookRepository;
 
-    RepoWebhookDeliveryTransactions(RepoWebhookDeliveryRepository repoWebhookDeliveryRepository) {
+    RepoWebhookDeliveryTransactions(RepoWebhookDeliveryRepository repoWebhookDeliveryRepository,
+            RepoWebhookRepository repoWebhookRepository) {
         this.repoWebhookDeliveryRepository = repoWebhookDeliveryRepository;
+        this.repoWebhookRepository = repoWebhookRepository;
     }
 
-    // Commits in its own transaction before returning, so the caller (RepoWebhookService.acceptV2Webhook)
-    // can safely trigger the immediate-dispatch path right after this returns without racing the
-    // insert's own commit - see acceptV2Webhook for why it deliberately has no @Transactional of
-    // its own wrapping this call.
+    public record EnqueueResult(UUID deliveryId, boolean duplicate) {
+    }
+
+    // Runs inside RepoWebhookService.acceptV2Webhook's transaction. The repository lock serializes
+    // one repo webhook's short check-and-insert section, and the outer transaction commits before
+    // the controller starts immediate dispatch, so no worker can race an uncommitted insert.
     @Transactional
-    public UUID enqueue(RepoWebhook repoWebhook, String payload, String headers) {
+    public EnqueueResult enqueue(RepoWebhook repoWebhook, String payload, String headers, String deliveryKey) {
+        repoWebhookRepository.lockForDeliveryEnqueue(repoWebhook.getId())
+                .orElseThrow(() -> new IllegalStateException("Repo webhook disappeared while enqueueing delivery"));
+        UUID existingDeliveryId = repoWebhookDeliveryRepository
+                .findDeliveryIdByKey(repoWebhook.getId(), deliveryKey)
+                .orElse(null);
+        if (existingDeliveryId != null) {
+            log.info("Ignoring duplicate delivery for repo webhook {}", repoWebhook.getId());
+            return new EnqueueResult(existingDeliveryId, true);
+        }
+
         RepoWebhookDelivery delivery = new RepoWebhookDelivery();
         delivery.setId(UUID.randomUUID());
         delivery.setRepoWebhook(repoWebhook);
         delivery.setPayload(payload);
         delivery.setHeaders(headers);
+        delivery.setDeliveryKey(deliveryKey);
         delivery.setStatus(RepoWebhookDeliveryStatus.PENDING);
-        repoWebhookDeliveryRepository.save(delivery);
-        return delivery.getId();
+        repoWebhookDeliveryRepository.saveAndFlush(delivery);
+        return new EnqueueResult(delivery.getId(), false);
     }
 
     // Atomic conditional UPDATE, not a pessimistic-lock read: only one concurrent caller's UPDATE
@@ -111,15 +128,15 @@ public class RepoWebhookDeliveryTransactions {
         }
     }
 
-    // Housekeeping: without this, repo_webhook_delivery grows forever - every PROCESSED/FAILED row
-    // from every push/PR event on every shared webhook sits around indefinitely.
+    // Remove sensitive request data after the configured retention period while keeping compact
+    // delivery identity rows. Deleting the row would reopen replay after every retention sweep.
     @Transactional
-    public int pruneTerminalRowsOlderThan(Date cutoff) {
-        int deleted = repoWebhookDeliveryRepository.deleteTerminalRowsCreatedBefore(
-                List.of(RepoWebhookDeliveryStatus.PROCESSED, RepoWebhookDeliveryStatus.FAILED), cutoff);
-        if (deleted > 0) {
-            log.info("Repo webhook delivery retention sweep deleted {} row(s) older than {}", deleted, cutoff);
+    public int redactTerminalRowsOlderThan(Date cutoff) {
+        int redacted = repoWebhookDeliveryRepository.redactTerminalRowsCreatedBefore(
+                List.of(RepoWebhookDeliveryStatus.PROCESSED, RepoWebhookDeliveryStatus.FAILED), cutoff, new Date());
+        if (redacted > 0) {
+            log.info("Repo webhook delivery retention sweep redacted {} row(s) older than {}", redacted, cutoff);
         }
-        return deleted;
+        return redacted;
     }
 }

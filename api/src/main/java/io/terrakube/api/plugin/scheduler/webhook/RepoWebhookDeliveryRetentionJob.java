@@ -15,7 +15,7 @@ import io.terrakube.api.plugin.vcs.WebhookProperties;
 import lombok.extern.slf4j.Slf4j;
 
 // Runs far less often than RepoWebhookDeliveryPollerJob (daily, not every minute) - this is
-// housekeeping, not delivery, so there's no reason to pay a DELETE's cost on the hot dispatch
+// housekeeping, not delivery, so there's no reason to pay its database cost on the hot dispatch
 // cadence. Same reasoning as RepoWebhookDeliveryPollerJob for why the actual DB work is delegated
 // to RepoWebhookDeliveryTransactions rather than done directly here: Quartz Jobs never get an AOP
 // proxy of their own, so a @Transactional method declared directly on this class would be a no-op.
@@ -36,6 +36,6 @@ public class RepoWebhookDeliveryRetentionJob implements Job {
 
     @Override
     public void execute(JobExecutionContext context) throws JobExecutionException {
-        repoWebhookDeliveryTransactions.pruneTerminalRowsOlderThan(new Date(System.currentTimeMillis() - retentionMillis));
+        repoWebhookDeliveryTransactions.redactTerminalRowsOlderThan(new Date(System.currentTimeMillis() - retentionMillis));
     }
 }

@@ -23,7 +23,7 @@ class RepoWebhookDeliveryRetentionJobTest {
     RepoWebhookDeliveryTransactions repoWebhookDeliveryTransactions;
 
     @Test
-    void pruneCutoffIsRetentionDaysBeforeNow() throws Exception {
+    void redactionCutoffIsRetentionDaysBeforeNow() throws Exception {
         WebhookProperties webhookProperties = new WebhookProperties();
         webhookProperties.getDelivery().setRetentionDays(30);
         RepoWebhookDeliveryRetentionJob subject = new RepoWebhookDeliveryRetentionJob(repoWebhookDeliveryTransactions, webhookProperties);
@@ -33,7 +33,7 @@ class RepoWebhookDeliveryRetentionJobTest {
         long after = System.currentTimeMillis();
 
         ArgumentCaptor<Date> cutoffCaptor = ArgumentCaptor.forClass(Date.class);
-        verify(repoWebhookDeliveryTransactions).pruneTerminalRowsOlderThan(cutoffCaptor.capture());
+        verify(repoWebhookDeliveryTransactions).redactTerminalRowsOlderThan(cutoffCaptor.capture());
 
         long expectedMin = before - (30L * 24 * 60 * 60 * 1000);
         long expectedMax = after - (30L * 24 * 60 * 60 * 1000);

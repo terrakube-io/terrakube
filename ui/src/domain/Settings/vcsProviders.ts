@@ -1,6 +1,10 @@
 import { apiUrl } from "@/config/apiUrls";
 import axiosInstance from "@/config/axiosConfig";
+import { getUiRedirectUri } from "@/config/basePath";
 import { VcsConnectionType, VcsType, VcsTypeExtended } from "../types";
+
+// Vite replaces this expression at build time. The browser does not need the Node types or a process shim.
+declare const process: { env: { NODE_ENV: string } };
 
 // Provider facts shared by the VCS list, add and edit pages.
 
@@ -158,6 +162,66 @@ export const validateUrlFormat = (_: unknown, value: string) => {
 
 export const getApiOrigin = () => new URL(window._env_.REACT_APP_TERRAKUBE_API_URL).origin;
 
+export const vcsReturnUrl = (orgId: string) =>
+  `${getUiRedirectUri().replace(/\/+$/, "")}/organizations/${orgId}/settings/vcs`;
+
+const authorityOf = (value: string) => /^https?:\/\/([^/?#]+)/i.exec(value)?.[1];
+
+export const needsVcsReturnUrlRepair = (value?: string | null): boolean => {
+  if (!value?.trim()) return false;
+  const authority = authorityOf(value);
+  if (!authority || authority.includes("@") || /[\s\\]/.test(value)) return true;
+  try {
+    return new URL(value).origin !== new URL(getUiRedirectUri()).origin;
+  } catch {
+    return true;
+  }
+};
+
+const endpointError = "Use an HTTPS VCS base URL without credentials, query or fragment.";
+
+const checkedProviderUrl = (value: string, base: boolean): URL => {
+  // URL normalizes empty userinfo and abbreviated IPv4 addresses. Check the original authority first.
+  const authority = authorityOf(value);
+  if (!authority || authority.includes("@") || /[\s\\]/.test(value) || (base && /[?#]/.test(value))) {
+    throw new Error(endpointError);
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(endpointError);
+  }
+  const allowLocalHttp =
+    (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") &&
+    window._env_?.REACT_APP_VCS_ALLOW_HTTP_LOOPBACK === "true" &&
+    /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(authority);
+  if (
+    (url.protocol !== "https:" && !(url.protocol === "http:" && allowLocalHttp)) ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    url.port === "0" ||
+    url.hash
+  ) {
+    throw new Error(endpointError);
+  }
+  return url;
+};
+
+export const isValidVcsBaseUrl = (value?: string | null): boolean => {
+  try {
+    if (value?.trim()) checkedProviderUrl(value, true);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const validateVcsBaseUrl = async (_: unknown, value?: string) => {
+  if (!isValidVcsBaseUrl(value)) throw new Error(endpointError);
+};
+
 // Where the OAuth flow starts for a provider; endpoint overrides the public host. The callback accepts the code
 // only with the one-time state from startVcsConnect, so a link without it cannot connect anything.
 export const getConnectUrl = (
@@ -168,24 +232,32 @@ export const getConnectUrl = (
   state?: string
 ) => {
   const withState = (url: string) => (state ? `${url}&state=${encodeURIComponent(state)}` : url);
+  const configuredEndpoint = endpoint?.trim() ? checkedProviderUrl(endpoint, true).href.replace(/\/+$/, "") : undefined;
+  const client = encodeURIComponent(clientId);
+  let connectUrl: string;
   switch (vcsType) {
     case VcsType.GITLAB:
-      return withState(
-        `${endpoint ?? "https://gitlab.com"}/oauth/authorize?client_id=${clientId}&response_type=code&scope=api&&redirect_uri=${encodeURIComponent(callbackUrl)}`
+      connectUrl = withState(
+        `${configuredEndpoint || "https://gitlab.com"}/oauth/authorize?client_id=${client}&response_type=code&scope=api&redirect_uri=${encodeURIComponent(callbackUrl)}`
       );
+      break;
     case VcsType.BITBUCKET:
-      return withState(
-        `${endpoint ?? "https://bitbucket.org"}/site/oauth2/authorize?client_id=${clientId}&response_type=code&response_type=code&scope=repository`
+      connectUrl = withState(
+        `${configuredEndpoint || "https://bitbucket.org"}/site/oauth2/authorize?client_id=${client}&response_type=code&scope=repository`
       );
+      break;
     case VcsType.AZURE_DEVOPS:
-      return withState(
-        `${endpoint ?? "https://app.vssps.visualstudio.com"}/oauth2/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=Assertion&scope=vso.code+vso.code_status`
+      connectUrl = withState(
+        `${configuredEndpoint || "https://app.vssps.visualstudio.com"}/oauth2/authorize?client_id=${client}&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=Assertion&scope=vso.code+vso.code_status`
       );
+      break;
     default:
-      return withState(
-        `${endpoint ?? "https://github.com"}/login/oauth/authorize?client_id=${clientId}&allow_signup=false&scope=repo`
+      connectUrl = withState(
+        `${configuredEndpoint || "https://github.com"}/login/oauth/authorize?client_id=${client}&allow_signup=false&scope=repo`
       );
+      break;
   }
+  return checkedProviderUrl(connectUrl, false).href;
 };
 
 // Gets a one-time OAuth state for the connection, then returns the provider URL that carries it.
@@ -196,6 +268,8 @@ export const startVcsConnect = async (
   callbackUrl: string,
   endpoint?: string | null
 ) => {
+  // A connection saved before validation was added must not start a new flow.
+  if (endpoint?.trim()) checkedProviderUrl(endpoint, true);
   const response = await axiosInstance.post(apiUrl(`/vcs/v1/${vcsId}/oauth-state`));
   const state = response.data?.state;
   // Without a state the provider's callback would be refused, so stop here instead.

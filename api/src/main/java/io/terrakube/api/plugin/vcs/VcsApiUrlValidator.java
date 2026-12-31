@@ -20,6 +20,33 @@ public final class VcsApiUrlValidator {
     private VcsApiUrlValidator() {
     }
 
+    /**
+     * Validates an optional VCS endpoint or API base URL. Empty values select the provider default; configured
+     * values must identify one unambiguous HTTP(S) origin and must not contain user credentials.
+     */
+    public static boolean isValidHttpBaseUrl(String rawUrl) {
+        return isValidHttpBaseUrl(rawUrl, false);
+    }
+
+    static boolean isValidHttpBaseUrl(String rawUrl, boolean allowHttpLoopback) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return true;
+        }
+        try {
+            URI uri = new URI(rawUrl);
+            String host = uri.getHost();
+            if (host == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || uri.getPort() > 65535 || uri.getPort() == 0) {
+                return false;
+            }
+            boolean loopback = "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    || (allowHttpLoopback && loopback && "http".equalsIgnoreCase(uri.getScheme()));
+        } catch (URISyntaxException _) {
+            return false;
+        }
+    }
+
     public static boolean isAllowedForVcs(Vcs vcs, String candidateUrl) {
         if (vcs == null || vcs.getApiUrl() == null || vcs.getApiUrl().isBlank()
                 || candidateUrl == null || candidateUrl.isBlank()) {

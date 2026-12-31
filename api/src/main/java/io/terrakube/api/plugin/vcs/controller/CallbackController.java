@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.vcs.controller;
 import lombok.extern.slf4j.Slf4j;
 import io.terrakube.api.plugin.vcs.TokenService;
 import io.terrakube.api.plugin.vcs.VcsOAuthStateService;
+import io.terrakube.api.plugin.vcs.VcsUrlPolicy;
 import io.terrakube.api.rs.vcs.Vcs;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,9 @@ public class CallbackController {
 
     @Autowired
     VcsOAuthStateService vcsOAuthStateService;
+
+    @Autowired
+    VcsUrlPolicy urlPolicy;
 
     // Public: the VCS provider redirects the browser here. The code is accepted only with the one-time state that a
     // user who may manage this connection got from /vcs/v1/{vcsId}/oauth-state (GHSA-3gxq-4hpv-r8g2). Without it the
@@ -49,6 +53,10 @@ public class CallbackController {
             return text(HttpStatus.FORBIDDEN,
                     "This connection was not started from Terrakube, or the link expired." + CONNECT_AGAIN);
         }
+        // A state issued by an older API must not authorize a request to an unsafe legacy endpoint.
+        if (urlPolicy.validationError(vcs).isPresent()) {
+            return text(HttpStatus.BAD_REQUEST, "Correct the VCS URLs in Terrakube before connecting.");
+        }
         log.info("Updating connection for vcs {}", vcs.getId());
         TokenService.ConnectResult result;
         try {
@@ -62,7 +70,8 @@ public class CallbackController {
             return text(HttpStatus.BAD_GATEWAY, "Terrakube could not finish connecting to the VCS provider." + CONNECT_AGAIN);
         }
 
-        if (!result.redirectUrl().isEmpty()) {
+        if (result.redirectUrl() != null && !result.redirectUrl().isBlank()
+                && urlPolicy.isValidRedirect(result.redirectUrl())) {
             HttpHeaders headers = new HttpHeaders();
             headers.add("location", result.redirectUrl());
             return new ResponseEntity<String>(headers, HttpStatus.FOUND);

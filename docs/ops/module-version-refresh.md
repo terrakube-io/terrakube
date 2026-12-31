@@ -1,6 +1,8 @@
 # Module version refresh
 
 The API reads the Git tags of every registry module and publishes each SemVer tag as a module version.
+[Branch previews](module-previews.md) are published explicitly and keep their original archive
+even if a tag later uses the same version.
 A poller on every API replica does this for all modules. It is a plain scheduled task, not a Quartz job,
 so replicas of an older release that share the database cannot stall it.
 Releases before this one used one job per module; see [Upgrading](#upgrading).

@@ -19,6 +19,7 @@ export const fields: Fields = {
   item: fragmentBuilder("item"),
   job: fragmentBuilder("job"),
   module: fragmentBuilder("module"),
+  module_share: fragmentBuilder("module_share"),
   module_version: fragmentBuilder("module_version"),
   notification_configuration: fragmentBuilder("notification_configuration"),
   notification_trigger: fragmentBuilder("notification_trigger"),

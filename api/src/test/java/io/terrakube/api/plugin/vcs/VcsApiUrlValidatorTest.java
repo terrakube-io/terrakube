@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.net.URI;
 
@@ -18,6 +19,64 @@ class VcsApiUrlValidatorTest {
         Vcs vcs = new Vcs();
         vcs.setApiUrl(apiUrl);
         return vcs;
+    }
+
+    @Test
+    void acceptsProviderDefaultsAndHttpsOrigins() {
+        assertTrue(VcsApiUrlValidator.isValidHttpBaseUrl(null));
+        assertTrue(VcsApiUrlValidator.isValidHttpBaseUrl(""));
+        assertTrue(VcsApiUrlValidator.isValidHttpBaseUrl("https://git.example.com/base"));
+        assertTrue(VcsApiUrlValidator.isValidHttpBaseUrl("https://git.example.com:8443/company/api/v4/"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:3000"})
+    void loopbackHttpRequiresExplicitDevelopmentOptIn(String url) {
+        Vcs vcs = vcsWithApiUrl(url);
+        MockEnvironment environment = new MockEnvironment();
+        assertFalse(VcsApiUrlValidator.isValidHttpBaseUrl(url));
+        assertTrue(new VcsUrlPolicy("", true, environment).validationError(vcs).isPresent());
+        environment.setActiveProfiles("dev");
+        assertTrue(new VcsUrlPolicy("", false, environment).validationError(vcs).isPresent());
+        VcsUrlPolicy development = new VcsUrlPolicy("", true, environment);
+        assertTrue(development.validationError(vcs).isEmpty());
+        vcs.setEndpoint("http://git.example.com");
+        assertTrue(development.validationError(vcs).isPresent());
+    }
+
+    @Test
+    void redirectsUseTheConfiguredUiOriginOrStayOnTheCallback() {
+        var policy = new VcsUrlPolicy("https://ui.example.com/ui/", false, new MockEnvironment());
+        assertTrue(policy.isValidRedirect(null));
+        assertTrue(policy.isValidRedirect("   "));
+        assertTrue(policy.isValidRedirect("https://UI.EXAMPLE.COM:443/ui/settings?tab=vcs"));
+        assertFalse(policy.isValidRedirect("https://other.example.com/"));
+        assertFalse(policy.isValidRedirect("http://ui.example.com/"));
+        assertFalse(policy.isValidRedirect("https://ui.example.com:8443/"));
+        assertFalse(policy.isValidRedirect("https://@ui.example.com/"));
+        assertFalse(policy.isValidRedirect("//ui.example.com/"));
+        assertFalse(policy.isValidRedirect("/settings"));
+        assertFalse(policy.isValidRedirect("not a URL"));
+        assertFalse(new VcsUrlPolicy("", false, new MockEnvironment()).isValidRedirect("https://ui.example.com/"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "/relative/provider",
+            "https://user:password@git.example.com",
+            "https://@git.example.com",
+            "https://:@git.example.com",
+            "http://git.example.com",
+            "https://git.example.com:70000",
+            "https://git.example.com?query=value",
+            "https://git.example.com/#fragment",
+            "not a URL"
+    })
+    void rejectsNonHttpOrAmbiguousBaseUrls(String baseUrl) {
+        assertFalse(VcsApiUrlValidator.isValidHttpBaseUrl(baseUrl));
     }
 
     @Test
