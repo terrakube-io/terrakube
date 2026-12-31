@@ -2451,6 +2451,26 @@ public class ScheduleJobTest {
         verify(gitLabWebhookService, times(1)).sendCommitStatus(job, JobStatus.failed, null);
     }
 
+    @Test
+    void rejectedPushJobClosesStepsAndReportsStatusWhenFlowLookupFails() throws Exception {
+        Job job = job(JobStatus.rejected);
+        Agent agent = new Agent();
+        agent.setDispatchMode(Agent.DispatchMode.PUSH);
+        job.getWorkspace().setInheritAgent(false);
+        job.getWorkspace().setAgent(agent);
+        Step apply = addApplyStep(job);
+        stubRejectedTeardown(job);
+        doThrow(new org.springframework.dao.DataAccessResourceFailureException("flow lookup failed"))
+                .when(tclService).getNextFlow(job);
+
+        Assertions.assertTrue(subject().runExecution(job));
+
+        Assertions.assertEquals(JobStatus.notExecuted, job.getStep().getFirst().getStatus());
+        Assertions.assertEquals(JobStatus.notExecuted, apply.getStatus());
+        verify(executorService, never()).execute(any(), any(), any());
+        verify(gitLabWebhookService).sendCommitStatus(job, JobStatus.failed, null);
+    }
+
     private Step addApplyStep(Job job) {
         Step applyStep = new Step();
         applyStep.setId(UUID.randomUUID());

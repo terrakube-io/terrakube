@@ -125,7 +125,10 @@ public class ExecutorClaimController {
     }
 
     private ResponseEntity<TokenRefreshResponse> rejectionArchive(Job job, Step step, long deadline, String attempt) {
-        if (job.getOverrideSource() == null || ActiveStepTokenValidator.isTerminalStatus(step.getStatus())) {
+        // Push dispatch closes the approval immediately, before the worker downloads its input.
+        boolean closedPushApproval = attempt == null && step.getStatus() == JobStatus.rejected;
+        if (job.getOverrideSource() == null
+                || (!closedPushApproval && ActiveStepTokenValidator.isTerminalStatus(step.getStatus()))) {
             return unauthorizedNoStore();
         }
         var match = ARCHIVE.matcher(job.getOverrideSource());
@@ -156,9 +159,9 @@ public class ExecutorClaimController {
 
     private ResponseEntity<TokenRefreshResponse> issueForStep(Job job, String stepId, long deadline, String purpose,
                                                                Object issuerPurpose, String attempt) {
-        // A rejected pull attempt can fetch only the immutable configuration it was assigned.
+        // A rejection hook can fetch only the immutable configuration it was assigned.
         boolean rejected = "reject".equals(issuerPurpose) && job.getStatus() == JobStatus.rejected;
-        boolean archive = rejected && "remote".equals(purpose) && attempt != null;
+        boolean archive = rejected && "remote".equals(purpose);
         boolean hook = rejected && ("script".equals(purpose) || archive);
         if (!hook && (!"service".equals(issuerPurpose)
                 || !ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(job.getStatus()))) {

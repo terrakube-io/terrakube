@@ -946,10 +946,12 @@ public class ScheduleJob implements org.quartz.Job {
                 if (flow.getOnReject() != null && !flow.getOnReject().isEmpty()
                         && !dispatchRejection(job, approvalStepId, flow)) return false;
             }
-        } catch (org.springframework.dao.DataAccessException unavailable) {
-            // A failed assignment lookup is not proof that a hook was never dispatched.
-            throw unavailable;
         } catch (Exception e) {
+            // Only pull dispatch has durable assignment state to check on retry.
+            // Push rejection hooks are best effort and must still close the remaining steps.
+            if (e instanceof org.springframework.dao.DataAccessException unavailable && usesPullAgent(job)) {
+                throw unavailable;
+            }
             log.error("Failed to execute onReject commands for job {}: {}", job.getId(), e.getMessage());
         }
         closeStepsOfRejectedJob(job.getId(), approvalStepId, false);

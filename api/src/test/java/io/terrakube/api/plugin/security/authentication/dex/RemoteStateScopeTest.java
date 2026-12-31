@@ -114,7 +114,23 @@ class RemoteStateScopeTest {
                 org.mockito.ArgumentMatchers.eq(step.getId().toString()), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(0L);
         assertEquals(401, status(filters, token, "GET", path));
+        verifyPushRejectionArchive(filters, job, step, minting, version, path);
+    }
+
+    private void verifyPushRejectionArchive(Filter filters, Job job, Step step, InternalTokenMintingService minting,
+                                           String version, String path) throws Exception {
+        String token = minting.rejectionArchive(job, step.getId().toString(),
+                Instant.now().plusSeconds(300).getEpochSecond(), null, version).token();
+        step.setStatus(JobStatus.rejected);
+        assertEquals(204, status(filters, token, "GET", path));
+        assertEquals(403, status(filters, token, "POST", path));
+        assertEquals(403, status(filters, token, "GET", path.replace(version, UUID.randomUUID().toString())));
+        assertEquals(403, status(filters, token, "GET", "/api/v1/organization"));
+        step.setStatus(JobStatus.completed);
+        assertEquals(401, status(filters, token, "GET", path));
+        step.setStatus(JobStatus.rejected);
         job.setStatus(JobStatus.running);
+        assertEquals(401, status(filters, token, "GET", path));
     }
 
     private int status(Filter filters, String token, String method, String path) throws Exception {

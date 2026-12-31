@@ -81,7 +81,7 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
             }
         }
         JobStatus status = stepOptional.get().getStatus();
-        if (isTerminalStatus(status)) {
+        if (isTerminalStatus(status) && !(status == JobStatus.rejected && isPushArchive(token))) {
             log.warn("WORKSPACE_EXECUTOR token rejected: step {} is in terminal status {}", stepUuid, status);
             return OAuth2TokenValidatorResult.failure(new OAuth2Error(INVALID_TOKEN, "Runner token is revoked: step is in terminal state (" + status + ")", null));
         }
@@ -90,9 +90,16 @@ public class ActiveStepTokenValidator implements OAuth2TokenValidator<Jwt> {
         return OAuth2TokenValidatorResult.success();
     }
 
+    private static boolean isPushArchive(Jwt token) {
+        return InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString("executorPurpose"))
+                && !token.hasClaim(PULL_ATTEMPT)
+                && Boolean.TRUE.equals(token.getClaimAsBoolean(InternalTokenMintingService.PUSH_ARCHIVE));
+    }
+
     private static boolean validPurposeStatus(Jwt token, JobStatus status) {
         if (InternalTokenMintingService.REJECTION_ARCHIVE.equals(token.getClaimAsString("executorPurpose"))) {
-            return status == JobStatus.rejected && token.hasClaim(PULL_ATTEMPT) && token.hasClaim("configurationVersion");
+            return status == JobStatus.rejected && token.hasClaim("configurationVersion")
+                    && (token.hasClaim(PULL_ATTEMPT) || isPushArchive(token));
         }
         return ExecutorServiceScope.WHILE_AN_EXECUTOR_RUNS_IT.contains(status);
     }

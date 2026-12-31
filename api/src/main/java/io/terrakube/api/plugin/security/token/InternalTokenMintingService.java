@@ -19,6 +19,7 @@ import java.util.Date;
 @Service
 public class InternalTokenMintingService {
 
+    public static final String PUSH_ARCHIVE = "pushRejectionArchive";
     public static final String REJECTION_ARCHIVE = "reject-content";
     private static final String ISSUER = InternalTokenClassifier.INTERNAL_ISSUER;
     private static final String SUBJECT = InternalTokenClassifier.SUBJECT_EXECUTOR;
@@ -133,7 +134,10 @@ public class InternalTokenMintingService {
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiresAt));
 
-        if (scope.archive() != null) builder.claim("configurationVersion", scope.archive());
+        if (scope.archive() != null) {
+            builder.claim("configurationVersion", scope.archive());
+            if (attempt == null) builder.claim(PUSH_ARCHIVE, true);
+        }
         if (purpose != null) {
             builder.claim("executionDeadline", deadline).claim("executorPurpose", purpose);
         }
