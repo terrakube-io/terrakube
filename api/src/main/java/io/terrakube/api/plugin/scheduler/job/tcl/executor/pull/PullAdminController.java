@@ -45,8 +45,7 @@ public class PullAdminController {
     public ResponseEntity<Map<String,String>> credential(@PathVariable UUID id, @PathVariable String kind, @PathVariable String action, JwtAuthenticationToken user) {
         authorize(user,id);
         // Enrollment and metrics may both initialize a new pool. Serialize on the existing parent row.
-        if (db.update("update agent set max_concurrency=max_concurrency where id=? and dispatch_mode='PULL'",
-                id.toString()) != 1) throw PullIdentity.denied();
+        if (!PullExecutorService.lockAgent(db, id.toString())) throw PullIdentity.denied();
         String token = "";
         String hash = null;
         if (action.equals("rotate")) {

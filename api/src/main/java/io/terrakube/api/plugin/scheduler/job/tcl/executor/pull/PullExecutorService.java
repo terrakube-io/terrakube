@@ -88,10 +88,16 @@ public class PullExecutorService {
     record Slot(String runner, String poll, String publicKey) {}
     record Offer(String assignmentId, long expiresAt) {}
 
+    // Always acquire the Agent before its authority and runner rows, even during first enrollment.
+    public static boolean lockAgent(JdbcTemplate db, String id) {
+        return db.update("update agent set max_concurrency=max_concurrency where id=? and dispatch_mode='PULL'", id) == 1;
+    }
+
     // Serialize allocation per Agent across API replicas. The Quartz lock protects only one job.
     @Transactional
     public void send(Agent agent, ExecutorContext context) {
         String id = agent.getId().toString();
+        if (!lockAgent(db, id)) return;
         if (db.update("update pull_authority set agent_id=agent_id where agent_id=?", id) != 1) return;
         Integer limit = db.queryForList("select max_concurrency from agent where id=? and dispatch_mode='PULL'",
                 Integer.class, id).stream().findFirst().orElse(null);
@@ -144,7 +150,8 @@ public class PullExecutorService {
     @Transactional
     public EnvelopeCrypto.EncryptedEnvelope claim(PullIdentity.Runner runner, String offer) {
         long now = System.currentTimeMillis();
-        if (!enabled() || db.update("update pull_runner set last_seen=? where runner_id=? and runner_state='ACTIVE'",
+        if (!enabled() || !lockAgent(db, runner.agent())
+                || db.update("update pull_runner set last_seen=? where runner_id=? and runner_state='ACTIVE'",
                 now, runner.id()) != 1) throw PullIdentity.denied();
         var assignment = db.query("""
                 select payload,response_key from pull_assignment where offer_id=? and runner_id=? and agent_id=?
@@ -215,10 +222,10 @@ public class PullExecutorService {
         if (db.update("""
                 update pull_assignment set phase='RESOLVED',deadline_ms=?
                 where agent_id=? and offer_id=? and phase='ORPHANED'
-                and (not exists (select 1 from job j where j.id=pull_assignment.job_id and j.deleted=false)
+                and (not exists (select 1 from job j where j.id=pull_assignment.job_id and j.deleted=?)
                 or job_id in (select id from job where status in ('completed','noChanges','rejected','cancelled','failed'))
                 or step_id in (select id from step where status in ('completed','noChanges','rejected','cancelled','failed')))
-                """, System.currentTimeMillis(), agent, offer) != 1) throw conflict();
+                """, System.currentTimeMillis(), agent, offer, Boolean.FALSE) != 1) throw conflict();
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                 new org.springframework.transaction.support.TransactionSynchronization() {
                     @Override

@@ -5,6 +5,7 @@ import com.yahoo.elide.annotation.LifeCycleHookBinding.TransactionPhase;
 import com.yahoo.elide.core.lifecycle.LifeCycleHook;
 import com.yahoo.elide.core.security.ChangeSpec;
 import com.yahoo.elide.core.security.RequestScope;
+import io.terrakube.api.plugin.scheduler.job.tcl.executor.pull.PullExecutorService;
 import io.terrakube.api.repository.OrganizationRepository;
 import io.terrakube.api.repository.ProjectRepository;
 import io.terrakube.api.repository.WorkspaceRepository;
@@ -37,6 +38,9 @@ public class AgentReferenceHook implements LifeCycleHook<Agent> {
         }
         if (agent.getDispatchMode() == Agent.DispatchMode.PULL) {
             String id = agent.getId().toString();
+            if (!PullExecutorService.lockAgent(db, id)) {
+                throw new AgentReferenceException("Pull agent changed during deletion");
+            }
             db.update("update pull_authority set enrollment=null where agent_id=?", id);
             db.update("update pull_runner set runner_state='REVOKED',poll_until=0 where agent_id=?", id);
             if (db.queryForObject("select count(*) from pull_assignment where agent_id=? and phase in ('OFFERED','ACCEPTED','ORPHANED')",
