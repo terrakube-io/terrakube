@@ -8,6 +8,7 @@ import io.terrakube.registry.controller.model.module.VersionsDTO;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import io.terrakube.registry.service.inspect.ModuleInspectorService;
+import io.terrakube.registry.service.module.ModuleArchive;
 import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import io.terrakube.registry.service.module.ModuleDownloadTicketService;
 import io.terrakube.registry.service.module.ModuleService;
@@ -122,8 +123,9 @@ public class ModuleWebServiceImpl {
             return ResponseEntity.notFound().build();
         }
 
-        String downloadPath = moduleService.getModuleVersionPath(organization, module, provider, version);
-        Optional<URI> directUrl = directStorageUrl(organization, module, provider, version);
+        ModuleArchive archive = moduleService.getModuleArchive(organization, module, provider, version);
+        String downloadPath = archive.downloadUrl();
+        Optional<URI> directUrl = directStorageUrl(organization, module, provider, archive.key());
         if (directUrl.isPresent()) {
             downloadPath = directUrl.get().toString();
         } else if (ticketService != null) {
@@ -171,8 +173,9 @@ public class ModuleWebServiceImpl {
         if (moduleService.isVersionRemoved(organization, module, provider, version)) {
             return ResponseEntity.notFound().build();
         }
+        ModuleArchive archive = moduleService.getModuleArchive(organization, module, provider, version);
         return ResponseEntity.ok().cacheControl(CacheControl.noCache().cachePrivate()).varyBy("Authorization")
-                .body(moduleInspectorService.details(organization, module, provider, version, submodule));
+                .body(moduleInspectorService.details(organization, module, provider, archive.key(), submodule));
     }
 
     @GetMapping(value = "/download/{organizationName}/{moduleName}/{providerName}/{version}/module.zip")
@@ -210,13 +213,14 @@ public class ModuleWebServiceImpl {
             moduleService.evictAvailableVersions(organizationName, moduleName, providerName);
             return ResponseEntity.notFound().build();
         }
-        Optional<URI> presignedDownloadUrl = storageService.getPresignedDownloadUrl(organizationName, moduleName, providerName, version);
+        ModuleArchive archive = moduleService.getModuleArchive(organizationName, moduleName, providerName, version);
+        Optional<URI> presignedDownloadUrl = storageService.getPresignedDownloadUrl(organizationName, moduleName, providerName, archive.key());
         if (presignedDownloadUrl.isPresent()) {
             return ResponseEntity.status(HttpStatus.FOUND).location(presignedDownloadUrl.get())
                     .cacheControl(CacheControl.noStore()).build();
         }
 
-        byte[] data = storageService.downloadModule(organizationName, moduleName, providerName, version);
+        byte[] data = storageService.downloadModule(organizationName, moduleName, providerName, archive.key());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_OCTET_STREAM).body(data);
     }
 }

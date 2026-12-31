@@ -59,7 +59,7 @@ public class AwsStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String blobKey = String.format(BUCKET_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
         log.info("Checking Aws S3 Object exist {}", blobKey);
 
         try {
@@ -130,6 +130,11 @@ public class AwsStorageServiceImpl implements StorageService {
             log.error("Failed to generate presigned URL for bucket {} key {}: {}", bucketName, blobKey, e.getMessage());
             throw new StorageUnavailableException("Failed to generate presigned URL for key " + blobKey, e);
         }
+    }
+
+    @Override
+    public boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion) {
+        return objectExists(String.format(BUCKET_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName, moduleVersion));
     }
 
     @Override

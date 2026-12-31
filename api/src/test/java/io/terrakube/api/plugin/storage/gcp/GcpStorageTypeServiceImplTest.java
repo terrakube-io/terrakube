@@ -221,6 +221,24 @@ class GcpStorageTypeServiceImplTest {
     }
 
     @Test
+    void deleteModuleVersionStorageDeletesTheArchivesOfTheFolderAndTheEarlierOne() {
+        BlobId archive = BlobId.of(bucketName, "registry/org/mod/prov/1.0.0/row/commit/folder/module.zip");
+        Page<Blob> page = mock(Page.class);
+        when(page.iterateAll()).thenReturn(Collections.singletonList(blob));
+        when(blob.getName()).thenReturn(archive.getName());
+        when(blob.getBlobId()).thenReturn(archive);
+        when(storage.list(bucketName, Storage.BlobListOption.currentDirectory(),
+                Storage.BlobListOption.prefix("registry/org/mod/prov/1.0.0/row/commit/"))).thenReturn(page);
+
+        gcpStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
+
+        verify(storage).list(eq(bucketName), any(), any());
+        verify(storage).delete(archive);
+        verify(storage).delete(BlobId.of(bucketName, "registry/org/mod/prov/1.0.0/module.zip"));
+        verifyNoMoreInteractions(storage);
+    }
+
+    @Test
     void testMigrateToOrganization() {
         Page<Blob> page = mock(Page.class);
         when(page.iterateAll()).thenReturn(Collections.singletonList(blob));

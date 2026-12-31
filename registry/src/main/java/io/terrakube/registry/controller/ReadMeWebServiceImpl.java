@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import io.terrakube.registry.controller.model.ReadMe;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.service.module.ModuleArchive;
 import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import io.terrakube.registry.service.module.ModuleService;
 import io.terrakube.registry.service.ReadMeServiceImpl;
@@ -52,9 +53,9 @@ public class ReadMeWebServiceImpl {
             return ResponseEntity.notFound().build();
         }
         ReadMe readMe = new ReadMe();
-        String moduleURL = moduleService.getModuleVersionPath(organization, module, provider, version);
-        readMe.setUrl(moduleURL);
-        readMe.setContent(readMeService.getContent(new ByteArrayInputStream(storageService.downloadModule(organization, module, provider, version))));
+        ModuleArchive archive = moduleService.getModuleArchive(organization, module, provider, version);
+        readMe.setUrl(archive.downloadUrl());
+        readMe.setContent(readMeService.getContent(new ByteArrayInputStream(storageService.downloadModule(organization, module, provider, archive.key()))));
         return ResponseEntity.ok().cacheControl(CacheControl.noCache().cachePrivate()).varyBy("Authorization").body(readMe);
     }
 }

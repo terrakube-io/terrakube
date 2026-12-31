@@ -35,6 +35,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
@@ -242,6 +243,27 @@ class AzureStorageTypeServiceImplTest {
         verify(containerClient).getBlobClient(archive);
         verify(containerClient, never()).getBlobClient(sibling);
         verify(blobClient).delete();
+    }
+
+    @Test
+    void deleteModuleVersionStorageDeletesTheArchivesOfTheFolderAndTheEarlierOne() {
+        when(blobServiceClient.getBlobContainerClient("registry")).thenReturn(containerClient);
+        when(containerClient.exists()).thenReturn(true);
+        when(containerClient.getBlobClient("org/mod/prov/1.0.0/module.zip")).thenReturn(blobClient);
+
+        BlobItem blobItem = mock(BlobItem.class);
+        when(blobItem.getName()).thenReturn("org/mod/prov/1.0.0/row/commit/folder/module.zip");
+        com.azure.core.http.rest.PagedIterable<BlobItem> blobs = mock(com.azure.core.http.rest.PagedIterable.class);
+        when(blobs.iterator()).thenReturn(Collections.singletonList(blobItem).iterator());
+        when(containerClient.listBlobs(argThat(options -> options.getPrefix().equals("org/mod/prov/1.0.0/row/commit/")),
+                any())).thenReturn(blobs);
+        BlobClient archive = mock(BlobClient.class);
+        when(containerClient.getBlobClient("org/mod/prov/1.0.0/row/commit/folder/module.zip")).thenReturn(archive);
+
+        azureStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
+
+        verify(archive).delete();
+        verify(blobClient).deleteIfExists();
     }
 
     @Test

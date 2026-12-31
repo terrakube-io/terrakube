@@ -126,7 +126,7 @@ class RegistryPathValidationTest {
     void invalidModuleSourceReturnsBadRequest() throws Exception {
         when(moduleAuthorizationService.isAuthorized(any(), eq("my-org"))).thenReturn(true);
         when(moduleService.isVersionRemoved("my-org", "vpc", "aws", "1.0.0")).thenReturn(false);
-        when(moduleService.getModuleVersionPath("my-org", "vpc", "aws", "1.0.0"))
+        when(moduleService.getModuleArchive("my-org", "vpc", "aws", "1.0.0"))
                 .thenThrow(new InvalidModuleSourceException("Module source URL is not allowed"));
 
         moduleMockMvc.perform(get("/terraform/modules/v1/my-org/vpc/aws/1.0.0/download"))

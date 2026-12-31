@@ -17,19 +17,19 @@ public class CacheConfig {
     /** Version list of one module. Goes stale as soon as a new module version is released. */
     public static final String MODULE_VERSIONS_CACHE = "getAvailableVersions";
 
-    /** Resolved download path of one module version. The version is part of the key. */
+    /** Stored archive of one module version. The version's row and commit and the module folder are part of the key. */
     public static final String MODULE_VERSION_PATH_CACHE = "getModuleVersionPath";
 
     /**
-     * Whether one module version was removed. Short-lived: a removal has to take effect quickly on every
-     * replica, and a version missing from the cache is served, so a brand-new version never gets a 404.
+     * Row, commit, status and folder of one module version. Short-lived: a removal or a moved tag has to take
+     * effect quickly on every replica. A missing version is not cached, so a brand-new one never gets a 404.
      */
-    public static final String MODULE_VERSION_REMOVED_CACHE = "isModuleVersionRemoved";
+    public static final String MODULE_VERSION_CACHE = "getModuleVersion";
 
     /** The deprecation warning of one provider, sent with every /versions response. */
     public static final String PROVIDER_WARNINGS_CACHE = "getProviderWarnings";
 
-    /** Parsed inputs/outputs/resources of one module version (and submodule). Immutable per version. */
+    /** Parsed inputs/outputs/resources of one module archive (and submodule). Immutable per archive. */
     public static final String MODULE_DETAILS_CACHE = "getModuleDetails";
 
     /** Version list of one provider with its platforms. Short-lived so a new release shows up quickly. */
@@ -48,18 +48,18 @@ public class CacheConfig {
 
         // Naming the caches keeps the manager static: an unknown @Cacheable name then fails loudly.
         CaffeineCacheManager cacheManager = new CaffeineCacheManager(MODULE_VERSIONS_CACHE,
-                MODULE_VERSION_PATH_CACHE, MODULE_VERSION_REMOVED_CACHE, PROVIDER_WARNINGS_CACHE, MODULE_DETAILS_CACHE,
+                MODULE_VERSION_PATH_CACHE, MODULE_VERSION_CACHE, PROVIDER_WARNINGS_CACHE, MODULE_DETAILS_CACHE,
                 PROVIDER_VERSIONS_CACHE, PROVIDER_FILE_CACHE, ORGANIZATION_ID_CACHE);
         cacheManager.setCaffeine(Caffeine.newBuilder().recordStats()
                 .expireAfterWrite(10, TimeUnit.MINUTES)
                 .maximumSize(1000));
 
-        // Only the version list needs a knob. The path cache has the version in its key.
+        // Only the version list needs a knob. The path cache has the commit in its key.
         cacheManager.registerCustomCache(MODULE_VERSIONS_CACHE, Caffeine.newBuilder().recordStats()
                 .expireAfterWrite(versionsTtl)
                 .maximumSize(1000)
                 .build());
-        cacheManager.registerCustomCache(MODULE_VERSION_REMOVED_CACHE, Caffeine.newBuilder().recordStats()
+        cacheManager.registerCustomCache(MODULE_VERSION_CACHE, Caffeine.newBuilder().recordStats()
                 .expireAfterWrite(30, TimeUnit.SECONDS)
                 .maximumSize(10000)
                 .build());

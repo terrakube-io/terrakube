@@ -2,6 +2,7 @@ package io.terrakube.registry.controller;
 
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.controller.model.module.ModuleDetailsDTO;
+import io.terrakube.registry.service.module.ModuleArchive;
 import io.terrakube.registry.service.module.ModuleDownloadTicketService;
 import io.terrakube.registry.plugin.storage.StorageService;
 import io.terrakube.registry.service.inspect.ModuleInspectorService;
@@ -22,6 +23,7 @@ import io.terrakube.registry.service.module.ModuleAuthorizationService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -39,6 +41,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 // than an opaque 500 or an ambiguous empty body.
 class ModuleWebServiceImplTest {
 
+    private static final String ARCHIVE = "1.0.0/row/commit/folder";
+
     private ModuleService moduleService;
     private StorageService storageService;
     private ModuleAuthorizationService moduleAuthorizationService;
@@ -54,6 +58,7 @@ class ModuleWebServiceImplTest {
         when(moduleAuthorizationService.isAuthorized(any(), any())).thenReturn(true);
         moduleInspectorService = mock(ModuleInspectorService.class);
         when(moduleService.isVersionRemoved("org", "module", "aws", "2.0.0")).thenReturn(true);
+        when(moduleService.getModuleArchive(any(), any(), any(), eq("1.0.0"))).thenReturn(new ModuleArchive("https://registry/module.zip", ARCHIVE));
 
         controller = new ModuleWebServiceImpl();
         controller.moduleService = moduleService;
@@ -69,7 +74,7 @@ class ModuleWebServiceImplTest {
     @Test
     void redirectsToPresignedUrlWhenStorageProvidesOne() throws Exception {
         URI presignedUrl = URI.create("https://test-bucket.s3.amazonaws.com/registry/org/module/aws/1.0.0/module.zip?X-Amz-Signature=redacted");
-        when(storageService.getPresignedDownloadUrl("org", "module", "aws", "1.0.0"))
+        when(storageService.getPresignedDownloadUrl("org", "module", "aws", ARCHIVE))
                 .thenReturn(Optional.of(presignedUrl));
 
         mockMvc.perform(get("/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip"))
@@ -77,28 +82,28 @@ class ModuleWebServiceImplTest {
                 .andExpect(header().string("Location", presignedUrl.toString()))
                 .andExpect(header().string("Cache-Control", "no-store"));
 
-        verify(storageService).getPresignedDownloadUrl("org", "module", "aws", "1.0.0");
+        verify(storageService).getPresignedDownloadUrl("org", "module", "aws", ARCHIVE);
         verifyNoMoreInteractions(storageService);
     }
 
     @Test
     void proxiesBytesWhenNoPresignedUrlAvailable() throws Exception {
-        when(storageService.getPresignedDownloadUrl("org", "module", "aws", "1.0.0"))
+        when(storageService.getPresignedDownloadUrl("org", "module", "aws", ARCHIVE))
                 .thenReturn(Optional.empty());
         byte[] zipBytes = "zip-content".getBytes();
-        when(storageService.downloadModule("org", "module", "aws", "1.0.0")).thenReturn(zipBytes);
+        when(storageService.downloadModule("org", "module", "aws", ARCHIVE)).thenReturn(zipBytes);
 
         mockMvc.perform(get("/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip"))
                 .andExpect(status().isOk());
 
-        verify(storageService).downloadModule("org", "module", "aws", "1.0.0");
+        verify(storageService).downloadModule("org", "module", "aws", ARCHIVE);
     }
 
     // ShallowEtagHeaderFilter maps /terraform/modules/v1/* and would otherwise buffer the whole archive.
     @Test
     void zipIsNotBufferedByTheEtagFilter() throws Exception {
-        when(storageService.getPresignedDownloadUrl("org", "module", "aws", "1.0.0")).thenReturn(Optional.empty());
-        when(storageService.downloadModule("org", "module", "aws", "1.0.0")).thenReturn("zip-content".getBytes());
+        when(storageService.getPresignedDownloadUrl("org", "module", "aws", ARCHIVE)).thenReturn(Optional.empty());
+        when(storageService.downloadModule("org", "module", "aws", ARCHIVE)).thenReturn("zip-content".getBytes());
         MockMvc filtered = MockMvcBuilders
                 .standaloneSetup(new ModuleWebServiceImpl(moduleService, storageService, null, moduleAuthorizationService))
                 .addFilters(new ShallowEtagHeaderFilter())
@@ -126,7 +131,7 @@ class ModuleWebServiceImplTest {
 
     @Test
     void detailsEndpointReturnsParsedModuleAndDefaultsSubmoduleToRoot() throws Exception {
-        when(moduleInspectorService.details("org", "vpc", "aws", "1.0.0", ""))
+        when(moduleInspectorService.details("org", "vpc", "aws", ARCHIVE, ""))
                 .thenReturn(new ModuleDetailsDTO(List.of("subnet"),
                         List.of(new ModuleDetailsDTO.Variable("cidr", "string", "VPC CIDR", "\"10.0.0.0/16\"")),
                         List.of(new ModuleDetailsDTO.Output("vpc_id", "The VPC id")),
@@ -141,13 +146,13 @@ class ModuleWebServiceImplTest {
                 .andExpect(jsonPath("$.outputs[0].description").value("The VPC id"))
                 .andExpect(jsonPath("$.resources[0].type").value("aws_vpc"));
 
-        verify(moduleInspectorService).details("org", "vpc", "aws", "1.0.0", "");
+        verify(moduleInspectorService).details("org", "vpc", "aws", ARCHIVE, "");
     }
 
     // Only removed versions are refused: a version this replica has not cached yet (just published) is served.
     @Test
     void servesDownloadPathForAvailableVersion() throws Exception {
-        when(moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0")).thenReturn("s3::path");
+        when(moduleService.getModuleArchive("org", "module", "aws", "1.0.0")).thenReturn(new ModuleArchive("s3::path", ARCHIVE));
 
         mockMvc.perform(get("/terraform/modules/v1/org/module/aws/1.0.0/download"))
                 .andExpect(status().isNoContent())
@@ -163,15 +168,15 @@ class ModuleWebServiceImplTest {
         controller.openRegistryProperties = properties;
         controller.ticketService = mock(ModuleDownloadTicketService.class);
         when(controller.ticketService.generateTicket("org", "module", "aws", "1.0.0")).thenReturn("t1");
-        when(moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0"))
-                .thenReturn("https://registry/module.zip");
+        when(moduleService.getModuleArchive("org", "module", "aws", "1.0.0"))
+                .thenReturn(new ModuleArchive("https://registry/module.zip", ARCHIVE));
     }
 
     @Test
     void directDownloadUsesPresignedUrlWithoutTicket() throws Exception {
         enableDirectDownload();
         URI presigned = URI.create("https://bucket.s3.amazonaws.com/registry/org/module/aws/1.0.0/module.zip?X-Amz-Signature=x");
-        when(storageService.getPresignedDownloadUrl("org", "module", "aws", "1.0.0")).thenReturn(Optional.of(presigned));
+        when(storageService.getPresignedDownloadUrl("org", "module", "aws", ARCHIVE)).thenReturn(Optional.of(presigned));
 
         mockMvc.perform(get("/terraform/modules/v1/org/module/aws/1.0.0/download"))
                 .andExpect(status().isNoContent())
@@ -183,7 +188,7 @@ class ModuleWebServiceImplTest {
     @Test
     void directDownloadFallsBackToTicketUrlWhenPresignEmpty() throws Exception {
         enableDirectDownload();
-        when(storageService.getPresignedDownloadUrl("org", "module", "aws", "1.0.0")).thenReturn(Optional.empty());
+        when(storageService.getPresignedDownloadUrl("org", "module", "aws", ARCHIVE)).thenReturn(Optional.empty());
 
         mockMvc.perform(get("/terraform/modules/v1/org/module/aws/1.0.0/download"))
                 .andExpect(status().isNoContent())
@@ -193,7 +198,7 @@ class ModuleWebServiceImplTest {
     @Test
     void directDownloadFallsBackToTicketUrlWhenPresignFails() throws Exception {
         enableDirectDownload();
-        when(storageService.getPresignedDownloadUrl("org", "module", "aws", "1.0.0"))
+        when(storageService.getPresignedDownloadUrl("org", "module", "aws", ARCHIVE))
                 .thenThrow(new StorageUnavailableException("boom", new RuntimeException()));
 
         mockMvc.perform(get("/terraform/modules/v1/org/module/aws/1.0.0/download"))
@@ -204,7 +209,7 @@ class ModuleWebServiceImplTest {
     @Test
     void directDownloadOffNeverPresigns() throws Exception {
         controller.openRegistryProperties = new OpenRegistryProperties();
-        when(moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0")).thenReturn("s3::path");
+        when(moduleService.getModuleArchive("org", "module", "aws", "1.0.0")).thenReturn(new ModuleArchive("s3::path", ARCHIVE));
 
         mockMvc.perform(get("/terraform/modules/v1/org/module/aws/1.0.0/download"))
                 .andExpect(header().string("X-Terraform-Get", "s3::path"));
@@ -230,7 +235,7 @@ class ModuleWebServiceImplTest {
         mockMvc.perform(get("/terraform/modules/v1/org/module/aws/2.0.0/details"))
                 .andExpect(status().isNotFound());
         verifyNoMoreInteractions(moduleInspectorService);
-        verify(moduleService, never()).getModuleVersionPath(anyString(), anyString(), anyString(), anyString());
+        verify(moduleService, never()).getModuleArchive(anyString(), anyString(), anyString(), anyString());
         verifyNoMoreInteractions(storageService);
         // Terraform only asks for a removed version when this replica's cached list still offers it.
         verify(moduleService, times(2)).evictAvailableVersions("org", "module", "aws");
@@ -249,7 +254,7 @@ class ModuleWebServiceImplTest {
     @Test
     void metadataIsPrivateAndAlwaysRevalidated() throws Exception {
         when(moduleService.getAvailableVersions("org", "module", "aws")).thenReturn(List.of("1.0.0"));
-        when(moduleInspectorService.details("org", "module", "aws", "1.0.0", ""))
+        when(moduleInspectorService.details("org", "module", "aws", ARCHIVE, ""))
                 .thenReturn(mock(ModuleDetailsDTO.class));
 
         for (String path : List.of("/terraform/modules/v1/org/module/aws/versions",

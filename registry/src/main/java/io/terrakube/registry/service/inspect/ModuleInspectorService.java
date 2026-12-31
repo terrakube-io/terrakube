@@ -3,7 +3,6 @@ package io.terrakube.registry.service.inspect;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.controller.model.module.ModuleDetailsDTO;
 import io.terrakube.registry.plugin.storage.StorageService;
-import io.terrakube.registry.service.module.ModuleService;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
@@ -39,14 +38,12 @@ public class ModuleInspectorService {
     private static final int MAX_FILE_BYTES = 4 * 1024 * 1024;
     private static final long MAX_TOTAL_BYTES = 32L * 1024 * 1024;
 
-    private final ModuleService moduleService;
     private final StorageService storageService;
 
+    /** @param archiveKey {@code ModuleArchive#key()}: it has the commit, so the details follow a moved tag */
     @Cacheable(value = CacheConfig.MODULE_DETAILS_CACHE, sync = true)
-    public ModuleDetailsDTO details(String organization, String module, String provider, String version, String submodule) {
-        // Resolving the path is what clones and packs the version on first request; cached in ModuleService.
-        moduleService.getModuleVersionPath(organization, module, provider, version);
-        return inspect(storageService.downloadModule(organization, module, provider, version), submodule);
+    public ModuleDetailsDTO details(String organization, String module, String provider, String archiveKey, String submodule) {
+        return inspect(storageService.downloadModule(organization, module, provider, archiveKey), submodule);
     }
 
     ModuleDetailsDTO inspect(byte[] zip, String submodule) {

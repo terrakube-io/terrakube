@@ -10,6 +10,7 @@ import feign.jackson.JacksonDecoder;
 import feign.jackson.JacksonEncoder;
 import io.terrakube.client.TerrakubeClient;
 import io.terrakube.client.spring.autoconfigure.RestClientProperties;
+import io.terrakube.registry.service.module.RegistryModuleClient;
 import io.terrakube.registry.service.module.RegistryVcsClient;
 import io.terrakube.registry.service.provider.RegistryProviderClient;
 import io.terrakube.registry.service.cache.RegistryChangeClient;
@@ -68,6 +69,14 @@ public class TerrakubeClientConfiguration {
             RegistryTokenService registryTokenService) {
         return buildFeignBuilder(restClientProperties, registryTokenService)
                 .target(RegistryVcsClient.class, restClientProperties.getUrl());
+    }
+
+    @Bean
+    public RegistryModuleClient registryModuleClient(
+            RestClientProperties restClientProperties,
+            RegistryTokenService registryTokenService) {
+        return buildFeignBuilder(restClientProperties, registryTokenService)
+                .target(RegistryModuleClient.class, restClientProperties.getUrl());
     }
 
     @Bean

@@ -70,7 +70,7 @@ public class AzureStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String blobName = String.format(BLOB_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
 
         try {
             BlobContainerClient blobContainerClient = blobServiceClient.getBlobContainerClient(CONTAINER_NAME);
@@ -226,6 +226,11 @@ public class AzureStorageServiceImpl implements StorageService {
                     e.getMessage());
             throw new StorageUnavailableException("Failed to download module ZIP for blob " + blobName, e);
         }
+    }
+
+    @Override
+    public boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion) {
+        return objectExists(String.format(BLOB_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName, moduleVersion));
     }
 
     @Override

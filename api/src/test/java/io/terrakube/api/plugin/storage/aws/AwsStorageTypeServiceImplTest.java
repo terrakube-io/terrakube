@@ -314,6 +314,28 @@ class AwsStorageTypeServiceImplTest {
     }
 
     @Test
+    void deleteModuleVersionStorageDeletesEveryArchiveOfTheFolderAndTheEarlierOne() {
+        String folder = "registry/org/mod/prov/1.0.0/row/commit/";
+        // More than one listing returns.
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(
+                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "a/module.zip").build())
+                        .isTruncated(true).nextContinuationToken("next").build(),
+                ListObjectsV2Response.builder().contents(S3Object.builder().key(folder + "b/module.zip").build()).build());
+        when(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
+
+        awsStorageTypeService.deleteModuleVersionStorage("org", "mod", "prov", "1.0.0", "1.0.0/row/commit");
+
+        verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder).build());
+        verify(s3Client).listObjectsV2(ListObjectsV2Request.builder().bucket(bucketName).prefix(folder)
+                .continuationToken("next").build());
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "a/module.zip")));
+        verify(s3Client).deleteObjects(argThat((DeleteObjectsRequest request) -> bucketName.equals(request.bucket()) && deletesExactly(request, folder + "b/module.zip")));
+        verify(s3Client).deleteObject(DeleteObjectRequest.builder().bucket(bucketName)
+                .key("registry/org/mod/prov/1.0.0/module.zip").build());
+        verifyNoMoreInteractions(s3Client);
+    }
+
+    @Test
     void testMigrateToOrganization() {
         S3Object s3Object = S3Object.builder().key("tfstate/org1/ws1/file1").build();
         ListObjectsV2Response listResponse = ListObjectsV2Response.builder()

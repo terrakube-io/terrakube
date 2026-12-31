@@ -1,5 +1,6 @@
 package io.terrakube.registry.service.git;
 
+import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import com.azure.core.credential.AccessToken;
 import com.azure.core.credential.TokenRequestContext;
 import com.azure.core.http.ProxyOptions;
@@ -13,7 +14,9 @@ import org.eclipse.jgit.api.CloneCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.TransportConfigCallback;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.SshTransport;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
@@ -108,8 +111,9 @@ public class GitServiceImpl implements GitService {
                 cloneCommand.setTransportConfigCallback(transportConfigCallback);
             }
 
-            try (Git ignored = cloneCommand.call()) {
+            try (Git git = cloneCommand.call()) {
                 log.info("Clone of {} completed", repository);
+                requireCommit(git.getRepository(), correctTag, download);
             } catch (GitAPIException ex) {
                 throw new RuntimeException(String.format("Failed to clone tag %s from repository %s", correctTag, repository), ex);
             }
@@ -144,6 +148,23 @@ public class GitServiceImpl implements GitService {
             FileUtils.deleteQuietly(moduleZip);
             // SSH private keys are written per download and must not outlive it.
             FileUtils.deleteQuietly(new File(String.format(SSH_REGISTRY_FOLDER, userHomeDirectory, tempFolder)));
+        }
+    }
+
+    // The tag can move between the refresh that recorded the commit and this clone. Storing that code under the
+    // recorded commit would serve it for the wrong one, so the download has to wait for the next refresh.
+    private static void requireCommit(Repository repository, String tag, ModuleVersionDownload download) throws IOException {
+        if (download.commit() == null) {
+            return;
+        }
+        Ref ref = repository.exactRef("refs/tags/" + tag);
+        // The refresh records what ls-remote shows: the tag object for an annotated tag. A version created through
+        // the API can have the commit itself, which is the same code.
+        String fetched = ref == null ? null : ref.getObjectId().getName();
+        if (!download.commit().equals(fetched) && !repository.resolve(Constants.HEAD + "^{commit}").name().equals(download.commit())) {
+            throw new StorageUnavailableException(String.format(
+                    "Tag %s of %s is at %s, but version %s was recorded at %s. Check the module for new versions.",
+                    tag, download.repository(), fetched, download.version(), download.commit()), null);
         }
     }
 

@@ -8,6 +8,7 @@ import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.ModuleRequest;
 import io.terrakube.client.model.response.Response;
 import io.terrakube.registry.plugin.storage.StorageService;
+import io.terrakube.registry.service.cache.RegistryCacheKeys;
 import io.terrakube.registry.service.search.CommonSearchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,8 @@ class ModuleServiceImplDownloadCountTest {
         terrakubeClient = mock(TerrakubeClient.class);
         commonSearchService = mock(CommonSearchService.class);
         moduleService = new ModuleServiceImpl(
-                terrakubeClient, mock(StorageService.class), commonSearchService, mock(RegistryVcsClient.class));
+                terrakubeClient, mock(StorageService.class), commonSearchService, mock(RegistryVcsClient.class),
+                mock(RegistryModuleClient.class), null, new RegistryCacheKeys());
         when(commonSearchService.getOrganizationId("org")).thenReturn("org-id");
     }
 

@@ -10,12 +10,11 @@ import io.terrakube.client.model.organization.module.Module;
 import io.terrakube.client.model.organization.module.ModuleAttributes;
 import io.terrakube.client.model.organization.module.Relationships;
 import io.terrakube.client.model.organization.module.SshData;
-import io.terrakube.client.model.organization.module.version.ModuleVersion;
-import io.terrakube.client.model.organization.module.version.ModuleVersionAttributes;
 import io.terrakube.client.model.organization.vcs.Vcs;
 import io.terrakube.client.model.organization.vcs.VcsAttributes;
 import io.terrakube.client.model.organization.workspace.VcsData;
 import io.terrakube.client.model.response.Response;
+import io.terrakube.common.storage.ModuleArchivePath;
 import io.terrakube.registry.configuration.CacheConfig;
 import io.terrakube.registry.configuration.OpenRegistryProperties;
 import io.terrakube.registry.plugin.storage.StorageService;
@@ -37,7 +36,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import static io.terrakube.registry.service.module.ModuleVersionResponses.COMMIT;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.ROW;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.response;
+import static io.terrakube.registry.service.module.ModuleVersionResponses.version;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,7 +52,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// Verifies the sync = true behavior added to ModuleServiceImpl#getModuleVersionPath: a burst of
+// Verifies the coalescing to ModuleServiceImpl#getModuleArchive: a burst of
 // concurrent requests for the same not-yet-cached module version must coalesce into a single
 // resolution, not one call per concurrent request (the thundering-herd goal of the module-download
 // resilience design). Uses a real Spring cache-AOP context (not a plain Mockito unit test) because
@@ -122,9 +126,19 @@ class ModuleServiceImplCacheTest {
         }
 
         @Bean
+        RegistryModuleClient registryModuleClient() {
+            RegistryModuleClient client = mock(RegistryModuleClient.class);
+            when(client.search(any())).thenReturn(response("org", "module", null, version(ROW, COMMIT, "active")));
+            return client;
+        }
+
+        @Bean
         ModuleServiceImpl moduleService(TerrakubeClient terrakubeClient, StorageService storageService,
-                CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient) {
-            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient);
+                CommonSearchService commonSearchService, RegistryVcsClient registryVcsClient,
+                RegistryModuleClient registryModuleClient, org.springframework.cache.CacheManager cacheManager,
+                RegistryCacheKeys registryCacheKeys) {
+            return new ModuleServiceImpl(terrakubeClient, storageService, commonSearchService, registryVcsClient,
+                    registryModuleClient, cacheManager, registryCacheKeys);
         }
     }
 
@@ -136,7 +150,9 @@ class ModuleServiceImplCacheTest {
         StorageService storageService = context.getBean(StorageService.class);
         ModuleService moduleService = context.getBean(ModuleService.class);
 
+        CountDownLatch resolving = new CountDownLatch(1);
         when(commonSearchService.getOrganizationId("org")).thenAnswer(invocation -> {
+            resolving.countDown();
             // Widens the race window so concurrent callers pile up while resolution is in flight.
             Thread.sleep(300);
             return "org-id";
@@ -158,19 +174,13 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        ModuleVersion moduleVersion = new ModuleVersion();
-        ModuleVersionAttributes versionAttributes = new ModuleVersionAttributes();
-        versionAttributes.setVersion("1.0.0");
-        versionAttributes.setGitTag("v1.0.0");
-        moduleVersion.setAttributes(versionAttributes);
 
-        Response<List<ModuleVersion>> versionResponse = new Response<>();
-        versionResponse.setData(List.of(moduleVersion));
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(versionResponse);
-
-        when(storageService.searchModule(anyString(), anyString(), anyString(), any()))
-                .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
+        AtomicBoolean stored = new AtomicBoolean();
+        when(storageService.moduleExists("org", "module", "aws", ModuleArchivePath.of("1.0.0", ROW, COMMIT, null))).thenAnswer(invocation -> stored.get());
+        when(storageService.searchModule(anyString(), anyString(), anyString(), any())).thenAnswer(invocation -> {
+            stored.set(true);
+            return "https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip";
+        });
 
         int threadCount = CONCURRENT_REQUESTS;
         ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
@@ -179,11 +189,15 @@ class ModuleServiceImplCacheTest {
         CountDownLatch doneLatch = new CountDownLatch(threadCount);
 
         for (int i = 0; i < threadCount; i++) {
+            boolean first = i == 0;
             executorService.submit(() -> {
                 readyLatch.countDown();
                 try {
                     startLatch.await();
-                    moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
+                    if (!first) {
+                        resolving.await();
+                    }
+                    moduleService.getModuleArchive("org", "module", "aws", "1.0.0");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } finally {
@@ -226,22 +240,13 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        ModuleVersion moduleVersion = new ModuleVersion();
-        ModuleVersionAttributes versionAttributes = new ModuleVersionAttributes();
-        versionAttributes.setVersion("1.0.0");
-        versionAttributes.setGitTag("v1.0.0");
-        moduleVersion.setAttributes(versionAttributes);
-
-        Response<List<ModuleVersion>> versionResponse = new Response<>();
-        versionResponse.setData(List.of(moduleVersion));
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(versionResponse);
 
         when(storageService.searchModule(anyString(), anyString(), anyString(), any()))
                 .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
 
-        String first = moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
-        String second = moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
+        when(storageService.moduleExists(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        ModuleArchive first = moduleService.getModuleArchive("org", "module", "aws", "1.0.0");
+        ModuleArchive second = moduleService.getModuleArchive("org", "module", "aws", "1.0.0");
 
         assertEquals(first, second);
         verify(commonSearchService, times(1)).getOrganizationId("org");
@@ -288,15 +293,17 @@ class ModuleServiceImplCacheTest {
         when(storageService.searchModule(anyString(), anyString(), anyString(), captor.capture()))
                 .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
 
-        moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
+        moduleService.getModuleArchive("org", "module", "aws", "1.0.0");
 
         verify(registryVcsClient, times(1)).getVcsById("org-id", "vcs-id");
         assertEquals("token", captor.getValue().accessToken());
     }
 
     @Test
-    void getModuleVersionPathWithNullGitTagDoesNotThrowException() {
+    void aVersionWithoutGitTagOrCommitIsPackedWithoutACheck() {
         context = new AnnotationConfigApplicationContext(TestConfig.class);
+        when(context.getBean(RegistryModuleClient.class).search(any())).thenReturn(response("org", "module", "modules/vpc",
+                new RegistryModuleClient.Version(ROW, "1.0.0", "0000000", null, "active")));
         TerrakubeClient terrakubeClient = context.getBean(TerrakubeClient.class);
         CommonSearchService commonSearchService = context.getBean(CommonSearchService.class);
         StorageService storageService = context.getBean(StorageService.class);
@@ -318,64 +325,20 @@ class ModuleServiceImplCacheTest {
         moduleResponse.setData(List.of(module));
         when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
 
-        ModuleVersion moduleVersion = new ModuleVersion();
-        ModuleVersionAttributes versionAttributes = new ModuleVersionAttributes();
-        versionAttributes.setVersion("1.0.0");
-        versionAttributes.setGitTag(null);
-        moduleVersion.setAttributes(versionAttributes);
-
-        Response<List<ModuleVersion>> versionResponse = new Response<>();
-        versionResponse.setData(List.of(moduleVersion));
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(versionResponse);
 
         org.mockito.ArgumentCaptor<io.terrakube.registry.service.git.ModuleVersionDownload> captor =
                 org.mockito.ArgumentCaptor.forClass(io.terrakube.registry.service.git.ModuleVersionDownload.class);
         when(storageService.searchModule(anyString(), anyString(), anyString(), captor.capture()))
                 .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
 
-        String result = moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
+        ModuleArchive result = moduleService.getModuleArchive("org", "module", "aws", "1.0.0");
 
-        assertEquals("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip", result);
+        assertEquals("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip", result.downloadUrl());
         org.junit.jupiter.api.Assertions.assertNull(captor.getValue().gitTag());
-    }
-
-    @Test
-    void getModuleVersionPathWithNullVersionResponseDoesNotThrowException() {
-        context = new AnnotationConfigApplicationContext(TestConfig.class);
-        TerrakubeClient terrakubeClient = context.getBean(TerrakubeClient.class);
-        CommonSearchService commonSearchService = context.getBean(CommonSearchService.class);
-        StorageService storageService = context.getBean(StorageService.class);
-        ModuleService moduleService = context.getBean(ModuleService.class);
-
-        when(commonSearchService.getOrganizationId("org")).thenReturn("org-id");
-
-        Module module = new Module();
-        module.setId("module-id");
-        ModuleAttributes attributes = new ModuleAttributes();
-        attributes.setSource("git::https://example.com/org/module.git");
-        module.setAttributes(attributes);
-        Relationships relationships = new Relationships();
-        relationships.setVcs(new VcsData());
-        relationships.setSsh(new SshData());
-        module.setRelationships(relationships);
-
-        Response<List<Module>> moduleResponse = new Response<>();
-        moduleResponse.setData(List.of(module));
-        when(terrakubeClient.getModuleByNameAndProvider("org-id", "module", "aws")).thenReturn(moduleResponse);
-
-        when(terrakubeClient.getAllVersionsByOrganizationIdAndModuleId("org-id", "module-id"))
-                .thenReturn(null);
-
-        org.mockito.ArgumentCaptor<io.terrakube.registry.service.git.ModuleVersionDownload> captor =
-                org.mockito.ArgumentCaptor.forClass(io.terrakube.registry.service.git.ModuleVersionDownload.class);
-        when(storageService.searchModule(anyString(), anyString(), anyString(), captor.capture()))
-                .thenReturn("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip");
-
-        String result = moduleService.getModuleVersionPath("org", "module", "aws", "1.0.0");
-
-        assertEquals("https://registry.example.com/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip", result);
-        org.junit.jupiter.api.Assertions.assertNull(captor.getValue().gitTag());
+        org.junit.jupiter.api.Assertions.assertNull(captor.getValue().commit());
+        assertEquals("modules/vpc", captor.getValue().folder());
+        assertEquals(ModuleArchivePath.of("1.0.0", ROW, null, "modules/vpc"), captor.getValue().archive());
+        assertEquals(captor.getValue().archive(), result.key());
     }
 
     @Test
@@ -423,7 +386,8 @@ class ModuleServiceImplCacheTest {
         moduleService.isVersionRemoved("a-b", "c", "aws", "1.0.0");
         moduleService.isVersionRemoved("a", "b-c", "aws", "1.0.0");
 
-        verify(terrakubeClient, times(4)).searchOrganizationModules(any());
+        verify(terrakubeClient, times(2)).searchOrganizationModules(any());
+        verify(context.getBean(RegistryModuleClient.class), times(2)).search(any());
     }
 
     @Test
@@ -502,5 +466,56 @@ class ModuleServiceImplCacheTest {
 
         verify(terrakubeClient, times(1)).searchOrganizationModules(any());
         verify(commonSearchService, never()).getOrganizationId(anyString());
+    }
+
+    // The single-version lookup behind isVersionRemoved and getModuleArchive is filled by hand, so it must carry the
+    // same per-module generation the annotated caches use. A lookup that began before a removal, and so still sees the
+    // version active, must not leave that stale row where the next lookup reads it.
+    @Test
+    void aLateVersionLookupCannotReportARemovedVersionAsAvailable() throws Exception {
+        context = new AnnotationConfigApplicationContext(TestConfig.class);
+        TerrakubeClient api = context.getBean(TerrakubeClient.class);
+        ModuleService modules = context.getBean(ModuleService.class);
+        RegistryModuleClient registry = context.getBean(RegistryModuleClient.class);
+        RegistryCacheKeys keys = context.getBean(RegistryCacheKeys.class);
+        RegistryChangeClient changes = mock(RegistryChangeClient.class);
+        RegistryChangePoller poller = new RegistryChangePoller(changes, keys);
+
+        UUID cursor = UUID.randomUUID();
+        when(changes.changes(null)).thenReturn(new RegistryChangeClient.Page(cursor, true, List.of()));
+        when(changes.changes(cursor)).thenReturn(new RegistryChangeClient.Page(UUID.randomUUID(), false,
+                List.of(new RegistryChangeClient.Change("module", "org", "module", "aws"))));
+
+        // A different module activates the change feed before the race.
+        when(api.searchOrganizationModules(any())).thenReturn(noVersions());
+        modules.getAvailableVersions("org", "other", "aws");
+        poller.poll();
+
+        // The first lookup returns the version active, but only after the removal hint has arrived. The second finds it
+        // removed.
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        when(registry.search(any())).thenAnswer(invocation -> {
+            started.countDown();
+            assertTrue(finish.await(10, TimeUnit.SECONDS));
+            return response("org", "module", null, version(ROW, COMMIT, "active"));
+        }).thenReturn(response("org", "module", null, version(ROW, COMMIT, "removed")));
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            var stale = executor.submit(() -> modules.isVersionRemoved("org", "module", "aws", "1.0.0"));
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS));
+                poller.poll();
+            } finally {
+                finish.countDown();
+            }
+            // The in-flight lookup still saw the version active.
+            assertEquals(false, stale.get(10, TimeUnit.SECONDS));
+        }
+
+        // The next lookup must not read the active row the late lookup cached: the generation moved, so it resolves
+        // afresh and reports the removal.
+        assertEquals(true, modules.isVersionRemoved("org", "module", "aws", "1.0.0"));
+        verify(registry, times(2)).search(any());
     }
 }

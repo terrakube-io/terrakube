@@ -56,11 +56,12 @@ class AwsStorageServiceImplTest {
         }).when(gitService).withModuleZip(any(ModuleVersionDownload.class), any());
 
         ModuleVersionDownload download = new ModuleVersionDownload("source", "1.0.0", "v1.0.0", "vcsType",
-                "vcsConn", "token", "tag", "folder");
+                "vcsConn", "token", "tag", "folder", "commit", "1.0.0/row/commit/folder");
         String result = awsStorageService.searchModule("org", "module", "aws", download);
 
         assertEquals("https://registry.terrakube.io/terraform/modules/v1/download/org/module/aws/1.0.0/module.zip", result);
-        verify(s3Client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+        verify(s3Client).putObject(argThat((PutObjectRequest request) ->
+                request.key().equals("registry/org/module/aws/1.0.0/row/commit/folder/module.zip")), any(RequestBody.class));
     }
 
     @Test
@@ -317,5 +318,20 @@ class AwsStorageServiceImplTest {
         assertThrows(StorageUnavailableException.class, () -> storage.readObject("mirror/x"));
         assertThrows(StorageUnavailableException.class, () -> storage.objectExists("mirror/x"));
         assertTrue(storage.presignObject("mirror/x").isEmpty());
+    }
+
+    @Test
+    void moduleExistsLooksForTheArchive() {
+        S3Client s3Client = mock(S3Client.class);
+        AwsStorageServiceImpl storage = AwsStorageServiceImpl.builder()
+                .s3client(s3Client).bucketName("test-bucket").gitService(mock(GitService.class)).registryHostname("host").build();
+        HeadObjectRequest request = HeadObjectRequest.builder().bucket("test-bucket")
+                .key("registry/org/module/aws/1.0.0/module.zip").build();
+
+        when(s3Client.headObject(request)).thenReturn(HeadObjectResponse.builder().build());
+        assertTrue(storage.moduleExists("org", "module", "aws", "1.0.0"));
+        reset(s3Client);
+        when(s3Client.headObject(request)).thenThrow(S3Exception.builder().statusCode(404).build());
+        assertFalse(storage.moduleExists("org", "module", "aws", "1.0.0"));
     }
 }

@@ -4,6 +4,7 @@ import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
+import io.terrakube.registry.plugin.storage.StorageUnavailableException;
 import io.terrakube.registry.service.git.GitService;
 import io.terrakube.registry.service.git.ModuleVersionDownload;
 import org.junit.jupiter.api.Test;
@@ -46,11 +47,12 @@ class GcpStorageServiceImplTest {
         }).when(gitService).withModuleZip(any(ModuleVersionDownload.class), any());
 
         ModuleVersionDownload download = new ModuleVersionDownload("source", "1.0.0", "v1.0.0", "vcsType",
-                "vcsConn", "token", "tag", "folder");
+                "vcsConn", "token", "tag", "folder", "commit", "1.0.0/row/commit/folder");
         String result = gcpStorageService.searchModule("org", "module", "gcp", download);
 
         assertEquals("https://registry.terrakube.io/terraform/modules/v1/download/org/module/gcp/1.0.0/module.zip", result);
-        verify(storage).create(any(BlobInfo.class), any(byte[].class));
+        verify(storage).create(argThat((BlobInfo blob) ->
+                blob.getName().equals("registry/org/module/gcp/1.0.0/row/commit/folder/module.zip")), any(byte[].class));
     }
 
     @Test
@@ -121,5 +123,24 @@ class GcpStorageServiceImplTest {
         gcp.writeObject(key, file, "application/json");
         verify(storage).createFrom(BlobInfo.newBuilder(blobId).setContentType("application/json").build(), file);
         assertTrue(gcp.presignObject(key).isEmpty());
+    }
+
+    @Test
+    void aMissingArchiveIsReportedLikeAnyFailedRead() {
+        GcpStorageServiceImpl gcp = GcpStorageServiceImpl.builder().storage(mock(Storage.class)).bucketName("test-bucket")
+                .gitService(mock(GitService.class)).registryHostname("host").build();
+
+        assertThrows(StorageUnavailableException.class, () -> gcp.downloadModule("org", "module", "aws", "1.0.0"));
+    }
+
+    @Test
+    void moduleExistsLooksForTheArchive() {
+        Storage storage = mock(Storage.class);
+        GcpStorageServiceImpl gcp = GcpStorageServiceImpl.builder()
+                .storage(storage).bucketName("test-bucket").gitService(mock(GitService.class)).registryHostname("host").build();
+
+        assertFalse(gcp.moduleExists("org", "module", "aws", "1.0.0"));
+        when(storage.get(BlobId.of("test-bucket", "registry/org/module/aws/1.0.0/module.zip"))).thenReturn(mock(Blob.class));
+        assertTrue(gcp.moduleExists("org", "module", "aws", "1.0.0"));
     }
 }

@@ -54,7 +54,7 @@ public class GcpStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String blobKey = String.format(GCP_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
         log.info("Searching module: {}", blobKey);
         BlobId blobId = BlobId.of(bucketName, blobKey);
         log.info("Checking GCP Object exist {}", blobKey);
@@ -146,11 +146,20 @@ public class GcpStorageServiceImpl implements StorageService {
                 moduleVersion);
         log.info("Searching: {}", blobKey);
         try {
-            return storage.get(BlobId.of(bucketName, blobKey)).getContent();
+            Blob blob = storage.get(BlobId.of(bucketName, blobKey));
+            if (blob == null) {
+                throw new StorageUnavailableException("No module ZIP for key " + blobKey, null);
+            }
+            return blob.getContent();
         } catch (StorageException e) {
             log.error("GCP Storage download failed for key {} in bucket {}: {}", blobKey, bucketName, e.getMessage());
             throw new StorageUnavailableException("Failed to download module ZIP for key " + blobKey, e);
         }
+    }
+
+    @Override
+    public boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion) {
+        return objectExists(String.format(GCP_ZIP_MODULE_LOCATION, organizationName, moduleName, providerName, moduleVersion));
     }
 
     @Override

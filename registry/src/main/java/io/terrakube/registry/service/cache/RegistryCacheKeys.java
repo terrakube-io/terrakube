@@ -39,6 +39,15 @@ public class RegistryCacheKeys {
         return new Key(generations.get(scope, ignored -> new Object()), new SimpleKey(args));
     }
 
+    // A key for a module-scoped cache that a service fills by hand (not through @Cacheable), carrying the same
+    // per-module generation the annotated caches use so a change hint invalidates it too. The first three
+    // arguments are the organization, module and provider. Read it when fetching, and capture it before the
+    // lookup it guards: a generation bumped while that lookup ran then leaves the stale entry under a key no
+    // later read will build, so the next read misses and resolves afresh.
+    public Object moduleKey(Object... arguments) {
+        return key("module", arguments, (String) arguments[2]);
+    }
+
     // Case-fold only the scope invalidated by a hint. Lookup keys retain every original argument.
     private static Scope scope(String kind, String organization, String name, String provider) {
         return new Scope(kind, lower(organization), lower(name), lower(provider));

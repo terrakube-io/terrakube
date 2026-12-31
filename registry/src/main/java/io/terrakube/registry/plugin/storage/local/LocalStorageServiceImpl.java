@@ -38,7 +38,7 @@ public class LocalStorageServiceImpl implements StorageService {
             ModuleVersionDownload download) {
         String moduleVersion = download.version();
         String moduleFilePath = String.format(MODULE_LOCATION_ZIP, organizationName, moduleName, providerName,
-                moduleVersion);
+                download.archive());
         log.info("moduleZip: {}", moduleFilePath);
         File moduleFile = new File(FileUtils.getUserDirectoryPath().concat(moduleFilePath));
 
@@ -67,6 +67,11 @@ public class LocalStorageServiceImpl implements StorageService {
             // Same contract as the cloud backends: a failed read is an error, never an empty archive.
             throw new StorageUnavailableException("Failed to read module ZIP " + localOutputDirectory, e);
         }
+    }
+
+    @Override
+    public boolean moduleExists(String organizationName, String moduleName, String providerName, String moduleVersion) {
+        return objectExists(String.format("modules/%s/%s/%s/%s/module.zip", organizationName, moduleName, providerName, moduleVersion));
     }
 
     @Override
