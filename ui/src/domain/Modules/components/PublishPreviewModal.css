@@ -1,0 +1,38 @@
+.registry-preview-target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  column-gap: 16px;
+}
+
+.registry-preview-version {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 12px;
+  background: var(--tk-fill-primary);
+  border: 1px solid var(--tk-border-secondary);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.registry-preview-version > span:first-child,
+.registry-preview-provenance dt {
+  color: var(--tk-text-secondary);
+}
+
+.registry-preview-provenance {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 20px 0 0;
+}
+
+.registry-preview-provenance dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.registry-preview-error {
+  margin-top: 16px;
+}

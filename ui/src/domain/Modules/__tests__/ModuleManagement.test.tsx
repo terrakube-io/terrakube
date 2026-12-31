@@ -98,11 +98,11 @@ it("withholds every management control while organization permissions are loadin
   await act(async () => {
     view.rerender(page());
   });
-  expect(menu.getAllByRole("menuitem")).toHaveLength(3);
+  expect(menu.getAllByRole("menuitem")).toHaveLength(4);
   expect(screen.getByRole("button", { name: "Check for new versions" })).toBeEnabled();
 });
 
-it.each([/Share module/, /Change status/, /Delete module/])(
+it.each([/Publish preview/, /Share module/, /Change status/, /Delete module/])(
   "closes %s when membership changes and does not reopen it on return",
   async (action) => {
     const view = render(page());
@@ -132,6 +132,18 @@ it("discards metadata belonging to another module", async () => {
   expect(mockAux).not.toHaveBeenCalled();
 });
 
+it("does not carry a reviewed branch to the same module ID in another organization", async () => {
+  render(page());
+  await openAction(/Publish preview/);
+  fireEvent.change(screen.getByLabelText("Branch"), { target: { value: "private/branch" } });
+  fireEvent.click(screen.getByText("Switch organization"));
+  expect(await screen.findByRole("region", { name: "Usage" })).toHaveTextContent("other/network/aws");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await openAction(/Publish preview/);
+  expect(screen.getByLabelText("Branch")).toHaveValue("");
+  expect(mockPost).not.toHaveBeenCalled();
+});
+
 it("aborts a pending version check when a manager loses access", async () => {
   let complete!: () => void;
   mockPost.mockImplementationOnce(
@@ -154,6 +166,35 @@ it("aborts a pending version check when a manager loses access", async () => {
   expect(screen.queryByRole("button", { name: /versions/ })).not.toBeInTheDocument();
   expect(mockRead).toHaveBeenCalledTimes(1);
 });
+
+it("opens module management from the keyboard and makes the publisher form accessible", async () => {
+  const { container } = render(page());
+  await screen.findByText("This module has no README.");
+  await act(async () => {
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  const manage = screen.getByRole("button", { name: "Manage module" });
+  expect(manage).toHaveAttribute("aria-expanded", "false");
+  act(() => manage.focus());
+  await userEvent.keyboard("{Enter}");
+  const preview = await screen.findByRole("menuitem", { name: /Publish preview/ });
+  await waitFor(() => expect(preview).toHaveFocus());
+  expect(manage).toHaveAttribute("aria-expanded", "true");
+  // rc-menu dispatches its Enter action from KeyboardEvent.which.
+  const allowDefault = fireEvent.keyDown(preview, { key: "Enter", code: "Enter", which: 13, keyCode: 13 });
+  expect(allowDefault).toBe(false);
+  const dialog = await screen.findByRole("dialog");
+  expect(manage).toHaveAttribute("aria-expanded", "false");
+  await act(async () => {
+    expect(await axe(dialog)).toHaveNoViolations();
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(manage).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: /Publish preview/ })).toHaveFocus());
+  fireEvent.keyDown(window, { key: "Escape", code: "Escape", which: 27, keyCode: 27 });
+  expect(manage).toHaveFocus();
+}, 20_000);
 
 it("labels the sharing drawer and confirmation for keyboard and screen reader users", async () => {
   render(page());

@@ -35,6 +35,7 @@ import {
   versionLabel,
   versionSelectProps,
 } from "./registryHelpers";
+import PublishPreviewModal from "./components/PublishPreviewModal";
 import "./Module.css";
 import VcsLogo from "@/components/display/VcsLogo";
 import { relativeTime } from "@/modules/utils/dates";
@@ -89,7 +90,7 @@ type Params = {
 
 type ModuleVersionItem = ModuleVersionAttributes & { id: string };
 
-type ModuleAction = "share" | "status" | "delete";
+type ModuleAction = "preview" | "share" | "status" | "delete";
 
 type DetailsState = "loading" | "restoring" | "ready" | "failed" | "removed" | "pending" | "unconfigured";
 
@@ -180,7 +181,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     ...allVersions.filter((v) => v.status === "removed"),
   ].map((v) => ({
     value: v.version,
-    label: versionLabel(v.version) + versionStatusSuffix(v),
+    label: (v.previewBranch ? `${v.version} (private preview)` : versionLabel(v.version)) + versionStatusSuffix(v),
   }));
 
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
@@ -230,6 +231,27 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     loadModuleDetails(path, selected, { preferredSubmodule, restoring });
   };
 
+  // A list requested before the publication is stale. A list requested afterwards
+  // can already contain a withdrawal, even if the verification read finishes last.
+  const beginPreviewVerification = () => {
+    const edit = ++versionEdits.current;
+    return (preview: ModuleVersionItem) => {
+      if (edit === versionEdits.current) addPreview(preview);
+    };
+  };
+
+  const addPreview = (preview: ModuleVersionItem) => {
+    setAllVersions((current) =>
+      [...current.filter((item) => item.version !== preview.version), preview].sort((a, b) =>
+        compareDefaultVersions(a.version, b.version)
+      )
+    );
+    const current = currentSelection.current;
+    if (module && (!current || (current.item.version === preview.version && archiveChanged(preview, current.item)))) {
+      showVersion(module.attributes.registryPath, preview.version, [preview]);
+    }
+  };
+
   const onSelectSubmodule = (name: string) => {
     setSubmodule(name);
     loadModuleDetails(module!.attributes.registryPath, version, { submodule: name });
@@ -252,6 +274,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
 
   const refreshVersions = (document: ModuleDocument): CheckResult => {
     const versions = applySnapshot(document);
+    versionEdits.current += 1;
     const { registryPath, lastRefreshError } = document.data.attributes;
     const current = versions.find((v) => v.version === version);
     if (!current || archiveChanged(current, selectedVersion) || registryPath !== module?.attributes.registryPath) {
@@ -487,6 +510,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                   items: [
                     ...(canManage
                       ? [
+                          { key: "preview", label: "Publish preview…", onClick: () => setAction("preview") },
                           ...(selectedVersion
                             ? [
                                 {
@@ -590,9 +614,11 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                 ) : (
                   <>
                     <Typography.Paragraph type="secondary">
-                      {isPrerelease(version)
-                        ? "Prerelease. Keep the exact version below when testing this module."
-                        : "Add this block to your configuration and set the module’s inputs."}
+                      {selectedVersion.previewBranch
+                        ? "Private preview. Use this exact version to stay pinned to the reviewed commit."
+                        : isPrerelease(version)
+                          ? "Prerelease. Keep the exact version below when testing this module."
+                          : "Add this block to your configuration and set the module’s inputs."}
                       {selectedVersion?.status === "deprecated" && upgradeTo && upgradeTo !== version
                         ? ` Version ${version} is deprecated; consider version ${upgradeTo}.`
                         : ""}
@@ -759,10 +785,24 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
                     <code>{selectedVersion.gitTag}</code>
                   </li>
                 )}
+                {selectedVersion?.previewBranch && (
+                  <li>
+                    <span className="registry-rail-label">Preview branch</span>
+                    <code>{selectedVersion.previewBranch}</code>
+                  </li>
+                )}
                 {selectedVersion?.commit && (
                   <li>
                     <span className="registry-rail-label">Commit</span>
-                    <code title={selectedVersion.commit}>{selectedVersion.commit.slice(0, 12)}</code>
+                    <code title={selectedVersion.commit}>
+                      {selectedVersion.previewBranch ? selectedVersion.commit : selectedVersion.commit.slice(0, 12)}
+                    </code>
+                  </li>
+                )}
+                {selectedVersion?.previewSha256 && (
+                  <li>
+                    <span className="registry-rail-label">SHA-256</span>
+                    <code>{selectedVersion.previewSha256}</code>
                   </li>
                 )}
                 <li>
@@ -832,6 +872,17 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
             </aside>
           </div>
         </div>
+      )}
+      {action === "preview" && module && (
+        <PublishPreviewModal
+          module={module}
+          versions={allVersions}
+          organizationId={orgid}
+          organizationName={organizationName}
+          onClose={() => setAction(undefined)}
+          onPublished={beginPreviewVerification}
+          onCopy={(text) => copy(text, "Configuration")}
+        />
       )}
       {selectedVersion && (
         <VersionStatusModal
