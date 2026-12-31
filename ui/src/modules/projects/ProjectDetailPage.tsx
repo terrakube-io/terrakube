@@ -41,6 +41,7 @@ import "./Projects.css";
 // The banner explains what the person may do here, so it belongs where they act on access: not on every list, and
 // not on the overview, where the access chip already says it. Closing it keeps it closed for the rest of the visit.
 const SECTIONS_WITH_ACCESS_BANNER: string[] = ["teams", "settings"];
+const DELETE_PERMISSION_HINT = "Deleting a project requires Manage Workspaces in the organization.";
 // A version (1.9.8, 1.10.0-rc1) or a constraint made of them (~> 1.9.0, >=1.5.7 <1.9.0), as the create form accepts.
 
 const ACCESS_BANNER_DISMISSED_KEY = "terrakube-project-access-banner-dismissed";
@@ -418,7 +419,7 @@ function ProjectGeneralSettings({
           <Typography.Paragraph type="secondary">
             This is saved as soon as you change it, not with the button above.
           </Typography.Paragraph>
-          <Flex align="center" gap={8}>
+          <Flex align="center" gap={8} wrap>
             <label htmlFor="personal-landing-tab">Open every project on</label>
             <Select
               id="personal-landing-tab"
@@ -452,7 +453,7 @@ function ProjectGeneralSettings({
             This action cannot be undone.
           </Typography.Text>
         </div>
-        <DisabledReason disabled={!manageWorkspace} reason="Deleting a project needs the Manage Workspaces permission.">
+        <DisabledReason disabled={!manageWorkspace} reason={DELETE_PERMISSION_HINT}>
           <Button
             type="primary"
             danger
@@ -644,7 +645,7 @@ export default function ProjectDetailPage({ organizationName, setOrganizationNam
           : [{ label: SECTION_LABELS[section], path: projectPath(orgid!, id!, section) }]),
       ]}
       actions={
-        <Space>
+        <Space className="project-page-actions">
           <AccessChip
             scope="project"
             level={projectPermissions.accessLevel}
@@ -688,8 +689,8 @@ export default function ProjectDetailPage({ organizationName, setOrganizationNam
                   , through {through.length === 1 ? "team" : "teams"} <strong>{through.join(", ")}</strong>
                 </>
               )}
-              . Editing the project, managing its access and deleting it need the Admin role on the project, or Manage
-              Workspaces in the organization.
+              . To edit this project or manage team access, you need the project Admin role or Manage Workspaces in the
+              organization. {DELETE_PERMISSION_HINT}
             </>
           }
         />

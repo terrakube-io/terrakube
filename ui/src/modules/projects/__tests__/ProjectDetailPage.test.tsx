@@ -125,7 +125,7 @@ describe("ProjectDetailPage", () => {
     // The role is a chip in the header. A banner is only for someone who cannot change the project.
     expect(screen.getByRole("button", { name: "Your access in this project" })).toHaveTextContent("Write");
     expect(screen.getByRole("button", { name: "Your access in this project" })).toHaveTextContent("via payments-devs");
-    expect(screen.queryByText(/Editing the project, managing its access and deleting it need/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/To edit this project or manage team access/)).not.toBeInTheDocument();
   });
 
   it("lists what the role allows when the chip is opened", async () => {
@@ -144,9 +144,9 @@ describe("ProjectDetailPage", () => {
 
     renderAt("/organizations/org/projects/p1/teams");
 
-    expect(
-      await screen.findByText(/Editing the project, managing its access and deleting it need the Admin role/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/To edit this project or manage team access/)).toHaveTextContent(
+      /Deleting a project requires Manage Workspaces in the organization/
+    );
     expect(screen.queryByText(/You can see this project but not change it/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New workspace" })).toBeDisabled();
     expect(screen.getByLabelText(/Creating a workspace here needs write access/)).toBeInTheDocument();
@@ -613,6 +613,19 @@ describe("ProjectDetailPage", () => {
         "p1",
         expect.objectContaining({ defaultExecutionMode: "remote", inheritAgent: true, defaultAgentId: null })
       );
+    });
+
+    it("lets a project admin save settings without granting permission to delete the project", async () => {
+      mockOrgPermissions = { manageWorkspace: false, manageCollection: false };
+      mockProjectPermissions = { ...mockProjectPermissions, manageProject: true, accessLevel: "admin" };
+
+      renderAt("/organizations/org/projects/p1/settings");
+
+      expect(await screen.findByRole("button", { name: "Save settings" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /Delete project/ })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Your access in this project" }));
+      expect(await screen.findByLabelText("Can: Edit the project and manage team access")).toBeInTheDocument();
+      expect(screen.getByLabelText("Cannot: Delete the project")).toBeInTheDocument();
     });
 
     it("opens the delete dialog instead of deleting straight away", async () => {
