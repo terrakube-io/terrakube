@@ -2,15 +2,9 @@ import { Button, Typography } from "antd";
 import { type RefObject, useEffect, useEffectEvent, useState } from "react";
 import { axiosAuxiliary, getErrorMessage } from "../../../config/axiosConfig";
 import { apiUrl } from "../../../config/apiUrls";
-import type { ModuleModel, ModuleVersionAttributes, VcsType } from "../../types";
+import { readModuleDocument, unsupportedModuleFields, type ModuleDocument } from "../moduleDocument";
 
-export type ModuleDocument = {
-  data: ModuleModel;
-  included?: (
-    | { type: "vcs"; attributes: { vcsType: VcsType } }
-    | { type: "module_version"; id: string; attributes: ModuleVersionAttributes }
-  )[];
-};
+const QUEUED = "Version check queued. Reload the page in a moment to see the result.";
 
 export type CheckResult = { message: string; failed?: boolean; version?: string };
 
@@ -76,7 +70,7 @@ export default function ModuleVersionCheck({ path, selected, lastRevision, versi
       // older replica can still accept the request without returning a revision.
       const baseline = queued.data?.refreshRevision;
       if (!Number.isSafeInteger(baseline) || baseline < 0) {
-        finish({ message: "Version check queued. Reload the page in a moment to see the result." });
+        finish({ message: QUEUED });
         return;
       }
       const before = Math.max(revision(lastRevision ?? 0), baseline);
@@ -91,7 +85,7 @@ export default function ModuleVersionCheck({ path, selected, lastRevision, versi
         // A status save can make this snapshot stale. Read it again on the next poll
         // without interrupting the running check or sending another sync request.
         const edits = versionEdits.current;
-        const { data } = await axiosAuxiliary.get<ModuleDocument>(`${path}?include=vcs,version`, config);
+        const { data } = await readModuleDocument(axiosAuxiliary, path, config, "refresh");
         if (signal.aborted) return;
         if (edits !== versionEdits.current) continue;
         if (revision(data.data.attributes.refreshRevision) < completed) throw new Error("Version data is out of date.");
@@ -102,6 +96,10 @@ export default function ModuleVersionCheck({ path, selected, lastRevision, versi
 
     check().catch((error) => {
       if (signal.aborted) return;
+      if (unsupportedModuleFields(error).includes("refreshRevision")) {
+        finish({ message: QUEUED });
+        return;
+      }
       finish({ failed: true, message: "Could not check versions. " + getErrorMessage(error) });
     });
     return stop;

@@ -13,7 +13,7 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import LoadingFallback from "@/components/feedback/LoadingFallback";
 import PageWrapper from "@/components/layout/PageWrapper/PageWrapper";
@@ -21,7 +21,8 @@ import DeleteConfirmationModal from "@/components/modals/DeleteConfirmationModal
 import { copyValue } from "@/modules/utils/clipboard";
 import { ORGANIZATION_ARCHIVE } from "../../config/actionTypes";
 import axiosInstance, { axiosAuxiliary, getErrorMessage } from "../../config/axiosConfig";
-import ModuleVersionCheck, { type ModuleDocument, type CheckResult } from "./components/ModuleVersionCheck";
+import ModuleVersionCheck, { type CheckResult } from "./components/ModuleVersionCheck";
+import { readModuleDocument, type ModuleDocument } from "./moduleDocument";
 import { ModuleModel, ModuleVersionAttributes, VcsType } from "../types";
 import {
   compareDefaultVersions,
@@ -174,15 +175,19 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
   }, [menuOpen, menuId, action]);
 
   const selectedVersion = allVersions.find((v) => v.version === version);
-  const upgradeTo = recommendedVersion(allVersions.filter((v) => !isPrerelease(v.version)))?.version;
-  // Removed versions go last, as in the version menus elsewhere.
-  const versionOptions = [
-    ...allVersions.filter((v) => v.status !== "removed"),
-    ...allVersions.filter((v) => v.status === "removed"),
-  ].map((v) => ({
-    value: v.version,
-    label: (v.previewBranch ? `${v.version} (private preview)` : versionLabel(v.version)) + versionStatusSuffix(v),
-  }));
+  const upgradeTo = useMemo(
+    () => recommendedVersion(allVersions.filter((v) => !isPrerelease(v.version)))?.version,
+    [allVersions]
+  );
+  // Keep the options stable when the selection changes so Ant Design can reuse its index.
+  const versionOptions = useMemo(() => {
+    const served = allVersions.filter((v) => v.status !== "removed");
+    const removed = allVersions.filter((v) => v.status === "removed");
+    return [...served, ...removed].map((v) => ({
+      value: v.version,
+      label: (v.previewBranch ? `${v.version} (private preview)` : versionLabel(v.version)) + versionStatusSuffix(v),
+    }));
+  }, [allVersions]);
 
   const saveVersionStatus = async (status: Required<VersionStatus>) => {
     if (action !== "status" || !selectedVersion) return;
@@ -322,8 +327,7 @@ const ModuleView = ({ organizationName, orgid, id }: Props & Params) => {
     setLoading(true);
     setError(null);
     sessionStorage.setItem(ORGANIZATION_ARCHIVE, orgid);
-    axiosInstance
-      .get<ModuleDocument>(`${modulePath}?include=vcs,version`, { signal })
+    readModuleDocument(axiosInstance, modulePath, { signal }, "load")
       .then(({ data }) => {
         if (signal.aborted) return;
         const versions = applySnapshot(data);
